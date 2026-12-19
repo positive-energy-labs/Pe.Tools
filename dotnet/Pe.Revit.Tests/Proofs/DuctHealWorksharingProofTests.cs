@@ -42,20 +42,22 @@ public sealed class DuctHealWorksharingProofTests {
             Assert.That(doc.IsModified, Is.False, "relinquished local must start clean before refused preview");
             var (end, facing) = (DuctHealPinnedProofTests.End(doc.GetElement(duct), new XYZ(10, 0, 10)),
                 DuctHealPinnedProofTests.End(doc.GetElement(other), new XYZ(10 + 2.0 / 12, 0, 10)));
-            var before = WorksharingUtils.GetCheckoutStatus(doc, duct);
+            // A join mutates both ducts, so both must start and stay unowned.
+            CheckoutStatus[] Statuses() => [WorksharingUtils.GetCheckoutStatus(doc, duct), WorksharingUtils.GetCheckoutStatus(doc, other)];
+            var before = Statuses();
             var request = new DuctHealRequest([
                 new DuctHealGroup("ring", [new DuctHealItem("gap", DuctHealKind.Join, DuctHealPinnedProofTests.Key(end), DuctHealPinnedProofTests.Key(facing))])
             ]);
             var result = ObservedDuctWrites.Heal(doc, request, true).Groups.Single();
-            var after = WorksharingUtils.GetCheckoutStatus(doc, duct);
+            var after = Statuses();
             TestContext.Out.WriteLine($"preview: {result.Outcome} / item {result.Items.Single().Outcome} {result.Items.Single().Reason}");
-            TestContext.Out.WriteLine($"duct {duct.Value()} checkout before {before}, after {after}; modified {doc.IsModified}");
+            TestContext.Out.WriteLine($"ducts {duct.Value()},{other.Value()} checkout before {string.Join(",", before)}, after {string.Join(",", after)}; modified {doc.IsModified}");
             Assert.Multiple(() => {
-                Assert.That(before, Is.EqualTo(CheckoutStatus.NotOwned), "the fresh local must own nothing");
+                Assert.That(before, Is.All.EqualTo(CheckoutStatus.NotOwned), "the fresh local must own neither target");
                 Assert.That(result.Outcome, Is.EqualTo("refused"));
                 Assert.That(result.Items.Single().Outcome, Is.EqualTo("refused"));
                 Assert.That(result.Items.Single().Reason, Does.Contain("workshared"));
-                Assert.That(after, Is.EqualTo(CheckoutStatus.NotOwned), "refused preview must leave zero elements borrowed");
+                Assert.That(after, Is.All.EqualTo(CheckoutStatus.NotOwned), "refused preview must leave neither target borrowed");
                 Assert.That(doc.IsModified, Is.False);
             });
         } finally {

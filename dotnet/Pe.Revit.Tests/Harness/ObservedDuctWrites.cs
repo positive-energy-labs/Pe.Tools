@@ -12,7 +12,10 @@ namespace Pe.Revit.Tests;
 /// </summary>
 internal static class ObservedDuctWrites {
     internal static DuctApplyRequest Observed(Document doc, DuctApplyRequest request) =>
-        request with { Expect = new DuctWriteExpect([DuctWritePreflight.Read(doc, DuctWritePreflight.Roots(doc, request))]) };
+        request with {
+            Expect = new DuctWriteExpect([DuctWritePreflight.Read(doc, DuctWritePreflight.Roots(doc, request), null,
+                (request.Slots ?? new DuctParameterSlotOverrides()).Resolve())])
+        };
 
     internal static DuctApplyResult Apply(Document doc, DuctApplyRequest request, bool preview) =>
         DuctApplier.Apply(doc, Observed(doc, request), preview);

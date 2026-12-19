@@ -215,6 +215,89 @@ public sealed class DuctEvidenceTests {
         Assert.That(capture.Facts.Keys, Does.Contain("element:9"));
     }
 
+    /// <summary>
+    ///     review-3 S1: the sheet also offers a body tap, an occupied tee and a capped transition, none of which has a
+    ///     vacant end. Duct 6 is connected at both ends (to terminals 7 and 8) and its body passes 3 ft from the fan side's
+    ///     open end 3:1; a fan static on the near unit is priced over it once a person accepts the tap.
+    /// </summary>
+    private static Graph Tapped() => Model()
+        .Add(6, passes: true, type: 800, ports: [P(0, (10, 3, 0), [7], null), P(1, (10, -3, 0), [8], null)])
+        .Add(7, passes: false, type: 600, ports: [P(0, (10, 30, 0), [6], null)])
+        .Add(8, passes: false, type: 600, ports: [P(0, (10, -30, 0), [6], null)]);
+
+    [Test]
+    public void A_fully_connected_duct_beside_an_open_end_is_a_continuation_and_its_far_terminals_are_required() {
+        var proposal = FromRead(Tapped());
+        Assert.That(Judge(Tapped(), NearFanStatic, proposal), Is.Empty, "control: the fan's own read covers the tap and beyond");
+        Assert.That(Codes(Judge(Tapped().Reread(7, "terminal 7 resized"), NearFanStatic, proposal)),
+            Does.Contain($"{DuctGuardCodes.EvidenceStale}@element:7"), "a far terminal behind a body tap is a decision input");
+        var nearOnly = Read(Tapped(), new DuctEvidenceRoots([100], [], [], [], Walk: true, Continue: false));
+        Assert.That(Codes(Judge(Tapped(), NearFanStatic, nearOnly)), Does.Contain($"{DuctGuardCodes.ScopeUncovered}@element:7"));
+    }
+
+    [Test]
+    public void A_floating_inline_part_that_leaves_its_duct_stales_the_ducts_inline_membership() {
+        // The unit keeps only its connected port, so the damper inside duct 1 is more than the envelope from every open end.
+        Graph Base() => Model().Remove(100).Add(100, passes: false, type: 900, cohort: 900, ports: [P(0, (0, 0, 0), [1], system: 50)]);
+        var g = Base().Add(9, passes: true, type: 700, ports: [P(0, (2, 0, 0), [], null), P(1, (2.5, 0, 0), [], null)]).Inside(9, 1);
+        var proposal = FromRead(g);
+        Assert.That(Judge(g, NearFanStatic, proposal), Is.Empty, "control");
+        // The damper is moved far off: the new walk never meets it, so only the duct's membership can tell.
+        var moved = Base().Add(9, passes: true, type: 700, ports: [P(0, (2, 50, 0), [], null), P(1, (2.5, 50, 0), [], null)]);
+        Assert.That(Codes(Judge(moved, NearFanStatic, proposal)), Does.Not.Contain("near:"), "no neighbourhood sees it go");
+        Assert.That(Codes(Judge(moved, NearFanStatic, proposal)), Does.Contain($"{DuctGuardCodes.EvidenceStale}@inline:1"));
+    }
+
+    [Test]
+    public void A_measured_only_subject_needs_the_live_measurement_not_the_proposals_word() {
+        // A read claims a measured flow for an end the live scope does not measure (another element's key spelling, or
+        // an element outside the door's scope): the decision cannot rest on the caller's evidence alone.
+        var read = FromRead(Model());
+        var claimed = DuctEvidence.Seal(read.Opening, read.Store, read.Bounds, read.Roots,
+            read.Facts.ToDictionary(f => f.Subject, f => f.State).Concat([new KeyValuePair<string, string>("flow:0003:1", DuctEvidence.StateOf("0"))])
+                .ToDictionary(kv => kv.Key, kv => kv.Value), read.Omissions);
+        var findings = DuctEvidenceJudge.Judge(new DuctWriteExpect([claimed]), Opening, Store,
+            DuctEvidenceScope.Capture(Model(), NearFanStatic, DuctEvidence.Authoritative), ["flow:0003:1"]);
+        Assert.That(Codes(findings), Is.EqualTo($"{DuctGuardCodes.EvidenceUnusable}@flow:0003:1"));
+    }
+
+    /// <summary>
+    ///     review-3 S3: unit 100 carries two valid instance statics. The proposal read and priced "ESP A"; a write that
+    ///     targets "ESP B" (another slot override on the same request shape) meets a destination the proposal never read.
+    /// </summary>
+    private static Graph TwoStatics(params string[] slots) => Model().Slots(slots)
+        .Destination(100, "ESP A", "instance:100 def=301 name=ESP A spec=hvacPressure storage=Double ro=False value=d0.5")
+        .Destination(100, "ESP B", "instance:100 def=302 name=ESP B spec=hvacPressure storage=Double ro=False value=d0.25");
+
+    [Test]
+    public void A_write_that_switches_to_another_valid_slot_meets_a_destination_its_proposal_never_read() {
+        var proposal = FromRead(TwoStatics("ESP A"));
+        Assert.That(proposal.Facts.Select(f => f.Subject), Does.Contain("dest:100:ESP A"));
+        Assert.That(Judge(TwoStatics("ESP A"), NearFanStatic, proposal), Is.Empty, "control: the same slot passes");
+        Assert.That(Codes(Judge(TwoStatics("ESP B"), NearFanStatic, proposal)), Does.Contain($"{DuctGuardCodes.ScopeUncovered}@dest:100:ESP B"));
+    }
+
+    [Test]
+    public void A_slot_whose_resolved_destination_changes_stales_it() {
+        var proposal = FromRead(TwoStatics("ESP A"));
+        // Same name, same value: the static became read-only (a formula now drives it).
+        var formula = TwoStatics("ESP A").Destination(100, "ESP A", "instance:100 def=301 name=ESP A spec=hvacPressure storage=Double ro=True value=d0.5");
+        Assert.That(Codes(Judge(formula, NearFanStatic, proposal)), Is.EqualTo($"{DuctGuardCodes.EvidenceStale}@dest:100:ESP A"));
+    }
+
+    [Test]
+    public void A_per_row_slot_named_directly_is_measured_with_its_colon() {
+        // A terminal flow row names `revit:Flow`; the door measures that destination directly (DuctWritePreflight).
+        var g = Model().Slots("revit:Flow").Destination(5, "revit:Flow", "instance:5 builtin=RBS_DUCT_FLOW_PARAM ro=True value=d0");
+        var proposal = FromRead(g);
+        var live = DuctEvidenceScope.Subjects(g, ["dest:5:revit:Flow"]);
+        Assert.That(live.Facts["dest:5:revit:Flow"], Is.EqualTo(proposal.Facts.Single(f => f.Subject == "dest:5:revit:Flow").State));
+        Assert.That(DuctEvidenceJudge.Judge(new DuctWriteExpect([proposal]), Opening, Store, live), Is.Empty);
+        var other = FromRead(Model());
+        Assert.That(Codes(DuctEvidenceJudge.Judge(new DuctWriteExpect([other]), Opening, Store, live)),
+            Is.EqualTo($"{DuctGuardCodes.ScopeUncovered}@dest:5:revit:Flow"), "a read under other slots never measured it");
+    }
+
     [Test]
     public void The_digest_is_canonical_and_seals_every_field() {
         var a = FromRead(Model());
@@ -270,6 +353,14 @@ public sealed class DuctEvidenceTests {
         private readonly Dictionary<long, string> systems = new();
         private readonly Dictionary<long, string> types = new();
         private readonly Dictionary<long, long> inside = new();
+        private readonly Dictionary<(long, string), string> destinations = new();
+        private readonly List<string> slots = [];
+
+        /// <summary>The slots this model's reader names (DuctEvidenceModel's slots): every element reads each one.</summary>
+        public Graph Slots(params string[] names) { this.slots.AddRange(names); return this; }
+
+        /// <summary>What a slot resolves to on one element; a slot it lacks resolves to nothing ("none").</summary>
+        public Graph Destination(long id, string slot, string text) { this.destinations[(id, slot)] = text; return this; }
 
         public Graph Add(long id, bool passes, long type, (int, (double, double, double), long[], long?, string?)[] ports, long? cohort = null) {
             this.nodes[id] = new Node(id, passes, type, cohort, $"element {id}",
@@ -318,7 +409,11 @@ public sealed class DuctEvidenceTests {
                         p.Broken ? DuctReading.Failed("Revit could not say which system a partner connector is in")
                             : DuctReading.Value($"{p.At}/{string.Join("|", p.Peers)}/{p.System}/partners={p.Partners}"),
                         p.Flow is null ? DuctReading.Withhold("network-based calculations") : DuctReading.Value(p.Flow),
-                        p.Peers, p.System)).ToList());
+                        p.Peers, p.System)).ToList(),
+                    this.slots.Select(slot => new DuctEvidenceDestination(slot, this.Destination(id, slot)!)).ToList());
+
+        public DuctReading? Destination(long id, string slot) =>
+            !this.nodes.ContainsKey(id) ? null : DuctReading.Value(this.destinations.TryGetValue((id, slot), out var d) ? d : "none");
 
         public IReadOnlyDictionary<DuctEnd, DuctEvidenceNear> Near(IReadOnlyCollection<DuctEnd> ends, double envelopeIn) {
             var reach = envelopeIn / 12;
@@ -327,13 +422,14 @@ public sealed class DuctEvidenceTests {
             return ends.ToDictionary(end => end, end => {
                 var at = this.nodes[end.Element].Ports.Single(p => p.Index == end.Connector).At;
                 var hits = this.nodes.Values.Where(n => n.Ports.Any(p => Dist(p.At, at) <= reach + 1)).Select(n => n.Id).ToList();
-                var vacant = this.nodes.Values.Where(n => n.Ports.Any(p => p.Peers.Length == 0 && Dist(p.At, at) <= reach)).Select(n => n.Id).ToList();
-                return new DuctEvidenceNear(hits, vacant);
+                return new DuctEvidenceNear(hits);
             });
         }
 
-        public IReadOnlyList<long> Inline(IReadOnlyCollection<long> walked) =>
-            this.inside.Where(kv => walked.Contains(kv.Value)).Select(kv => kv.Key).ToList();
+        /// <summary>Type 800 is the duct type: each walked duct lists the floating parts inside it.</summary>
+        public IReadOnlyDictionary<long, IReadOnlyList<long>?> Inline(IReadOnlyCollection<long> walked) =>
+            walked.Where(id => this.nodes.TryGetValue(id, out var n) && n.Type == 800).ToDictionary(id => id,
+                id => (IReadOnlyList<long>?)this.inside.Where(kv => kv.Value == id).Select(kv => kv.Key).ToList());
 
         public DuctReading? System(long id) => this.systems.TryGetValue(id, out var s) ? DuctReading.Value(s) : null;
 

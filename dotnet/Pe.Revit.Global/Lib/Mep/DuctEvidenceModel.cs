@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Autodesk.Revit.DB.ExtensibleStorage;
+using Autodesk.Revit.DB.ExternalService;
 using Autodesk.Revit.DB.Mechanical;
 using Newtonsoft.Json;
 using Pe.Revit.Loader.Documents;
@@ -14,13 +15,18 @@ namespace Pe.Revit.Global.Lib.Mep;
 ///     The Revit half of the duct evidence (<see cref="DuctEvidenceScope" />): each reading is the raw native state a duct
 ///     decision can depend on, in canonical text. A failed read is reported as unreadable, never skipped. Connector flow
 ///     is never read under network-based calculations (the R2025 AccessViolation footgun in <see cref="DuctSnapshots" />);
-///     it is reported as withheld instead, so no decision can rest on it.
+///     it is reported as withheld instead, so no decision can rest on it. <paramref name="slots" /> are the parameter
+///     slots the read or write resolved: each element reads what its category's slots resolve to (`dest:` subjects).
 /// </summary>
-internal sealed class DuctEvidenceModel(Document doc) : IDuctEvidenceModel {
+internal sealed class DuctEvidenceModel(Document doc, DuctParameterSlots? slots = null) : IDuctEvidenceModel {
     private const int NearCap = 256;
     private readonly bool network = DuctSnapshots.NetworkCalculations(doc);
-    private readonly Dictionary<Guid, Schema?> schemas = DuctSnapshots.LossSchemas();
+    private readonly IReadOnlyList<LossSchema> schemas = LossSchemas();
+    private readonly Dictionary<long, IReadOnlyList<long>?> inline = new();
     private List<DuctNode>? floating;
+
+    /// <summary>A loss server's entity schema: Schema null and Failure null is a server Revit has not registered.</summary>
+    private sealed record LossSchema(Guid Server, Schema? Schema, string? Failure);
 
     public DuctEvidenceElement? Element(long id) {
         var e = doc.GetElement(id.ToElementId());
@@ -30,7 +36,40 @@ internal sealed class DuctEvidenceModel(Document doc) : IDuctEvidenceModel {
         var cohort = e is FamilyInstance fi && DuctSnapshots.CategoryOf(e) == BuiltInCategory.OST_MechanicalEquipment ? fi.Symbol?.Id.Value() : null;
         return new DuctEvidenceElement(id, DuctSnapshots.Walkable(e) && DuctSnapshots.PassesThrough(e, ports),
             type == ElementId.InvalidElementId ? null : type.Value(), cohort, Read(() => ElementText(e)),
-            ports.Select(Port).ToList());
+            ports.Select(Port).ToList(),
+            SlotsOf(e).Select(slot => new DuctEvidenceDestination(slot, Read(() => DestinationText(e, slot)))).ToList());
+    }
+
+    public DuctReading? Destination(long id, string slot) =>
+        doc.GetElement(id.ToElementId()) is { } e ? Read(() => DestinationText(e, slot)) : null;
+
+    /// <summary>The slots a write of this category resolves (DuctApplier: fan statics and flow, drops, flows, coefficient).</summary>
+    private IEnumerable<string> SlotsOf(Element e) {
+        if (slots is not { } s) return [];
+        string?[] named = DuctSnapshots.CategoryOf(e) switch {
+            BuiltInCategory.OST_MechanicalEquipment => [s.RequiredEsp, s.RatedEsp, s.FanFlow],
+            BuiltInCategory.OST_DuctAccessory => [s.ComponentDrop],
+            BuiltInCategory.OST_DuctTerminal => [s.TerminalDrop, s.TerminalFlow],
+            BuiltInCategory.OST_DuctFitting => [s.FittingCoefficient],
+            _ => []
+        };
+        return named.OfType<string>().Distinct(StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    ///     Every parameter <paramref name="slot" /> resolves to, the instance's then its type's, each with owner,
+    ///     definition, name, spec, storage, writability and value: the applier picks among exactly these
+    ///     (DuctApplier.ResolveFanParameter, TerminalFlow, Terminal), so a different pick or a changed candidate reads
+    ///     differently. `revit:Flow` is the built-in flow, as the applier reads it.
+    /// </summary>
+    private static string DestinationText(Element e, string slot) {
+        IEnumerable<Parameter> On(Element owner) => slot == "revit:Flow"
+            ? owner.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM) is { } flow ? [flow] : []
+            : owner.GetParameters(slot);
+        var owners = new List<(string Scope, Element Owner)> { ("instance", e) };
+        if (e is FamilyInstance { Symbol: { } symbol }) owners.Add(("type", symbol));
+        return string.Join("|", owners.SelectMany(o => On(o.Owner).OrderBy(p => p.Id.Value()).Select(p =>
+            $"{o.Scope}:{o.Owner.Id.Value()} def={p.Id.Value()} name={p.Definition.Name} spec={p.Definition.GetDataType().TypeId} storage={p.StorageType} ro={p.IsReadOnly} value={ValueOf(p)}")));
     }
 
     public IReadOnlyDictionary<DuctEnd, DuctEvidenceNear> Near(IReadOnlyCollection<DuctEnd> ends, double envelopeIn) {
@@ -41,16 +80,15 @@ internal sealed class DuctEvidenceModel(Document doc) : IDuctEvidenceModel {
                 var port = DuctSnapshots.HvacConnectors(doc.GetElement(end.Element.ToElementId())).First(c => c.Id == end.Connector);
                 origins[end] = port.Origin;
             } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is InvalidOperationException or NullReferenceException) {
-                result[end] = new DuctEvidenceNear([], [], $"the end's origin could not be read ({ex.Message})");
+                result[end] = new DuctEvidenceNear([], $"the end's origin could not be read ({ex.Message})");
             }
         }
         if (origins.Count == 0) return result;
         // One OR'd collector pass for every end, as the health read does (one query per end cost ~147 ms on cloud Chadds).
         // The extra foot finds a duct body whose centerline is inside the envelope plus half its side.
         var half = envelopeIn / 12 + 1;
-        var reach = envelopeIn / 12;
         var boxes = origins.Values.Select(o => (ElementFilter)new BoundingBoxIntersectsFilter(new Outline(o - new XYZ(half, half, half), o + new XYZ(half, half, half)))).ToList();
-        List<(long Id, BoundingBoxXYZ Box, List<XYZ> Vacant)> hits;
+        List<(long Id, BoundingBoxXYZ Box)> hits;
         try {
             hits = new FilteredElementCollector(doc)
                 .WherePasses(new ElementMulticategoryFilter(DuctSnapshots.WalkCategories))
@@ -58,12 +96,10 @@ internal sealed class DuctEvidenceModel(Document doc) : IDuctEvidenceModel {
                 .WhereElementIsViewIndependent()
                 .WherePasses(boxes.Count == 1 ? boxes[0] : new LogicalOrFilter(boxes))
                 .ToElements()
-                .Select(h => (h.Id.Value(), h.get_BoundingBox(null), DuctSnapshots.HvacConnectors(h)
-                    .Where(c => c.ConnectorType == ConnectorType.End && !DuctSnapshots.Peers(c).Any())
-                    .Select(c => c.Origin).ToList()))
+                .Select(h => (h.Id.Value(), h.get_BoundingBox(null)))
                 .ToList();
         } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) {
-            foreach (var end in origins.Keys) result[end] = new DuctEvidenceNear([], [], $"the envelope search failed ({ex.Message})");
+            foreach (var end in origins.Keys) result[end] = new DuctEvidenceNear([], $"the envelope search failed ({ex.Message})");
             return result;
         }
         foreach (var (end, o) in origins) {
@@ -72,17 +108,37 @@ internal sealed class DuctEvidenceModel(Document doc) : IDuctEvidenceModel {
                                          && b.Min.Y <= o.Y + half && b.Max.Y >= o.Y - half
                                          && b.Min.Z <= o.Z + half && b.Max.Z >= o.Z - half).ToList();
             if (inside.Count > NearCap) {
-                result[end] = new DuctEvidenceNear([], [], $"more than {NearCap} elements meet this end's {envelopeIn} in envelope");
+                result[end] = new DuctEvidenceNear([], $"more than {NearCap} elements meet this end's {envelopeIn} in envelope");
                 continue;
             }
-            result[end] = new DuctEvidenceNear(inside.Select(h => h.Id).ToList(),
-                inside.Where(h => h.Vacant.Any(v => v.DistanceTo(o) <= reach)).Select(h => h.Id).ToList());
+            result[end] = new DuctEvidenceNear(inside.Select(h => h.Id).ToList());
         }
         return result;
     }
 
-    public IReadOnlyList<long> Inline(IReadOnlyCollection<long> walked) =>
-        DuctSnapshots.FloatingInlineIds(doc, walked, ref this.floating);
+    /// <summary>
+    ///     Each walked duct's own floating parts, asked one duct at a time (so membership does not depend on what else
+    ///     the walk reached) and kept for the scope's later rounds. A failed read is null: unreadable, never empty.
+    /// </summary>
+    public IReadOnlyDictionary<long, IReadOnlyList<long>?> Inline(IReadOnlyCollection<long> walked) {
+        var result = new Dictionary<long, IReadOnlyList<long>?>();
+        foreach (var id in walked) {
+            if (this.inline.TryGetValue(id, out var known)) {
+                result[id] = known;
+                continue;
+            }
+            if (doc.GetElement(id.ToElementId()) is not MEPCurve curve
+                || DuctSnapshots.CategoryOf(curve) is not (BuiltInCategory.OST_DuctCurves or BuiltInCategory.OST_FlexDuctCurves)) continue;
+            IReadOnlyList<long>? parts;
+            try {
+                parts = DuctSnapshots.FloatingInlineIds(doc, [id], ref this.floating);
+            } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is InvalidOperationException or NullReferenceException) {
+                parts = null;
+            }
+            result[id] = this.inline[id] = parts;
+        }
+        return result;
+    }
 
     public DuctReading? System(long id) =>
         doc.GetElement(id.ToElementId()) is MechanicalSystem m ? Read(() => SystemText(m)) : null;
@@ -165,8 +221,12 @@ internal sealed class DuctEvidenceModel(Document doc) : IDuctEvidenceModel {
         if (e is FamilyInstance fi) text.Append(";flip=").Append(fi.HandFlipped).Append('/').Append(fi.FacingFlipped).Append('/').Append(fi.Mirrored);
         if (e.get_Parameter(BuiltInParameter.RBS_DUCT_FITTING_LOSS_METHOD_SERVER_PARAM) is { } server)
             text.Append(";server=").Append(server.AsString());
-        foreach (var (id, schema) in this.schemas.OrderBy(kv => kv.Key)) {
-            if (schema is null || !schema.ReadAccessGranted()) continue;
+        foreach (var (id, schema, failure) in this.schemas.OrderBy(l => l.Server)) {
+            // A server Revit has not registered gives no reader and no entity to compare; a schema that failed or that
+            // refuses read access could hide a loss entity, so the whole element is unreadable, never "no entity".
+            if (failure is not null) throw new InvalidOperationException($"loss server {id:D}: its entity schema could not be read ({failure})");
+            if (schema is null) continue;
+            if (!schema.ReadAccessGranted()) throw new InvalidOperationException($"loss server {id:D}: its entity schema refuses read access");
             var entity = e.GetEntity(schema);
             if (entity is null || !entity.IsValid()) continue;
             text.Append(";entity ").Append(id.ToString("D")).Append('{');
@@ -198,13 +258,24 @@ internal sealed class DuctEvidenceModel(Document doc) : IDuctEvidenceModel {
         return text.ToString();
     }
 
-    /// <summary>The system's identity, connectivity, base equipment, critical path and sections, and its members.</summary>
+    /// <summary>
+    ///     The system's identity, connectivity, base equipment, critical path and sections, and its members. The shared
+    ///     summary (DuctSnapshots.RevitSystem) turns a failed read into null; every value it softens is read here again
+    ///     raw, so a failure throws (unreadable) and two failures never read alike.
+    /// </summary>
     private static string SystemText(MechanicalSystem m) {
         var count = m.SectionsCount;
         var revit = DuctSnapshots.RevitSystem(m);
         if (revit.Sections.Count < count)
             throw new InvalidOperationException($"Revit reports {count} sections and {revit.Sections.Count} could be read");
         var text = new StringBuilder();
+        text.Append("critical-loss=").Append(Raw(m.PressureLossOfCriticalPath)).Append(";sections=");
+        foreach (var number in revit.Sections.Select(x => x.Number)) {
+            var section = m.GetSectionByNumber(number)
+                          ?? throw new InvalidOperationException($"section {number} could not be read again");
+            text.Append(number).Append('=').Append(Raw(section.Flow)).Append('/').Append(Raw(section.TotalPressureLoss)).Append(',');
+        }
+        text.Append(';');
         text.Append("unique=").Append(m.UniqueId).Append(";type=").Append(m.GetTypeId().Value()).Append(";class=").Append(m.SystemType)
             .Append(";well=").Append(m.IsWellConnected).Append(";base=").Append(m.BaseEquipment?.Id.Value()).Append(':').Append(m.BaseEquipmentConnector?.Id)
             .Append(";critical=").Append(string.Join(",", m.GetCriticalPathSectionNumbers() ?? []))
@@ -220,15 +291,42 @@ internal sealed class DuctEvidenceModel(Document doc) : IDuctEvidenceModel {
         foreach (Parameter p in owner.Parameters) {
             var key = p.Id.Value().ToString(CultureInfo.InvariantCulture);
             while (values.ContainsKey(key)) key += "'";
-            values[key] = !p.HasValue ? "unset" : p.StorageType switch {
-                StorageType.Double => "d" + Raw(p.AsDouble()),
-                StorageType.Integer => "i" + p.AsInteger().ToString(CultureInfo.InvariantCulture),
-                StorageType.String => "s" + (p.AsString() ?? ""),
-                StorageType.ElementId => "e" + p.AsElementId().Value().ToString(CultureInfo.InvariantCulture),
-                _ => "none"
-            };
+            values[key] = ValueOf(p);
         }
         return string.Join(";", values.Select(kv => $"{kv.Key}={kv.Value}"));
+    }
+
+    private static string ValueOf(Parameter p) =>
+        !p.HasValue ? "unset" : p.StorageType switch {
+            StorageType.Double => "d" + Raw(p.AsDouble()),
+            StorageType.Integer => "i" + p.AsInteger().ToString(CultureInfo.InvariantCulture),
+            StorageType.String => "s" + (p.AsString() ?? ""),
+            StorageType.ElementId => "e" + p.AsElementId().Value().ToString(CultureInfo.InvariantCulture),
+            _ => "none"
+        };
+
+    /// <summary>
+    ///     The loss servers' entity schemas. A server Revit does not register is absent (the Pe server outside Pe); a
+    ///     lookup that throws is a failure. The ids are the snapshot's own known servers (DuctSnapshots.LossSchemas keys),
+    ///     whose values fold both cases into null, so they are read again here.
+    /// </summary>
+    private static IReadOnlyList<LossSchema> LossSchemas() {
+        ExternalService? service;
+        try {
+            service = ExternalServiceRegistry.GetService(ExternalServices.BuiltInExternalServices.DuctFittingAndAccessoryPressureDropService);
+        } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) {
+            service = null;
+        }
+        return DuctSnapshots.LossSchemas().Keys.Select(id => {
+            if (service is null) return new LossSchema(id, null, "the pressure drop service could not be read");
+            try {
+                return service.GetServer(id) is IDuctFittingAndAccessoryPressureDropServer server
+                    ? new LossSchema(id, server.GetDataSchema(), null)
+                    : new LossSchema(id, null, null);
+            } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) {
+                return new LossSchema(id, null, ex.Message);
+            }
+        }).ToList();
     }
 
     private static DuctReading Read(Func<string> read) {
@@ -296,12 +394,42 @@ public static class DuctWritePreflight {
     public static DuctEvidenceRoots Roots(DuctHealRequest request) =>
         new([], DuctHealer.TargetElementIds(request), [], [], Walk: true, Continue: false);
 
-    public static string? Refusal(Document doc, DuctApplyRequest request) =>
-        Judge(doc, request.Expect, Capture(doc, Roots(doc, request)), []);
+    /// <summary>
+    ///     A loss write measures with the slots it resolves, so every written element's category slots read as
+    ///     `dest:` subjects, and each terminal flow row's own slot is measured directly: a write that resolves another slot, or a
+    ///     slot that now resolves elsewhere, meets a subject its proposal never read. The values to write are the
+    ///     request's own, bound by the Host seal; this binds where they land.
+    /// </summary>
+    public static string? Refusal(Document doc, DuctApplyRequest request) {
+        var slots = (request.Slots ?? new DuctParameterSlotOverrides()).Resolve();
+        var live = Capture(doc, Roots(doc, request), slots);
+        // A terminal flow row writes its own previewed slot (DuctApplier.TerminalFlow; a blank one is refused there).
+        var rows = (request.TerminalFlows ?? []).Where(w => !string.IsNullOrWhiteSpace(w.Slot)).Select(w => $"dest:{w.Id}:{w.Slot}")
+            .Where(subject => !live.Facts.ContainsKey(subject)).ToList();
+        if (rows.Count > 0) {
+            var direct = DuctEvidenceScope.Subjects(new DuctEvidenceModel(doc, slots), rows);
+            live = new DuctEvidenceCapture(live.Facts.Concat(direct.Facts).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal),
+                [.. live.Omissions, .. direct.Omissions]);
+        }
+        return Judge(doc, request.Expect, live, []);
+    }
 
+    /// <summary>A cap rests on its end's measured flow, keyed as the healer resolves the end (<see cref="EndKey" />).</summary>
     public static string? Refusal(Document doc, DuctHealRequest request) =>
         Judge(doc, request.Expect, Capture(doc, Roots(request)),
-            request.Groups.SelectMany(g => g.Items).Where(i => i.Kind == DuctHealKind.Cap).Select(i => $"flow:{i.End}"));
+            request.Groups.SelectMany(g => g.Items).Where(i => i.Kind == DuctHealKind.Cap).Select(i => $"flow:{EndKey(i.End)}"));
+
+    /// <summary>
+    ///     The canonical `element:connector` of a heal end, parsed exactly as the healer finds it (DuctHealer.Find:
+    ///     current-culture integer parse of each half), so `0003:1` measures `flow:3:1`, the connector the cap is placed on.
+    ///     An end the healer cannot parse stays raw: no live subject has that name, so a cap on it is unusable.
+    /// </summary>
+    internal static string EndKey(string? key) {
+        var parts = (key ?? "").Split(':');
+        return parts.Length == 2 && long.TryParse(parts[0], out var id) && int.TryParse(parts[1], out var index)
+            ? new DuctEnd(id, index).ToString()
+            : key ?? "";
+    }
 
     /// <summary>
     ///     A fan assignment decides from the system (its classification, members and base equipment) and the unit's end
@@ -329,14 +457,18 @@ public static class DuctWritePreflight {
     }
 
     /// <summary>One read's evidence over <paramref name="roots" />, sealed; the snapshot reads attach it.</summary>
-    public static DuctEvidence Read(Document doc, DuctEvidenceRoots roots, IEnumerable<string>? omissions = null) {
-        var capture = Capture(doc, roots);
+    /// <param name="doc">The document read.</param>
+    /// <param name="roots">What the read measures from.</param>
+    /// <param name="omissions">What the snapshot read itself could not measure.</param>
+    /// <param name="slots">The slots the read resolved; null reads no slot destinations (a roster or heal-only read).</param>
+    public static DuctEvidence Read(Document doc, DuctEvidenceRoots roots, IEnumerable<string>? omissions = null, DuctParameterSlots? slots = null) {
+        var capture = Capture(doc, roots, slots);
         return DuctEvidence.Seal(Opening(doc), Store(doc), DuctEvidence.Authoritative, roots, capture.Facts,
             capture.Omissions.Concat(omissions ?? []));
     }
 
-    private static DuctEvidenceCapture Capture(Document doc, DuctEvidenceRoots roots) =>
-        DuctEvidenceScope.Capture(new DuctEvidenceModel(doc), roots, DuctEvidence.Authoritative);
+    private static DuctEvidenceCapture Capture(Document doc, DuctEvidenceRoots roots, DuctParameterSlots? slots = null) =>
+        DuctEvidenceScope.Capture(new DuctEvidenceModel(doc, slots), roots, DuctEvidence.Authoritative);
 
     private static string? Judge(Document doc, DuctWriteExpect? expect, DuctEvidenceCapture live, IEnumerable<string> measuredOnly) =>
         DuctEvidenceJudge.Refusal(DuctEvidenceJudge.Judge(expect, Opening(doc), Store(doc), live, measuredOnly));

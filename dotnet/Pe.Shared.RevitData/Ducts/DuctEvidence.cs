@@ -47,8 +47,10 @@ public sealed record DuctEvidenceBounds(double EnvelopeIn, int MaxElements);
 ///     What one capture measured from. Origins expand every port (a fan unit whose static the decision prices);
 ///     Seeds follow the walk's own rule (two-port gear passes, terminals and multiport equipment end); Systems and
 ///     Cohorts (the instances sharing one family type) are measured as wholes. Walk follows physical connections and
-///     measures each open end's neighbourhood; Continue also follows every physically possible continuation inside
-///     the envelope, recursively: a fan decision may price a far side across a gap the model does not join.
+///     measures each open end's neighbourhood; Continue also walks every element in that neighbourhood, recursively:
+///     a fan decision may price a far side across a gap the model does not join, and the sheet offers a join at a
+///     vacant end, a transition at a capped one, a tee at an occupied one and a tap at a duct body (fans/calc/heal.ts
+///     proposeHeals), so no neighbour is only context.
 /// </summary>
 public sealed record DuctEvidenceRoots(
     IReadOnlyList<long> Origins,
@@ -62,8 +64,10 @@ public sealed record DuctEvidenceRoots(
 
 /// <summary>
 ///     One measured subject and its state. Subjects are `element:&lt;id&gt;`, `port:&lt;id&gt;:&lt;connector&gt;`,
-///     `flow:&lt;id&gt;:&lt;connector&gt;`, `near:&lt;id&gt;:&lt;connector&gt;` (an open end's neighbourhood), `type:&lt;id&gt;`,
-///     `system:&lt;id&gt;` and `cohort:&lt;type id&gt;`. State is a 16-hex digest of the subject's canonical native reading,
+///     `flow:&lt;id&gt;:&lt;connector&gt;`, `near:&lt;id&gt;:&lt;connector&gt;` (an open end's neighbourhood),
+///     `inline:&lt;duct id&gt;` (the floating parts inside a walked duct), `dest:&lt;id&gt;:&lt;slot&gt;` (every parameter
+///     a named slot resolves to on the element and its type), `type:&lt;id&gt;`, `system:&lt;id&gt;` and
+///     `cohort:&lt;type id&gt;`. State is a 16-hex digest of the subject's canonical native reading,
 ///     or one of <see cref="DuctEvidence.Withheld" />, <see cref="DuctEvidence.Unreadable" /> or
 ///     <see cref="DuctEvidence.Absent" />. Inside a reading an unset parameter and a zero are different values, and a
 ///     parameter the element does not carry is not listed.
@@ -182,14 +186,23 @@ public sealed record DuctEvidencePort(int Index, DuctReading Reading, DuctReadin
 /// <summary>
 ///     One element as the scope needs it: PassesThrough is the walk's own expansion rule; TypeId its family or curve
 ///     type; CohortTypeId the family type whose instances share its fan parameters (mechanical equipment only).
+///     Destinations are the parameter slots of its category the read or write names, each with what it resolves to.
 /// </summary>
-public sealed record DuctEvidenceElement(long Id, bool PassesThrough, long? TypeId, long? CohortTypeId, DuctReading Reading, IReadOnlyList<DuctEvidencePort> Ports);
+public sealed record DuctEvidenceElement(long Id, bool PassesThrough, long? TypeId, long? CohortTypeId, DuctReading Reading,
+    IReadOnlyList<DuctEvidencePort> Ports, IReadOnlyList<DuctEvidenceDestination>? Destinations = null);
 
 /// <summary>
-///     One open end's neighbourhood inside the envelope: every walk-category element whose box meets it (Hits) and those
-///     offering a vacant end connector inside it (Continuations). Unreadable when the search failed or overflowed.
+///     One parameter slot on one element: every parameter the slot name resolves to on the instance and its type, each
+///     with owner, definition, name, spec, storage, writability and value. A write that targets another slot, or a slot
+///     whose resolution changed, meets a subject its proposal never read.
 /// </summary>
-public sealed record DuctEvidenceNear(IReadOnlyList<long> Hits, IReadOnlyList<long> Continuations, string? Unreadable = null);
+public sealed record DuctEvidenceDestination(string Slot, DuctReading Reading);
+
+/// <summary>
+///     One open end's neighbourhood inside the envelope: every walk-category element whose box meets it. Unreadable when
+///     the search failed or overflowed.
+/// </summary>
+public sealed record DuctEvidenceNear(IReadOnlyList<long> Hits, string? Unreadable = null);
 
 /// <summary>
 ///     The native model the scope walks (Revit's half: `Pe.Revit.Global.Lib.Mep.DuctEvidenceModel`). It reads; it
@@ -202,8 +215,14 @@ public interface IDuctEvidenceModel {
     /// <summary>Every open end's neighbourhood within <paramref name="envelopeIn" />, in one pass.</summary>
     IReadOnlyDictionary<DuctEnd, DuctEvidenceNear> Near(IReadOnlyCollection<DuctEnd> ends, double envelopeIn);
 
-    /// <summary>The floating two-port parts sitting inside the walked ducts, which no connector reaches.</summary>
-    IReadOnlyList<long> Inline(IReadOnlyCollection<long> walked);
+    /// <summary>
+    ///     For each walked duct, the floating two-port parts sitting inside it, which no connector reaches (null when its
+    ///     membership could not be read). Walked elements that are not ducts are not listed.
+    /// </summary>
+    IReadOnlyDictionary<long, IReadOnlyList<long>?> Inline(IReadOnlyCollection<long> walked);
+
+    /// <summary>What <paramref name="slot" /> resolves to on the element, or null when the id names nothing.</summary>
+    DuctReading? Destination(long id, string slot);
 
     /// <summary>The system's reading (membership, base equipment, connectivity, sections), or null when it is not a system.</summary>
     DuctReading? System(long id);
@@ -222,9 +241,10 @@ public sealed record DuctEvidenceCapture(IReadOnlyDictionary<string, string> Fac
 public static class DuctEvidenceScope {
     /// <summary>
     ///     Measures everything reachable from <paramref name="roots" /> under <paramref name="bounds" />: physical
-    ///     connections by the walk's rule, each open end's neighbourhood and every element in it, the floating inline
-    ///     parts of walked ducts, with <see cref="DuctEvidenceRoots.Continue" /> every vacant end inside the envelope
-    ///     walked again (visited once), and the systems, types and cohorts those elements belong to. Work stops at
+    ///     connections by the walk's rule, each open end's neighbourhood and every element in it, each walked duct's
+    ///     floating inline parts (and that membership itself, so a part that leaves is seen), with
+    ///     <see cref="DuctEvidenceRoots.Continue" /> every neighbour walked again (visited once), and the systems, types
+    ///     and cohorts those elements belong to. Work stops at
     ///     <see cref="DuctEvidenceBounds.MaxElements" /> with an omission, never silently.
     /// </summary>
     public static DuctEvidenceCapture Capture(IDuctEvidenceModel model, DuctEvidenceRoots roots, DuctEvidenceBounds bounds) {
@@ -268,6 +288,7 @@ public static class DuctEvidenceScope {
             Fact($"element:{id}", e.Reading);
             if (e.TypeId is { } type) types.Add(type);
             if (e.CohortTypeId is { } cohort) cohorts.Add(cohort);
+            foreach (var d in e.Destinations ?? []) Fact($"dest:{id}:{d.Slot}", d.Reading);
             foreach (var p in e.Ports) {
                 Fact($"port:{id}:{p.Index}", p.Reading);
                 Fact($"flow:{id}:{p.Index}", p.Flow);
@@ -294,9 +315,19 @@ public static class DuctEvidenceScope {
                     if (!walked.Contains(peer)) queue.Enqueue((peer, false));
             }
             if (!roots.Walk || truncated) break;
-            // A floating damper or fitting inside a walked duct touches nothing, yet it is on the path.
-            foreach (var part in model.Inline(walked.ToList()))
-                if (!walked.Contains(part)) queue.Enqueue((part, false));
+            // A floating damper or fitting inside a walked duct touches nothing, yet it is on the path; once moved out it
+            // is on no walk at all, so the duct's membership is itself a fact.
+            foreach (var membership in model.Inline(walked.ToList())) {
+                var (duct, parts) = (membership.Key, membership.Value);
+                if (parts is null) {
+                    Fact($"inline:{duct}", DuctReading.Failed("the floating parts inside it could not be read"));
+                    continue;
+                }
+                var sorted = parts.Distinct().OrderBy(x => x).ToList();
+                Fact($"inline:{duct}", DuctReading.Value(string.Join(",", sorted.Select(x => x.ToString(CultureInfo.InvariantCulture)))));
+                foreach (var part in sorted)
+                    if (!walked.Contains(part)) queue.Enqueue((part, false));
+            }
             if (openEnds.Count == 0) continue;
             var near = model.Near(openEnds, bounds.EnvelopeIn);
             foreach (var end in openEnds) {
@@ -308,8 +339,10 @@ public static class DuctEvidenceScope {
                 var hits = n.Hits.Where(h => h != end.Element).Distinct().OrderBy(h => h).ToList();
                 Fact(subject, DuctReading.Value(string.Join(",", hits.Select(h => h.ToString(CultureInfo.InvariantCulture)))));
                 foreach (var hit in hits) context.Add(hit);
+                // Every neighbour, vacant or not: an occupied tee, a capped transition and a body tap price as much as a
+                // join. The 5000 element bound turns a runaway closure into a refusal, never a silent cut.
                 if (roots.Continue)
-                    foreach (var next in n.Continuations.Where(c => c != end.Element))
+                    foreach (var next in hits)
                         if (!walked.Contains(next)) queue.Enqueue((next, false));
             }
             openEnds.Clear();
@@ -364,6 +397,11 @@ public static class DuctEvidenceScope {
                     break;
                 case "system":
                     Fact(subject, model.System(Id(1)));
+                    break;
+                case "dest":
+                    // A slot name may itself hold a colon (`revit:Flow`): the slot is everything after the id.
+                    var dest = subject.Split([':'], 3);
+                    Fact(subject, dest.Length == 3 ? model.Destination(long.Parse(dest[1], CultureInfo.InvariantCulture), dest[2]) : null);
                     break;
                 case "type":
                     Fact(subject, model.Type(Id(1)));
@@ -488,10 +526,12 @@ public static class DuctEvidenceJudge {
             if (!string.Equals(was, state, StringComparison.Ordinal))
                 Add(DuctGuardCodes.EvidenceStale, subject, $"the proposal read {was}; the model now reads {state}");
         }
+        // Only the live model's own measurement counts: a subject the door did not measure now is unusable, whatever
+        // the proposal's reads say about it.
         foreach (var subject in (measuredOnly ?? []).Distinct().OrderBy(s => s, StringComparer.Ordinal)) {
-            var state = live.Facts.TryGetValue(subject, out var s) ? s : expected.TryGetValue(subject, out var e) ? e : null;
+            var state = live.Facts.TryGetValue(subject, out var s) ? s : null;
             if (state is DuctEvidence.Withheld or DuctEvidence.Unreadable or DuctEvidence.Absent or null)
-                Add(DuctGuardCodes.EvidenceUnusable, subject, $"the decision needs a measured value and the model gives {state ?? "none"}");
+                Add(DuctGuardCodes.EvidenceUnusable, subject, $"the decision needs a measured value and the model gives {state ?? "none measured now"}");
         }
         return findings;
     }

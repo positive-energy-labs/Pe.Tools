@@ -126,7 +126,7 @@ public static class DuctSnapshots {
                 Walk: walk,
                 Tolerances: tolerances,
                 ParameterCohorts: Cohorts(doc, RawOf(DuctNodeKind.Equipment), slots, readAt), StoreReplacement: replacement,
-                Evidence: Evidence(doc, selector, tolerances, walk?.Truncated == true ? ["the read's walk is truncated"] : []));
+                Evidence: Evidence(doc, selector, slots, tolerances, walk?.Truncated == true ? ["the read's walk is truncated"] : []));
         }
 
         List<DuctSegment> segments;
@@ -188,7 +188,7 @@ public static class DuctSnapshots {
             Tolerances: tolerances,
             Reach: reach,
             ParameterCohorts: Cohorts(doc, equipment, slots, readAt), StoreReplacement: replacement,
-            Evidence: Evidence(doc, selector, tolerances, (reach?.UnreadPeers ?? []).Select(p => $"the read could not read element {p.ElementId} port {p.Connector}"),
+            Evidence: Evidence(doc, selector, slots, tolerances, (reach?.UnreadPeers ?? []).Select(p => $"the read could not read element {p.ElementId} port {p.Connector}"),
                 nodes.Select(n => n.Id).Concat(segments.Select(x => x.Id))));
     }
 
@@ -196,9 +196,10 @@ public static class DuctSnapshots {
     ///     The read's native evidence (<see cref="DuctWritePreflight.Read" />), measured from what the read itself starts
     ///     from: a `from` read's unit (every port, with every possible continuation), a `systems` read's systems and members,
     ///     an `ids` read's elements; a roster or document read carries its opening and store only. A read whose candidate box
-    ///     is wider than the evidence envelope could find a join the guard never measures, so it is an omission.
+    ///     is wider than the evidence envelope could find a join the guard never measures, so it is an omission. The read's
+    ///     resolved slots are measured too, so a write resolving other slots meets destinations this read never measured.
     /// </summary>
-    private static DuctEvidence Evidence(Document doc, DuctSnapshotSelector? selector, DuctHealthTolerances tolerances, IEnumerable<string> omissions,
+    private static DuctEvidence Evidence(Document doc, DuctSnapshotSelector? selector, DuctParameterSlots slots, DuctHealthTolerances tolerances, IEnumerable<string> omissions,
         IEnumerable<long>? members = null) {
         var wide = tolerances.CandidateBoxIn > DuctEvidence.Authoritative.EnvelopeIn
             ? [$"the read searched {tolerances.CandidateBoxIn} in around open ends, past the {DuctEvidence.Authoritative.EnvelopeIn} in evidence envelope"]
@@ -209,7 +210,7 @@ public static class DuctSnapshots {
             DuctSelectorKind.Ids => new DuctEvidenceRoots([], selector.Ids ?? [], [], [], Walk: false, Continue: false),
             _ => DuctEvidenceRoots.None
         };
-        return DuctWritePreflight.Read(doc, roots, omissions.Concat(roots.Walk ? wide : []));
+        return DuctWritePreflight.Read(doc, roots, omissions.Concat(roots.Walk ? wide : []), slots);
     }
 
     /// <summary>
