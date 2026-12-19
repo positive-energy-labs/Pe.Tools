@@ -8,6 +8,7 @@ import type { Readable, Writable } from "node:stream";
 import { Effect, Stream } from "effect";
 import type { RevitFleet } from "@pe/host-core";
 import type { ReceiptExporter } from "./receipt-export.ts";
+import type { ActivityHistory } from "./activity.ts";
 import { trayOwnerArguments } from "./desktop-config.ts";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
@@ -59,6 +60,7 @@ function installedTrayArguments(
 }
 
 type Observation = {
+  activity?: ActivityHistory;
   fleet: RevitFleet["Service"];
   telemetry: ReceiptExporter;
   run: <A, E>(effect: Effect.Effect<A, E>, options?: Effect.RunOptions) => Promise<A>;
@@ -70,15 +72,19 @@ export function observeRevitExits(
   commands: Writable,
   replies: Readable,
   service: string,
-  { fleet, telemetry, run }: Observation,
+  { fleet, telemetry, run, activity }: Observation,
 ) {
   const watched = new Map<string, number>();
   const finished = new Set<string>();
   const stop = new AbortController();
   const lines = createInterface({ input: replies });
-  lines.once("close", () => stop.abort());
+  lines.once("close", () => {
+    activity?.disconnect();
+    stop.abort();
+  });
   lines.on("error", () => lines.close());
   lines.on("line", (line) => {
+    if (line.startsWith("activity ")) return activity?.line(line.slice("activity ".length));
     const result = /^revit (\d+) (\d+) (unobserved|-?\d+)$/.exec(line);
     if (!result) return;
     const key = `${result[1]}:${result[2]}`;

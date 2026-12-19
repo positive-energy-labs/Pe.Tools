@@ -466,9 +466,9 @@ export function projectShellTimeline(
         detail: null,
         label:
           event.action === "document-opened"
-            ? "Document entered inventory"
+            ? "First observed open in Revit"
             : event.action === "document-closed"
-              ? "Document left inventory"
+              ? "Revit confirmed document close"
               : "Document moved",
         target: event.next ? { kind: "document", document: event.next } : null,
       });

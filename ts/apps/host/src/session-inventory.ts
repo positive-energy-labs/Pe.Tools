@@ -25,7 +25,6 @@ import { resolveRoster, Refused, RevitFleet, type FleetRoster } from "@pe/host-c
 import { type TargetDocumentRow } from "@pe/host-internal/target-homes";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
 import { DesktopHostConfig } from "./desktop-config.ts";
-import type { HostFacts } from "./host-facts.ts";
 import { InvalidRead } from "./http-problems.ts";
 import { listBridgeSessions } from "./local-ops.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
@@ -173,43 +172,10 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
     moves: ReturnType<typeof lineageWorkMoves>,
     commit: Parameters<NonNullable<Parameters<ShellState["ingest"]>[1]>>[1],
   ) => ReturnType<RouteWorkspace["applyDocumentLineage"]>,
-  log?: HostFacts,
 ) {
   const config = yield* DesktopHostConfig;
   let rollover = false;
-  let observed = new Map<string, DocumentKey>();
   let knownSessions = new Set<string>();
-  const recordDocuments = async ({ documents }: ShellRoster) => {
-    if (!log) return;
-    const events: Parameters<HostFacts["appendAll"]>[0][number][] = [];
-    const current = new Map(
-      documents.flatMap(({ fence, key }) =>
-        fence ? [[JSON.stringify([fence.incarnationId, fence.openId]), key] as const] : [],
-      ),
-    );
-    for (const [lifetime, document] of current) {
-      const prior = observed.get(lifetime);
-      if (prior === document) continue;
-      events.push({
-        kind: "document-lifecycle",
-        action: prior ? "document-moved" : "document-opened",
-        document: prior ?? document,
-        next: document,
-        lifetime,
-      });
-    }
-    for (const [lifetime, document] of observed)
-      if (!current.has(lifetime))
-        events.push({
-          kind: "document-lifecycle",
-          action: "document-closed",
-          document,
-          next: null,
-          lifetime,
-        });
-    await log.appendAll(events);
-    observed = current;
-  };
   const refresh = (roll: boolean) =>
     Effect.suspend(() => {
       rollover ||= roll;
@@ -240,7 +206,6 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
                 inventoryInput.committed = previous;
                 throw error;
               }
-              await recordDocuments(snapshot);
             },
             catch: (error) =>
               error instanceof SaveAsOccupied

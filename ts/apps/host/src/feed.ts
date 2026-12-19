@@ -86,6 +86,8 @@ function feedEventOf(event: HostEvent): FeedEvent | null {
         next: event.next,
         dep: feedDep.document(event.document),
       };
+    case "document-saved":
+      return null;
     case "document-sync":
       return {
         kind: "reading",

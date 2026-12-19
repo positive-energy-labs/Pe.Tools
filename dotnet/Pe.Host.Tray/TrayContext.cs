@@ -16,6 +16,7 @@ internal sealed class TrayContext : ApplicationContext {
     private readonly WebView2 _web = new() { Dock = DockStyle.Fill };
     private readonly ContextMenuStrip _menu = new();
     private readonly NotifyIcon _icon;
+    private readonly ActivityRecorder? _activity;
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false }) {
         Timeout = TimeSpan.FromSeconds(2)
     };
@@ -70,6 +71,7 @@ internal sealed class TrayContext : ApplicationContext {
             _window.Activate();
         });
         _menu.Opening += async (_, _) => await RefreshPwaMenuAsync();
+        if (!launch.IsDev) _activity = new ActivityRecorder(_menu, _icon, _stop.Token);
         _menu.Items.Add("Quit host", null, async (_, _) => await QuitHostAsync());
         _icon.MouseClick += (_, e) => {
             if (e.Button != MouseButtons.Left) return;
@@ -95,6 +97,8 @@ internal sealed class TrayContext : ApplicationContext {
 
     /** Under the product's one machine-local root, which `PE_TOOLS_PRODUCT_HOME` moves. */
     internal static string WebViewProfileRoot => Path.Combine(ProductRuntimeLayout.Current.RootPath, "tray-webview");
+
+    private void SetStatus(string text) => _icon.Text = text + _activity?.Status;
 
     private async Task WatchParentAsync() {
         try {
@@ -324,7 +328,7 @@ internal sealed class TrayContext : ApplicationContext {
             if (_closing) return;
             _ready = false;
             _webFailed = true;
-            _icon.Text = "Pe.Tools: WebView2 unavailable";
+            SetStatus("Pe.Tools: WebView2 unavailable");
             ShowWebFallback(stage, error);
             LogWebStartupFailure(stage, error);
             RecordFirstRenderer("failed", $"WebView2 startup failed at {stage} (HRESULT 0x{error.HResult:X8}).");
@@ -538,7 +542,7 @@ internal sealed class TrayContext : ApplicationContext {
             || !TryGetExternalUrl(value, userInitiated, out var destination)) return;
         try { Process.Start(new ProcessStartInfo(destination) { UseShellExecute = true })?.Dispose(); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) {
-            _icon.Text = "Pe.Tools: browser link could not open";
+            SetStatus("Pe.Tools: browser link could not open");
         }
     }
 
@@ -582,7 +586,7 @@ internal sealed class TrayContext : ApplicationContext {
 
     private async Task ShowConnectionAsync() {
         if (_closing || !_ready) return;
-        _icon.Text = _connected ? $"Pe.Tools {(_launch.IsDev ? "DEV" : _service.Version)}" : "Pe.Tools: disconnected";
+        SetStatus(_connected ? $"Pe.Tools {(_launch.IsDev ? "DEV" : _service.Version)}" : "Pe.Tools: disconnected");
         _web.Enabled = _connected;
         // Keep the host-rendered page in place; this shell only marks its transport as stale.
         try {
@@ -676,7 +680,7 @@ internal sealed class TrayContext : ApplicationContext {
         var service = _service;
         destination ??= _service.ViewOrigin + "/";
         try {
-            if (PwaLauncher.EdgeExecutable is not { } edge) { _icon.Text = "Pe.Tools: Edge unavailable"; return; }
+            if (PwaLauncher.EdgeExecutable is not { } edge) { SetStatus("Pe.Tools: Edge unavailable"); return; }
             var installed = await FindPwaAsync();
             if (!IsOriginalService() || service != _service) return;
             _openWindow.Text = "Open window";
@@ -687,7 +691,7 @@ internal sealed class TrayContext : ApplicationContext {
         } catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or HttpRequestException
                                        or JsonException or UnauthorizedAccessException or ArgumentException or OperationCanceledException
                                        or System.Security.SecurityException or InvalidOperationException) {
-            if (!_closing) _icon.Text = "Pe.Tools: cannot open window";
+            if (!_closing) SetStatus("Pe.Tools: cannot open window");
         }
     }
 
@@ -705,15 +709,16 @@ internal sealed class TrayContext : ApplicationContext {
             using var request = new HttpRequestMessage(HttpMethod.Post, _service.Origin + "/admin/shutdown");
             request.Headers.Add(TokenHeader, _service.Token);
             using var response = await _http.SendAsync(request, _stop.Token);
-            if (!response.IsSuccessStatusCode) { _quitRequested = false; _icon.Text = "Pe.Tools: shutdown refused"; }
+            if (!response.IsSuccessStatusCode) { _quitRequested = false; SetStatus("Pe.Tools: shutdown refused"); }
         } catch (Exception error) when (error is HttpRequestException or OperationCanceledException) {
-            if (!_closing) _icon.Text = "Pe.Tools: shutdown unavailable";
+            if (!_closing) SetStatus("Pe.Tools: shutdown unavailable");
         }
     }
 
     protected override void Dispose(bool disposing) {
         if (disposing && !_closing) {
             _closing = true;
+            _activity?.Dispose();
             _stop.Cancel();
             _health.Dispose();
             _icon.Visible = false;
