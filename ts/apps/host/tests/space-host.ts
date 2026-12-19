@@ -25,7 +25,7 @@ import {
 } from "@pe/host-contracts/node/service-credentials";
 import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
 import { RevitFleet, RevitTransport, type RevitSessionRef, type WireRequest } from "@pe/host-core";
-import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { once } from "node:events";
@@ -34,6 +34,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { ActivityHistory } from "../src/activity.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -106,6 +107,7 @@ const waitFor = async (check: () => Promise<boolean>, what: string) => {
 
 export async function bootSpaceHost(options: {
   readonly stateRoot: string;
+  readonly recordActivity?: boolean;
   /**
    * A seed for a real host names that host's own state root here, and the host keeps its caches and
    * blobs where a desktop host does, so the real host restarted over the same root opens them.
@@ -289,6 +291,7 @@ export async function bootSpaceHost(options: {
   let port = 0;
   const handle = Deferred.makeUnsafe<ServiceHostHandle>();
   const dbPath = desktopPeDbPath(config);
+  const activity = options.recordActivity ? new ActivityHistory(sharedPeDb(dbPath)) : undefined;
   // One runtime for the read door and the routes that fill it, as `plugin.ts` shares it.
   const readRuntime = {};
   const coreLayer = desktopHostLayer(config, {
@@ -312,6 +315,7 @@ export async function bootSpaceHost(options: {
       config,
       coreLayer,
       readRuntime,
+      activity,
       capabilities: { ...toDesktopCapabilities(config), revit: true },
       lifecycle: { handle },
       webRoot: null,
@@ -370,6 +374,7 @@ export async function bootSpaceHost(options: {
   return {
     stateDir,
     dbPath,
+    activity,
     baseUrl,
     openings,
     wire: {

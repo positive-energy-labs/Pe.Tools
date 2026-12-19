@@ -375,7 +375,7 @@ try {
 if (!($export -match '^DONE:')) { throw 'Fixture export did not publish.' }
 $archive = Get-ChildItem -LiteralPath $destination -Filter '*.zip'
 $expanded = Join-Path $Root 'expanded'
-Expand-Archive -LiteralPath $archive.FullName -DestinationPath $expanded
+[IO.Compression.ZipFile]::ExtractToDirectory($archive.FullName, $expanded)
 function Assert-JournalSummary([string]$text) {
   $evidence = ConvertFrom-Json -InputObject $text
   if ($text -match 'private-journal-name|Jrn.Command|https?://|synthetic' -or $evidence.headTailOnly -or
@@ -751,7 +751,7 @@ if ($BaselineExporter) {
     }
   }
   $expandedBaseline = Join-Path $Root 'baseline-expanded'
-  Expand-Archive -LiteralPath $zipFile.FullName -DestinationPath $expandedBaseline
+  [IO.Compression.ZipFile]::ExtractToDirectory($zipFile.FullName, $expandedBaseline)
   if (!(Test-Path -LiteralPath (Join-Path $expandedBaseline 'state\t3\logs\relay-client.ndjson.1'))) {
     throw 'The baseline did not include the planted relay log.'
   }
