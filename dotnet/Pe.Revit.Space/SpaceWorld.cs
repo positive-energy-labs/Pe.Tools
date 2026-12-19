@@ -90,13 +90,16 @@ public sealed class World {
         this.CurrentEpoch = primary.SessionScope.Basis.Revision;
         this.HostFence = primary.SessionScope.Basis.Fence;
         var topLevelTransforms = new Dictionary<string, Transform>(StringComparer.Ordinal);
+        var topLevelIfc = new Dictionary<string, IfcLinkDiscoveryResult>(StringComparer.Ordinal);
         var discovered = SourceInventory.Discover(this.HostDocumentKey, host,
-            doc => ReadDirectLinks(doc, ReferenceEquals(doc, host), topLevelTransforms));
+            doc => ReadDirectLinks(doc, ReferenceEquals(doc, host), topLevelTransforms, topLevelIfc));
         var source = 1;
         foreach (var loaded in discovered.Loaded) {
-            var kind = loaded.Document.Title.IndexOf(".ifc", StringComparison.OrdinalIgnoreCase) >= 0 ? SourceKind.IfcLink : SourceKind.RevitLink;
-            this._partitions.Add(new Partition(source++, loaded.Document, kind, loaded.LinkInstanceId,
-                topLevelTransforms[loaded.PlacementChainUniqueId], null, loaded.PlacementChainUniqueId));
+            var ifcDiscovery = topLevelIfc.TryGetValue(loaded.PlacementChainUniqueId, out var d)
+                ? d
+                : IfcLinkDiscoveryResult.NotIfc;
+            this._partitions.Add(new Partition(source++, loaded.Document, ifcDiscovery.Kind, loaded.LinkInstanceId,
+                topLevelTransforms[loaded.PlacementChainUniqueId], null, loaded.PlacementChainUniqueId, ifcDiscovery));
         }
         this._unread.AddRange(discovered.Unread);
         foreach (var partition in this._partitions)
@@ -110,7 +113,8 @@ public sealed class World {
     private static IReadOnlyList<LinkPlacementNode<Document>> ReadDirectLinks(
         Document doc,
         bool isHost,
-        Dictionary<string, Transform> topLevelTransforms
+        Dictionary<string, Transform> topLevelTransforms,
+        Dictionary<string, IfcLinkDiscoveryResult> topLevelIfc
     ) {
         var links = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
         var nodes = new List<LinkPlacementNode<Document>>(links.Count);
@@ -128,8 +132,10 @@ public sealed class World {
                 : LinkAttachmentKind.Attachment;
             var isNestedInHost = isHost && type?.IsNestedLink == true;
             var loadedKey = linked is not null ? PeDocumentIdentity.KeyOf(linked).Value : null;
-            if (isHost && !isNestedInHost && linked is not null)
+            if (isHost && !isNestedInHost && linked is not null) {
                 topLevelTransforms[link.UniqueId] = transform;
+                topLevelIfc[link.UniqueId] = IfcLinkDiscovery.ResolveLink(type);
+            }
             nodes.Add(new LinkPlacementNode<Document>(
                 link.Id.Value(), link.UniqueId, type?.Name ?? link.Name, state, attachment,
                 SpaceAcquisitionStore.FrameOf(transform), linked, loadedKey, isNestedInHost));

@@ -134,6 +134,8 @@ public sealed partial class CorridorRouter {
         var clock = Stopwatch.StartNew();
         var obstacles = this._keepOuts.Select((b, i) => new Obstacle(b, null, i, 0)).ToList();
         var uncertainty = this.ReadObstacles(evidence, sources, obstacles, cancellation);
+        if (uncertainty is null && !SceneCompleteness.HasCompleteNativeProvenance(evidence))
+            uncertainty = "Direct IFC geometry is not native-verified; native Revit check is required before certifying CLEAR.";
         var options = new List<RouteOption>();
         var verificationMs = clock.Elapsed.TotalMilliseconds;
         string? refusal = null;

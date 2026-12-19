@@ -114,41 +114,41 @@ public sealed class IfcReadResult {
 public static unsafe class IfcFastReader {
     public const int DefaultChunkBytes = 4 << 20;
 
-    /// <summary>Reads IFC bytes already in memory (source-local feet). Computes <c>FileSha256</c> when omitted.</summary>
+    /// <summary>Reads IFC bytes already in memory (source-local feet). Always computes <c>FileSha256</c> over the exact parsed bytes.</summary>
     public static IfcReadResult Parse(
         ReadOnlySpan<byte> bytes,
-        string? fileSha256 = null,
         int threads = 0,
+        CancellationToken cancellation = default,
         int chunkBytes = DefaultChunkBytes
     ) {
         fixed (byte* p = bytes) {
-            return Parse(p, bytes.Length, fileSha256, threads, chunkBytes);
+            return Parse(p, bytes.Length, threads, cancellation, chunkBytes);
         }
     }
 
     /// <summary>Reads IFC bytes from an unmanaged/memory-mapped pointer (source-local feet) with zero managed copy
-    /// of the file bytes. Caller owns pinning/mapping lifetime across the call.</summary>
+    /// of the file bytes. Always computes <c>FileSha256</c> over the exact parsed bytes.</summary>
     public static IfcReadResult Parse(
         byte* bytes,
         long length,
-        string? fileSha256 = null,
         int threads = 0,
+        CancellationToken cancellation = default,
         int chunkBytes = DefaultChunkBytes
     ) {
         if (length < 0) throw new ArgumentOutOfRangeException(nameof(length), "IFC byte length cannot be negative.");
         if (bytes == null && length > 0) throw new ArgumentNullException(nameof(bytes));
-        var sha = string.IsNullOrWhiteSpace(fileSha256)
-            ? ComputeSha256Hex(bytes, length)
-            : NormalizeSha256(fileSha256!);
-        return new IfcSession(bytes, length, sha).Run(threads, chunkBytes);
+        cancellation.ThrowIfCancellationRequested();
+        var sha = ComputeSha256Hex(bytes, length, cancellation);
+        return new IfcSession(bytes, length, sha).Run(threads, chunkBytes, cancellation);
     }
 
     /// <summary>Streams a SHA-256 digest in 1 MiB blocks from an unmanaged/memory-mapped buffer without allocating the whole file.</summary>
-    public static string ComputeSha256Hex(byte* bytes, long length) {
+    public static string ComputeSha256Hex(byte* bytes, long length, CancellationToken cancellation = default) {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buf = new byte[Math.Min(1 << 20, Math.Max(1, length))];
         long offset = 0;
         while (offset < length) {
+            cancellation.ThrowIfCancellationRequested();
             var count = (int)Math.Min(buf.Length, length - offset);
             fixed (byte* dst = buf) {
                 Buffer.MemoryCopy(bytes + offset, dst, buf.Length, count);
@@ -164,17 +164,6 @@ public static unsafe class IfcFastReader {
         if (stream is null) throw new ArgumentNullException(nameof(stream));
         using var sha = SHA256.Create();
         return FormatHex(sha.ComputeHash(stream));
-    }
-
-    private static string NormalizeSha256(string sha) {
-        var trimmed = sha.Trim().ToLowerInvariant();
-        if (trimmed.Length != 64)
-            throw new ArgumentException($"Expected a 64-character hex SHA-256 digest, got length {trimmed.Length}.", nameof(sha));
-        foreach (var ch in trimmed) {
-            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')))
-                throw new ArgumentException("SHA-256 digest must contain only hexadecimal characters.", nameof(sha));
-        }
-        return trimmed;
     }
 
     private static string FormatHex(byte[] hash) {
@@ -442,9 +431,9 @@ internal sealed unsafe class IfcSession {
         this._fileSha256 = fileSha256;
     }
 
-    public IfcReadResult Run(int threads, int chunkBytes) {
+    public IfcReadResult Run(int threads, int chunkBytes, CancellationToken cancellation = default) {
         if (threads <= 0) threads = Environment.ProcessorCount;
-        var options = new ParallelOptions { MaxDegreeOfParallelism = threads };
+        var options = new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = cancellation };
         var clock = Stopwatch.StartNew();
 
         // Pass 1: slice file at record boundaries and index known entity types in parallel.
@@ -453,7 +442,11 @@ internal sealed unsafe class IfcSession {
         cuts[chunkCount] = this._len;
         for (var i = 1; i < chunkCount; i++) cuts[i] = Math.Max(cuts[i - 1], this.NextRecordStart(this._len / chunkCount * i));
         var chunks = new ChunkIndex[chunkCount];
-        Parallel.For(0, chunkCount, options, c => chunks[c] = this.IndexChunk(cuts[c], cuts[c + 1]));
+        Parallel.For(0, chunkCount, options, c => {
+            cancellation.ThrowIfCancellationRequested();
+            chunks[c] = this.IndexChunk(cuts[c], cuts[c + 1]);
+        });
+        cancellation.ThrowIfCancellationRequested();
 
         var maxId = 0;
         foreach (var c in chunks)
@@ -476,10 +469,12 @@ internal sealed unsafe class IfcSession {
         var total = new Counters();
         Parallel.For(0, products.Length, options, () => new Scratch(),
             (i, _, s) => {
+                if ((i & 63) == 0) cancellation.ThrowIfCancellationRequested();
                 built[i] = this.BuildElement(products[i], s, out skipped[i]);
                 return s;
             },
             s => { lock (total) total.Add(s.C); });
+        cancellation.ThrowIfCancellationRequested();
 
         // Guard against duplicate GlobalIds across physical products: never overwrite silently.
         var elements = new List<IfcElement>(products.Length);

@@ -112,12 +112,14 @@ export interface SpaceStagingReceipt {
   readonly snapshot: SpaceStagedFile | null;
   readonly chunks: ReadonlyArray<SpaceStagedFile>;
   readonly scene: SpaceStagedFile | null;
+  readonly ifcDirect?: SpaceStagedFile | null;
 }
 /** Every receipt file read and verified (length and SHA-256), in receipt order. */
 export interface StagedSpaceCapture {
   readonly snapshot: Uint8Array | null;
   readonly chunks: ReadonlyArray<Uint8Array>;
   readonly scene: Uint8Array | null;
+  readonly ifcDirect?: Uint8Array | null;
 }
 export class SpaceStagingError extends Schema.TaggedError<SpaceStagingError>()(
   "SpaceStagingError",

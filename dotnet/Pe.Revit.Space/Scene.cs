@@ -239,6 +239,11 @@ public static class Scene {
                 approx, catId, role, run, box));
         }
 
+        var preferDirectIfc = request.Representation == SceneRepresentationMode.PreferDirect
+            && !overview
+            && !document.IsModifiable
+            && staging is not null;
+
         try {
             // 1. Acquire focus elements and record FocusReadings.
             var drawnFocusCount = 0;
@@ -278,6 +283,15 @@ public static class Scene {
                 if (overview) {
                     focusReadings.Add(new FocusReading(subject, FocusReadingStatus.Present, null));
                     extraUnavailable.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name, "Overview: no bounding box available."));
+                    continue;
+                }
+                if (preferDirectIfc && bounds is { } directFocusBounds
+                    && !source.HasWarmSessionHit(element)
+                    && source.TryDeferToDirectIfc(element, directFocusBounds, isFocus: true)) {
+                    focusReadings.Add(new FocusReading(subject, FocusReadingStatus.Present, directFocusBounds));
+                    focusSubjects.Add(subject);
+                    focusBoxes.Add(directFocusBounds);
+                    drawnFocusCount++;
                     continue;
                 }
                 SpaceAcquisitionStore.CapturedGeometry captured;
@@ -403,6 +417,11 @@ public static class Scene {
                     var candidate = candidates[i];
                     try {
                         budget.Check();
+                        if (preferDirectIfc
+                            && !candidate.Source.HasWarmSessionHit(candidate.Element)
+                            && candidate.Source.TryDeferToDirectIfc(candidate.Element, candidate.Bounds, isFocus: false)) {
+                            continue;
+                        }
                         var captured = CaptureWhole(candidate.Source, candidate.Element, candidate.Bounds);
                         if (captured.Acquisition.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed) {
                             limit ??= "missing-geometry";
@@ -464,6 +483,35 @@ public static class Scene {
             SpaceStagingReceipt? stagingReceipt = null;
             if (staging is not null && !document.IsModifiable) {
                 staging.Snapshot(export);
+                var directSources = new List<IfcDirectSourceBinding>();
+                foreach (var p in world.Partitions) {
+                    if (p.PendingDirectIfc.Count == 0 || p.DirectIfc.PrivateIfcPath is not { Length: > 0 } privPath)
+                        continue;
+                    var obs = world.Observations.FirstOrDefault(o => o.Placement == p.Placement);
+                    if (obs is null || obs.Revision.Kind != RevisionKind.Observed || obs.Revision.Opening is null || obs.Revision.ChangeRevision is null)
+                        continue;
+                    directSources.Add(new IfcDirectSourceBinding(
+                        p.Source,
+                        p.Placement,
+                        p.DocumentKey,
+                        p.LinkInstanceId,
+                        obs.Revision.Version ?? "",
+                        obs.Revision.ChangeRevision.Value,
+                        obs.Revision.Opening,
+                        obs.ToHost,
+                        privPath,
+                        p.DirectIfc.FileLength,
+                        p.DirectIfc.FileLastWriteUtcTicks,
+                        p.PendingDirectIfc.ToArray()));
+                }
+                if (directSources.Count > 0) {
+                    staging.IfcDirect(new IfcDirectStagingManifest(
+                        SpaceReplayProtocol.SchemaVersion,
+                        world.HostDocumentKey,
+                        world.HostFence,
+                        world.CurrentEpoch,
+                        directSources));
+                }
                 stagingReceipt = staging.Complete();
             }
 

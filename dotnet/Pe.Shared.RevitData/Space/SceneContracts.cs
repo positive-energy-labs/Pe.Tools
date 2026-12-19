@@ -22,6 +22,13 @@ public enum SceneBoxFrame {
     [EnumMember(Value = "bounds")] Bounds,
     [EnumMember(Value = "symbol")] Symbol
 }
+/// <summary>Controls whether <c>revit.detail.space-scene</c> captures strictly native geometry (default, required
+/// for clearance/routing/writes) or defers eligible IFC link elements to private external IFC reconciliation
+/// behind <c>Pe.Space.Runner</c> for approximate pictures only.</summary>
+public enum SceneRepresentationMode {
+    [EnumMember(Value = "native")] Native = 0,
+    [EnumMember(Value = "prefer-direct")] PreferDirect = 1
+}
 /// <param name="ContextPaddingFt">Reach: context is what lies within this distance of each focus element's own box, never a crop around the whole focus.</param>
 public sealed record SceneRequest(
     IReadOnlyList<long>? ElementIds = null,
@@ -34,7 +41,8 @@ public sealed record SceneRequest(
     int? SliceMaxElements = null,
     double? SliceMaxMilliseconds = null,
     IReadOnlyList<string>? UniqueIds = null,
-    IReadOnlyList<SubjectExclusion>? LinkedFocus = null
+    IReadOnlyList<SubjectExclusion>? LinkedFocus = null,
+    SceneRepresentationMode Representation = SceneRepresentationMode.Native
 );
 
 /// <summary>Straight physical run in host feet, including host insulation. Curved runs use native meshes.</summary>
@@ -81,30 +89,62 @@ public sealed record SceneMetadata(string Format, SpatialEvidence Evidence, Aabb
     public double RequestedContextPaddingFt { get; init; }
     public double EffectiveContextPaddingFt { get; init; }
 }
-/// <summary>Named completeness class so the picture and Pea agree on what is exact, approximate, or limited.</summary>
+/// <summary>Named completeness class so the picture and Pea agree on what is exact, approximate, direct-IFC, or limited.</summary>
 public enum SceneCompletenessClass {
     [EnumMember(Value = "exact")] Exact,
     [EnumMember(Value = "approximate")] Approximate,
+    [EnumMember(Value = "direct-ifc")] DirectIfc,
     [EnumMember(Value = "limited")] Limited
 }
 /// <param name="DeferredCandidates">Known unacquired candidates, or null when discovery stopped before the remaining count was known.</param>
 /// <param name="ApproximateElements">Elements represented approximately (runs, oriented boxes, or overview bounds) rather than exact native meshes.</param>
-/// <param name="Class">Exact when every source and element is exact native geometry, approximate when all elements were read but some use approximate representations, or limited when sources or elements are unread, nested, deferred, partial, or failed.</param>
+/// <param name="Class">Exact when every source and element is verified native Revit geometry, direct-ifc when direct IFC geometry was read outside Revit (never native-verified or write-eligible), approximate when all elements were read but some use approximate representations or lack native provenance, or limited when sources or elements are unread, nested, deferred, partial, or failed.</param>
+/// <param name="DirectIfc">True whenever any source or element in the scene came from unverified direct-IFC reading, preserved even when <see cref="Class" /> is <see cref="SceneCompletenessClass.Limited" /> or <see cref="SceneCompletenessClass.Approximate" />.</param>
 public sealed record SceneCompleteness(
     bool Complete,
     int? DeferredCandidates,
     int AcquisitionLimitedElements,
     string? LimitReason,
     int ApproximateElements = 0,
-    SceneCompletenessClass Class = SceneCompletenessClass.Exact
+    SceneCompletenessClass Class = SceneCompletenessClass.Exact,
+    bool DirectIfc = false
 ) {
+    public const string DirectIfcBasisSourcePrefix = "ifc-direct-unverified:";
+    public const string DirectIfcSubjectPrefix = "ifc:";
+
+    public static bool HasDirectIfcMarker(SpatialEvidence evidence) =>
+        evidence.Sources.Any(HasDirectIfcSourceMarker)
+        || evidence.Acquisition.Any(a => a.SubjectUniqueId.StartsWith(DirectIfcSubjectPrefix, StringComparison.OrdinalIgnoreCase));
+
+    public static bool HasDirectIfcSourceMarker(SourceObservation source) {
+        var basisSource = source.Revision.Basis?.Source;
+        if (basisSource is { Length: > 0 } && basisSource.StartsWith(DirectIfcBasisSourcePrefix, StringComparison.OrdinalIgnoreCase))
+            return true;
+        var version = source.Revision.Version;
+        if (version is { Length: > 0 }
+            && (version.StartsWith(DirectIfcSubjectPrefix, StringComparison.OrdinalIgnoreCase)
+                || version.IndexOf("|ifc:", StringComparison.OrdinalIgnoreCase) >= 0))
+            return true;
+        return false;
+    }
+
+    public static bool HasCompleteNativeProvenance(SpatialEvidence evidence) =>
+        evidence.Sources.Count > 0
+        && !HasDirectIfcMarker(evidence)
+        && evidence.Sources.All(s => s.Availability != SceneSourceState.Loaded
+            || (s.Revision.Kind == RevisionKind.Observed
+                && s.Revision.Basis is { Source: var src }
+                && !string.IsNullOrWhiteSpace(src)));
+
     public static SceneCompleteness From(
         SpatialEvidence evidence,
         int? deferredCandidates,
         int acquisitionLimitedElements,
         string? limitReason,
         IReadOnlyList<FocusOutcome>? focusOutcomes = null,
-        bool exactDetail = true
+        bool exactDetail = true,
+        bool nativeVerified = true,
+        bool isDirectIfc = false
     ) {
         var approximate = Math.Max(
             evidence.Coverage.Where(g => g.Reason == CoverageReason.Approximate).Sum(g => g.Count),
@@ -121,12 +161,18 @@ public sealed record SceneCompleteness(
         };
         var effectiveLimit = limitReason ?? focusLimit ?? (hasNested ? "nested" : null);
         var limited = effectiveLimit is not null || hasHardGap || focusIssue is not null;
+        var directIfc = isDirectIfc || HasDirectIfcMarker(evidence);
+        var verifiedNative = nativeVerified && !directIfc && HasCompleteNativeProvenance(evidence);
         var completenessClass = limited
             ? SceneCompletenessClass.Limited
-            : approximate > 0 || !exactDetail
+            : !exactDetail
                 ? SceneCompletenessClass.Approximate
-                : SceneCompletenessClass.Exact;
-        return new SceneCompleteness(!limited, deferredCandidates, acquisitionLimitedElements, effectiveLimit, approximate, completenessClass);
+                : directIfc
+                    ? SceneCompletenessClass.DirectIfc
+                    : approximate > 0 || !verifiedNative
+                        ? SceneCompletenessClass.Approximate
+                        : SceneCompletenessClass.Exact;
+        return new SceneCompleteness(!limited, deferredCandidates, acquisitionLimitedElements, effectiveLimit, approximate, completenessClass, directIfc);
     }
 }
 public sealed record SceneMemory(long StartPrivateBytes, long EndPrivateBytes, long PeakPrivateBytes, long ManagedBytes);

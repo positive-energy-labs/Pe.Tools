@@ -11,7 +11,7 @@ internal sealed class Partition {
     private GeometryLedger.SourceLedger? _ledger;
 
     /// <param name="hostRevision">The host revision this operation observed; session memory is scoped to exactly it.</param>
-    public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, long? hostRevision = null, string? linkInstanceUniqueId = null) {
+    public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, long? hostRevision = null, string? linkInstanceUniqueId = null, IfcLinkDiscoveryResult? directIfc = null) {
         this.Source = source;
         this.Doc = doc;
         this.Kind = kind;
@@ -20,6 +20,7 @@ internal sealed class Partition {
         this.Transform = transform;
         this.DocumentKey = PeDocumentIdentity.KeyOf(doc).Value;
         this.Placement = new Placement(this.DocumentKey, linkInstanceUniqueId);
+        this.DirectIfc = directIfc ?? IfcLinkDiscoveryResult.NotIfc;
         this.Bvh = Bvh.Build([]);
         this._hostRevisionOverride = kind == SourceKind.Host ? hostRevision : null;
     }
@@ -31,10 +32,13 @@ internal sealed class Partition {
     public string? LinkInstanceUniqueId { get; }
     public Transform Transform { get; }
     public string DocumentKey { get; }
+    internal IfcLinkDiscoveryResult DirectIfc { get; }
     internal Placement Placement { get; set; } = null!;
     internal List<Acquisition> Outcomes { get; } = [];
     internal Dictionary<string, Aabb> KnownBounds { get; } = new(StringComparer.Ordinal);
     internal List<SpaceAcquisitionStore.RegionEntry> SessionEntries { get; } = [];
+    internal List<IfcDirectPendingElement> PendingDirectIfc { get; } = [];
+    private readonly HashSet<string> _pendingDirectIfcGuids = new(StringComparer.Ordinal);
     /// <summary>Every element this operation read, with its whole source-local capture when it has one: what a staged
     ///     <see cref="SpaceSnapshot" /> exports, taken during the acquisition, never from evictable session memory later.</summary>
     internal List<CapturedElement> Captured { get; } = [];
@@ -377,6 +381,40 @@ internal sealed class Partition {
     }
 
     internal Aabb? SceneBounds(Element element) => element.ElementBounds(this.Transform);
+    internal Aabb? LocalBounds(Element element) => element.ElementBounds(Transform.Identity);
+
+    internal bool HasWarmSessionHit(Element element) {
+        if (!this.CanUseSession) return false;
+        var key = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false);
+        return SpaceAcquisitionStore.TryGet(this.SessionScope, key, out _);
+    }
+
+    /// <summary>
+    ///     Defers an eligible IFC link element to private external IFC reconciliation behind <c>Pe.Space.Runner</c>
+    ///     without calling native <c>get_Geometry</c>. Returns <see langword="false" /> (so the caller falls back
+    ///     to native <c>CaptureScene</c>) if the partition is ineligible, the element lacks a unique <c>IFC_GUID</c>,
+    ///     or native link-local bounds are unavailable.
+    /// </summary>
+    internal bool TryDeferToDirectIfc(Element element, Aabb hostBounds, bool isFocus) {
+        if (!this.DirectIfc.IsEligible || !this.CanUseSession) return false;
+        var ifcGuid = IfcLinkDiscovery.ReadIfcGuid(element);
+        if (string.IsNullOrWhiteSpace(ifcGuid)) return false;
+        if (this.LocalBounds(element) is not { } localBounds) return false;
+        if (!this._pendingDirectIfcGuids.Add(ifcGuid!)) return false;
+
+        var acq = new Acquisition(this.Placement, element.UniqueId, AcquisitionOutcome.Approximate, AcquisitionReason.None);
+        this.Outcomes.Add(acq);
+        this.RecordKnownBounds(element.UniqueId, hostBounds);
+        var catId = element.Category?.Id.Value();
+        var role = HeightRoles.Of(catId, element is ImportInstance);
+        this.Captured.Add(new CapturedElement(
+            element.Id.Value(), element.UniqueId, element.Category?.Name,
+            Key: null, Local: null, acq, catId, role));
+        this.PendingDirectIfc.Add(new IfcDirectPendingElement(
+            element.Id.Value(), element.UniqueId, ifcGuid!, element.Category?.Name, catId, role,
+            localBounds, hostBounds, isFocus));
+        return true;
+    }
 
     /// <summary>Takes ownership of one triangle array and its rows, then derives the range map,
     /// the id index, and the tree. The only place any of the four is assigned.</summary>

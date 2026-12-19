@@ -169,7 +169,7 @@ public static class IfcNativeParity {
             dzList.Add(0.5 * ((dBox.MinZ + dBox.MaxZ) - (nBox.MinZ + nBox.MaxZ)));
 
             if (ne.SampledHostVertices is { Length: >= 3 } verts && de.TriangleCount > 0) {
-                var inv = IfcSpaceAdapter.InvertRigid(toHost);
+                var inv = IfcDirectReconciler.InvertRigid(toHost);
                 var count = verts.Length / 3;
                 for (var i = 0; i < count; i++) {
                     var hostPt = new Vec3(verts[3 * i], verts[(3 * i) + 1], verts[(3 * i) + 2]);
@@ -181,7 +181,7 @@ public static class IfcNativeParity {
         }
 
         // Count direct-IFC elements overlapping the scope box that were not present in native capture
-        var invScope = IfcSpaceAdapter.TransformBounds(IfcSpaceAdapter.InvertRigid(toHost), scopeBox);
+        var invScope = IfcDirectReconciler.TransformBounds(IfcDirectReconciler.InvertRigid(toHost), scopeBox);
         var onlyDirectInScope = 0;
         foreach (var de in direct.Elements) {
             if (de.LocalBox.Overlaps(invScope) && !nativeGids.Contains(de.GlobalId))

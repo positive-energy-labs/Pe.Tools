@@ -8,6 +8,7 @@ export {
   desktopSpaceRunnerLayer,
   encodeSpaceReplayFrame,
   makeRevitLaunchStep,
+  resolveIfcHelperCommand,
   resolveSpaceRunnerExecutable,
   type DesktopSpaceRunnerOptions,
   type SpaceRunnerCommand,
