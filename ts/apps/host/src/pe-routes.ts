@@ -11,8 +11,6 @@ import { fileHomes, type FileHomes } from "./file-homes.ts";
 import type { SpaceServices, ThreadPresence } from "./pe-services.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
 import type { TurnElementNamesObservation, TurnElementNamesRequest } from "./turn-element-names.ts";
-import type { TimeAssist } from "./time/assist.ts";
-import type { TimeDesk } from "./time/desk.ts";
 import { hostAuthoredRefusal } from "./work-start.ts";
 
 import { httpRoutes as peRoutes } from "@pe/host-contracts/agent/pe-api";
@@ -219,10 +217,6 @@ interface PeRoutesOptions {
   ) => Promise<unknown>;
   noticesPresence: (caller: string, presence: ThreadPresence) => void;
   homesServices: Context.Context<HomesServices>;
-  /** Private time drafting. Each method checks its own local-owner admission. */
-  time: TimeDesk;
-  /** Provider-assisted drafting; local browser only, unavailable without a verified processor. */
-  timeAssist: TimeAssist;
 }
 
 interface PeRouteInvocation {
@@ -430,13 +424,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
     );
   };
 
-  /** Refusals carry their code and fixed words only: never a draft, an entry or activity. */
-  const timeAnswer = async <A>(work: Effect.Effect<A, Refused>) => {
-    const result = await options.runRouteEffect(Effect.result(work));
-    return result._tag === "Success"
-      ? json(result.success)
-      : Response.json(...refusalJson("permission", result.failure));
-  };
   const routeHandlers: RouteHandlers = {
     "reads.value": graphHandler,
 
@@ -524,28 +511,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
         ? json({ error: { code: "aperture.refused", message: saved.message } }, saved.status)
         : json(saved);
     },
-
-    "time.day": ({ body, invocation }) => timeAnswer(options.time.day(invocation.identity, body)),
-    "time.draft": ({ body, invocation }) =>
-      timeAnswer(options.time.draft(invocation.identity, body)),
-    "time.draft.save": ({ body, invocation }) =>
-      timeAnswer(options.time.save(invocation.identity, body)),
-    "time.accept": ({ body, invocation }) =>
-      timeAnswer(options.time.accept(invocation.identity, body)),
-    "time.propose.inspect": ({ body, invocation }) =>
-      timeAnswer(options.time.inspect(invocation.identity, body)),
-    "time.propose": ({ body, invocation }) =>
-      timeAnswer(options.time.propose(invocation.identity, body)),
-    "time.propose.status": ({ body, invocation }) =>
-      timeAnswer(options.time.status(invocation.identity, body)),
-    "time.assist.check": ({ invocation }) =>
-      timeAnswer(options.timeAssist.check(invocation.identity)),
-    "time.assist": ({ body, invocation }) =>
-      timeAnswer(options.timeAssist.draft(invocation.identity, body)),
-    "time.assist.cancel": ({ body, invocation }) =>
-      timeAnswer(options.timeAssist.cancel(invocation.identity, body)),
-    "time.context.stage": ({ body, invocation }) =>
-      timeAnswer(options.time.stage(invocation.identity, body)),
 
     "notices.presence": async ({ params, body, request, url }) => {
       if (params.caller === undefined)

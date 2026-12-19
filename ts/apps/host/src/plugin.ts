@@ -46,7 +46,6 @@ import { normalizePePath, signInNext } from "./pe-path.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { admittedReceiptStamps, ReceiptExport } from "./receipt-export.ts";
 import { logHttpResponse } from "./request-log.ts";
-import { bindPrivateProcessor, type PrivateProcessor } from "./time/assist.ts";
 import { hostUpdateLifecycle } from "./update-route.ts";
 
 export type {
@@ -162,11 +161,6 @@ export interface T3PluginHost {
   requestShutdown: () => void;
   // t3-pe: provider-instance settings seam (Aperture gateway lane); see aperture-gateway.ts.
   providerInstances: T3ProviderInstances;
-  // t3-pe: the verified private processor (wave/T1/p3/private-contract.md). Unlike the methods
-  // above these stay optional and outside `requiredHostMethods`: the contract says a missing method
-  // means no remote option, and the tracked pin lacks them. Local drafting never depends on them.
-  privateDestination?: PrivateProcessor["privateDestination"];
-  generatePrivate?: PrivateProcessor["generatePrivate"];
 }
 
 const requiredHostMethods = [
@@ -646,7 +640,6 @@ export default async function registerPePlugin(
   });
 
   const unbindAperture = bindT3ProviderInstances(host.providerInstances);
-  const unbindProcessor = bindPrivateProcessor(host);
   host.onListening(({ port }) => {
     boundPort = port;
     activePort = () => port;
@@ -714,7 +707,6 @@ export default async function registerPePlugin(
 
   host.onShutdown(async () => {
     unbindAperture();
-    unbindProcessor();
     await shutdownPlugin({ awaitClaim: true });
   });
 }
