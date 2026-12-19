@@ -77,6 +77,8 @@ import { isDirectLoopback } from "./local/plugin-types.ts";
 import { currentMachine } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
+import type { ActivityHistory } from "./activity.ts";
+import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import {
   contextCallerOf,
@@ -668,6 +670,7 @@ interface PeAppOptions {
    * composition without one builds its own `ReceiptExport` layer for this app's scope.
    */
   readonly receipts?: ReceiptExporter;
+  readonly activity?: ActivityHistory;
   /** Built SPA directory, or null to skip static serving (dev/vite). */
   readonly webRoot: string | null;
   /** Route registrations for the host-owned route surface; tests inject their own. */
@@ -744,6 +747,8 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const AppRoutes = Layer.unwrap(
     Effect.gen(function* () {
       const facts = yield* openHostFacts((yield* ReceiptExport).actionCursor);
+      const observations = new RevitObservations(facts, options.activity);
+      if (revit) yield* observeDocuments(observations);
       const history = yield* CheckpointHistory;
       const callbacks = yield* FiberSet.make();
       const runCallback = yield* FiberSet.runtimePromise(callbacks)<RevitFleet | RevitRead>();
@@ -801,7 +806,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         feedRoute(facts),
         adminShutdownRoute,
         adminWindowRoute(inProcProxy),
-        ...(revit ? [nativeReceiptsRoute] : []),
+        ...(revit ? [nativeReceiptsRoute(observations)] : []),
         updateRoutes,
         peRoutesLayer(
           facts,

@@ -4,7 +4,7 @@ import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
 import { AuthorityDb, RevitFleet } from "@pe/host-core";
-import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
 import { peaAgentInstructions } from "@pe/mcps";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { writeFatalEvidence } from "@pe/runtime/analytics";
@@ -22,6 +22,7 @@ import {
   type T3ProviderInstances,
 } from "./aperture-gateway.ts";
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
+import { ActivityHistory } from "./activity.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer } from "./compose.ts";
 import { captureInstalledConsole } from "./console-log.ts";
@@ -211,6 +212,7 @@ const PE_HTTP_EXACT_PATHS = new Set([
   "/ops",
   "/instances/readings",
   "/api/revit/receipts",
+  "/api/revit/observations",
   "/manifest.json",
   "/manifest.webmanifest",
   "/favicon.ico",
@@ -455,6 +457,7 @@ export default async function registerPePlugin(
         ? yield* hostUpdateLifecycle(config, telemetry, () => boundPort || null, requestShutdown)
         : undefined;
     const runTray = yield* FiberSet.makeRuntimePromise();
+    const activity = updates ? new ActivityHistory(sharedPeDb(peDbPath)) : undefined;
     const lifecycle: HostLifecycle["Service"] = {
       handle,
       onClaimRefused: async (_reason, claim) => {
@@ -473,7 +476,7 @@ export default async function registerPePlugin(
         ? (claimed) =>
             startInstalledTray(
               claimed,
-              { fleet: Context.get(coreContext, RevitFleet), telemetry, run: runTray },
+              { fleet: Context.get(coreContext, RevitFleet), telemetry, run: runTray, activity },
               process.env.PE_TOOLS_SHOW_TRAY === "1",
               updates.recovering?.requestId,
               updates.requestId,
@@ -495,6 +498,7 @@ export default async function registerPePlugin(
         updateReader: updates?.reader,
         peaActive: () => host.hasLiveRun(),
         receipts: telemetry,
+        activity,
         webRoot,
         webUrl,
       },

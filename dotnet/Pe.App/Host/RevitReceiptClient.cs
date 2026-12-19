@@ -15,7 +15,13 @@ internal static class RevitReceiptClient {
 
     internal enum Delivery { Accepted, Invalid, Retry }
 
-    internal static async Task<Delivery> ForwardAsync(JObject fact, CancellationToken cancellationToken) {
+    internal static Task<Delivery> ForwardAsync(JObject fact, CancellationToken cancellationToken) =>
+        PostAsync("receipts", "fact", fact, (string?)fact["emitter"]?["build"], cancellationToken);
+
+    internal static Task<Delivery> ObserveAsync(JObject observation, string? build, CancellationToken cancellationToken) =>
+        PostAsync("observations", "observation", observation, build, cancellationToken);
+
+    private static async Task<Delivery> PostAsync(string route, string field, JObject value, string? build, CancellationToken cancellationToken) {
         try {
             // SDK discovery probes synchronously. Keep that work off the Revit API thread.
             return await Task.Run(async () => {
@@ -26,10 +32,10 @@ internal static class RevitReceiptClient {
                 var envelope = new JObject {
                     ["processId"] = process.Id,
                     ["processStartUtcUnixMs"] = new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds(),
-                    ["buildStamp"] = fact["emitter"]?["build"],
-                    ["fact"] = fact,
+                    ["buildStamp"] = build,
+                    [field] = value,
                 };
-                var uri = new Uri($"http://127.0.0.1:{host.Port}/api/revit/receipts");
+                var uri = new Uri($"http://127.0.0.1:{host.Port}/api/revit/{route}");
                 using var request = CapabilityCatalogClient.Request(HttpMethod.Post, uri);
                 request.Content = new StringContent(envelope.ToString(Formatting.None), Encoding.UTF8, "application/json");
                 using var response = await Http.SendAsync(request, cancellationToken).ConfigureAwait(false);

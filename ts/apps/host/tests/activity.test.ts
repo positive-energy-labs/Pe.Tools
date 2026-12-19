@@ -1,0 +1,312 @@
+import { NodeHttpServer } from "@effect/platform-node";
+import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import {
+  ActionJournal,
+  AuthorityDb,
+  hostCoreLayer,
+  RequestIdentity,
+  RevitFleet,
+} from "@pe/host-core";
+import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { Context, Effect, FiberSet, Layer, Stream } from "effect";
+import { HttpRouter } from "effect/http";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { gunzipSync } from "node:zlib";
+import { PostHog } from "posthog-node";
+import { expect, test } from "vite-plus/test";
+import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
+import { ActivityHistory, readActivity } from "../src/activity.ts";
+import { HostFacts } from "../src/host-facts.ts";
+import { observeRevitExits } from "../src/installed-tray.ts";
+import { nativeReceiptsRoute } from "../src/native-receipts-route.ts";
+import { createReceiptExport, ReceiptExport } from "../src/receipt-export.ts";
+import { RevitObservations } from "../src/revit-observations.ts";
+import { computeBridgeSessionId } from "../src/sdk-document-identity.ts";
+import { effectTest } from "./effect-test.ts";
+
+const privateTitle = "Private planning\r\nrevit 321 1234567890123 99 — 日";
+const start = 1_800_000_000_000;
+const session = randomUUID();
+const foreground = {
+  kind: "foreground",
+  app: "Revit",
+  pid: 321,
+  processStartMs: 1234567890123,
+  title: privateTitle,
+};
+let sequence = 0;
+const line = (ms: number, event: object = foreground) =>
+  JSON.stringify({ source: "tray", session, sequence: ++sequence, at: start + ms, event });
+const dbPath = () => join(mkdtempSync(join(tmpdir(), "pe-attention-")), "pe.db");
+
+test("only consecutive observations extend attention, even across a database reopen", () => {
+  const path = dbPath();
+  const first = openPeDb(path);
+  try {
+    const history = new ActivityHistory(first);
+    history.line(line(0));
+    history.line(line(5000));
+    history.line(line(10000, { kind: "idle" }));
+    history.line(line(15000, { kind: "locked" }));
+    history.line(line(20000));
+    history.line(line(21000, { kind: "stop" }));
+    history.line(line(31000));
+    history.line(line(60000)); // sleep or lost heartbeat
+    history.line(line(61000, { kind: "gap" }));
+    history.line(line(62000));
+    history.line(line(63000, { kind: "locked", title: privateTitle })); // malformed
+    history.line(line(64000));
+    history.line("{" + privateTitle);
+    history.line(line(65000));
+  } finally {
+    first.close();
+  }
+  const db = openPeDb(path);
+  try {
+    const history = new ActivityHistory(db);
+    history.line(line(66000)); // even the same sender cannot bridge a Host restart
+    sequence++; // a missing sample might have been a lock
+    history.line(line(67000));
+    const rows = readActivity(db.db, start, start + 100000);
+    expect(
+      rows.map(
+        (row) =>
+          row.source === "tray" && [row.event.kind, row.at - start, row.through - start, row.end],
+      ),
+    ).toEqual([
+      ["foreground", 0, 5000, "ended"],
+      ["idle", 10000, 10000, "ended"],
+      ["locked", 15000, 15000, "ended"],
+      ["foreground", 20000, 21000, "ended"],
+      ["foreground", 31000, 31000, "unknown"],
+      ["foreground", 60000, 60000, "unknown"],
+      ["foreground", 62000, 62000, "unknown"],
+      ["foreground", 64000, 64000, "unknown"],
+      ["foreground", 65000, 65000, "unknown"],
+      ["foreground", 66000, 66000, "unknown"],
+      ["foreground", 67000, 67000, "unknown"],
+    ]);
+    expect(readActivity(db.db, start + 4000, start + 10000)).toEqual([rows[0]]);
+    expect(JSON.stringify(rows)).not.toContain("Private planning");
+    expect(db.db.select().from(peDbSchema.hostFact).all()).toHaveLength(0);
+  } finally {
+    db.close();
+  }
+});
+
+test("the private limit evicts oldest observations in the writing transaction", () => {
+  const db = openPeDb(dbPath());
+  try {
+    const history = new ActivityHistory(db, 3);
+    for (let i = 0; i < 20; i++) {
+      history.line(line(i, { ...foreground, title: String(i) }));
+      expect(readActivity(db.db, 0, Infinity)).toHaveLength(Math.min(i + 1, 3));
+    }
+    expect(readActivity(db.db, 0, Infinity).map((r) => r.at - start)).toEqual([17, 18, 19]);
+  } finally {
+    db.close();
+  }
+});
+
+effectTest(
+  "one Tray pipe isolates titles from PostHog, and the admitted native process records real instants only",
+  () =>
+    Effect.gen(function* () {
+      const ports = createInMemoryTestLayer({ lane: "installed", serviceName: "host" });
+      const ctx = yield* Layer.build(hostCoreLayer().pipe(Layer.provideMerge(ports.layer)));
+      const fleet = Context.get(ctx, RevitFleet);
+      const run = yield* FiberSet.makeRuntimePromise();
+      const db = openPeDb(dbPath());
+      const facts = new HostFacts(() => db, Date.now);
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          await facts.close();
+          db.close();
+        }),
+      );
+      const activity = new ActivityHistory(db);
+      const observations = new RevitObservations(facts, activity);
+      const received: Array<{ event: string }> = [];
+      const receiver = createServer(async (req, res) => {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        const data = JSON.parse((bytes[0] === 31 ? gunzipSync(bytes) : bytes).toString());
+        received.push(...(data.batch ?? [data]));
+        res.end("{}");
+      });
+      const listen = (server: ReturnType<typeof createServer>) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(
+            () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+          );
+          yield* Effect.addFinalizer(() =>
+            Effect.promise(
+              () =>
+                new Promise<void>((resolve) => {
+                  server.closeAllConnections();
+                  server.close(() => resolve());
+                }),
+            ),
+          );
+          const address = server.address();
+          if (!address || typeof address === "string") throw Error("Receiver did not start");
+          return "http://127.0.0.1:" + address.port;
+        });
+      const build = "a".repeat(12);
+      const telemetry = createReceiptExport(
+        Context.get(ctx, AuthorityDb),
+        Context.get(ctx, ActionJournal),
+        {
+          host: {
+            version: "0.7.43",
+            build,
+            commit: "a".repeat(40),
+            component: "host",
+            lane: "installed",
+            installId: randomUUID(),
+            processSessionId: randomUUID(),
+          },
+          web: null,
+        },
+        0,
+        new PostHog("local-test", {
+          host: yield* listen(receiver),
+          flushAt: 1,
+          fetchRetryCount: 0,
+        }),
+        run,
+      );
+      const commands = new PassThrough();
+      const replies = new PassThrough();
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          replies.end();
+          commands.end();
+          await telemetry.close();
+        }),
+      );
+      observeRevitExits(commands, replies, "host", { fleet, telemetry, run, activity });
+      const processId = foreground.pid;
+      const processStartUtcUnixMs = foreground.processStartMs;
+      const sessionId = yield* Effect.promise(() =>
+        computeBridgeSessionId({ processId, processStartUtcUnixMs }),
+      );
+      if (!sessionId) throw Error("Missing session");
+      const incarnationId = randomUUID();
+      yield* ports.controls.revit.addSession({
+        sessionId,
+        sdkSessionId: null,
+        year: 2025,
+        buildStamp: build,
+        process: {
+          id: processId,
+          startUtcUnixMs: processStartUtcUnixMs,
+          instanceId: incarnationId,
+        },
+        selector: { lane: "installed", serviceName: "host", installedRoot: null, sourceRoot: null },
+      });
+      yield* fleet.events.pipe(
+        Stream.filter((e) => e.type === "roster" && e.roster.sessions.length === 1),
+        Stream.runHead,
+      );
+      const layer = Layer.mergeAll(
+        Layer.succeedContext(ctx),
+        NodeHttpServer.layerHttpServices,
+        Layer.succeed(ReceiptExport, telemetry),
+        Layer.succeed(RequestIdentity, {
+          requestId: randomUUID(),
+          caller: { kind: "human", via: "local" },
+          readOnly: false,
+        }),
+      );
+      const http = yield* HttpRouter.toHttpEffect(
+        nativeReceiptsRoute(observations).pipe(Layer.provide(layer)),
+      );
+      const handler = yield* NodeHttpServer.makeHandler(http, { scope: yield* Effect.scope }).pipe(
+        Effect.provide(layer),
+      );
+      const host = yield* listen(createServer(handler));
+      const send = async (ms: number, event: object, instance = incarnationId) => {
+        const target = {
+          key: "doc:sample",
+          fence: { incarnationId: instance, openId: "open", keyEpoch: 1 },
+        };
+        const answer = await fetch(host + "/api/revit/observations", {
+          method: "POST",
+          headers: { [HOST_RUNTIME_SERVICE_HEADER]: "host", "content-type": "application/json" },
+          body: JSON.stringify({
+            processId,
+            processStartUtcUnixMs,
+            buildStamp: build,
+            observation: { source: "revit", at: start + ms, target, event },
+          }),
+        });
+        return answer.status;
+      };
+      yield* Effect.promise(async () => {
+        await expect.poll(() => commands.readableLength).toBeGreaterThan(0);
+        replies.write("activity " + line(0) + "\n");
+        replies.write("activity " + line(5000) + "\n");
+        expect(await send(5010, { kind: "active" })).toBe(204);
+        expect(await send(5020, { kind: "view", viewId: "42" })).toBe(204);
+        expect(await send(5030, { kind: "saved", saveAs: true })).toBe(204);
+        expect(await send(5040, { kind: "closed" }, randomUUID())).toBe(409);
+        expect(await send(5050, { kind: "closed", title: privateTitle })).toBe(400);
+        expect(await send(5060, { kind: "closed" })).toBe(204);
+        replies.write("activity " + line(5100, { kind: "stop" }) + "\n");
+        expect(await send(5200, { kind: "view", viewId: "43" })).toBe(204);
+        replies.write("activity " + line(5300, { kind: "locked" }) + "\n");
+        expect(await send(5400, { kind: "active" })).toBe(204);
+        replies.write("activity " + line(5500, { kind: "idle" }) + "\n");
+        expect(await send(5600, { kind: "view", viewId: "44" })).toBe(204);
+        replies.write("activity " + line(5700, { ...foreground, title: "" }) + "\n");
+        expect(await send(5250, { kind: "view", viewId: "45" })).toBe(204); // delayed from pause
+        replies.write("revit 321 1234567890123 0\n");
+        await expect.poll(() => received.length).toBe(1);
+        expect(received[0].event).toBe("revit_process_exit");
+        expect(JSON.stringify(received)).not.toContain("Private planning");
+        const rows = readActivity(db.db, 0, Infinity);
+        expect(rows.map((row) => row.event.kind)).toEqual([
+          "foreground",
+          "active",
+          "view",
+          "locked",
+          "idle",
+          "foreground",
+        ]);
+        expect(JSON.stringify(rows)).not.toContain("Private planning");
+        expect(rows.filter((row) => row.source === "revit")).toMatchObject([
+          {
+            pid: processId,
+            processStartMs: processStartUtcUnixMs,
+            target: { fence: { incarnationId } },
+          },
+          { pid: processId, processStartMs: processStartUtcUnixMs, event: { viewId: "42" } },
+        ]);
+        const privateRows = db.db
+          .select()
+          .from(peDbSchema.kv)
+          .all()
+          .filter((r) => r.value.includes("Private planning"));
+        expect(privateRows).toHaveLength(1);
+        expect(JSON.parse(privateRows[0].value).event.title).toBe(privateTitle);
+        const events = facts.read(0).entries;
+        expect(events.map((e) => Date.parse(e.at) - start)).toEqual([5030, 5060]);
+        expect(events.map((e) => e.event)).toMatchObject([
+          { kind: "document-saved", saveAs: true },
+          {
+            kind: "document-lifecycle",
+            action: "document-closed",
+            lifetime: JSON.stringify([incarnationId, "open"]),
+          },
+        ]);
+        expect(JSON.stringify(events)).not.toContain("Private planning");
+      });
+    }),
+);
