@@ -259,7 +259,10 @@ Put $manifestPath ($manifest | ConvertTo-Json -Depth 8)
 $engineLogs = Join-Path $state 'PeaServer\userdata\logs'
 Put (Join-Path $product 'logs\tray.log.txt') 'WebView2 startup failed at runtime discovery'
 Put (Join-Path $engineLogs 'event-loop-stalls.ndjson') '{"delayMaxMs":5315}'
-Put (Join-Path $engineLogs 'relay-client.ndjson.1') '{"message":"synthetic transport warning"}'
+$relayWitness = '{"message":"synthetic transport warning"}'
+Put (Join-Path $engineLogs 'relay-client.ndjson.1') $relayWitness
+# The historical exporter reads the pre-PeaServer location and publishes it under state\t3\logs.
+Put (Join-Path $state 't3\userdata\logs\relay-client.ndjson.1') $relayWitness
 Put (Join-Path $engineLogs 'review-transcript.jsonl') ('unexpected synthetic transcript ' + $probes['explicit-engine'])
 Put (Join-Path $engineLogs 'server.trace.ndjson') 'unexpected synthetic trace'
 Put (Join-Path $engineLogs 'boot-service.log') 'unexpected synthetic server stdout'
@@ -395,6 +398,7 @@ foreach ($path in $secretPaths) {
 }
 foreach ($file in Get-ChildItem -LiteralPath $expanded -Recurse -File) {
   $content = [IO.File]::ReadAllText($file.FullName)
+  if ($content.Contains($relayWitness)) { throw 'The current export included the planted relay log.' }
   foreach ($secret in $seeds) {
     if ($content.Contains($secret)) { throw 'A synthetic credential appeared in the archive.' }
   }
@@ -752,7 +756,8 @@ if ($BaselineExporter) {
   }
   $expandedBaseline = Join-Path $Root 'baseline-expanded'
   [IO.Compression.ZipFile]::ExtractToDirectory($zipFile.FullName, $expandedBaseline)
-  if (!(Test-Path -LiteralPath (Join-Path $expandedBaseline 'state\t3\logs\relay-client.ndjson.1'))) {
+  $baselineRelay = Join-Path $expandedBaseline 'state\t3\logs\relay-client.ndjson.1'
+  if (!(Test-Path -LiteralPath $baselineRelay) -or [IO.File]::ReadAllText($baselineRelay) -cne $relayWitness) {
     throw 'The baseline did not include the planted relay log.'
   }
   $oldToml = Get-ChildItem -LiteralPath (Join-Path $expandedBaseline 'config') -Filter '*-config.toml.summary.json' |
