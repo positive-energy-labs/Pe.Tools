@@ -884,4 +884,82 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
       rmSync(stateRoot, { recursive: true, force: true });
     }
   }, 120_000);
+
+  test("a point never serves a saved answer given at another model state; the earlier point keeps its own", async () => {
+    const stateRoot = join(tmpdir(), `pe-space-saved-basis-${randomUUID()}`);
+    const human = mintContext({ kind: "human", via: "local" });
+    let linkRevision = 5;
+    let pendingReply: unknown = null;
+    const live = await bootSpaceHost({
+      stateRoot,
+      doc: DOC,
+      fence: FENCE,
+      sessions: true,
+      reply: (key) => (key.startsWith("revit.detail.space-") ? pendingReply : null),
+      roster: () => ({
+        ...LINKED,
+        links: LINKED.links.map((link) => ({ ...link, revision: linkRevision })),
+      }),
+    });
+    /** `occupiedSnapshot` with both link placements read at `revision`. */
+    const captureAt = async (revision: number, observedAt: string) => {
+      const snapshot = structuredClone(occupiedSnapshot(`saved-basis-${revision}`)) as any;
+      snapshot.observedAt = observedAt;
+      for (const source of snapshot.basis.sources.slice(1)) {
+        source.revision.changeRevision = revision;
+        source.revision.basis.revision = revision;
+      }
+      const staged = stage(live.stateDir, { snapshot, chunks: [beam.chunk.bytes] });
+      pendingReply = { evidence: { documentKey: DOC, staging: staged.receipt } };
+      const res = await live.http(
+        "/call",
+        { key: "revit.detail.space-scene", request: { elementIds: [1] } },
+        human,
+        { document: DOC },
+      );
+      expect(res.status, res.text).toBe(200);
+      return res.json.evidence.observationId as string;
+    };
+    const point = async () => {
+      const res = await live.http("/pe/history", { kind: "captured", document: DOC }, human);
+      expect(res.status, res.text).toBe(200);
+      return res.json.id as string;
+    };
+    const ask = async (intent: string | undefined, at?: string) => {
+      const res = await live.http(
+        "/call",
+        {
+          key: "space.query",
+          request: { documentKey: DOC, intent, question: { kind: "route", route: ROUTE } },
+        },
+        human,
+        at ? undefined : { document: DOC },
+        at ? { "x-pe-history-point": at } : {},
+      );
+      return [
+        res.status,
+        res.json.status ?? res.json.error?.code,
+        res.json.provenance?.observationId,
+      ];
+    };
+    try {
+      const at5 = await captureAt(5, "2026-12-16T10:30:00Z");
+      expect(await ask(undefined)).toEqual([200, "answered", at5]);
+      const p1 = await point();
+      // Revit reports the link at 6 (the host revision stands), then it is captured there.
+      linkRevision = 6;
+      await live.rosterChanged();
+      const at6 = await captureAt(6, "2026-12-16T10:31:00Z");
+      const p2 = await point();
+
+      expect(await ask("saved", p1)).toEqual([200, "answered", at5]);
+      expect(await ask("saved", p2)).toEqual([409, "history.unavailable", undefined]);
+      for (const intent of ["analysis", undefined])
+        expect(await ask(intent, p2)).toEqual([200, "answered", at6]);
+    } finally {
+      await live.close();
+      retireContext(human);
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
