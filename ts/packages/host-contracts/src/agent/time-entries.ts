@@ -146,9 +146,32 @@ export const timeAcceptanceSchema = z.strictObject({
     changed: z.int().nonnegative(),
   }),
   replaces: z.uuid().nullable(),
-  delivery: z
-    .strictObject({ at: ms, refs: z.array(z.string().min(1).max(256)).max(64) })
-    .nullable(),
+});
+
+/** Where The Current would put a proposal, as the delivery adapter read it live. */
+export const timeDestinationSchema = z.strictObject({
+  person: z.string().min(1).max(256),
+  label: z.string().min(1).max(256),
+  week: z.string().min(1).max(16),
+});
+/** A proposal is not a posted entry: The Current posts only after the person's own yes there. */
+export const timeOutcomeSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("proposed"), proposalId: z.string().min(1).max(256) }),
+  z.strictObject({ state: z.literal("ambiguous") }),
+  z.strictObject({ state: z.literal("refused") }),
+]);
+/** One reservation per accepted entry, written before any external call and never re-sent. */
+export const timeOutboxRowSchema = z.strictObject({
+  key: z.string().min(1).max(256),
+  acceptanceId: z.uuid(),
+  day,
+  payloadDigest: digest,
+  index: z.int().nonnegative().max(63),
+  ...timeDestinationSchema.shape,
+  state: z.enum(["proposing", "proposed", "ambiguous", "refused"]),
+  proposalId: z.string().min(1).max(256).nullable(),
+  reservedAt: ms,
+  finishedAt: ms.nullable(),
 });
 
 export const timeDayRequestSchema = z.strictObject({ day, zone });
@@ -167,10 +190,30 @@ export const timeDayStateSchema = z.strictObject({
   draft: timeDraftSchema.nullable(),
   context: z.array(timeContextItemSchema).max(512),
   acceptance: timeAcceptanceSchema.nullable(),
+  /** Reservations for the current acceptance, in entry order. */
+  outbox: z.array(timeOutboxRowSchema).max(64),
 });
 export const timeAcceptResultSchema = z.strictObject({
   state: timeDayStateSchema,
   acceptance: timeAcceptanceSchema,
+});
+
+export const timeProposeInspectSchema = z.strictObject({ acceptanceId: z.uuid() });
+export const timeProposeInspectResultSchema = z.strictObject({
+  destination: timeDestinationSchema,
+  acceptance: timeAcceptanceSchema,
+});
+/** The person confirms every field they were shown, for one entry at a time. */
+export const timeProposeSchema = z.strictObject({
+  acceptanceId: z.uuid(),
+  day,
+  payloadDigest: digest,
+  index: z.int().nonnegative().max(63),
+  ...timeDestinationSchema.shape,
+});
+export const timeProposeResultSchema = z.strictObject({
+  outcome: timeOutcomeSchema,
+  state: timeDayStateSchema,
 });
 
 export const timeContextStageSchema = z.strictObject({
@@ -207,3 +250,6 @@ export type TimeEvidence = z.output<typeof timeEvidenceSchema>;
 export type TimeContextItem = z.output<typeof timeContextItemSchema>;
 export type TimeAcceptance = z.output<typeof timeAcceptanceSchema>;
 export type TimeDayState = z.output<typeof timeDayStateSchema>;
+export type TimeDestination = z.output<typeof timeDestinationSchema>;
+export type TimeOutcome = z.output<typeof timeOutcomeSchema>;
+export type TimeOutboxRow = z.output<typeof timeOutboxRowSchema>;

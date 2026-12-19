@@ -79,6 +79,10 @@ import {
   timeDayStateSchema,
   timeDraftRequestSchema,
   timeDraftSaveSchema,
+  timeProposeInspectResultSchema,
+  timeProposeInspectSchema,
+  timeProposeResultSchema,
+  timeProposeSchema,
 } from "./time-entries.ts";
 
 const familyRecordSchema =
@@ -305,6 +309,23 @@ export const httpRoutes = {
     "/pe/time/accept",
     timeAcceptRequestSchema,
     timeAcceptResultSchema,
+    metadataWrite,
+    { principal: "human" },
+  ),
+  // Proposing to The Current is a second explicit act after acceptance, one entry at a time.
+  "time.propose.inspect": pe(
+    "POST",
+    "/pe/time/propose/inspect",
+    timeProposeInspectSchema,
+    timeProposeInspectResultSchema,
+    metadataRead,
+    { principal: "human" },
+  ),
+  "time.propose": pe(
+    "POST",
+    "/pe/time/propose",
+    timeProposeSchema,
+    timeProposeResultSchema,
     metadataWrite,
     { principal: "human" },
   ),

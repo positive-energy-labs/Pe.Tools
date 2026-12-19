@@ -529,6 +529,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
       timeAnswer(options.time.save(invocation.identity, body)),
     "time.accept": ({ body, invocation }) =>
       timeAnswer(options.time.accept(invocation.identity, body)),
+    "time.propose.inspect": ({ body, invocation }) =>
+      timeAnswer(options.time.inspect(invocation.identity, body)),
+    "time.propose": ({ body, invocation }) =>
+      timeAnswer(options.time.propose(invocation.identity, body)),
     "time.context.stage": ({ body, invocation }) =>
       timeAnswer(options.time.stage(invocation.identity, body)),
 

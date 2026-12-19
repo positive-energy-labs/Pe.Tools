@@ -327,6 +327,11 @@ function parseOrigin(value: unknown): string | null {
   return parsed.success ? parsed.data.replace(/\/$/, "") : null;
 }
 
+/** The Aperture gateway origin this machine is configured to use, or null when off or invalid. */
+export function configuredApertureGateway(): string | null {
+  return savedGateway().gateway;
+}
+
 function savedGateway(): {
   gateway: string | null;
   from: "user" | "firm" | null;

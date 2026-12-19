@@ -83,6 +83,7 @@ import { createPluginsHandler } from "./plugins-handler.ts";
 import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
 import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { activityReader } from "./reads/shell-activity.ts";
+import { configuredApertureGateway } from "./aperture-gateway.ts";
 import { timeDesk } from "./time/desk.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
 import {
@@ -563,7 +564,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
     noticesPresence: (caller, presence) => register.beat(caller, presence),
     homesServices,
-    time: timeDesk({ authority: authorityDb, readActivity: activityReader(authorityDb, facts) }),
+    time: timeDesk({
+      authority: authorityDb,
+      readActivity: activityReader(authorityDb, facts),
+      gateway: configuredApertureGateway,
+    }),
   });
   readRuntime.resource = (request) =>
     readResource(request, {

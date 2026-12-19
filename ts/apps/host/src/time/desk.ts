@@ -7,7 +7,10 @@ import {
   type TimeAcceptance,
   type TimeDayState,
   type TimeDraft,
+  type TimeDestination,
   type TimeDraftEntry,
+  type TimeLogEntry,
+  type TimeOutcome,
 } from "@pe/host-contracts/agent";
 import {
   Refused,
@@ -31,10 +34,16 @@ import {
 import {
   appendAcceptance,
   appendContext,
+  currentAcceptance,
+  finishOutbox,
   latestAcceptance,
+  payloadDigestOf,
   readContext,
   readDraft,
+  readOutbox,
+  reserveOutbox,
   writeDraft,
+  type Confirmation,
 } from "./store.ts";
 
 type Stage = z.output<typeof timeContextStageSchema>;
@@ -80,13 +89,15 @@ function digestOf(draft: Omit<TimeDraft, "digest">) {
 }
 
 function dayState(db: CoreDb, day: string, zone: string): TimeDayState {
+  const acceptance = latestAcceptance(db, day) ?? null;
   return {
     day,
     zone,
     window: localDayWindow(day, zone),
     draft: readDraft(db, day) ?? null,
     context: readContext(db, day),
-    acceptance: latestAcceptance(db, day) ?? null,
+    acceptance,
+    outbox: acceptance ? readOutbox(db, acceptance.acceptanceId) : [],
   };
 }
 
@@ -112,6 +123,17 @@ function corrections(initial: TimeDraftEntry[], final: TimeDraftEntry[]) {
   return { added, removed, changed: changedCount };
 }
 
+const replaced = () =>
+  refused("time.acceptance-replaced", 409, "A newer acceptance replaced this one. Reload the day.");
+const changedAcceptance = () =>
+  refused("time.acceptance-changed", 409, "The accepted entries differ from what was confirmed.");
+const accepted = ({ acceptanceId, day, payload, payloadDigest }: TimeAcceptance): Accepted => ({
+  acceptanceId,
+  day,
+  payload,
+  payloadDigest,
+});
+
 function logEntry(day: string, entry: TimeDraftEntry) {
   if (entry.activity === null) return;
   return timeLogEntrySchema.parse({
@@ -125,12 +147,50 @@ function logEntry(day: string, entry: TimeDraftEntry) {
   });
 }
 
+/** The Current adapter (`deliver.ts`, delivery writer). Structural, per delivery-interface.md.
+ * It throws a Host `Refused` on preflight failure and calls The Current at most once per entry,
+ * between `reserve` and `finish`. */
+export interface TimeDelivery {
+  readonly inspectDelivery: (gateway: string, accepted: Accepted) => Promise<TimeDestination>;
+  readonly proposeEntry: (
+    gateway: string,
+    accepted: Accepted,
+    confirmation: Confirmation,
+    outbox: {
+      readonly reserve: (confirmation: Confirmation, key: string) => void;
+      readonly finish: (key: string, outcome: TimeOutcome) => void;
+    },
+  ) => Promise<TimeOutcome>;
+}
+type Accepted = {
+  acceptanceId: string;
+  day: string;
+  payload: readonly TimeLogEntry[];
+  payloadDigest: string;
+};
+
 export interface TimeDeskPorts {
   readonly authority: AuthorityDb["Service"];
   readonly readActivity: ReturnType<typeof activityReader>;
+  /** The configured Aperture gateway origin, from Host settings only. */
+  readonly gateway: () => string | null;
+  /** Absent until the adapter lands: proposing refuses rather than pretending to send. */
+  readonly delivery?: TimeDelivery;
 }
 
-export function timeDesk({ authority, readActivity }: TimeDeskPorts) {
+const deliveryFailed = () =>
+  refused("time.delivery-failed", 502, "The Current could not be reached. Nothing was proposed.");
+/** Only a Host refusal's code and fixed words cross; never raw MCP or gateway text. */
+const fromDelivery = <A>(call: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: call,
+    catch: (error) =>
+      error instanceof Refused
+        ? refused(error.problem, error.status, error.message)
+        : deliveryFailed(),
+  });
+
+export function timeDesk({ authority, readActivity, gateway, delivery }: TimeDeskPorts) {
   const read = <A>(f: (db: CoreDb) => Sync<A | Refused>) =>
     authority.read(f).pipe(
       Effect.mapError(unavailable),
@@ -179,6 +239,23 @@ export function timeDesk({ authority, readActivity }: TimeDeskPorts) {
       "Activity kept changing while the draft was read. Try again.",
     );
   });
+
+  const deliveryPorts = () => {
+    const origin = gateway();
+    if (!origin)
+      return Effect.fail(
+        refused("time.gateway-unset", 503, "No Aperture gateway is configured on this machine."),
+      );
+    if (!delivery)
+      return Effect.fail(
+        refused(
+          "time.delivery-unavailable",
+          503,
+          "Proposing to The Current is not built here yet.",
+        ),
+      );
+    return Effect.succeed({ origin, port: delivery });
+  };
 
   return {
     day: Effect.fn("Time.day")(function* (
@@ -294,15 +371,78 @@ export function timeDesk({ authority, readActivity }: TimeDeskPorts) {
           revision: draft.revision,
           draftDigest: draft.digest,
           payload: entries,
-          payloadDigest: sha256Hex(canonicalRouteInput(entries)),
+          payloadDigest: payloadDigestOf(entries),
           acceptedAt: now,
           corrections: corrections(draft.initial, draft.entries),
           replaces: prior?.acceptanceId ?? null,
-          delivery: null,
         };
         appendAcceptance(db, acceptance);
         return { state: dayState(db, day, draft.zone), acceptance };
       });
+    }),
+
+    /** What The Current would receive and for whom, read live by the adapter. Sends nothing. */
+    inspect: Effect.fn("Time.inspect")(function* (
+      identity: RequestIdentityValue,
+      { acceptanceId }: { acceptanceId: string },
+    ) {
+      yield* admit(localBrowser(identity));
+      const { origin, port } = yield* deliveryPorts();
+      const acceptance = yield* read((db) => currentAcceptance(db, acceptanceId) ?? replaced());
+      const destination = yield* fromDelivery(() =>
+        port.inspectDelivery(origin, accepted(acceptance)),
+      );
+      return { destination, acceptance };
+    }),
+
+    /** One explicit proposal for one accepted entry. The reservation commits before the call. */
+    propose: Effect.fn("Time.propose")(function* (
+      identity: RequestIdentityValue,
+      confirmation: Confirmation,
+    ) {
+      yield* admit(localBrowser(identity));
+      const { origin, port } = yield* deliveryPorts();
+      const acceptance = yield* read((db) => {
+        const current = currentAcceptance(db, confirmation.acceptanceId);
+        if (!current) return replaced();
+        return current.day === confirmation.day &&
+          current.payloadDigest === confirmation.payloadDigest &&
+          current.payload[confirmation.index]
+          ? current
+          : changedAcceptance();
+      });
+      // The adapter's callbacks are synchronous: the desktop authority commits on this stack.
+      const sync = <A>(label: string, f: (db: CoreDb, now: number) => A) => {
+        const result = Effect.runSync(
+          Effect.result(
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((now) => tx(label, (db) => f(db, now) as Sync<A>)),
+            ),
+          ),
+        );
+        if (result._tag === "Failure") throw result.failure;
+        return result.success;
+      };
+      const outcome = yield* fromDelivery(() =>
+        port.proposeEntry(origin, accepted(acceptance), confirmation, {
+          reserve: (asked, key) => {
+            const result = sync("time.reserve", (db, now) => reserveOutbox(db, asked, key, now));
+            if (result !== "reserved")
+              throw refused(
+                `time.reserve-${result}`,
+                409,
+                "This entry cannot be proposed again from here. Check The Current.",
+              );
+          },
+          finish: (key, finished) => {
+            const result = sync("time.finish", (db, now) => finishOutbox(db, key, finished, now));
+            if (result !== "finished")
+              throw refused(`time.finish-${result}`, 409, "This proposal was already recorded.");
+          },
+        }),
+      );
+      const state = yield* read((db) => dayState(db, acceptance.day, acceptance.zone));
+      return { outcome, state };
     }),
 
     /** Write-only for Pea. The answer is a constant shape that reveals nothing private. */

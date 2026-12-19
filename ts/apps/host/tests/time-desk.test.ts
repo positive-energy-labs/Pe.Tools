@@ -28,7 +28,14 @@ import {
   type ActivityAnswer,
 } from "../src/time/compact.ts";
 import { timeDesk } from "../src/time/desk.ts";
-import { readAcceptance, recordDelivery, timeNamespaces, writeDraft } from "../src/time/store.ts";
+import {
+  finishOutbox,
+  readAcceptance,
+  readOutbox,
+  reserveOutbox,
+  timeNamespaces,
+  writeDraft,
+} from "../src/time/store.ts";
 import { effectTest } from "./effect-test.ts";
 
 const day = "2027-03-15";
@@ -134,7 +141,9 @@ const open = Effect.fn("TimeTest.open")(function* () {
   yield* Effect.addFinalizer(() => Effect.promise(() => facts.close()));
   const authority = Context.get(ctx, AuthorityDb);
   const reader = activityReader(authority, facts);
-  return { db, file, authority, reader, desk: timeDesk({ authority, readActivity: reader }) };
+  const desk = timeDesk({ authority, readActivity: reader, gateway: () => "https://gateway.test" });
+  const unset = timeDesk({ authority, readActivity: reader, gateway: () => null });
+  return { db, file, authority, reader, desk, unset };
 });
 
 /** Real Tray lines every five seconds through the recorder's own parser. */
@@ -165,7 +174,7 @@ effectTest(
   () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(window.toMs + 3_600_000);
-      const { db, file, authority, reader, desk } = yield* open();
+      const { db, file, authority, reader, desk, unset } = yield* open();
       const sample = record(new ActivityHistory(db));
       sample(0, 30, "foreground");
       sample(30, 45, "foreground", "Mail");
@@ -239,6 +248,7 @@ effectTest(
         "time.entry-incomplete",
       ]);
       const [revit, mail] = draft.entries;
+      type Edit = Omit<typeof revit, "measured">;
       const edits = {
         day,
         baseDigest: draft.digest,
@@ -262,7 +272,7 @@ effectTest(
             unbilledReason: null,
             basis: [contextId],
           },
-        ].map(({ measured: _m, ...entry }: { measured?: unknown } & typeof revit) => entry),
+        ].map(({ measured: _m, ...entry }: Partial<typeof revit>) => entry as Edit),
       };
       const forged = { ...edits, entries: [{ ...edits.entries[0], basis: ["tray:99999"] }] };
       expect(yield* failure(desk.save(people.browser, forged))).toEqual([
@@ -315,19 +325,85 @@ effectTest(
       const again = yield* desk.accept(people.browser, { day, digest: saved.digest });
       expect(again.acceptance.acceptanceId).toBe(acceptance.acceptanceId);
 
-      // Delivery seam: exact bytes by id, refused on any other digest.
-      const delivered = yield* authority.tx("test.delivery", (tx) => [
-        recordDelivery(tx, acceptance.acceptanceId, "f".repeat(64), { at: 1, refs: [] }),
-        recordDelivery(tx, randomUUID(), acceptance.payloadDigest, { at: 1, refs: [] }),
-        recordDelivery(tx, acceptance.acceptanceId, acceptance.payloadDigest, {
-          at: 2,
-          refs: ["entry-1"],
-        }),
+      // Proposing is a second explicit act, refused here until the adapter exists. Never faked.
+      const confirm = {
+        acceptanceId: acceptance.acceptanceId,
+        day,
+        payloadDigest: acceptance.payloadDigest,
+        index: 0,
+        person: "person-1",
+        label: "Disposable Person",
+        week: "2027-W11",
+      };
+      expect(yield* failure(desk.propose(people.browser, confirm))).toEqual([
+        503,
+        "time.delivery-unavailable",
       ]);
-      expect(delivered).toEqual(["digest-mismatch", "missing", "recorded"]);
-      const read = yield* authority.read((db) => readAcceptance(db, acceptance.acceptanceId));
-      expect(read?.delivery).toEqual({ at: 2, refs: ["entry-1"] });
-      expect(read?.payload).toEqual(acceptance.payload);
+      expect(yield* failure(unset.propose(people.browser, confirm))).toEqual([
+        503,
+        "time.gateway-unset",
+      ]);
+      for (const who of [people.terminal, people.pea, people.forwarded])
+        expect(
+          yield* failure(desk.inspect(who, { acceptanceId: acceptance.acceptanceId })),
+        ).toEqual([403, "time.browser-only"]);
+
+      // Outbox: reserve commits before the call, once per entry, rechecking the stored bytes.
+      const key = (n: number) => `pe:time:${acceptance.acceptanceId}#${n}`;
+      const steps = yield* authority.tx("test.outbox", (tx) => [
+        reserveOutbox(tx, { ...confirm, payloadDigest: "f".repeat(64) }, key(0), 1),
+        reserveOutbox(tx, { ...confirm, day: "2027-03-16" }, key(0), 1),
+        reserveOutbox(tx, { ...confirm, index: 3 }, key(3), 1),
+        reserveOutbox(tx, { ...confirm, acceptanceId: randomUUID() }, key(0), 1),
+        reserveOutbox(tx, confirm, key(0), 2),
+        reserveOutbox(tx, confirm, key(0) + "-again", 3),
+        reserveOutbox(tx, { ...confirm, index: 1 }, key(1), 4),
+        finishOutbox(tx, key(0), { state: "proposed", proposalId: "proposal-9" }, 5),
+        finishOutbox(tx, key(0), { state: "refused" }, 6),
+        finishOutbox(tx, key(1), { state: "ambiguous" }, 7),
+        reserveOutbox(tx, { ...confirm, index: 1 }, key(1) + "-retry", 8),
+        finishOutbox(tx, "missing", { state: "refused" }, 9),
+      ]);
+      expect(steps).toEqual([
+        "changed",
+        "changed",
+        "index",
+        "not-current",
+        "reserved",
+        "reserved-already",
+        "reserved",
+        "finished",
+        "finished-already",
+        "finished",
+        "reserved-already",
+        "missing",
+      ]);
+      const outbox = (yield* desk.day(people.browser, { day, zone })).outbox;
+      expect(outbox.map((row) => [row.index, row.state, row.proposalId])).toEqual([
+        [0, "proposed", "proposal-9"],
+        [1, "ambiguous", null],
+      ]);
+      expect(
+        yield* authority.read((db) => readAcceptance(db, acceptance.acceptanceId)?.payload),
+      ).toEqual(acceptance.payload);
+
+      // A newer acceptance replaces the old one, which can no longer be reserved.
+      const resaved = (yield* desk.save(people.browser, {
+        ...edits,
+        baseDigest: saved.digest,
+        entries: edits.entries.slice(0, 2),
+      })).draft!;
+      const second = yield* desk.accept(people.browser, { day, digest: resaved.digest });
+      expect(second.acceptance.replaces).toBe(acceptance.acceptanceId);
+      expect(second.state.outbox).toEqual([]);
+      expect(
+        yield* authority.tx("test.replaced", (tx) =>
+          reserveOutbox(tx, { ...confirm, index: 2 }, key(2), 10),
+        ),
+      ).toBe("not-current");
+      expect((yield* authority.read((db) => readOutbox(db, acceptance.acceptanceId))).length).toBe(
+        2,
+      );
 
       // Private words stay in private namespaces. Titles never leave the recorder.
       const sql = new DatabaseSync(file, { readOnly: true });
