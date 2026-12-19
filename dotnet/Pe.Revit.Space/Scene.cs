@@ -503,7 +503,8 @@ public static class Scene {
                         p.DirectIfc.FileLength,
                         p.DirectIfc.FileLastWriteUtcTicks,
                         p.PendingDirectIfc.ToArray(),
-                        p.DirectIfc.IdentityFrameAttested));
+                        p.DirectIfc.AuthoritativeIfcToLinkTransform,
+                        p.DirectIfc.ImportTransformAuthority));
                 }
                 if (directSources.Count > 0) {
                     staging.IfcDirect(new IfcDirectStagingManifest(
@@ -516,6 +517,20 @@ public static class Scene {
                 stagingReceipt = staging.Complete();
             }
 
+            List<string>? directIfcFallbackReasons = null;
+            if (preferDirectIfc) {
+                var reasons = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var p in world.Partitions) {
+                    if (p.Kind != SourceKind.IfcLink) continue;
+                    if (!p.DirectIfc.IsEligible && !string.IsNullOrWhiteSpace(p.DirectIfc.ReasonCode))
+                        reasons.Add(p.DirectIfc.ReasonCode);
+                    if (p.HasDirectIfcDuplicateGuidFallback)
+                        reasons.Add("ifc-native-duplicate-guid");
+                }
+                if (reasons.Count > 0)
+                    directIfcFallbackReasons = reasons.OrderBy(r => r, StringComparer.Ordinal).ToList();
+            }
+
             // Close the API hold ONLY AFTER staging completes, measuring the full synchronous native callback exit.
             apiHold.Dispose();
             phases["ledger"] = world.Partitions.Sum(p => p.LedgerMilliseconds);
@@ -525,7 +540,7 @@ public static class Scene {
                 budget.PeakRetainedTriangles, budget.NativeCalls, budget.Diagnostics(), budget.NativeTriangles,
                 budget.GeometryCalls - focusGeometryCalls, phases,
                 budget.Slice.LongestHoldMilliseconds, budget.Slice.CumulativeHoldMilliseconds, budget.Slice.HoldCount,
-                basisValidations, ledgerTouches, sessionHits);
+                basisValidations, ledgerTouches, sessionHits, directIfcFallbackReasons);
 
             var sourceReads = reads.ToDictionary(
                 kv => kv.Key.Placement,

@@ -178,8 +178,6 @@ public static class Program {
     ) {
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene =
             string.IsNullOrWhiteSpace(stagingRoot) ? null : write => StageSceneFile(stagingRoot!, write);
-        Func<SpaceObservationSnapshot, IReadOnlyDictionary<string, byte[]>, SpaceStagingReceipt>? stageIfcSnapshot =
-            string.IsNullOrWhiteSpace(stagingRoot) ? null : (snap, map) => StageIfcSnapshot(stagingRoot!, snap, map);
         Func<byte[], string, IReadOnlyList<Aabb>, int, double, CancellationToken, IfcHelperResult>? invokeHelper =
             ifcHelper is null ? null : (bytes, sha, boxes, threads, timeout, ct) => IfcHelperClient.Run(ifcHelper, helperScratchRoot, bytes, sha, boxes, threads, timeout, ct);
 
@@ -187,7 +185,13 @@ public static class Program {
         // never ends a persistent runner; only a broken frame (framing, UTF-8) is fatal.
         var response = SpaceReplay.ExecuteJson(
             requestJson, chunks, cache, stageScene, cancellation,
-            reconcileIfcDirect: (snap, nativeChunks, req, ct) => IfcDirectReconciler.Execute(snap, nativeChunks, req, invokeHelper, stageIfcSnapshot, cancellation: ct));
+            reconcileIfcDirect: (snap, nativeChunks, req, ct) => {
+                Func<SpaceObservationSnapshot, IReadOnlyDictionary<string, byte[]>, SpaceStagingReceipt>? stageIfcSnapshot =
+                    string.IsNullOrWhiteSpace(stagingRoot)
+                        ? null
+                        : (reconciledSnap, map) => StageIfcSnapshot(stagingRoot!, reconciledSnap, map, req.OutputStagingToken);
+                return IfcDirectReconciler.Execute(snap, nativeChunks, req, invokeHelper, stageIfcSnapshot, cancellation: ct);
+            });
         if (response.Status == SpaceReplayStatus.Gap && response.Gap is { } gap) {
             Console.Error.WriteLine($"space-runner: replay gap kind={gap.Kind} reason={gap.Reason}");
         }
@@ -198,9 +202,12 @@ public static class Program {
     private static SpaceStagingReceipt StageIfcSnapshot(
         string stagingRoot,
         SpaceObservationSnapshot snapshot,
-        IReadOnlyDictionary<string, byte[]> chunks
+        IReadOnlyDictionary<string, byte[]> chunks,
+        string? requestedToken = null
     ) {
-        var token = Guid.NewGuid().ToString("N");
+        if (requestedToken is not null && !IfcDirectReconciler.IsValidStagingToken(requestedToken))
+            throw new ArgumentException("OutputStagingToken must be 32 lowercase hex characters.", nameof(requestedToken));
+        var token = requestedToken ?? Guid.NewGuid().ToString("N");
         var folder = Path.Combine(stagingRoot, token);
         var chunksFolder = Path.Combine(folder, "chunks");
         Directory.CreateDirectory(chunksFolder);

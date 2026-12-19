@@ -136,6 +136,8 @@ export class SpaceStagingInbox extends Context.Service<
     readonly take: (
       receipt: SpaceStagingReceipt,
     ) => Effect.Effect<StagedSpaceCapture, SpaceStagingError>;
+    /** Removes ONLY the single owned 32-hex token folder (no-op if absent or invalid; zero collateral). */
+    readonly discardToken: (token: string) => Effect.Effect<void>;
   }
 >()("pe/SpaceStagingInbox") {
   /** Cloud and Gate 3: no Revit on this machine shares a staging folder with the host. */
@@ -147,5 +149,6 @@ export class SpaceStagingInbox extends Context.Service<
           message: "Space staging is shared only between Revit and the desktop host.",
         }),
       ),
+    discardToken: () => Effect.void,
   });
 }

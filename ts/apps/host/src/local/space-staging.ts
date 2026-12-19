@@ -102,6 +102,12 @@ export function desktopSpaceStagingLayer(root: string): Layer.Layer<SpaceStaging
                   ? error
                   : invalid(`Staging could not be read: ${String(error)}`),
             }),
+          discardToken: (token) =>
+            TOKEN.test(token)
+              ? Effect.promise(() =>
+                  rm(join(root, token), { recursive: true, force: true }).catch(() => {}),
+                )
+              : Effect.void,
         }),
       ),
     ),

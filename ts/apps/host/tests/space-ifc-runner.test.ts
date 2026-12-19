@@ -43,6 +43,7 @@ import {
   RUNNER_BINARY,
   type Aabb,
 } from "./space-fixtures.ts";
+import { captureLogs } from "./effect-test.ts";
 import { settle } from "./settle.ts";
 
 const DOC = "host-ifc-live-doc";
@@ -142,12 +143,12 @@ function stageCleanInstalledRoot(root: string, includeHelper: boolean): void {
   writeFileSync(join(root, "product.payloads.json"), JSON.stringify({ payloads }, null, 2), "utf8");
 }
 
-function fileTicks(path: string): { length: number; ticks: number } {
-  if (!existsSync(path)) return { length: 123, ticks: 0 };
-  const st = statSync(path);
-  // .NET DateTime.Ticks epoch (0001-01-01) offset from Unix epoch (1970-01-01): 621355968000000000
-  const ticks = 621355968000000000 + Math.trunc(st.mtimeMs) * 10000;
-  return { length: st.size, ticks };
+function fileTicks(path: string): { length: number; ticks: string } {
+  if (!existsSync(path)) return { length: 123, ticks: "639000000000000000" };
+  const st = statSync(path, { bigint: true });
+  // Exact 64-bit .NET DateTime.Ticks (0001-01-01 epoch offset 621355968000000000n + 100ns ticks).
+  const ticks = (621355968000000000n + st.mtimeNs / 100n).toString();
+  return { length: Number(st.size), ticks };
 }
 
 interface PendingIfcElem {
@@ -336,8 +337,7 @@ function stageRevitCapture(opts: {
   let ifcDirectStaged: { sha256: string; byteLength: number } | undefined;
   if (opts.pendingIfc) {
     // Use FileInfo.LastWriteTimeUtc exact matching by letting 0 disable mtime check when node ms rounds differently,
-    // while keeping exact FileLength verification!
-    const { length } = fileTicks(opts.pendingIfc.privateIfcPath);
+    const { length, ticks } = fileTicks(opts.pendingIfc.privateIfcPath);
     const manifest = {
       schemaVersion: 1,
       hostDocumentKey: DOC,
@@ -355,8 +355,9 @@ function stageRevitCapture(opts: {
           toHost: opts.toHost,
           privateIfcPath: opts.pendingIfc.privateIfcPath,
           fileLength: length,
-          fileLastWriteUtcTicks: 0,
-          ifcToLinkIdentityAttested: true,
+          fileLastWriteUtcTicks: ticks,
+          authoritativeIfcToLinkTransform: IDENTITY,
+          importTransformAuthority: "test-authoritative-import-transform",
           elements: opts.pendingIfc.elements.map((el) => ({
             elementId: el.elementId,
             subjectUniqueId: el.subjectUniqueId,
@@ -451,6 +452,7 @@ async function bootInstalledHostGraph(opts: {
   readonly installedRoot: string;
   readonly stateRef: { hostRevision: number; linkRevision: number; toHost: ReadonlyArray<number> };
   readonly onSceneCall: (body: Record<string, unknown>, stateDir: string) => unknown;
+  readonly onStatusCall?: () => void;
 }) {
   const stateDir = join(opts.workDir, "state");
   const userHome = join(opts.workDir, "user-home");
@@ -535,6 +537,7 @@ async function bootInstalledHostGraph(opts: {
     const requestId = String(parsed.requestId ?? "");
     // Ordinary, UNMODIFIED `revit.detail.space-status` payload — ZERO custom ifcPath/sourceKind fields!
     if (key === "revit.detail.space-status") {
+      opts.onStatusCall?.();
       return Effect.succeed({
         status: 200,
         body: encoder.encode(
@@ -642,7 +645,27 @@ async function bootInstalledHostGraph(opts: {
     }
   };
 
-  return { services, stateDir, dbPath, sceneRequests, bumpHostRevision, cleanup };
+  const runInHost = <A, E>(eff: Effect.Effect<A, E, any>) =>
+    settle(
+      Effect.gen(function* () {
+        const fleet = yield* RevitFleet;
+        for (let i = 0; i < 50; i++) {
+          const r = yield* fleet.roster;
+          if (r.documents.length > 0) break;
+          yield* Effect.sleep("20 millis");
+        }
+        return yield* eff;
+      }).pipe(
+        Effect.provideService(RequestIdentity, {
+          requestId: "req-r3-host",
+          caller: { kind: "human", via: "local" },
+          readOnly: false,
+        }),
+        Effect.provide(services),
+      ),
+    );
+
+  return { services, stateDir, dbPath, sceneRequests, bumpHostRevision, runInHost, cleanup };
 }
 
 describe("resolveIfcHelperCommand (no env-selected executable)", () => {
@@ -1239,4 +1262,292 @@ describe("single-world direct-IFC product path (ordinary answerSpace, zero fabri
       rmSync(dir, { recursive: true, force: true });
     }
   }, 45_000);
+
+  test("Review3Repro F1: nonzero .NET ticks survive real Host/Runner roundtrip (unchanged reconciles, +1 tick fails closed)", async () => {
+    expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+    const hasStagedHelper = existsSync(join(STAGED_LINUX_HELPER, "python", "bin", "python3"));
+    const dir = mkdtempSync(join(tmpdir(), "pe-g1-r3-f1-"));
+    const installedRoot = join(dir, "installed");
+    stageCleanInstalledRoot(installedRoot, hasStagedHelper);
+
+    const ifcPath = join(dir, "r3-real-ticks.ifc");
+    writeFileSync(ifcPath, SIMPLE_IFC4, "utf8");
+    const st = statSync(ifcPath, { bigint: true });
+    // Exact 64-bit .NET ticks (> Number.MAX_SAFE_INTEGER, ~639386...):
+    const exactDotNetTicks = 621355968000000000n + st.mtimeNs / 100n;
+    const beamLocal: Aabb = { minX: 0, minY: 0, minZ: 5, maxX: 4, maxY: 2, maxZ: 7 };
+    const scopeBox: Aabb = { minX: -2, minY: -2, minZ: 0, maxX: 16, maxY: 16, maxZ: 12 };
+    const stateRef = { hostRevision: 30, linkRevision: 10, toHost: IDENTITY };
+
+    const booted = await bootInstalledHostGraph({
+      workDir: dir,
+      installedRoot,
+      stateRef,
+      onSceneCall: () => ({}),
+    });
+
+    const stageWithTicks = (rawTicksJson: string) => {
+      const staged = stageRevitCapture({
+        stateDir: booted.stateDir,
+        hostRevision: stateRef.hostRevision,
+        linkRevision: stateRef.linkRevision,
+        toHost: IDENTITY,
+        scope: scopeBox,
+        pendingIfc: {
+          privateIfcPath: ifcPath,
+          elements: [
+            {
+              ifcGlobalId: "TS_G1_DIRECT_IFC_0001",
+              elementId: 91001,
+              subjectUniqueId: "rvt-ifc-beam-1",
+              category: "Structural Framing",
+              localBounds: beamLocal,
+            },
+          ],
+        },
+      });
+      const manifestPath = join(staged.dir, "ifc-direct.json");
+      const rawText = readFileSync(manifestPath, "utf8").replace(
+        /"fileLastWriteUtcTicks":\s*(?:"[^"]*"|\d+)/,
+        `"fileLastWriteUtcTicks":${rawTicksJson}`,
+      );
+      const rawBytes = encoder.encode(rawText);
+      writeFileSync(manifestPath, rawBytes);
+      staged.receipt.ifcDirect = { sha256: sha256Hex(rawBytes), byteLength: rawBytes.byteLength };
+      return staged;
+    };
+
+    try {
+      // Lossless decimal string 64-bit .NET ticks on an UNCHANGED file MUST reconcile through real Host + Runner!
+      const unchangedCapture = stageWithTicks(`"${exactDotNetTicks.toString()}"`);
+      const unchangedOut = await booted.runInHost(
+        Effect.gen(function* () {
+          const opening = liveModelState(yield* (yield* RevitFleet).roster, DOC);
+          if (!opening || opening.kind !== "open") throw new Error("Expected open document.");
+          return yield* reconcileStagedDirectIfc({
+            rawStaging: unchangedCapture.receipt,
+            state: opening,
+            deadlineMs: 10_000,
+          });
+        }),
+      );
+      expect(unchangedOut.kind, JSON.stringify(unchangedOut)).toBe("reconciled");
+
+      // Changing ticks by +1 single 100ns tick MUST fail closed with ifc-file-changed!
+      const changedCapture = stageWithTicks(`"${(exactDotNetTicks + 1n).toString()}"`);
+      const changedOut = await booted.runInHost(
+        Effect.gen(function* () {
+          const opening = liveModelState(yield* (yield* RevitFleet).roster, DOC);
+          if (!opening || opening.kind !== "open") throw new Error("Expected open document.");
+          return yield* reconcileStagedDirectIfc({
+            rawStaging: changedCapture.receipt,
+            state: opening,
+            deadlineMs: 10_000,
+          });
+        }),
+      );
+      expect(changedOut.kind).toBe("fallback");
+      if (changedOut.kind === "fallback") {
+        expect(changedOut.fallbackReason).toBe("ifc-file-changed");
+      }
+
+      // Legacy raw numeric JSON ticks or "0" ticks MUST be refused cleanly (never silently rounded or disabled)!
+      const rawNumCapture = stageWithTicks(exactDotNetTicks.toString());
+      const rawNumOut = await booted.runInHost(
+        Effect.gen(function* () {
+          const opening = liveModelState(yield* (yield* RevitFleet).roster, DOC);
+          if (!opening || opening.kind !== "open") throw new Error("Expected open document.");
+          return yield* reconcileStagedDirectIfc({
+            rawStaging: rawNumCapture.receipt,
+            state: opening,
+            deadlineMs: 10_000,
+          });
+        }),
+      );
+      expect(rawNumOut.kind).toBe("fallback");
+      if (rawNumOut.kind === "fallback") {
+        expect(rawNumOut.fallbackReason).toBe("ifc-manifest-invalid");
+      }
+    } finally {
+      await booted.cleanup();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("Review3Repro F4: cancellation during async sourcesNowFresh commits zero rows and cleans only owned staging token", async () => {
+    expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+    const hasStagedHelper = existsSync(join(STAGED_LINUX_HELPER, "python", "bin", "python3"));
+    const dir = mkdtempSync(join(tmpdir(), "pe-g1-r3-f4-"));
+    const installedRoot = join(dir, "installed");
+    stageCleanInstalledRoot(installedRoot, hasStagedHelper);
+
+    const ifcPath = join(dir, "confidential-r3-f4.ifc");
+    writeFileSync(ifcPath, SIMPLE_IFC4, "utf8");
+    const st = statSync(ifcPath, { bigint: true });
+    const exactDotNetTicks = 621355968000000000n + st.mtimeNs / 100n;
+    const beamLocal: Aabb = { minX: 0, minY: 0, minZ: 5, maxX: 4, maxY: 2, maxZ: 7 };
+    const scopeBox: Aabb = { minX: -2, minY: -2, minZ: 0, maxX: 16, maxY: 16, maxZ: 12 };
+    const stateRef = { hostRevision: 31, linkRevision: 11, toHost: IDENTITY };
+    const ac = new AbortController();
+
+    const booted = await bootInstalledHostGraph({
+      workDir: dir,
+      installedRoot,
+      stateRef,
+      onSceneCall: () => ({}),
+      onStatusCall: () => {
+        ac.abort("cancelled during async freshness check");
+      },
+    });
+
+    try {
+      const stagingRoot = join(booted.stateDir, "cache", "space-staging");
+      mkdirSync(stagingRoot, { recursive: true });
+      const siblingToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+      const siblingDir = join(stagingRoot, siblingToken);
+      mkdirSync(siblingDir, { recursive: true });
+      writeFileSync(join(siblingDir, "keep.txt"), "other-run", "utf8");
+
+      const beforeCancelCommit = await booted.runInHost(
+        Effect.gen(function* () {
+          return yield* (yield* SpaceObservations).committedThrough;
+        }),
+      );
+      const staged = stageRevitCapture({
+        stateDir: booted.stateDir,
+        hostRevision: stateRef.hostRevision,
+        linkRevision: stateRef.linkRevision,
+        toHost: IDENTITY,
+        scope: scopeBox,
+        pendingIfc: {
+          privateIfcPath: ifcPath,
+          elements: [
+            {
+              ifcGlobalId: "TS_G1_DIRECT_IFC_0001",
+              elementId: 91001,
+              subjectUniqueId: "rvt-ifc-beam-1",
+              category: "Structural Framing",
+              localBounds: beamLocal,
+            },
+          ],
+        },
+      });
+      const manifestPath = join(staged.dir, "ifc-direct.json");
+      const rawText = readFileSync(manifestPath, "utf8").replace(
+        /"fileLastWriteUtcTicks":\s*(?:"[^"]*"|\d+)/,
+        `"fileLastWriteUtcTicks":"${exactDotNetTicks.toString()}"`,
+      );
+      const rawBytes = encoder.encode(rawText);
+      writeFileSync(manifestPath, rawBytes);
+      staged.receipt.ifcDirect = { sha256: sha256Hex(rawBytes), byteLength: rawBytes.byteLength };
+
+      const cancelFreshRes = await booted.runInHost(
+        Effect.gen(function* () {
+          const opening = liveModelState(yield* (yield* RevitFleet).roster, DOC);
+          if (!opening || opening.kind !== "open") throw new Error("Expected open document.");
+          return yield* reconcileStagedDirectIfc({
+            rawStaging: staged.receipt,
+            state: opening,
+            deadlineMs: 10_000,
+            signal: ac.signal,
+          });
+        }).pipe(Effect.result),
+      );
+      expect(cancelFreshRes._tag).toBe("Failure");
+      if (cancelFreshRes._tag === "Failure") {
+        expect(cancelFreshRes.failure).toBeInstanceOf(Refused);
+        expect((cancelFreshRes.failure as Refused).problem).toBe("space.cancelled");
+      }
+      const afterCancelCommit = await booted.runInHost(
+        Effect.gen(function* () {
+          return yield* (yield* SpaceObservations).committedThrough;
+        }),
+      );
+      expect(afterCancelCommit).toBe(beforeCancelCommit);
+      const leftoverTokens = readdirSync(stagingRoot).filter(
+        (n) => /^[0-9a-f]{32}$/.test(n) && n !== siblingToken,
+      );
+      expect(leftoverTokens).toEqual([]);
+      expect(existsSync(join(siblingDir, "keep.txt"))).toBe(true);
+    } finally {
+      await booted.cleanup();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("Review3Repro F5: discovery fallback in prefer-direct logs explicit path-free reason", async () => {
+    expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+    const dir = mkdtempSync(join(tmpdir(), "pe-g1-r3-f5-"));
+    const installedRoot = join(dir, "installed");
+    stageCleanInstalledRoot(installedRoot, false);
+    const beamLocal: Aabb = { minX: 0, minY: 0, minZ: 5, maxX: 4, maxY: 2, maxZ: 7 };
+    const scopeBox: Aabb = { minX: -2, minY: -2, minZ: 0, maxX: 16, maxY: 16, maxZ: 12 };
+    const stateRef = { hostRevision: 40, linkRevision: 12, toHost: IDENTITY };
+    const booted = await bootInstalledHostGraph({
+      workDir: dir,
+      installedRoot,
+      stateRef,
+      onSceneCall: (_body, sd) => {
+        const staged = stageRevitCapture({
+          stateDir: sd,
+          hostRevision: stateRef.hostRevision,
+          linkRevision: stateRef.linkRevision,
+          toHost: IDENTITY,
+          scope: scopeBox,
+          nativeIfcElements: [
+            {
+              elementId: 91001,
+              subjectUniqueId: "rvt-ifc-beam-1",
+              category: "Structural Framing",
+              localBounds: beamLocal,
+            },
+          ],
+        });
+        return {
+          evidence: { documentKey: DOC, staging: staged.receipt },
+          scene: {
+            work: {
+              cumulativeApiHoldMilliseconds: 12,
+              longestApiHoldMilliseconds: 12,
+              directIfcFallbackReasons: ["ifc-import-transform-unavailable"],
+            },
+          },
+        };
+      },
+    });
+    const logs = captureLogs();
+    try {
+      const picAns = await booted.runInHost(
+        answerSpace(
+          {
+            documentKey: DOC,
+            question: {
+              kind: "scene",
+              scene: {
+                focus: [],
+                contextPaddingFt: 0,
+                contextRepresentation: "meshes",
+                bounds: scopeBox,
+              },
+            },
+          },
+          null,
+          true,
+        ).pipe(Effect.provide(logs.layer)),
+      );
+      expect(picAns.status).toBe("answered");
+      const renderedLogs = logs.lines.map((l) => String(l.message));
+      expect(
+        renderedLogs.some(
+          (m) =>
+            m.includes("space.picture.ifc-fallback") &&
+            m.includes("ifc-import-transform-unavailable"),
+        ),
+        `Expected explicit discovery fallback log line, got: ${JSON.stringify(renderedLogs)}`,
+      ).toBe(true);
+    } finally {
+      await booted.cleanup();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

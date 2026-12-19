@@ -26,7 +26,27 @@ const DEFAULT_SINGLE_DEADLINE_MS = 25_000;
 const MIN_DEADLINE_MS = 5_000;
 const MAX_DEADLINE_MS = 29_000;
 const RUNNER_SHUTDOWN_MARGIN_MS = 4_000;
+const POSITIVE_TICKS_DECIMAL = /^[1-9]\d{0,18}$/;
 const textDecoder = new TextDecoder();
+
+/** Generate one 32-lowercase-hex staging token owned solely by this reconciliation call. */
+function generateOwnedStagingToken(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += bytes[i]!.toString(16).padStart(2, "0");
+  return out;
+}
+
+const privateManifestTicksSchema = z.looseObject({
+  sources: z
+    .array(
+      z.looseObject({
+        fileLastWriteUtcTicks: z.string().regex(POSITIVE_TICKS_DECIMAL),
+      }),
+    )
+    .min(1),
+});
 
 const reconcileSourceReceiptSchema = z.looseObject({
   linkDocumentKey: z.string(),
@@ -203,6 +223,18 @@ export const reconcileStagedDirectIfc = Effect.fn("Space.reconcileStagedDirectIf
     }
     const expectedSourcesKey = sourcesKey(parsedBasisSources.data.basis.sources);
 
+    // Lossless 64-bit .NET ticks guard: refuse numeric/zero ticks before invoking Runner so JS float64
+    // precision loss can never silently corrupt or disable staleness verification.
+    if (!privateManifestTicksSchema.safeParse(privateManifest).success) {
+      return {
+        kind: "fallback",
+        fallbackReason: "ifc-manifest-invalid",
+        reasons: [
+          "Private direct-IFC staging manifest lacked lossless positive decimal fileLastWriteUtcTicks; falling back to native Revit.",
+        ],
+      } satisfies ReconcileStagedDirectIfcOutcome;
+    }
+
     // Pair verified native chunk bytes with their receipt digests in exact receipt order.
     const nativeChunks = parsedReceipt.data.chunks.map((meta, idx) => ({
       sha256: meta.sha256,
@@ -219,129 +251,170 @@ export const reconcileStagedDirectIfc = Effect.fn("Space.reconcileStagedDirectIf
       Math.floor((singleDeadlineMs - RUNNER_SHUTDOWN_MARGIN_MS) / 1000),
     );
 
-    const runner = yield* SpaceRunner;
-    const runnerResult = yield* runner
-      .replay({
-        request: {
-          schemaVersion: 1,
-          snapshot: baseSnapshot,
-          question: {
-            kind: "reconcile-ifc-direct",
-            reconcileIfcDirect: {
-              privateManifest,
-              mode: "hybrid",
-              threads: 4,
-              deadlineSeconds: runnerDeadlineSeconds,
+    const inbox = yield* SpaceStagingInbox;
+    const outputStagingToken = generateOwnedStagingToken();
+    let published = false;
+
+    const runWithOwnedStaging = Effect.gen(function* () {
+      const runner = yield* SpaceRunner;
+      const runnerResult = yield* runner
+        .replay({
+          request: {
+            schemaVersion: 1,
+            snapshot: baseSnapshot,
+            question: {
+              kind: "reconcile-ifc-direct",
+              reconcileIfcDirect: {
+                privateManifest,
+                mode: "hybrid",
+                threads: 4,
+                deadlineSeconds: runnerDeadlineSeconds,
+                outputStagingToken,
+              },
             },
           },
-        },
-        chunks: nativeChunks,
-        timeoutMs: singleDeadlineMs,
-        signal: args.signal,
-      })
-      .pipe(Effect.result);
+          chunks: nativeChunks,
+          timeoutMs: singleDeadlineMs,
+          signal: args.signal,
+        })
+        .pipe(Effect.result);
 
-    if (runnerResult._tag === "Failure") {
-      const err: SpaceRunnerError = runnerResult.failure;
-      if (err.code === "cancelled") {
+      if (runnerResult._tag === "Failure") {
+        const err: SpaceRunnerError = runnerResult.failure;
+        if (err.code === "cancelled") {
+          return yield* new Refused({
+            problem: "space.cancelled",
+            status: 499,
+            message: "Direct-IFC reconciliation was cancelled.",
+          });
+        }
+        return {
+          kind: "fallback",
+          fallbackReason: `ifc-runner-${err.code}`,
+          reasons: [sanitizeDiagnostic(err.message)],
+        } satisfies ReconcileStagedDirectIfcOutcome;
+      }
+
+      const envelope = reconcileEnvelopeSchema.safeParse(runnerResult.success);
+      if (
+        !envelope.success ||
+        envelope.data.status !== "answered" ||
+        !envelope.data.reconcileIfcDirect
+      ) {
+        const reason = envelope.success
+          ? sanitizeDiagnostic(
+              envelope.data.gap?.reason ??
+                "Runner returned a gap during direct-IFC reconciliation.",
+            )
+          : "Runner returned an invalid reconcile-ifc-direct response.";
+        return {
+          kind: "fallback",
+          fallbackReason: "ifc-runner-invalid-response",
+          reasons: [reason],
+        } satisfies ReconcileStagedDirectIfcOutcome;
+      }
+
+      const answer = envelope.data.reconcileIfcDirect;
+      // Defense-in-depth: direct-IFC reconciliation must NEVER claim native clearance/write authority.
+      if (answer.canAuthorizeNativeClearanceOrWrite) {
+        if (answer.staging) yield* discardStagingReceipt(answer.staging);
+        return yield* new Refused({
+          problem: "space.ifc-authority-violation",
+          status: 500,
+          message: "Direct-IFC reconciliation illegally claimed native write/clearance authority.",
+        });
+      }
+
+      if (answer.status !== "reconciled" || !answer.staging?.snapshot) {
+        if (answer.staging) yield* discardStagingReceipt(answer.staging);
+        const fallbackReason = answer.fallbackReason ?? "ifc-reconciliation-incomplete";
+        return {
+          kind: "fallback",
+          fallbackReason,
+          reasons: answer.reasons.length
+            ? answer.reasons.map(sanitizeDiagnostic)
+            : [`Direct-IFC reconciliation fell back to native Revit (${fallbackReason}).`],
+        } satisfies ReconcileStagedDirectIfcOutcome;
+      }
+
+      if (answer.staging.token !== outputStagingToken) {
+        yield* discardStagingReceipt(answer.staging);
+        return {
+          kind: "fallback",
+          fallbackReason: "ifc-staging-token-mismatch",
+          reasons: [
+            "Runner staged direct-IFC output under an unexpected token; discarded and falling back to native Revit.",
+          ],
+        } satisfies ReconcileStagedDirectIfcOutcome;
+      }
+
+      // Freshness recheck BEFORE committing to SpaceObservations: verify document opening, host revision,
+      // and live source inventory STILL match the captured EvidenceBasis (and check cancellation after
+      // every async step so cancellation during roster/status never commits rows or leaves orphan staging).
+      if (args.signal?.aborted) {
         return yield* new Refused({
           problem: "space.cancelled",
           status: 499,
-          message: "Direct-IFC reconciliation was cancelled.",
+          message: "Direct-IFC reconciliation was cancelled before freshness recheck.",
         });
       }
+
+      const currentOpening = liveModelState(yield* (yield* RevitFleet).roster, args.state.host.key);
+      if (args.signal?.aborted) {
+        return yield* new Refused({
+          problem: "space.cancelled",
+          status: 499,
+          message: "Direct-IFC reconciliation was cancelled during roster check.",
+        });
+      }
+
+      const hostStillMatches =
+        currentOpening !== null &&
+        currentOpening.kind === "open" &&
+        canonicalRouteInput(currentOpening.host) === canonicalRouteInput(args.state.host);
+      const freshSources = hostStillMatches ? yield* sourcesNowFresh(currentOpening) : null;
+      if (args.signal?.aborted) {
+        return yield* new Refused({
+          problem: "space.cancelled",
+          status: 499,
+          message: "Direct-IFC reconciliation was cancelled during freshness recheck.",
+        });
+      }
+
+      if (!hostStillMatches || freshSources === null || freshSources !== expectedSourcesKey) {
+        return {
+          kind: "stale",
+          reason:
+            "Model opening, host revision, or loaded link sources changed during direct-IFC reconciliation; discarded without committing.",
+        } satisfies ReconcileStagedDirectIfcOutcome;
+      }
+
+      const observationId = yield* publishStagedCapture(
+        answer.staging,
+        OBSERVED,
+        args.supersedes ?? [],
+      );
+      published = true;
+      if (!observationId) {
+        return {
+          kind: "fallback",
+          fallbackReason: "ifc-staging-empty",
+          reasons: ["Reconciled direct-IFC staging produced no persisted observation."],
+        } satisfies ReconcileStagedDirectIfcOutcome;
+      }
+
       return {
-        kind: "fallback",
-        fallbackReason: `ifc-runner-${err.code}`,
-        reasons: [sanitizeDiagnostic(err.message)],
+        kind: "reconciled",
+        observationId,
+        route: answer.route === "ifcopenshell-helper" ? "ifcopenshell-helper" : "csharp-fast",
+        sources: answer.sources,
       } satisfies ReconcileStagedDirectIfcOutcome;
-    }
+    });
 
-    const envelope = reconcileEnvelopeSchema.safeParse(runnerResult.success);
-    if (
-      !envelope.success ||
-      envelope.data.status !== "answered" ||
-      !envelope.data.reconcileIfcDirect
-    ) {
-      const reason = envelope.success
-        ? sanitizeDiagnostic(
-            envelope.data.gap?.reason ?? "Runner returned a gap during direct-IFC reconciliation.",
-          )
-        : "Runner returned an invalid reconcile-ifc-direct response.";
-      return {
-        kind: "fallback",
-        fallbackReason: "ifc-runner-invalid-response",
-        reasons: [reason],
-      } satisfies ReconcileStagedDirectIfcOutcome;
-    }
-
-    const answer = envelope.data.reconcileIfcDirect;
-    // Defense-in-depth: direct-IFC reconciliation must NEVER claim native clearance/write authority.
-    if (answer.canAuthorizeNativeClearanceOrWrite) {
-      if (answer.staging) yield* discardStagingReceipt(answer.staging);
-      return yield* new Refused({
-        problem: "space.ifc-authority-violation",
-        status: 500,
-        message: "Direct-IFC reconciliation illegally claimed native write/clearance authority.",
-      });
-    }
-
-    if (answer.status !== "reconciled" || !answer.staging?.snapshot) {
-      if (answer.staging) yield* discardStagingReceipt(answer.staging);
-      const fallbackReason = answer.fallbackReason ?? "ifc-reconciliation-incomplete";
-      return {
-        kind: "fallback",
-        fallbackReason,
-        reasons: answer.reasons.length
-          ? answer.reasons.map(sanitizeDiagnostic)
-          : [`Direct-IFC reconciliation fell back to native Revit (${fallbackReason}).`],
-      } satisfies ReconcileStagedDirectIfcOutcome;
-    }
-
-    // Freshness recheck BEFORE committing to SpaceObservations: verify document opening, host revision,
-    // and live source inventory STILL match the captured EvidenceBasis (and check cancellation).
-    if (args.signal?.aborted) {
-      yield* discardStagingReceipt(answer.staging);
-      return yield* new Refused({
-        problem: "space.cancelled",
-        status: 499,
-        message: "Direct-IFC reconciliation was cancelled before commit.",
-      });
-    }
-
-    const currentOpening = liveModelState(yield* (yield* RevitFleet).roster, args.state.host.key);
-    const hostStillMatches =
-      currentOpening !== null &&
-      currentOpening.kind === "open" &&
-      canonicalRouteInput(currentOpening.host) === canonicalRouteInput(args.state.host);
-    const freshSources = hostStillMatches ? yield* sourcesNowFresh(currentOpening) : null;
-    if (!hostStillMatches || freshSources === null || freshSources !== expectedSourcesKey) {
-      yield* discardStagingReceipt(answer.staging);
-      return {
-        kind: "stale",
-        reason:
-          "Model opening, host revision, or loaded link sources changed during direct-IFC reconciliation; discarded without committing.",
-      } satisfies ReconcileStagedDirectIfcOutcome;
-    }
-
-    const observationId = yield* publishStagedCapture(
-      answer.staging,
-      OBSERVED,
-      args.supersedes ?? [],
+    return yield* runWithOwnedStaging.pipe(
+      Effect.ensuring(
+        Effect.suspend(() => (published ? Effect.void : inbox.discardToken(outputStagingToken))),
+      ),
     );
-    if (!observationId) {
-      return {
-        kind: "fallback",
-        fallbackReason: "ifc-staging-empty",
-        reasons: ["Reconciled direct-IFC staging produced no persisted observation."],
-      } satisfies ReconcileStagedDirectIfcOutcome;
-    }
-
-    return {
-      kind: "reconciled",
-      observationId,
-      route: answer.route === "ifcopenshell-helper" ? "ifcopenshell-helper" : "csharp-fast",
-      sources: answer.sources,
-    } satisfies ReconcileStagedDirectIfcOutcome;
   },
 );

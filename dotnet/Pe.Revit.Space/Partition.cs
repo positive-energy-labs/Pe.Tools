@@ -1,4 +1,5 @@
 using Pe.Revit.Loader.Documents;
+using Pe.Space.Ifc;
 namespace Pe.Revit.Space;
 
 /// <summary>One operation's source triangles, tags, and query tree.</summary>
@@ -38,7 +39,9 @@ internal sealed class Partition {
     internal Dictionary<string, Aabb> KnownBounds { get; } = new(StringComparer.Ordinal);
     internal List<SpaceAcquisitionStore.RegionEntry> SessionEntries { get; } = [];
     internal List<IfcDirectPendingElement> PendingDirectIfc { get; } = [];
+    internal bool HasDirectIfcDuplicateGuidFallback { get; private set; }
     private readonly HashSet<string> _pendingDirectIfcGuids = new(StringComparer.Ordinal);
+    private HashSet<string>? _ambiguousDirectIfcGuids;
     /// <summary>Every element this operation read, with its whole source-local capture when it has one: what a staged
     ///     <see cref="SpaceSnapshot" /> exports, taken during the acquisition, never from evictable session memory later.</summary>
     internal List<CapturedElement> Captured { get; } = [];
@@ -391,16 +394,28 @@ internal sealed class Partition {
 
     /// <summary>
     ///     Defers an eligible IFC link element to private external IFC reconciliation behind <c>Pe.Space.Runner</c>
-    ///     without calling native <c>get_Geometry</c>. Returns <see langword="false" /> (so the caller falls back
-    ///     to native <c>CaptureScene</c>) if the partition is ineligible, the element lacks a unique <c>IFC_GUID</c>,
-    ///     or native link-local bounds are unavailable.
+    ///     without calling native <c>get_Geometry</c>. Scans the complete link document non-type inventory once via
+    ///     <see cref="IfcDirectReconciler.FindAmbiguousNativeIfcGuids" /> so ANY duplicate <c>IFC_GUID</c> excludes
+    ///     BOTH the first and every subsequent element (never leaving the first duplicate deferred). Returns
+    ///     <see langword="false" /> (so the caller falls back to native <c>CaptureScene</c>) whenever the partition
+    ///     is ineligible, the element lacks a unique <c>IFC_GUID</c> across the complete link document, or native
+    ///     link-local bounds are unavailable.
     /// </summary>
     internal bool TryDeferToDirectIfc(Element element, Aabb hostBounds, bool isFocus) {
         if (!this.DirectIfc.IsEligible || !this.CanUseSession) return false;
         var ifcGuid = IfcLinkDiscovery.ReadIfcGuid(element);
         if (string.IsNullOrWhiteSpace(ifcGuid)) return false;
         if (this.LocalBounds(element) is not { } localBounds) return false;
-        if (!this._pendingDirectIfcGuids.Add(ifcGuid!)) return false;
+
+        this._ambiguousDirectIfcGuids ??= BuildAmbiguousDirectIfcGuids(this.Doc);
+        if (this._ambiguousDirectIfcGuids.Contains(ifcGuid!)) {
+            this.HasDirectIfcDuplicateGuidFallback = true;
+            return false;
+        }
+        if (!this._pendingDirectIfcGuids.Add(ifcGuid!)) {
+            this.HasDirectIfcDuplicateGuidFallback = true;
+            return false;
+        }
 
         var acq = new Acquisition(this.Placement, element.UniqueId, AcquisitionOutcome.Approximate, AcquisitionReason.None);
         this.Outcomes.Add(acq);
@@ -414,6 +429,12 @@ internal sealed class Partition {
             element.Id.Value(), element.UniqueId, ifcGuid!, element.Category?.Name, catId, role,
             localBounds, hostBounds, isFocus));
         return true;
+    }
+
+    private static HashSet<string> BuildAmbiguousDirectIfcGuids(Document doc) {
+        using var collector = new FilteredElementCollector(doc).WhereElementIsNotElementType();
+        return IfcDirectReconciler.FindAmbiguousNativeIfcGuids(
+            collector.Select(el => (el.Id.Value(), IfcLinkDiscovery.ReadIfcGuid(el))));
     }
 
     /// <summary>Takes ownership of one triangle array and its rows, then derives the range map,

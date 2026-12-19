@@ -29,7 +29,11 @@ import { FeedDepsNoopLayer } from "../reads/index.ts";
 import { NO_INPUTS, observedLabel } from "../selection/schema.ts";
 import { CheckpointHistory, RevitFleet, RevitRead, type FleetDocument } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
-import { hasPrivateDirectIfcStaging, reconcileStagedDirectIfc } from "./direct-ifc.ts";
+import {
+  hasPrivateDirectIfcStaging,
+  reconcileStagedDirectIfc,
+  sanitizeDiagnostic,
+} from "./direct-ifc.ts";
 import { activeSet, capturesNow, liveModelState, type LiveModelState } from "./live-state.ts";
 import { SpaceObservations } from "./observations.ts";
 import { evidenceOf, ingestSpaceStaging } from "./staging.ts";
@@ -223,6 +227,16 @@ const acquire = Effect.fn("Space.acquire")(function* (
         ingestedId = (evidenceOf(ingested)?.observationId as string | null) ?? null;
       }
     } else {
+      if (representation === "prefer-direct") {
+        const discoveryReasons = (
+          work as { directIfcFallbackReasons?: ReadonlyArray<string> } | undefined
+        )?.directIfcFallbackReasons;
+        if (discoveryReasons && discoveryReasons.length > 0) {
+          yield* Effect.logInfo(
+            `space.picture.ifc-fallback reason=${sanitizeDiagnostic(discoveryReasons.join(","))} detail=native-discovery-fallback`,
+          );
+        }
+      }
       const ingested = yield* ingestSpaceStaging(answer.body as unknown, activeSupersedes);
       ingestedId = (evidenceOf(ingested)?.observationId as string | null) ?? null;
     }

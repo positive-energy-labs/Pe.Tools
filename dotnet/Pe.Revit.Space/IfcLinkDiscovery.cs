@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.IO;
 using Autodesk.Revit.DB;
 using Pe.Shared.RevitData.Space;
+using Pe.Space.Ifc;
 
 namespace Pe.Revit.Space;
 
@@ -14,24 +16,28 @@ internal sealed record IfcLinkDiscoveryResult(
     SourceKind Kind,
     string? PrivateIfcPath,
     long FileLength,
-    long FileLastWriteUtcTicks,
+    string FileLastWriteUtcTicks,
     string ReasonCode,
-    bool IdentityFrameAttested = false
+    IReadOnlyList<double>? AuthoritativeIfcToLinkTransform = null,
+    string? ImportTransformAuthority = null
 ) {
-    public static readonly IfcLinkDiscoveryResult NotIfc = new(SourceKind.RevitLink, null, 0, 0, "not-ifc", false);
+    public static readonly IfcLinkDiscoveryResult NotIfc = new(SourceKind.RevitLink, null, 0, "0", "not-ifc");
     public bool IsEligible =>
         this.Kind == SourceKind.IfcLink
         && !string.IsNullOrWhiteSpace(this.PrivateIfcPath)
-        && this.IdentityFrameAttested;
+        && this.FileLength > 0
+        && IfcDirectReconciler.TryParsePositiveTicks(this.FileLastWriteUtcTicks, out _)
+        && this.AuthoritativeIfcToLinkTransform is { Count: 16 }
+        && !string.IsNullOrWhiteSpace(this.ImportTransformAuthority);
 }
 
 /// <summary>
 ///     Narrow native IFC link discovery owned by <c>Pe.Revit.Space</c>.
 ///     Classifies IFC links strictly from Revit's own external reference APIs
 ///     (<see cref="ExternalResourceTypes.BuiltInExternalResourceTypes.IFCLink" /> and direct <c>.ifc</c>
-///     <see cref="ExternalFileReference" />) and attests whether the loaded link document's internal frame
-///     has an unshifted, unrotated identity project location/base point. Never guesses neighboring filenames
-///     (never strips <c>.RVT</c>) and never infers IFC identity from <c>Document.Title</c>.
+///     <see cref="ExternalFileReference" />). Never guesses neighboring filenames (never strips <c>.RVT</c>),
+///     never infers IFC identity from <c>Document.Title</c>, and NEVER infers the IFC-to-link import transform
+///     from <c>ActiveProjectLocation</c>, <c>BasePoint</c>, or element bounds.
 /// </summary>
 internal static class IfcLinkDiscovery {
     internal static IfcLinkDiscoveryResult ResolveLink(RevitLinkType? linkType, Document? linkDocument = null) {
@@ -45,15 +51,15 @@ internal static class IfcLinkDiscovery {
                 && refs.TryGetValue(ifcResourceType, out var ifcRef)
                 && ifcRef is not null) {
                 if (!ifcRef.IsValidReference(ifcResourceType))
-                    return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, 0, "invalid-reference");
+                    return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, "0", "ifc-reference-invalid");
                 if (ifcRef.GetResourceVersionStatus() == ResourceVersionStatus.OutOfDate)
-                    return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, 0, "out-of-date");
+                    return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, "0", "ifc-reference-out-of-date");
 
                 var candidate = ExtractLocalIfcPath(ifcRef);
                 if (candidate is null)
-                    return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, 0, "unresolvable");
+                    return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, "0", "ifc-file-unresolvable");
 
-                return StatVerifiedLocalIfc(candidate, IsIdentityLinkFrame(linkDocument));
+                return StatVerifiedLocalIfc(candidate, linkDocument);
             }
         } catch {
             // Fall through to ExternalFileReference inspection without leaking private paths.
@@ -70,7 +76,7 @@ internal static class IfcLinkDiscovery {
                         var visible = ModelPathUtils.ConvertModelPathToUserVisiblePath(absPath);
                         if (!string.IsNullOrWhiteSpace(visible)
                             && visible.EndsWith(".ifc", StringComparison.OrdinalIgnoreCase)) {
-                            return StatVerifiedLocalIfc(visible, IsIdentityLinkFrame(linkDocument));
+                            return StatVerifiedLocalIfc(visible, linkDocument);
                         }
                     }
                 }
@@ -80,27 +86,6 @@ internal static class IfcLinkDiscovery {
         }
 
         return IfcLinkDiscoveryResult.NotIfc;
-    }
-
-    /// <summary>
-    ///     Independently attests from Revit's own loaded link <see cref="Document" /> whether its internal origin
-    ///     is unshifted and unrotated relative to its <see cref="BasePoint" /> (Project Base Point) and
-    ///     <see cref="ProjectLocation" />. When Revit reports any non-identity link frame or cannot verify it,
-    ///     returns <see langword="false" /> so direct IFC falls back to native Revit instead of guessing a shift.
-    /// </summary>
-    internal static bool IsIdentityLinkFrame(Document? linkDoc) {
-        if (linkDoc is null) return false;
-        try {
-            var loc = linkDoc.ActiveProjectLocation;
-            if (loc is null || !loc.GetTotalTransform().AlmostEqual(Transform.Identity))
-                return false;
-            var pbp = BasePoint.GetProjectBasePoint(linkDoc);
-            if (pbp is null || !pbp.Position.IsAlmostEqualTo(XYZ.Zero))
-                return false;
-            return true;
-        } catch {
-            return false;
-        }
     }
 
     /// <summary>Reads Revit's native <see cref="BuiltInParameter.IFC_GUID" /> (or string IfcGUID parameter) on a link element.</summary>
@@ -144,18 +129,23 @@ internal static class IfcLinkDiscovery {
         return trimmed;
     }
 
-    private static IfcLinkDiscoveryResult StatVerifiedLocalIfc(string localPath, bool identityFrameAttested) {
+    private static IfcLinkDiscoveryResult StatVerifiedLocalIfc(string localPath, Document? linkDocument) {
         try {
             if (!File.Exists(localPath))
-                return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, 0, "unresolvable");
+                return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, "0", "ifc-file-unresolvable");
             var info = new FileInfo(localPath);
-            if (info.Length <= 0)
-                return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, 0, "unresolvable");
-            if (!identityFrameAttested)
-                return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, info.Length, info.LastWriteTimeUtc.Ticks, "frame-unattested", false);
-            return new IfcLinkDiscoveryResult(SourceKind.IfcLink, info.FullName, info.Length, info.LastWriteTimeUtc.Ticks, "direct", true);
+            if (info.Length <= 0 || info.LastWriteTimeUtc.Ticks <= 0)
+                return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, "0", "ifc-file-unresolvable");
+            var ticksStr = info.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture);
+            // Revit's public API does not expose an authoritative persisted IFC-to-link import transform on
+            // linked .ifc.RVT documents, and ActiveProjectLocation / BasePoint do NOT establish the transform
+            // Revit's IFC importer applied. Default to explicit path-free native fallback rather than inferring
+            // or fitting a transform.
+            _ = linkDocument;
+            return new IfcLinkDiscoveryResult(
+                SourceKind.IfcLink, null, info.Length, ticksStr, "ifc-import-transform-unavailable");
         } catch {
-            return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, 0, "unresolvable");
+            return new IfcLinkDiscoveryResult(SourceKind.IfcLink, null, 0, "0", "ifc-file-unresolvable");
         }
     }
 }

@@ -327,8 +327,9 @@ public sealed record IfcDirectPendingElement(
 );
 
 /// <summary>One Revit-attested IFC link placement bound to its exact document opening, revision, rigid transform,
-/// and private local external IFC path. Lives strictly inside private ephemeral staging (<c>ifc-direct.json</c>);
-/// <see cref="PrivateIfcPath" /> must NEVER appear in durable snapshots, SQLite, PSC1, public receipts, errors, or logs.</summary>
+/// authoritative IFC-to-link import transform, and private local external IFC path. Lives strictly inside private
+/// ephemeral staging (<c>ifc-direct.json</c>); <see cref="PrivateIfcPath" /> must NEVER appear in durable snapshots,
+/// SQLite, PSC1, public receipts, errors, or logs.</summary>
 public sealed record IfcDirectSourceBinding(
     int SourceIndex,
     Placement Placement,
@@ -340,9 +341,10 @@ public sealed record IfcDirectSourceBinding(
     IReadOnlyList<double> ToHost,
     string PrivateIfcPath,
     long FileLength,
-    long FileLastWriteUtcTicks,
+    string FileLastWriteUtcTicks,
     IReadOnlyList<IfcDirectPendingElement> Elements,
-    bool IfcToLinkIdentityAttested = false
+    IReadOnlyList<double>? AuthoritativeIfcToLinkTransform = null,
+    string? ImportTransformAuthority = null
 );
 
 /// <summary>Private ephemeral staging manifest written by Revit beside <c>snapshot.json</c> inside
@@ -362,7 +364,8 @@ public sealed record ReconcileIfcDirectRequest(
     IfcDirectStagingManifest PrivateManifest,
     IfcIngestMode Mode = IfcIngestMode.Hybrid,
     int Threads = 4,
-    double DeadlineSeconds = 20.0
+    double DeadlineSeconds = 20.0,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] string? OutputStagingToken = null
 );
 
 /// <summary>Sanitized per-source reconciliation receipt. Contains ZERO file paths.</summary>

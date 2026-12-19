@@ -101,7 +101,8 @@ public sealed class SpaceIfcHybridWiringTests {
         long? overrideFileLength = null,
         long? overrideLastWriteTicks = null,
         IReadOnlyList<CoverageGap>? extraCoverage = null,
-        bool identityFrameAttested = true
+        Frame3? authoritativeIfcToLink = null,
+        bool omitImportTransform = false
     ) {
         var fi = new FileInfo(ifcFilePath);
         var chunks = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -131,6 +132,10 @@ public sealed class SpaceIfcHybridWiringTests {
             new(0, SourceKind.Host, new Placement("host-doc", null), "host-doc", hostElements, null, "HostModel", "local")
         };
         var manifestBindings = new List<IfcDirectSourceBinding>();
+        var effectiveIfcToLink = omitImportTransform ? null : (authoritativeIfcToLink ?? Frame3.Identity).ToMatrix();
+        var effectiveAuthority = omitImportTransform ? null : "test-authoritative-import-transform";
+        var ticksValue = overrideLastWriteTicks ?? (fi.Exists ? fi.LastWriteTimeUtc.Ticks : FixedTime.Ticks);
+        var ticksString = ticksValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         for (var idx = 0; idx < linkPlacements.Length; idx++) {
             var (linkUid, toHost) = linkPlacements[idx];
@@ -162,9 +167,10 @@ public sealed class SpaceIfcHybridWiringTests {
                 sourceIndex, placement, "ifc-link-doc", 9001 + idx, "revit-link-v7", 7, LinkFence,
                 toHost.ToMatrix(), ifcFilePath,
                 overrideFileLength ?? (fi.Exists ? fi.Length : 123),
-                overrideLastWriteTicks ?? (fi.Exists ? fi.LastWriteTimeUtc.Ticks : FixedTime.Ticks),
+                ticksString,
                 pendingList,
-                identityFrameAttested));
+                effectiveIfcToLink,
+                effectiveAuthority));
         }
 
         var rules = new SpaceCaptureRules(
@@ -453,17 +459,26 @@ public sealed class SpaceIfcHybridWiringTests {
             Assert.That(rDup.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
             Assert.That(rDup.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-duplicate-guid"));
 
-            // 3) Unattested frame (IfcToLinkIdentityAttested = false) on a symmetric cube -> NEVER accepts identity from bounds alone!
+            // 3) Missing authoritative IFC-to-link transform on a symmetric cube -> NEVER accepts identity from bounds alone!
             var symCubeIfc = Path.Combine(tempDir, "sym-cube.ifc");
             File.WriteAllText(symCubeIfc, StepEnvelope(FootUnit,
                 PolygonalBox(20, "IFCBEAM", "G1_SYM_CUBE_00000001", 0, 0, 0, 2, 2, 2)), new UTF8Encoding(false));
             var (snapUnattested, chunksUnattested, manUnattested) = BuildRevitPendingCapture(symCubeIfc, scope,
                 [("G1_SYM_CUBE_00000001", 1, "rvt-sym-1", "Structural Framing", new Aabb(0, 0, 0, 2, 2, 2), false)],
                 [("link-1", Frame3.Identity)],
-                identityFrameAttested: false);
+                omitImportTransform: true);
             var rUnattested = IfcDirectReconciler.Execute(snapUnattested, chunksUnattested, new ReconcileIfcDirectRequest(manUnattested), null, null);
             Assert.That(rUnattested.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
-            Assert.That(rUnattested.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-frame-unattested"));
+            Assert.That(rUnattested.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-import-transform-unavailable"));
+
+            // 3a) Non-identity rigid authoritative IFC-to-link transform reconciles cleanly WITHOUT fitting!
+            var shiftedImportFrame = new Frame3(new Vec3(10, 0, 0), new Vec3(1, 0, 0), new Vec3(0, 1, 0), new Vec3(0, 0, 1));
+            var (snapAuthShift, chunksAuthShift, manAuthShift) = BuildRevitPendingCapture(oneBeamIfc, scope,
+                [("G1_PRESENT_000000001", 1, "rvt-1", "Structural Framing", new Aabb(10, 0, 5, 14, 2, 7), false)],
+                [("link-1", Frame3.Identity)],
+                authoritativeIfcToLink: shiftedImportFrame);
+            var rAuthShift = IfcDirectReconciler.Execute(snapAuthShift, chunksAuthShift, new ReconcileIfcDirectRequest(manAuthShift), null, null);
+            Assert.That(rAuthShift.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.Reconciled));
 
             // 3b) Single element displaced by 0.001 ft (> float32 ULP bound ~1.9e-5 ft) -> NEVER invents a shift (ifc-frame-mismatch)!
             var subMmShiftBox = new Aabb(0.001, 0, 5, 4.001, 2, 7);
@@ -580,6 +595,181 @@ public sealed class SpaceIfcHybridWiringTests {
                 stageSnapshot: null);
             Assert.That(rBadDeflection.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
             Assert.That(rBadDeflection.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-helper-corrupt-output"));
+        } finally {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Test]
+    public void Review3Repro_F1_DotNetTicksSurviveJsJsonRoundtrip_AndZeroTicksRefused() {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"pe-g1-r3-f1-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try {
+            var scope = new Aabb(-5, -5, -5, 20, 20, 20);
+            var ifcPath = Path.Combine(tempDir, "ticks-beam.ifc");
+            File.WriteAllText(ifcPath, StepEnvelope(FootUnit,
+                PolygonalBox(20, "IFCBEAM", "G1_TICKS_BEAM_000001", 0, 0, 5, 4, 2, 7)), new UTF8Encoding(false));
+            // Real nonzero .NET timestamp with non-zero low decimal digits (> 2^53).
+            File.SetLastWriteTimeUtc(ifcPath, new DateTime(639386700000123456L, DateTimeKind.Utc));
+
+            var beamBox = new Aabb(0, 0, 5, 4, 2, 7);
+            var (snap, chunks, man) = BuildRevitPendingCapture(ifcPath, scope,
+                [("G1_TICKS_BEAM_000001", 100, "rvt-ticks-1", "Structural Framing", beamBox, false)],
+                [("link-ticks", Frame3.Identity)]);
+
+            // Roundtrip real serialized IfcDirectStagingManifest through Node.js JSON.parse -> JSON.stringify
+            // (identical to Host direct-ifc.ts reading ifc-direct.json and re-serializing to Pe.Space.Runner).
+            var wireJson = JsonConvert.SerializeObject(man, WireSettings);
+            var psi = new ProcessStartInfo("node") {
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            psi.ArgumentList.Add("-e");
+            psi.ArgumentList.Add("const fs=require('fs');const o=JSON.parse(fs.readFileSync(0,'utf8'));process.stdout.write(JSON.stringify(o));");
+            using var nodeProc = Process.Start(psi)!;
+            nodeProc.StandardInput.Write(wireJson);
+            nodeProc.StandardInput.Close();
+            var roundtrippedJson = nodeProc.StandardOutput.ReadToEnd();
+            nodeProc.WaitForExit(10_000);
+            Assert.That(nodeProc.ExitCode, Is.EqualTo(0), nodeProc.StandardError.ReadToEnd());
+
+            var roundtrippedMan = JsonConvert.DeserializeObject<IfcDirectStagingManifest>(roundtrippedJson, WireSettings)!;
+            var rUnchanged = IfcDirectReconciler.Execute(snap, chunks, new ReconcileIfcDirectRequest(roundtrippedMan), null, null);
+            Assert.That(rUnchanged.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.Reconciled),
+                $"Unchanged file with real 64-bit .NET ticks must survive JS JSON roundtrip without precision loss (got {rUnchanged.ReconcileIfcDirect.FallbackReason}).");
+
+            // Zero ticks must NEVER disable staleness checks!
+            var zeroTicksJson = System.Text.RegularExpressions.Regex.Replace(
+                wireJson,
+                "\"fileLastWriteUtcTicks\":\\s*(?:\"[^\"]*\"|\\d+)",
+                "\"fileLastWriteUtcTicks\":\"0\"");
+            var zeroTicksMan = JsonConvert.DeserializeObject<IfcDirectStagingManifest>(zeroTicksJson, WireSettings)!;
+            var rZero = IfcDirectReconciler.Execute(snap, chunks, new ReconcileIfcDirectRequest(zeroTicksMan), null, null);
+            Assert.That(rZero.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback),
+                "Zero FileLastWriteUtcTicks must be refused (never disable staleness checks).");
+        } finally {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Test]
+    public void Review3Repro_F2_CrossAxisTolerance_FailClosed() {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"pe-g1-r3-f2-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try {
+            var scope = new Aabb(-2, -2, -2, 1_000_050, 20, 20);
+            // R3-2: Large X coordinate (~1,000,000 ft) MUST NOT inflate Z tolerance to admit a 1.5 ft Z error!
+            var farBeamIfc = Path.Combine(tempDir, "far-beam.ifc");
+            File.WriteAllText(farBeamIfc, StepEnvelope(FootUnit,
+                PolygonalBox(20, "IFCBEAM", "G1_FAR_BEAM_00000001", 1_000_000, 0, 0, 1_000_004, 2, 2)), new UTF8Encoding(false));
+            var (snapFar, chunksFar, manFar) = BuildRevitPendingCapture(farBeamIfc, scope,
+                [("G1_FAR_BEAM_00000001", 101, "rvt-far-1", "Structural Framing", new Aabb(1_000_000, 0, 1.5, 1_000_004, 2, 3.5), false)],
+                [("link-far", Frame3.Identity)]);
+            var rFar = IfcDirectReconciler.Execute(snapFar, chunksFar, new ReconcileIfcDirectRequest(manFar), null, null);
+            Assert.That(rFar.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback),
+                "Large X coordinate must NEVER inflate Z-axis precision to admit a 1.5 ft Z error.");
+            Assert.That(rFar.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-frame-mismatch"));
+        } finally {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Test]
+    public void Review3Repro_F3_SourceIdentityBindingMismatch_FailClosed() {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"pe-g1-r3-f3-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try {
+            var scope = new Aabb(-2, -2, -2, 20, 20, 20);
+            // R3-3: Mismatched SourceIndex, LinkInstanceId, or LinkRevitVersion against native source MUST fail closed!
+            var okBeamIfc = Path.Combine(tempDir, "ok-beam.ifc");
+            File.WriteAllText(okBeamIfc, StepEnvelope(FootUnit,
+                PolygonalBox(20, "IFCBEAM", "G1_ID_CHECK_00000001", 0, 0, 5, 4, 2, 7)), new UTF8Encoding(false));
+            var beamBox = new Aabb(0, 0, 5, 4, 2, 7);
+            var (snapId, chunksId, manId) = BuildRevitPendingCapture(okBeamIfc, scope,
+                [("G1_ID_CHECK_00000001", 102, "rvt-id-1", "Structural Framing", beamBox, false)],
+                [("link-id", Frame3.Identity)]);
+
+            var badSourceIndex = manId with { Sources = [manId.Sources[0] with { SourceIndex = 99 }] };
+            var rBadIdx = IfcDirectReconciler.Execute(snapId, chunksId, new ReconcileIfcDirectRequest(badSourceIndex), null, null);
+            Assert.That(rBadIdx.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback),
+                "Mismatched SourceIndex must fail closed.");
+
+            var badInstanceId = manId with { Sources = [manId.Sources[0] with { LinkInstanceId = 999999 }] };
+            var rBadInst = IfcDirectReconciler.Execute(snapId, chunksId, new ReconcileIfcDirectRequest(badInstanceId), null, null);
+            Assert.That(rBadInst.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback),
+                "Mismatched LinkInstanceId must fail closed.");
+
+            var badVersion = manId with { Sources = [manId.Sources[0] with { LinkRevitVersion = "wrong-revit-version" }] };
+            var rBadVer = IfcDirectReconciler.Execute(snapId, chunksId, new ReconcileIfcDirectRequest(badVersion), null, null);
+            Assert.That(rBadVer.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback),
+                "Mismatched LinkRevitVersion must fail closed.");
+
+            // Complete-inventory duplicate native IFC_GUID check: BOTH first and second element are excluded!
+            var ambiguous = IfcDirectReconciler.FindAmbiguousNativeIfcGuids([
+                (1001L, "G1_DUP_NATIVE_000001"),
+                (1002L, "G1_UNIQ_NATIVE_00001"),
+                (1003L, "G1_DUP_NATIVE_000001"), // second occurrence outside slice/scope still revokes first!
+                (1004L, null),
+            ]);
+            Assert.That(ambiguous.Contains("G1_DUP_NATIVE_000001"), Is.True, "Duplicate native IFC_GUID must exclude first and subsequent elements.");
+            Assert.That(ambiguous.Contains("G1_UNIQ_NATIVE_00001"), Is.False);
+        } finally {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Test]
+    public void Review3Repro_F4_SameLengthExternalReplacement_FailClosed() {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"pe-g1-r3-f4-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try {
+            var scope = new Aabb(-2, -2, -2, 20, 20, 20);
+            // R3-4: Same-length external file content replacement (with preserved mtime!) during extraction MUST fail closed!
+            var swapIfc = Path.Combine(tempDir, "same-len-swap.ifc");
+            var originalContent =
+                "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('c.ifc','2026-12-19',(''),(''),'','','');\n" +
+                "FILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n" + MeterUnit +
+                "#10=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.0,1.0);\n" +
+                "#11=IFCDIRECTION((0.,0.,1.));\n" +
+                "#12=IFCEXTRUDEDAREASOLID(#10,$,#11,2.0);\n" +
+                "#13=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#12));\n" +
+                "#14=IFCPRODUCTDEFINITIONSHAPE($,$,(#13));\n" +
+                "#15=IFCWALL('G1_SWAP_WALL_0000001',$,'A',$,$,$,#14,$);\n" +
+                "ENDSEC;\nEND-ISO-10303-21;\n";
+            var replacedSameLenContent = originalContent.Replace("'A'", "'B'");
+            Assert.That(replacedSameLenContent.Length, Is.EqualTo(originalContent.Length));
+            var origBytes = Encoding.UTF8.GetBytes(originalContent);
+            File.WriteAllBytes(swapIfc, origBytes);
+            var origWriteUtc = new FileInfo(swapIfc).LastWriteTimeUtc;
+            var origSha = SpaceGeometryChunkCodec.ComputeSha256Hex(origBytes);
+            var wallBox = new Aabb(0, 0, 0, 3.28084, 3.28084, 6.56168);
+            var wallKey = new ObservationKey("ifc-helper", "G1_SWAP_WALL_0000001", IfcDirectReconciler.SourceVersionFor(origSha), RepresentationKind.IfcDirectMesh);
+            var wallTris = SolidBoxTris(wallBox);
+            var wallRow = new PrimRow(0, 0, "ifc:G1_SWAP_WALL_0000001", "Walls", PrimKind.Solid, wallBox, wallTris.Length);
+            var wallChunk = SpaceGeometryChunkCodec.Encode(wallKey, "Walls", [wallRow], wallTris, GeometryCoordinatePrecision.Float32);
+            var (snapSwap, chunksSwap, manSwap) = BuildRevitPendingCapture(swapIfc, scope,
+                [("G1_SWAP_WALL_0000001", 103, "rvt-swap-1", "Walls", wallBox, false)],
+                [("link-swap", Frame3.Identity)]);
+
+            var rSwap = IfcDirectReconciler.Execute(snapSwap, chunksSwap, new ReconcileIfcDirectRequest(manSwap),
+                invokeHelper: (_, sha, _, _, _, _) => {
+                    // Simulate same-length replacement preserving mtime while helper runs!
+                    File.WriteAllBytes(swapIfc, Encoding.UTF8.GetBytes(replacedSameLenContent));
+                    File.SetLastWriteTimeUtc(swapIfc, origWriteUtc);
+                    return new IfcHelperResult(true, null, null,
+                        new IfcHelperOutput("pe-ifc-helper/1", "0.9.0", sha, origBytes.LongLength, "IFC2X3",
+                            false, 1, 1, 100, 1, 1, 1, [],
+                            [new IfcHelperElement("G1_SWAP_WALL_0000001", "IfcWall", "Walls", HeightRole.None, wallBox, 12, wallChunk.Ref.Sha256, wallChunk.Bytes.LongLength)],
+                            [], new Dictionary<string, byte[]> { [wallChunk.Ref.Sha256] = wallChunk.Bytes },
+                            MesherLinearDeflectionFt: 0.001 / 0.3048), 5);
+                },
+                stageSnapshot: (s, c) => new SpaceStagingReceipt("00000000000000000000000000000001", new SpaceStagedFile("s", 1), [], null));
+            Assert.That(rSwap.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback),
+                "Same-length file content replacement during extraction must fail closed with ifc-file-changed.");
+            Assert.That(rSwap.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-file-changed"));
         } finally {
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
