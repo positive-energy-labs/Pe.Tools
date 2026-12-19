@@ -15,7 +15,6 @@ import {
   spaceObservationsLayer,
   writer,
   type Command,
-  type PublishStanding,
   type Sha256,
   type VerifiedSpaceObservation,
 } from "@pe/host-core";
@@ -198,6 +197,20 @@ const wallMesh = bytes("wall-1 mesh triangles");
 const ductMesh = bytes("duct-9 mesh triangles, read once, placed twice");
 const scenePsc1 = bytes("PSC1 scene picture bytes");
 
+/** One source as Revit read it (C# `SourceObservation`, null members omitted). */
+const observedSource = (
+  basis: DocumentBasisRef,
+  linkUniqueId: string | null,
+  toHost: number[],
+) => ({
+  placement: { hostDocumentKey: hostKey, ...(linkUniqueId ? { linkUniqueId } : {}) },
+  documentKey: basis.key,
+  revision: { kind: "observed", changeRevision: basis.revision, opening: basis.fence, basis },
+  toHost,
+  availability: "loaded",
+  openWorksets: "",
+});
+
 const captureOf = (revision: number, observedAt: string, fence = opening) => {
   const host = hostBasis(revision, fence);
   const chunk = (data: Uint8Array, sourceDocumentKey: typeof hostKey, uniqueId: string) => ({
@@ -211,6 +224,7 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
   return {
     manifest: {
       schema: SPACE_OBSERVATION_SCHEMA,
+      origin: { kind: "observed" },
       inputSchema: "pe.space-capture/1",
       ruleVersion: "space-rules/1",
       observedAt,
@@ -231,23 +245,47 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
           openWorksets: "",
         })),
       ],
-      regions: [
-        {
-          hostDocumentKey: hostKey,
-          fence,
-          revision,
-          reach: { min: [0, 0, 0], max: [30, 10, 10] },
-          rules: { categories: ["Ducts", "Walls"] },
-          omissions: [],
-        },
-      ],
       chunks: [chunk(wallMesh, hostKey, "wall-1"), chunk(ductMesh, linkKey, "duct-9")],
       scene: { sha256: sha256Hex(scenePsc1), sizeBytes: scenePsc1.byteLength },
       replay: {
         schemaVersion: 1,
         observedAt,
         ruleVersion: "space-rules/1",
-        region: { hostDocumentKey: hostKey, fence, revision },
+        frame: "host-internal-ft",
+        basis: {
+          hostDocumentKey: hostKey,
+          fence,
+          revision,
+          // C# `SourceObservation`s as Newtonsoft writes them: the rows `sources` reduces.
+          sources: [
+            observedSource(host, null, moved(0)),
+            ...["link-a", "link-b"].map((linkUniqueId, i) =>
+              observedSource(linkBasis, linkUniqueId, moved(10 * (i + 1))),
+            ),
+          ],
+        },
+        searches: [
+          {
+            boxes: [{ minX: 0, minY: 0, minZ: 0, maxX: 30, maxY: 10, maxZ: 10 }],
+            detail: "mesh",
+            rules: {
+              sources: ["Host", "RevitLink"],
+              categories: ["Ducts", "Walls"],
+              kinds: ["Solid", "Mesh"],
+              layers: [],
+              exclusions: [],
+            },
+            omissions: [],
+          },
+        ],
+        coverage: [],
+        sources: [null, "link-a", "link-b"].map((linkUniqueId, sourceIndex) => ({
+          sourceIndex,
+          kind: linkUniqueId ? "RevitLink" : "Host",
+          placement: { hostDocumentKey: hostKey, linkUniqueId },
+          documentKey: linkUniqueId ? linkKey : hostKey,
+          elements: [],
+        })),
         chunks: [wallMesh, ductMesh].map((b) => ({
           sha256: sha256Hex(b),
           byteLength: b.byteLength,
@@ -258,11 +296,6 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
     scene: scenePsc1,
   };
 };
-const current = (stillCurrent = true, onStale: "refuse" | "dated" = "refuse"): PublishStanding => ({
-  standing: "current",
-  stillCurrent: () => stillCurrent,
-  onStale,
-});
 
 /** Desktop shell ports exactly as `localPortsLayer` builds them; `pool` overrides the cache pool. */
 const spaceStack = (root: string, options: { pool?: string; maxBytes?: number } = {}) => {
@@ -310,10 +343,10 @@ effectTest(
       const root = spaceRoot();
       const capture = captureOf(7, "2026-12-16T10:00:00.000Z");
       const published = yield* lifetime(root, (ctx) =>
-        Context.get(ctx, SpaceObservations).publish(capture, current()),
+        Context.get(ctx, SpaceObservations).publish(capture),
       );
       expect(published.created).toBe(true);
-      expect(published.record.standing).toBe("current");
+      expect(published.record.basisId).toMatch(/^[0-9a-f]{64}$/);
       const id = published.record.observationId;
       yield* lifetime(root, (ctx) =>
         Effect.gen(function* () {
@@ -325,16 +358,16 @@ effectTest(
             "duct-9 mesh triangles, read once, placed twice",
           ]);
           expect(read.scene).toEqual(scenePsc1);
-          expect(Option.getOrThrow(yield* store.getLatestForDocument(hostKey)).observationId).toBe(
-            id,
-          );
+          expect(
+            (yield* store.getByBasisId(published.record.basisId)).map((r) => r.observationId),
+          ).toEqual([id]);
           expect((yield* store.getByBasis(hostBasis(7))).map((r) => r.observationId)).toEqual([id]);
           // Exact basis: any one field off is a different basis, never a nearby match.
           expect(yield* store.getByBasis(hostBasis(8))).toEqual([]);
           expect(yield* store.getByBasis(hostBasis(7, reopened))).toEqual([]);
           expect(yield* store.getByBasis({ ...hostBasis(7), source: linkKey })).toEqual([]);
           // Republishing the same capture overwrites nothing.
-          const again = yield* store.publish(capture, current());
+          const again = yield* store.publish(capture);
           expect(again).toEqual({ record: published.record, created: false });
         }),
       );
@@ -343,16 +376,14 @@ effectTest(
 );
 
 effectTest(
-  "an explicit id miss is None, never the latest; missing and same-length corrupt bytes are dated gaps",
+  "an explicit id miss is None, never the latest; corrupt geometry is a dated gap and a lost picture a scoped one",
   () =>
     Effect.gen(function* () {
       const root = spaceRoot();
       yield* lifetime(root, (ctx) =>
         Effect.gen(function* () {
           const store = Context.get(ctx, SpaceObservations);
-          const { record } = yield* store.publish(captureOf(7, "2026-12-16T10:00:00.000Z"), {
-            standing: "dated",
-          });
+          const { record } = yield* store.publish(captureOf(7, "2026-12-16T10:00:00.000Z"));
           const unknown = sha256Hex("no such capture");
           expect(yield* store.getById(unknown)).toEqual(Option.none());
           expect(yield* store.readVerifiedObservation(unknown)).toEqual(Option.none());
@@ -383,19 +414,19 @@ effectTest(
           });
           writeFileSync(wall, original);
           unlinkSync(authorityPath(root, sha256Hex(scenePsc1)));
+          // A lost picture is scoped to the picture: verified geometry still replays.
           expect(
             Option.getOrThrow(yield* store.readVerifiedObservation(record.observationId)),
-          ).toEqual({
-            kind: "gap",
+          ).toMatchObject({
+            kind: "verified",
             record,
-            gaps: [
-              {
-                role: "scene",
-                sha256: sha256Hex(scenePsc1),
-                reason: "missing",
-                observedAt: "2026-12-16T10:00:00.000Z",
-              },
-            ],
+            scene: null,
+            sceneGap: {
+              role: "scene",
+              sha256: sha256Hex(scenePsc1),
+              reason: "missing",
+              observedAt: "2026-12-16T10:00:00.000Z",
+            },
           });
           // A corrupt manifest is a gap too, never a parse of damaged text.
           const manifestPath = authorityPath(root, record.observationId);
@@ -459,7 +490,7 @@ effectTest(
           Effect.gen(function* () {
             const ctx = yield* Layer.build(stack);
             const fiber = yield* Effect.forkChild(
-              Context.get(ctx, SpaceObservations).publish(capture, current()),
+              Context.get(ctx, SpaceObservations).publish(capture),
             );
             if (mode === "hold") {
               yield* Deferred.await(landed);
@@ -477,8 +508,8 @@ effectTest(
       yield* lifetime(root, (ctx) =>
         Effect.gen(function* () {
           const store = Context.get(ctx, SpaceObservations);
-          expect(yield* store.getLatestForDocument(hostKey)).toEqual(Option.none());
-          const { record } = yield* store.publish(capture, current());
+          expect(yield* store.getByBasis(hostBasis(7))).toEqual([]);
+          const { record } = yield* store.publish(capture);
           verified(yield* store.readVerifiedObservation(record.observationId));
         }),
       );
@@ -487,53 +518,36 @@ effectTest(
 );
 
 effectTest(
-  "a changed opening cannot stamp a capture current; a coherent older capture stays dated",
+  "every capture is evidence of its own opening and model state; a mosaic is refused whole",
   () =>
     Effect.gen(function* () {
       const root = spaceRoot();
       yield* lifetime(root, (ctx) =>
         Effect.gen(function* () {
           const store = Context.get(ctx, SpaceObservations);
-          const newer = yield* store.publish(
-            captureOf(9, "2026-12-16T11:00:00.000Z", reopened),
-            current(),
-          );
-          expect(newer.record.standing).toBe("current");
-          // The live opening moved on: refused, and nothing is stored.
-          const moved = yield* Effect.flip(
-            store.publish(captureOf(10, "2026-12-16T12:00:00.000Z", reopened), current(false)),
-          );
-          expect(moved.problem).toBe("space.stale");
-          expect(yield* store.getByBasis(hostBasis(10, reopened))).toEqual([]);
-          // An older capture of the earlier opening cannot overtake the newer current one...
-          const older = captureOf(7, "2026-12-16T10:00:00.000Z");
-          const refusedOld = yield* Effect.flip(store.publish(older, current()));
-          expect(refusedOld.problem).toBe("space.stale");
-          // ...but is preserved strictly as dated evidence of its own opening when asked.
-          const dated = yield* store.publish(older, current(true, "dated"));
-          expect(dated.record.standing).toBe("dated");
+          const newer = yield* store.publish(captureOf(9, "2026-12-16T11:00:00.000Z", reopened));
+          // An older capture of the earlier opening is kept, indexed only under its own basis.
+          const older = yield* store.publish(captureOf(7, "2026-12-16T10:00:00.000Z"));
+          expect(newer.record.basisId).not.toBe(older.record.basisId);
           expect(
-            (yield* store.listForDocument(hostKey)).map((r) => [r.host.revision, r.standing]),
-          ).toEqual([
-            [9, "current"],
-            [7, "dated"],
-          ]);
-          expect(Option.getOrThrow(yield* store.getLatestForDocument(hostKey)).host.revision).toBe(
-            9,
-          );
-          // A capture whose regions were searched at another revision is a mosaic: refused whole.
+            (yield* store.getByBasis(hostBasis(9, reopened))).map((r) => r.observationId),
+          ).toEqual([newer.record.observationId]);
+          expect(
+            (yield* store.getByBasisId(older.record.basisId)).map((r) => r.observationId),
+          ).toEqual([older.record.observationId]);
+          // A capture whose replay basis disagrees with manifest.host is refused whole.
           const mosaic = captureOf(11, "2026-12-16T13:00:00.000Z", reopened);
           const invalid = yield* Effect.flip(
-            store.publish(
-              {
-                ...mosaic,
-                manifest: {
-                  ...mosaic.manifest,
-                  regions: [{ ...mosaic.manifest.regions[0]!, revision: 10 }],
+            store.publish({
+              ...mosaic,
+              manifest: {
+                ...mosaic.manifest,
+                replay: {
+                  ...mosaic.manifest.replay,
+                  basis: { ...mosaic.manifest.replay.basis, revision: 10 },
                 },
               },
-              { standing: "dated" },
-            ),
+            }),
           );
           expect(invalid.problem).toBe("space.invalid");
         }),
@@ -560,7 +574,7 @@ effectTest(
           Effect.gen(function* () {
             const store = Context.get(ctx, SpaceObservations);
             const cache = Context.get(ctx, HeavyReadCache);
-            id = (yield* store.publish(captureOf(7, "2026-12-16T10:00:00.000Z"), current())).record
+            id = (yield* store.publish(captureOf(7, "2026-12-16T10:00:00.000Z"))).record
               .observationId;
             // The same PSC1 digest now lives in both pools.
             yield* cache.put(sceneKey, bytesCacheCodec, scenePsc1);

@@ -46,23 +46,308 @@ public sealed record SourceChangeDelta(
 /// and the prior acquisition remains valid as-is at the new basis.</summary>
 public sealed record RegionRebaseResult(RegionRebase Rebase, SearchedRegion? Region);
 
-public static class SearchedRegionExtensions {
-    /// <summary>A stale observation may be rechecked, but only a null result authorizes a hit.</summary>
-    public static RegionGap? CoverageGap(this SearchedRegion searched, SearchedRegion asked) {
-        if (asked.HostDocumentKey != searched.HostDocumentKey) return RegionGap.OtherDocument;
-        if (asked.Fence != searched.Fence) return RegionGap.OtherOpening;
-        if (!searched.Reach.Contains(asked.Reach) || !searched.Rules.CoversBox(searched.Reach)) return RegionGap.OutsideReach;
-        if (!searched.Rules.AcquisitionRequested || !Narrows(asked.Rules, searched.Rules)) return RegionGap.BroaderRules;
-        if (searched.Omissions.Any(o => o.Reason == CoverageReason.PartialGeometry
-                || o.Box is not { } box || box.Overlaps(asked.Reach))) return RegionGap.Omitted;
-        if (!searched.HasBasis() || !asked.HasBasis() || !SourceObservations.SameSources(searched.Sources, asked.Sources))
-            return RegionGap.IncompleteInterval;
-        return null;
+/// <summary>Compiled coverage requirement for one spatial question.</summary>
+public sealed record CoverageAsk(
+    EvidenceBasis ExpectedBasis,
+    Aabb Box,
+    SpaceDetail Detail,
+    SpaceCaptureRules Rules,
+    IReadOnlyList<Aabb>? Boxes = null,
+    bool AllowDisclosedOmissions = false
+) {
+    public IReadOnlyList<Aabb> RequiredBoxes => this.Boxes ?? [this.Box];
+}
+
+/// <summary>Proven coverage over one <see cref="EvidenceBasis" />. Constructible ONLY by <see cref="SpaceCoverage.Cover" />.</summary>
+public sealed record Coverage {
+    internal Coverage(
+        EvidenceBasis basis,
+        Aabb box,
+        SpaceDetail detail,
+        IReadOnlyList<SearchedBox> contributing,
+        IReadOnlyList<Omission>? disclosedOmissions = null,
+        bool exactDetail = true
+    ) => (this.Basis, this.Box, this.Detail, this.Contributing, this.DisclosedOmissions, this.ExactDetail) =
+        (basis, box, detail, contributing, disclosedOmissions ?? [], exactDetail);
+    public EvidenceBasis Basis { get; }
+    public Aabb Box { get; }
+    public SpaceDetail Detail { get; }
+    public IReadOnlyList<SearchedBox> Contributing { get; }
+    public IReadOnlyList<Omission> DisclosedOmissions { get; }
+    public bool ExactDetail { get; }
+}
+
+/// <summary>Result of <see cref="SpaceCoverage.Cover" />: either proven <see cref="Coverage" /> or a named <see cref="Gap" />.</summary>
+public readonly record struct CoverageResult(Coverage? Covered, SpaceReplayGap? Gap) {
+    public bool IsCovered => this.Covered is not null;
+}
+
+/// <summary>Single coverage authority for <c>Pe.Space</c>. Filters <see cref="SearchedBox" />es by ordered
+/// <see cref="SpaceDetail" /> and individual rule dominance, checks scoped omissions, and proves exact multi-box
+/// union coverage via <see cref="BoxCoverage.IsCovered" /> (never a hull).</summary>
+public static class SpaceCoverage {
+    public static CoverageResult Cover(EvidenceBasis basis, IReadOnlyList<SearchedBox>? searchedBoxes, CoverageAsk ask) {
+        static CoverageResult Fail(
+            SpaceReplayGapKind kind,
+            string reason,
+            RegionGap rg,
+            Omission? om = null,
+            Aabb? need = null,
+            SpaceDetail? needDetail = null
+        ) => new(null, new SpaceReplayGap(kind, reason, rg, Placement: om?.Placement, SubjectUniqueId: om?.SubjectUniqueId,
+            NeededBox: need is { } b ? SpaceReplayGap.AcquirableBox(b) : null, NeededDetail: needDetail));
+
+        if (ask.ExpectedBasis.HostDocumentKey != basis.HostDocumentKey)
+            return Fail(SpaceReplayGapKind.OtherDocument, "Question targets a different document than the persisted observation.", RegionGap.OtherDocument);
+        if (ask.ExpectedBasis.Fence != basis.Fence)
+            return Fail(SpaceReplayGapKind.OtherOpening, "Question targets a different opening fence than the persisted observation.", RegionGap.OtherOpening);
+        var basisOk = ask.AllowDisclosedOmissions
+            ? HasSceneBasis(basis) && HasSceneBasis(ask.ExpectedBasis)
+            : HasCompleteBasis(basis) && HasCompleteBasis(ask.ExpectedBasis);
+        if (basis.Revision != ask.ExpectedBasis.Revision || !basisOk
+            || !SourceObservations.SameSources(basis.Sources, ask.ExpectedBasis.Sources))
+            return Fail(SpaceReplayGapKind.IncompatibleRevision, "Persisted observation lacks matching complete source basis.", RegionGap.IncompleteInterval);
+
+        var requiredBoxes = ask.RequiredBoxes;
+        if (requiredBoxes.Count == 0) {
+            var unread = SourceInventory.UnreadOmissions(basis.Sources).ToArray();
+            return new CoverageResult(
+                new Coverage(basis, Aabb.Empty, ask.Detail, [], unread, exactDetail: ask.Detail != SpaceDetail.Outline),
+                null);
+        }
+
+        var unionAsk = requiredBoxes[0];
+        for (var i = 1; i < requiredBoxes.Count; i++) unionAsk = unionAsk.Union(requiredBoxes[i]);
+
+        if (searchedBoxes is not { Count: > 0 })
+            return Fail(SpaceReplayGapKind.OutsideReach, "No searched box covers the requested reach.", RegionGap.OutsideReach,
+                need: unionAsk, needDetail: ask.Detail);
+
+        var eligible = new List<SearchedBox>(searchedBoxes.Count);
+        var eligibleBoxes = new List<Aabb>(searchedBoxes.Count);
+        var cleanEligible = new List<SearchedBox>(searchedBoxes.Count);
+        var cleanEligibleBoxes = new List<Aabb>(searchedBoxes.Count);
+        var disclosed = new List<Omission>();
+        var cleanDisclosed = new List<Omission>();
+        bool sawBroader = false, sawBoxOmitted = false, hasGlobalOmission = false;
+        Omission? firstOmission = null;
+
+        foreach (var sb in searchedBoxes) {
+            if (!BoxCoverage.IsValid(sb.Box)) continue;
+            if (sb.Detail < ask.Detail || !RulesDominate(sb.Rules, ask.Rules, ask.Detail)) { sawBroader = true; continue; }
+            if (ask.AllowDisclosedOmissions) {
+                // Scene projections disclose omissions, unread sources, and budget cutoffs in Completeness
+                // rather than refusing to draw what was acquired (strict verbs fail closed via the branch below).
+                var hasRelevantDeferred = false;
+                var boxDisclosed = new List<Omission>();
+                foreach (var o in sb.Omissions) {
+                    if (o.Box is not { } ob || requiredBoxes.Any(rb => ob.Overlaps(rb))) {
+                        boxDisclosed.Add(o);
+                        if (o.Reason == CoverageReason.Deferred) hasRelevantDeferred = true;
+                    }
+                }
+                disclosed.AddRange(boxDisclosed);
+                if (!hasRelevantDeferred) {
+                    cleanEligible.Add(sb);
+                    cleanEligibleBoxes.Add(sb.Box);
+                    cleanDisclosed.AddRange(boxDisclosed);
+                }
+            } else if (FindWithholdingOmission(sb.Omissions, unionAsk, ask.Detail, out var isGlobal) is { } om) {
+                firstOmission ??= om;
+                if (isGlobal) hasGlobalOmission = true; else sawBoxOmitted = true;
+                continue;
+            }
+            eligible.Add(sb);
+            eligibleBoxes.Add(sb.Box);
+        }
+
+        if (hasGlobalOmission)
+            return Fail(SpaceReplayGapKind.Omitted, "Persisted observation has an unread-source or partial-geometry omission.", RegionGap.Omitted, firstOmission);
+
+        if (ask.AllowDisclosedOmissions && cleanEligibleBoxes.Count > 0
+            && requiredBoxes.All(reqBox => BoxCoverage.IsCovered(cleanEligibleBoxes, reqBox))) {
+            var allCleanDisclosed = cleanDisclosed.Concat(SourceInventory.UnreadOmissions(basis.Sources)).Distinct().ToArray();
+            var cleanExact = ask.Detail != SpaceDetail.Outline && cleanEligible.All(b => b.Detail >= ask.Detail);
+            return new CoverageResult(new Coverage(basis, unionAsk, ask.Detail, cleanEligible, allCleanDisclosed, cleanExact), null);
+        }
+
+        if (eligibleBoxes.Count > 0) {
+            Aabb? missing = null;
+            foreach (var reqBox in requiredBoxes) {
+                if (!BoxCoverage.IsCovered(eligibleBoxes, reqBox))
+                    missing = missing is { } m ? m.Union(reqBox) : reqBox;
+            }
+            if (missing is null) {
+                var allDisclosed = ask.AllowDisclosedOmissions
+                    ? disclosed.Concat(SourceInventory.UnreadOmissions(basis.Sources)).Distinct().ToArray()
+                    : [];
+                var exactDetail = ask.Detail != SpaceDetail.Outline && eligible.All(b => b.Detail >= ask.Detail);
+                return new CoverageResult(new Coverage(basis, unionAsk, ask.Detail, eligible, allDisclosed, exactDetail), null);
+            }
+            if (sawBoxOmitted && !ask.AllowDisclosedOmissions)
+                return Fail(SpaceReplayGapKind.Omitted, "Persisted observation has an intersecting or unlocated omission.", RegionGap.Omitted, firstOmission);
+            return Fail(SpaceReplayGapKind.OutsideReach, "Requested reach crosses outside the observation's proven searched boxes.", RegionGap.OutsideReach,
+                need: missing.Value, needDetail: ask.Detail);
+        }
+
+        if (sawBoxOmitted) {
+            return ask.AllowDisclosedOmissions
+                ? Fail(SpaceReplayGapKind.OutsideReach, "Persisted observation stopped before covering the requested reach.", RegionGap.OutsideReach,
+                    firstOmission, need: unionAsk, needDetail: ask.Detail)
+                : Fail(SpaceReplayGapKind.Omitted, "Persisted observation has an intersecting or unlocated omission.", RegionGap.Omitted, firstOmission);
+        }
+        return sawBroader
+            ? (ask.AllowDisclosedOmissions
+                ? Fail(SpaceReplayGapKind.OutsideReach, "Requested detail exceeds what the persisted observation captured.", RegionGap.OutsideReach,
+                    need: unionAsk, needDetail: ask.Detail)
+                : Fail(SpaceReplayGapKind.BroaderRules, "Requested rules or detail exceed what the persisted observation captured.", RegionGap.BroaderRules,
+                    need: ask.Detail <= SpaceDetail.Mesh ? unionAsk : null,
+                    needDetail: ask.Detail <= SpaceDetail.Mesh ? ask.Detail : null))
+            : Fail(SpaceReplayGapKind.OutsideReach, "No valid searched box covers the requested reach.", RegionGap.OutsideReach,
+                need: unionAsk, needDetail: ask.Detail);
     }
 
-    private static bool HasBasis(this SearchedRegion region) =>
-        SourceObservations.HasBasis(region.Sources, region.HostDocumentKey, region.Revision, region.Fence)
-        && region.Sources.All(s => s.Availability == SceneSourceState.Loaded);
+    /// <summary>The searched boxes one capture records: one per box it searched, each with the omissions that bear on it.</summary>
+    public static IReadOnlyList<SearchedBox> SearchedBoxes(
+        IEnumerable<Aabb> boxes, SpaceDetail detail, SpaceCaptureRules rules, IReadOnlyList<Omission> omissions
+    ) => boxes.Select(box => new SearchedBox(box, detail, rules, ScopeTo(box, omissions))).ToArray();
+
+    /// <summary>The searched boxes one recorded search stands for: each of its boxes with the omissions that bear on it.
+    /// Every box of one search shares the omission instances, so memory stays boxes + omissions, never their product.</summary>
+    public static IReadOnlyList<SearchedBox> SearchedBoxes(this SpaceSearch search) =>
+        SearchedBoxes(search.Boxes, search.Detail, search.Rules, search.Omissions);
+
+    /// <summary>Every searched box a snapshot's searches stand for, in search then box order.</summary>
+    public static IReadOnlyList<SearchedBox> SearchedBoxes(this SpaceObservationSnapshot snapshot) =>
+        snapshot.Searches.SelectMany(search => search.SearchedBoxes()).ToArray();
+
+    /// <summary>A recorded search Pe.Space can resolve: a defined detail, complete rules, at least one valid box, and
+    /// omissions whose extent is either absent (unknown, withholding everything) or a valid box. A malformed extent is
+    /// refused, never scoped: non-overlap is read as proof of absence, so an inverted or non-finite box would clear.</summary>
+    public static bool IsValid(SpaceSearch? search) =>
+        search is { Rules: { } rules, Omissions: { } omissions, Boxes: { Count: > 0 } boxes }
+        && Enum.IsDefined(typeof(SpaceDetail), search.Detail) && IsValid(rules)
+        && boxes.All(BoxCoverage.IsValid) && omissions.All(IsValid);
+
+    /// <summary>Capture rules with every list present, no null entry, and only defined kinds.</summary>
+    public static bool IsValid(SpaceCaptureRules? rules) =>
+        rules is { Sources: { } sources, Categories: { } categories, Kinds: { } kinds, Layers: { } layers, Exclusions: { } exclusions }
+        && sources.All(s => Enum.IsDefined(typeof(SourceKind), s)) && kinds.All(k => Enum.IsDefined(typeof(PrimKind), k))
+        && categories.All(c => c is not null) && layers.All(l => l is not null)
+        && exclusions.All(e => e is { Placement: not null, DocumentKey: not null, SubjectUniqueId: not null });
+
+    /// <summary>An omission with a placement, a defined reason, and an extent that is absent (unknown) or a valid box.</summary>
+    public static bool IsValid(Omission? omission) =>
+        omission is { Placement: not null } && Enum.IsDefined(typeof(CoverageReason), omission.Reason)
+        && IsValidExtent(omission.Box);
+
+    /// <summary>An absent extent is unknown and stays valid; a supplied one needs six finite, ordered coordinates.</summary>
+    public static bool IsValidExtent(Aabb? extent) => extent is not { } box || BoxCoverage.IsValid(box);
+
+    /// <summary>
+    ///     The omissions one searched box must record: every global omission, every omission of unknown extent, and every
+    ///     bounded one whose box overlaps it (closed, so a shared face still counts). Sound for any union of boxes: an
+    ///     omitted element lies inside its box, so any searched box that covers a point of it overlaps that box and
+    ///     keeps the omission, and <see cref="Cover" /> withholds it. A bounded omission wholly outside a box says nothing
+    ///     about what was read inside it, so it is not repeated there (members × omissions once outgrew the runner's frame).
+    /// </summary>
+    public static IReadOnlyList<Omission> ScopeTo(Aabb box, IReadOnlyList<Omission> omissions) =>
+        omissions.Where(o => IsGlobal(o) || o.Box is not { } extent || extent.Overlaps(box)).ToArray();
+
+    /// <summary>
+    ///     One placement-wide <see cref="CoverageReason.Deferred" /> omission (subject null) per placement in place of every
+    ///     deferral in it: a slice stop defers what it has not read, tens of thousands at a time (Chadds SA 7 detailed:
+    ///     35,377 bounded deferrals were 16 MB of one snapshot). Its box is the union of theirs, or null when any one's extent
+    ///     was never read. Sound under <see cref="ScopeTo" /> and <see cref="Cover" />: a box that meets any deferred element
+    ///     meets the union, so it still withholds every box the deferrals did. The subjects are counted in the capture's
+    ///     placement-wide coverage gap (<see cref="CollapseDeferrals(IEnumerable{CoverageGap})" />). Other reasons are kept.
+    /// </summary>
+    public static IReadOnlyList<Omission> CollapseDeferrals(IEnumerable<Omission> omissions) {
+        var kept = new List<Omission>();
+        var deferred = new Dictionary<Placement, Omission>();
+        var order = new List<Placement>();
+        foreach (var o in omissions) {
+            if (o.Reason != CoverageReason.Deferred) { kept.Add(o); continue; }
+            if (!deferred.TryGetValue(o.Placement, out var folded)) {
+                order.Add(o.Placement);
+                deferred[o.Placement] = o with { SubjectUniqueId = null };
+            } else if (folded.Box is { } box) {
+                deferred[o.Placement] = folded with { Box = o.Box is { } next ? box.Union(next) : null };
+            }
+        }
+        return kept.Distinct().Concat(order.Select(p => deferred[p])).ToArray();
+    }
+
+    /// <summary>
+    ///     One placement-wide <see cref="CoverageReason.Deferred" /> gap per placement counting every distinct deferred
+    ///     subject in it exactly once and adding every placement-wide gap's count, bounded by the union of their boxes, or
+    ///     unbounded when any one's extent is unknown: the count the picture and Pea disclose, without one row per element.
+    ///     Placement-wide gaps are never deduplicated by value: two captures each deferring seven are fourteen (an upper
+    ///     bound), since equal counts never prove the same subjects. A repeated observation is dropped by its identity
+    ///     before this. Callers check <see cref="DeferredCount" /> fits an <see cref="int" /> first. Other gaps are kept,
+    ///     each once.
+    /// </summary>
+    public static IReadOnlyList<CoverageGap> CollapseDeferrals(IEnumerable<CoverageGap> gaps) {
+        var all = gaps as IReadOnlyCollection<CoverageGap> ?? gaps.ToArray();
+        var folded = CountedDeferrals(all)
+            .GroupBy(g => g.Placement)
+            .Select(group => new CoverageGap(group.Key, null, CoverageReason.Deferred, checked((int)group.Sum(g => (long)g.Count)),
+                group.All(g => g.Box is not null) ? group.Select(g => g.Box!.Value).Aggregate((a, b) => a.Union(b)) : null));
+        return all.Where(g => g.Reason != CoverageReason.Deferred).Distinct().Concat(folded).ToArray();
+    }
+
+    /// <summary>
+    ///     Every deferral <see cref="CollapseDeferrals(IEnumerable{CoverageGap})" /> would count, across all placements, in
+    ///     <see cref="long" />. Above <see cref="int.MaxValue" /> no <see cref="CoverageGap.Count" /> can carry it, so a
+    ///     snapshot or composition that reaches it is invalid evidence rather than an overflow.
+    /// </summary>
+    public static long DeferredCount(IEnumerable<CoverageGap> gaps) => CountedDeferrals(gaps).Sum(g => (long)g.Count);
+
+    // A subject gap names its one element, so the same subject twice is one deferral; each placement-wide gap counts its own.
+    private static IEnumerable<CoverageGap> CountedDeferrals(IEnumerable<CoverageGap> gaps) {
+        var deferrals = gaps.Where(g => g.Reason == CoverageReason.Deferred).ToArray();
+        return deferrals.Where(g => g.SubjectUniqueId is not null).Distinct()
+            .Concat(deferrals.Where(g => g.SubjectUniqueId is null));
+    }
+
+    private static bool IsGlobal(Omission o) =>
+        o.Reason is CoverageReason.PartialGeometry or CoverageReason.SourceUnread or CoverageReason.Nested;
+
+    internal static bool HasCompleteBasis(EvidenceBasis basis) =>
+        HasSceneBasis(basis) && basis.Sources.All(s => s.Availability == SceneSourceState.Loaded);
+
+    internal static bool HasSceneBasis(EvidenceBasis basis) =>
+        SourceObservations.HasBasis(basis.Sources, basis.HostDocumentKey, basis.Revision, basis.Fence);
+
+    private static bool RulesDominate(SpaceCaptureRules searched, SpaceCaptureRules asked, SpaceDetail askDetail) =>
+        (!asked.AcquisitionRequested || searched.AcquisitionRequested)
+        && (askDetail == SpaceDetail.Outline || searched.AcquisitionRequested)
+        && asked.Sources.All(searched.Sources.Contains) && asked.Kinds.All(searched.Kinds.Contains)
+        && (searched.Categories.Count == 0 || (asked.Categories.Count > 0 && asked.Categories.All(c => searched.Categories.Contains(c, StringComparer.OrdinalIgnoreCase))))
+        && (searched.Layers.Count == 0 || asked.Layers.SequenceEqual(searched.Layers))
+        && searched.Exclusions.All(asked.Exclusions.Contains);
+
+    private static Omission? FindWithholdingOmission(IReadOnlyList<Omission>? omissions, Aabb askBox, SpaceDetail askDetail, out bool isGlobal) {
+        isGlobal = false;
+        if (omissions is not { Count: > 0 }) return null;
+        Omission? boxLocal = null;
+        foreach (var o in omissions) {
+            if (IsGlobal(o)) { isGlobal = true; return o; }
+            if (o.Reason == CoverageReason.Approximate && askDetail == SpaceDetail.Outline) continue;
+            if (o.Box is not { } box || box.Overlaps(askBox)) boxLocal ??= o;
+        }
+        return boxLocal;
+    }
+}
+
+public static class SearchedRegionExtensions {
+    public static IReadOnlyList<SearchedBox> ToSearchedBoxes(this SearchedRegion region) =>
+        region.Rules.CoversBox(region.Reach) ? [new SearchedBox(region.Reach, region.Rules.Detail, region.ToCaptureRules(), region.Omissions)] : [];
+
+    public static CoverageAsk ToCoverageAsk(this SearchedRegion asked) =>
+        new(asked.ToBasis(), asked.Reach, asked.Rules.Detail, asked.ToCaptureRules());
+
+    private static bool HasBasis(this SearchedRegion region) => SpaceCoverage.HasCompleteBasis(region.ToBasis());
 
     /// <summary>One axis-aligned search must witness all eight corners. A null reach denotes the whole model.</summary>
     public static bool CoversBox(this Resolved rules, Aabb box) {
@@ -92,6 +377,10 @@ public static class SearchedRegionExtensions {
         var spans = new List<SourceRebaseSpan>();
 
         var currentHost = currentSources.FirstOrDefault(s => s.Placement.LinkUniqueId is null);
+        if (currentHost?.DocumentKey is { } currentHostKey && currentHostKey != searched.HostDocumentKey)
+            return GapResult(RegionGap.OtherDocument, "Host document key changed.", spans);
+        if (currentHost?.Revision.Opening is { } currentHostFence && currentHostFence != searched.Fence)
+            return GapResult(RegionGap.OtherOpening, "Host opening fence changed.", spans);
         if (currentHost?.Revision.ChangeRevision is not { } revision || !searched.HasBasis()
             || !SourceObservations.HasBasis(currentSources, searched.HostDocumentKey, revision, searched.Fence)
             || searched.Sources.Count != currentSources.Count)
@@ -287,13 +576,4 @@ public static class SearchedRegionExtensions {
         string.IsNullOrWhiteSpace(subject.Category)
             ? $"{subject.UniqueId} (id {subject.ElementId})"
             : $"{subject.Category} {subject.UniqueId} (id {subject.ElementId})";
-
-    private static bool Narrows(Resolved asked, Resolved searched) =>
-        asked.Representation == searched.Representation
-        && asked.Sources.All(searched.Sources.Contains)
-        && asked.Kinds.All(searched.Kinds.Contains)
-        && (searched.Categories.Count == 0
-            || (asked.Categories.Count > 0 && asked.Categories.All(c => searched.Categories.Contains(c, StringComparer.OrdinalIgnoreCase))))
-        && (searched.Layers.Count == 0 || asked.Layers.SequenceEqual(searched.Layers))
-        && searched.Exclusions.All(asked.Exclusions.Contains);
 }

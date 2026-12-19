@@ -632,6 +632,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         FeedDeps,
         FeedDeps.of({
           record: (dep) => Ref.update(recordedDeps, (list) => [...list, dep]),
+          consume: () => Effect.void,
         }),
       );
       const identityLayer = Layer.succeed(RequestIdentity, {
@@ -707,6 +708,30 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(stale.failure.problem).toBe("stale-fence");
         expect(stale.failure.status).toBe(409);
       }
+
+      // A host-owned native is refused at the public native door, before dispatch, even past a
+      // cast; only its owning op's dispatch reaches it, through `owned`.
+      const hostOwned = yield* Effect.result(
+        read
+          .native(
+            "rehearsal.native-run" as never,
+            {
+              via: null,
+              request: {},
+              target: { kind: "document", key: DOC_KEY_1 },
+            } as never,
+          )
+          .pipe(Effect.provide(readEnv)),
+      );
+      expect(hostOwned._tag === "Failure" && hostOwned.failure.problem).toBe("native.host-owned");
+      const owned = yield* read
+        .owned("rehearsal.native-run", {
+          via: "rehearsal.run",
+          request: {} as never,
+          target: { kind: "document", key: DOC_KEY_1 },
+        })
+        .pipe(Effect.provide(readEnv));
+      expect(owned.body).toEqual({ echoedKey: "rehearsal.native-run" });
     }),
   );
 
@@ -2198,7 +2223,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           (e) => e.type === "roster" && e.roster.documents.some((d) => d.act.key === DOC_KEY_1),
         );
 
-        const depsLayer = Layer.succeed(FeedDeps, FeedDeps.of({ record: () => Effect.void }));
+        const depsLayer = Layer.succeed(
+          FeedDeps,
+          FeedDeps.of({ record: () => Effect.void, consume: () => Effect.void }),
+        );
         const identityLayer = Layer.succeed(RequestIdentity, {
           requestId: "req-d010",
           caller: { kind: "human", via: "local" },
@@ -2345,7 +2373,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             target: { kind: "document", ...opening },
           })
           .pipe(
-            Effect.provideService(FeedDeps, { record: () => Effect.void }),
+            Effect.provideService(FeedDeps, {
+              record: () => Effect.void,
+              consume: () => Effect.void,
+            }),
             Effect.provideService(RequestIdentity, {
               requestId: "req-d010",
               caller: { kind: "human", via: "local" },
@@ -2473,7 +2504,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
 
         const readEnv = Layer.mergeAll(
-          Layer.succeed(FeedDeps, FeedDeps.of({ record: () => Effect.void })),
+          Layer.succeed(
+            FeedDeps,
+            FeedDeps.of({ record: () => Effect.void, consume: () => Effect.void }),
+          ),
           Layer.succeed(RequestIdentity, {
             requestId: "req-p109",
             caller: { kind: "human", via: "local" },
@@ -2710,7 +2744,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           (e) => e.type === "roster" && e.roster.documents.some((d) => d.act.key === DOC_KEY_1),
         );
         const readEnv = Layer.mergeAll(
-          Layer.succeed(FeedDeps, FeedDeps.of({ record: () => Effect.void })),
+          Layer.succeed(
+            FeedDeps,
+            FeedDeps.of({ record: () => Effect.void, consume: () => Effect.void }),
+          ),
           Layer.succeed(RequestIdentity, {
             requestId: "req-d015",
             caller: { kind: "human", via: "local" },

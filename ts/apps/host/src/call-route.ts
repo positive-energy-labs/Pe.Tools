@@ -25,11 +25,13 @@ import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_ORIGIN_HEADER,
 } from "@pe/host-contracts/contracts";
-import type {
-  HostSessionScope,
-  TsOnlyOperationKey,
-  TsOnlyOperationSchemas,
-  TsOnlyRequest,
+import {
+  hostOwnedNativeMessage,
+  isHostOwnedNative,
+  type HostSessionScope,
+  type TsOnlyOperationKey,
+  type TsOnlyOperationSchemas,
+  type TsOnlyRequest,
 } from "@pe/host-contracts/operation-types";
 import {
   ActionJournal,
@@ -53,8 +55,18 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { ingestSpaceStaging, querySpace, type SpaceQueryInput } from "@pe/host-core/space";
-import { compareSyncOccurrences } from "./sync-handoff.ts";
+import { rememberRehearsedRecipe } from "./local/build-dispatch.ts";
+import { dispatchRehearsal } from "./local/rehearsal-dispatch.ts";
+import {
+  compareDecisions,
+  historyHeaders,
+  historyReadOnly,
+  requireLive,
+} from "@pe/host-core/selection";
+import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
+import { localHistory } from "./reads/history-routes.ts";
+import { syncImpact } from "./sync-impact.ts";
+import { compareSyncOccurrences } from "./sync-store.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
@@ -118,6 +130,7 @@ import {
   writeMember,
 } from "./settings.ts";
 import { FindingsRuntime } from "./slots/findings.ts";
+import { dispatchPlacementBuild } from "./local/build-dispatch.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 import { settingsGatewayLocal } from "./tiered-settings.ts";
 
@@ -128,16 +141,8 @@ import { settingsGatewayLocal } from "./tiered-settings.ts";
  * `Writer` first, so a read-only identity is refused `auth.read-only` before anything runs.
  */
 
-const HISTORY_POINT_HEADER = "x-pe-history-point";
-
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
-
-const historyReadOnly = () =>
-  Response.jsonUnsafe(
-    { error: { code: "history.read-only", message: "needs live Revit" } },
-    { status: 409 },
-  );
 
 /** A failure's own words: a plain class's `String()` says [object Object]. */
 const said = (error: unknown): string =>
@@ -170,30 +175,35 @@ const problemResponse = (error: unknown) => {
 /**
  * The target a native read runs on. A named target is taken as named (core resolves it against the
  * roster and refuses a closed or ambiguous one); an unnamed one is the sole connected session, or
- * nothing at all for a document read: there is no active-document fallback.
+ * nothing at all for a document read: there is no active-document fallback. Each refusal is a typed
+ * failure the `/call` problem mapping answers with its own status; thrown, it would be a defect (500).
  */
-function nativeTarget(
+const nativeTarget = (
   needs: string,
   named: ExecutionTarget | undefined,
   roster: FleetRoster,
-): ExecutionTarget {
-  if (named) return named;
+): Effect.Effect<ExecutionTarget, Refused> => {
+  if (named) return Effect.succeed(named);
   if (needs !== "nothing" && needs !== "session")
-    throw refuse(
-      "read.target",
-      409,
-      "A matching exact open document lifetime is required; no active-document fallback",
+    return Effect.fail(
+      refuse(
+        "read.target",
+        409,
+        "A matching exact open document lifetime is required; no active-document fallback",
+      ),
     );
   const [only, ...more] = roster.sessions;
-  if (!only) throw refuse("no-revit-session", 503, "No Revit session is connected.");
+  if (!only) return Effect.fail(refuse("no-revit-session", 503, "No Revit session is connected."));
   if (more.length)
-    throw refuse(
-      "session-ambiguous",
-      409,
-      `More than one Revit session is connected; name one in '${HOST_RPC_BRIDGE_SESSION_HEADER}'.`,
+    return Effect.fail(
+      refuse(
+        "session-ambiguous",
+        409,
+        `More than one Revit session is connected; name one in '${HOST_RPC_BRIDGE_SESSION_HEADER}'.`,
+      ),
     );
-  return { kind: "session", session: only.sessionId };
-}
+  return Effect.succeed({ kind: "session", session: only.sessionId });
+};
 
 /** What the call ran against, as headers: a tool card shows what was touched, not what was typed. */
 export function resolvedTargetHeaders(target: ExecutionTarget): Record<string, string> {
@@ -230,8 +240,18 @@ const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>
   ).pipe(Effect.mapError((error) => invalid(key, error.message)))) as TsOnlyRequest<K>;
 });
 
+/** Local operations whose request body selects History points or alternatives. */
+const LOCAL_HISTORY_BODY_KEYS: ReadonlySet<string> = new Set([
+  "decision.compare",
+  "document.sync.impact",
+] satisfies ReadonlyArray<keyof typeof localReadEntries>);
+
 type LocalCall = {
   readonly request: unknown;
+  /** The History point this side views (the request's own header); absent reads live. */
+  readonly point?: string | undefined;
+  /** A History point is held on this request, even when Compare makes this side read live. */
+  readonly held?: boolean;
   readonly scope: HostSessionScope;
   readonly identity: RequestIdentityValue;
   readonly aps: ReturnType<typeof makeAutodeskSignIn>;
@@ -260,15 +280,48 @@ const sessionRows = Effect.gen(function* () {
   return yield* listBridgeSessions(fleet.roster);
 });
 
-type ReadOnlyLocalOperationKey = {
+type LocalReadKey = {
   [K in TsOnlyOperationKey]: TsOnlyOperationSchemas[K] extends { effect: infer E }
-    ? E extends "Read"
+    ? E extends "Read" | "TransactRead"
       ? K
       : never
     : K;
 }[TsOnlyOperationKey];
+/** A local read whose row needs a document runs on a native target, resolved as a native read's. */
+type TargetedLocalReadKey = {
+  [K in LocalReadKey]: TsOnlyOperationSchemas[K] extends { needs: infer N }
+    ? N extends "nothing"
+      ? never
+      : K
+    : never;
+}[LocalReadKey];
+type ReadOnlyLocalOperationKey = Exclude<LocalReadKey, TargetedLocalReadKey>;
+
+/**
+ * Reads a viewed History point admits: each resolves its inputs against that point through the one
+ * selection resolver. Every other read and every write stays closed at a point.
+ */
+const pointReadEntries = {
+  // The one Space dispatch. A dated ask (or any ask at a point) replays retained evidence only; a
+  // live ask may acquire missing evidence from the open document, never while a point is held.
+  "space.query": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("space.query", call.request), (input) =>
+      input.alternative && call.held
+        ? Effect.fail(
+            refuse("read.invalid", 400, "An alternative cannot be combined with a History point."),
+          )
+        : answerSpace(
+            input,
+            call.point ?? null,
+            // A Page asks retained evidence only (r-host-space-query-axes): its door binds no opening.
+            !call.held && call.identity.caller.kind !== "page",
+            call.scope,
+          ).pipe(Effect.provideService(RequestIdentity, call.identity)),
+    ),
+};
 
 const localReadEntries = {
+  ...pointReadEntries,
   "pointers.list": (call: LocalCall) =>
     Effect.gen(function* () {
       const input = yield* decodeRequest("pointers.list", call.request);
@@ -304,11 +357,6 @@ const localReadEntries = {
     }),
   "logs.tail": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("logs.tail", call.request), tailLogs),
-  // Dated Space replay: the selector is inside the input; no roster, catalog or native read here.
-  "space.query": (call: LocalCall) =>
-    Effect.flatMap(decodeRequest("space.query", call.request), (input) =>
-      querySpace(input as SpaceQueryInput),
-    ),
   // J5: two sync occurrences from host storage; no roster, no native read.
   "document.sync.compare": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("document.sync.compare", call.request), ({ before, after }) =>
@@ -331,6 +379,14 @@ const localReadEntries = {
               gaps: [],
             },
       ),
+    ),
+  // J10: which alternatives a sync reaches and why, from host storage and offline Pe.Space only.
+  "document.sync.impact": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("document.sync.impact", call.request), syncImpact),
+  // J10: one selection owner resolves both sides, for the web Compare view and Pea alike.
+  "decision.compare": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("decision.compare", call.request), (input) =>
+      compareDecisions(input, call.scope),
     ),
   "pod.list": (call: LocalCall) =>
     Effect.gen(function* () {
@@ -380,6 +436,22 @@ const localReadEntries = {
 const hasLocalReadEntry = (key: string): key is keyof typeof localReadEntries =>
   Object.hasOwn(localReadEntries, key);
 
+/**
+ * The host answers these native operations itself, on the native target a native read resolves:
+ * `rehearsal.run` is bound, routed, kept and re-spelled by its one dispatch, never passed raw.
+ */
+const targetedReadEntries = {
+  "rehearsal.run": (request: unknown, target: ExecutionTarget) =>
+    dispatchRehearsal(request, target).pipe(
+      Effect.tap((answer) => rememberRehearsedRecipe(request, answer)),
+    ),
+} satisfies Record<
+  TargetedLocalReadKey,
+  (request: unknown, target: ExecutionTarget) => Effect.Effect<unknown, unknown, unknown>
+>;
+const targetedRead = (key: string): TargetedLocalReadKey | undefined =>
+  Object.hasOwn(targetedReadEntries, key) ? (key as TargetedLocalReadKey) : undefined;
+
 /* ── /call ───────────────────────────────────────────────────────────────────────────────── */
 
 const unknownBodyKeyMessage = (key: string) => {
@@ -410,7 +482,7 @@ const nativeRead = (
 ) =>
   Effect.gen(function* () {
     const roster = yield* (yield* RevitFleet).roster;
-    const target = nativeTarget(needs, named, roster);
+    const target = yield* nativeTarget(needs, named, roster);
     // `/call` names no derived command: `via: null`, so Revit refuses an internal key here (D-015).
     const answer = yield* (yield* RevitRead)
       .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
@@ -495,6 +567,10 @@ const originClass = (caller: Caller) =>
 type ReadCallInput = {
   readonly key: string;
   readonly request: unknown;
+  /** The History point this side views; only a declared point read reaches here with one. */
+  readonly point?: string | undefined;
+  /** A History point is held on this request (Compare included). */
+  readonly held?: boolean;
   readonly scope: HostSessionScope;
   readonly named: ExecutionTarget | undefined;
   readonly identity: RequestIdentityValue;
@@ -518,6 +594,8 @@ const runReadOperation = (
   Effect.fn("Call.readOperation")(function* ({
     key,
     request,
+    point,
+    held,
     scope,
     named,
     identity,
@@ -544,10 +622,29 @@ const runReadOperation = (
         );
       return { value: value ?? null };
     }
+    const targeted = targetedRead(key);
+    if (targeted) {
+      const roster = yield* (yield* RevitFleet).roster;
+      const row = tsOnlyOperationSchemas[targeted];
+      const target = yield* nativeTarget(row.needs, named, roster);
+      const value = yield* targetedReadEntries[targeted](request, target).pipe(
+        Effect.provideService(RequestIdentity, identity),
+      );
+      return { value, target };
+    }
     if (isTsOnlyOperationKey(key)) {
       if (!hasLocalReadEntry(key)) return yield* refuseMutationOnCall(caller, key);
       return {
-        value: (yield* localReadEntries[key]({ request, scope, identity, aps, pointers })) ?? null,
+        value:
+          (yield* localReadEntries[key]({
+            request,
+            point,
+            held,
+            scope,
+            identity,
+            aps,
+            pointers,
+          })) ?? null,
       };
     }
     const entry = operationDeclaration(key) ?? {};
@@ -611,7 +708,7 @@ const runReadOperation = (
 
 const actionsAdmit = (runtime: CommandRuntime) =>
   Effect.fn("Actions.admit")(function* (req: HttpServerRequest.HttpServerRequest) {
-    if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
+    yield* requireLive(req.headers);
     const identity = yield* RequestIdentity;
     // A read-only identity never reaches the journal; mint Writer BEFORE body decoding so read-only
     // callers receive `403 auth.read-only` even on an empty body.
@@ -657,7 +754,7 @@ const actionsRead = Effect.fn("Actions.read")(function* (req: HttpServerRequest.
 const actionCancel = Effect.fn("Actions.cancel")(function* (
   req: HttpServerRequest.HttpServerRequest,
 ) {
-  if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
+  yield* requireLive(req.headers);
   const identity = yield* RequestIdentity;
   const body = yield* req.json;
   if (!isRecord(body) || typeof body.id !== "string")
@@ -673,8 +770,7 @@ const actionCancel = Effect.fn("Actions.cancel")(function* (
 });
 
 const blobUpload = Effect.fn("Blobs.put")(function* (req: HttpServerRequest.HttpServerRequest) {
-  if (req.headers[HISTORY_POINT_HEADER])
-    return Response.jsonUnsafe({ error: "History is read-only" }, { status: 409 });
+  yield* requireLive(req.headers);
   const identity = yield* RequestIdentity;
   if (identity.caller.kind !== "human" && identity.caller.kind !== "pea")
     return yield* refuse("upload.caller", 403, "Upload requires a human or Pea caller");
@@ -796,15 +892,13 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   );
   type LocalWriteDispatch = (
     localInput: unknown,
-    localScope: unknown,
+    localScope: HostSessionScope | undefined,
     identity: RequestIdentityValue,
   ) => Effect.Effect<unknown, unknown>;
 
-  const homesCtxFor = (localScope: unknown) =>
+  const homesCtxFor = (localScope: HostSessionScope | undefined) =>
     Effect.gen(function* () {
-      const pointer = localScope
-        ? (yield* targetHomes(fleet, localScope as never)).pointer
-        : undefined;
+      const pointer = localScope ? (yield* targetHomes(fleet, localScope)).pointer : undefined;
       return { pointer, homesServices };
     });
 
@@ -863,7 +957,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       if (Object.hasOwn(settingsLocal, localKey)) {
         return yield* Effect.tryPromise({
           try: () =>
-            settingsLocal[localKey as keyof typeof settingsLocal](localInput, localScope as never, {
+            settingsLocal[localKey as keyof typeof settingsLocal](localInput, localScope, {
               caller: identity.caller,
               identity,
               expectedPath: localCtx?.settingPath,
@@ -901,6 +995,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       families: composition.families,
       homesServices,
       nativeRead: revitRead,
+      placementBuild: yield* dispatchPlacementBuild,
       rhvac: yield* RhvacRunner,
       downloadVersion: cloudVersionDownloader(aps),
       findings,
@@ -1062,20 +1157,42 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   const callDoor = Effect.fn("Call.operation")(function* (
     req: HttpServerRequest.HttpServerRequest,
   ) {
-    if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
+    const held = historyHeaders(req.headers);
     const identity = yield* RequestIdentity;
     yield* Effect.annotateCurrentSpan({
       origin: req.headers[HOST_RPC_ORIGIN_HEADER]?.trim() || "unknown",
       originClass: originClass(identity.caller),
     });
     const { key, request } = yield* callBody(req);
+    // Named before any header is read: a host-owned native has no public door at all.
+    if (isHostOwnedNative(key))
+      return yield* refuse("native.host-owned", 404, hostOwnedNativeMessage(key));
+    // A viewed point admits only its declared point reads; live native reads and every write stay
+    // closed. The point travels on, never stripped.
+    if (held.point !== null && !Object.hasOwn(pointReadEntries, key))
+      return yield* historyReadOnly();
+    // History's caller rule (`/pe/history`, `/pe/alternatives`) for every door onto design
+    // history: a held point, or points and alternatives named in the body.
+    if (held.point !== null || LOCAL_HISTORY_BODY_KEYS.has(key))
+      yield* localHistory(identity.caller).pipe(
+        Effect.mapError((e) => refuse(e.problem, e.status, e.message)),
+      );
+    const point = held.point ?? undefined;
     const tsOnly = isTsOnlyOperationKey(key);
     const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};
     const named =
-      !tsOnly && !Object.hasOwn(productLocal, key)
+      (!tsOnly && !Object.hasOwn(productLocal, key)) || targetedRead(key)
         ? yield* tryHeader(key, () => readExecutionTarget(req.headers, "native"))
         : undefined;
-    const { value, target } = yield* callRead({ key, request, scope, named, identity });
+    const { value, target } = yield* callRead({
+      key,
+      request,
+      point,
+      held: held.point !== null,
+      scope,
+      named,
+      identity,
+    });
     return target
       ? Response.jsonUnsafe(value, {
           headers: {

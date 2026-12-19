@@ -25,6 +25,7 @@ import {
   type ActionReceipt,
   type ActionStatus,
 } from "./action-receipts.ts";
+import { buildReceiptSchema } from "../build-receipt.ts";
 import { blobRefSchema, blobUploadSchema } from "./blob-ref.ts";
 import {
   capabilityActOutcomeSchema,
@@ -39,6 +40,18 @@ import {
   type CapabilitySearch,
 } from "./capability.ts";
 import { captureListSchema } from "./capture.ts";
+import {
+  adoptedSchema,
+  alternativeAdoptRequestSchema,
+  alternativeForkRequestSchema,
+  alternativeListSchema,
+  alternativeViewSchema,
+  alternativeWorkRequestSchema,
+  targetsResolveRequestSchema,
+  targetsResolveResultSchema,
+  targetsStageRequestSchema,
+  targetsStageResultSchema,
+} from "./design-alternatives.ts";
 import { documentActTargetSchema } from "./document-key.ts";
 import { familiesObservationSchema, familiesObservationSummarySchema } from "./families.ts";
 import { parsedDocViewSchema } from "./grounded-doc.ts";
@@ -48,6 +61,7 @@ import { receiptBodySchema } from "./receipts.ts";
 import { workWriteSchema } from "./route-state.ts";
 import { routeViewOpenSchema, routeViewSetSchema } from "./route-view.ts";
 import { placeOpenIdentitySchema, shellActResultSchema, shellActSchema } from "./shell-state.ts";
+import { spacePinInputSchema, spacePinReadSchema, spacePinSchema } from "./space-pin.ts";
 import { threadWorkSnapshotSchema } from "./thread-work.ts";
 import {
   turnElementNamesObservationSchema,
@@ -442,6 +456,90 @@ export const httpRoutes = {
         namedReads: true,
       },
     },
+  ),
+  "space.pin": pe(
+    "POST",
+    "/pe/space/pins",
+    spacePinInputSchema,
+    spacePinSchema,
+    axes("Document", "SessionWrite", "Bounded"),
+    { principal: "human-or-pea" },
+  ),
+  "space.pin-read": pe(
+    "GET",
+    "/pe/space/pins/:id",
+    none,
+    spacePinReadSchema,
+    axes("Document", "Read", "Bounded"),
+  ),
+  "builds.list": history(
+    "GET",
+    "/pe/builds",
+    none,
+    z.array(buildReceiptSchema),
+    axes("Document", "Read", "Bounded"),
+  ),
+  "builds.get": history(
+    "GET",
+    "/pe/builds/:id",
+    none,
+    buildReceiptSchema,
+    axes("Document", "Read", "Bounded"),
+  ),
+  // Design alternatives (ADR 0075, J6): forked from one History point, adopted into live Work by
+  // canonical target. The History door serves them; a viewed point never writes through them.
+  "alternatives.list": history(
+    "GET",
+    "/pe/alternatives",
+    none,
+    alternativeListSchema,
+    axes("Document", "Read", "Bounded"),
+  ),
+  "alternatives.get": history(
+    "GET",
+    "/pe/alternatives/:id",
+    none,
+    alternativeViewSchema,
+    axes("Document", "Read", "Bounded"),
+  ),
+  "alternatives.fork": history(
+    "POST",
+    "/pe/alternatives",
+    alternativeForkRequestSchema,
+    alternativeViewSchema,
+    axes("Document", "SessionWrite", "Bounded"),
+    { principal: "human-or-pea" },
+  ),
+  "alternatives.work": history(
+    "POST",
+    "/pe/alternatives/:id/work",
+    alternativeWorkRequestSchema,
+    alternativeViewSchema,
+    axes("Document", "SessionWrite", "Bounded"),
+    { principal: "human-or-pea" },
+  ),
+  "alternatives.adopt": history(
+    "POST",
+    "/pe/alternatives/:id/adopt",
+    alternativeAdoptRequestSchema,
+    adoptedSchema,
+    axes("Document", "SessionWrite", "Bounded"),
+    { principal: "human-or-pea" },
+  ),
+  "targets.resolve": history(
+    "POST",
+    "/pe/targets/resolve",
+    targetsResolveRequestSchema,
+    targetsResolveResultSchema,
+    axes("Document", "Read", "Bounded"),
+  ),
+  "targets.stage": history(
+    "POST",
+    "/pe/targets/stage",
+    targetsStageRequestSchema,
+    targetsStageResultSchema,
+    axes("Document", "SessionWrite", "Bounded"),
+    { principal: "human-or-pea" },
   ),
   "space.scene-artifact": pe(
     "GET",

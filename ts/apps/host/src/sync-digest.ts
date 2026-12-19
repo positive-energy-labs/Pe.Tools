@@ -47,6 +47,12 @@ export function decodeDigest(bytes: Uint8Array): ElementVersionDigest {
 const ordinal = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /** `floor(x * 1e6 + 0.5)`: the same IEEE operations C# runs, so both sides agree to the bit. */
 const micro = (value: number) => Math.floor(value * 1e6 + 0.5).toString();
+const axes = ["minX", "minY", "minZ", "maxX", "maxY", "maxZ"] as const;
+/** Content identity and the engineering diff compare exactly the same observed facts. */
+function canonicalRow({ uniqueId, versionGuid, box }: ElementVersionRow) {
+  const bounds = box ? axes.map((axis) => micro(box[axis])).join(",") : "-";
+  return `${uniqueId}\t${versionGuid.toLowerCase()}\t${bounds}\n`;
+}
 
 /**
  * C# `ElementVersionDigests.ContentId`: SHA-256 over the scope and, per row by ordinal unique ID, the
@@ -55,14 +61,7 @@ const micro = (value: number) => Math.floor(value * 1e6 + 0.5).toString();
 export function contentIdOf(digest: ElementVersionDigest): string {
   const rows = [...digest.rows].sort((a, b) => ordinal(a.uniqueId, b.uniqueId));
   let text = `${digest.scope}\n`;
-  for (const row of rows) {
-    const box = row.box
-      ? [row.box.minX, row.box.minY, row.box.minZ, row.box.maxX, row.box.maxY, row.box.maxZ]
-          .map(micro)
-          .join(",")
-      : "-";
-    text += `${row.uniqueId}\t${row.versionGuid.toLowerCase()}\t${box}\n`;
-  }
+  for (const row of rows) text += canonicalRow(row);
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
@@ -76,31 +75,24 @@ export interface DigestDiff {
   readonly arrived: ReadonlyArray<DigestElement>;
   /** Present before, absent after. */
   readonly departed: ReadonlyArray<DigestElement>;
-  /** Both present; the box moved past `toleranceFeet` (or appeared or vanished). */
+  /** Changed rows displayed as moves (including bounds appearing or vanishing). */
   readonly moved: ReadonlyArray<DigestElement>;
-  /** Both present; the version GUID changed but the box did not move. */
+  /** All other changed rows, including small movements. */
   readonly changed: ReadonlyArray<DigestElement>;
   readonly unchanged: number;
-  readonly toleranceFeet: number;
+  readonly unlocated: number;
 }
-const DEFAULT_TOLERANCE_FEET = 0.01;
 
-type Box = NonNullable<ElementVersionRow["box"]>;
-const boxMoved = (a: Box | null | undefined, b: Box | null | undefined, tolerance: number) => {
+// Display only. Both labels enter impact, including movements below this threshold.
+const displayAsMove = (a: ElementVersionRow["box"], b: ElementVersionRow["box"]) => {
   if (!a || !b) return !a !== !b;
-  return (["minX", "minY", "minZ", "maxX", "maxY", "maxZ"] as const).some(
-    (axis) => Math.abs(a[axis] - b[axis]) > tolerance,
-  );
+  return axes.some((axis) => Math.abs(a[axis] - b[axis]) > 0.01);
 };
 
 export class MixedScopeError extends Error {}
 
 /** Joins by unique ID (it survives a worksharing renumber); document identity is never compared. */
-export function diffDigests(
-  before: ElementVersionDigest,
-  after: ElementVersionDigest,
-  toleranceFeet = DEFAULT_TOLERANCE_FEET,
-): DigestDiff {
+export function diffDigests(before: ElementVersionDigest, after: ElementVersionDigest): DigestDiff {
   if (before.scope !== after.scope)
     throw new MixedScopeError(
       `Captures of scope ${before.scope} and ${after.scope} cannot be compared.`,
@@ -114,6 +106,7 @@ export function diffDigests(
   const moved: DigestElement[] = [];
   const changed: DigestElement[] = [];
   let unchanged = 0;
+  let unlocated = 0;
   for (const row of after.rows) {
     const old = remaining.get(row.uniqueId);
     if (!old) {
@@ -121,10 +114,11 @@ export function diffDigests(
       continue;
     }
     remaining.delete(row.uniqueId);
-    if (boxMoved(old.box, row.box, toleranceFeet)) moved.push(element(row));
-    else if (old.versionGuid.toLowerCase() !== row.versionGuid.toLowerCase())
-      changed.push(element(row));
-    else unchanged++;
+    if (canonicalRow(old) === canonicalRow(row)) {
+      unchanged++;
+      if (!row.box) unlocated++;
+    } else if (displayAsMove(old.box, row.box)) moved.push(element(row));
+    else changed.push(element(row));
   }
   return {
     scope: after.scope,
@@ -133,6 +127,6 @@ export function diffDigests(
     moved,
     changed,
     unchanged,
-    toleranceFeet,
+    unlocated,
   };
 }

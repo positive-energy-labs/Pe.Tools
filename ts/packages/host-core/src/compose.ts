@@ -11,28 +11,39 @@
  * - `RevitFleet.events` and `ContentStore.changes` → `FactClock`: here (`factFeedLayer`). Neither
  *   source knows the read door exists; the composition root is where they meet.
  */
-import type { FeedDep } from "@pe/host-contracts/agent";
+import type { DocumentKey, FeedDep } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { max } from "drizzle-orm";
 import { hostFact } from "../../host-internal/src/sqlite/schema-facts.ts";
 import { Clock, Context, Effect, Layer, Stream } from "effect";
+import { buildReceiptsLayer, type BuildReceipts } from "./build/index.ts";
 import { heavyReadCacheLayer } from "./cache/index.ts";
 import { fleetLayer, RevitFleetLimits, type RevitFleetLimitsConfig } from "./fleet/index.ts";
 import {
   checkpointHistoryLayer,
   checkpointHistoryLayerWith,
+  designAlternativesLayer,
+  HistoryOpening,
   type CheckpointHistoryLimitsConfig,
+  type DesignAlternatives,
 } from "./history/index.ts";
 import {
   homeReadLayer,
   homesServiceLayer,
   contentDeps,
-  insertReadingFacts,
   spelled,
   type HomeReadOptions,
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
-import { spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
+import { makeMovedFacts } from "./reads/reading-facts.ts";
+import {
+  liveModelState,
+  liveSourcesLayer,
+  spaceObservationsLayer,
+  type SpaceObservations,
+} from "./space/index.ts";
+import { designSelectionResolverLayer, type DesignSelectionResolver } from "./selection/index.ts";
+import { rehearsalOutcomesLayer, type RehearsalOutcomes } from "./rehearsal/index.ts";
 import {
   AuthorityDb,
   ContentStore,
@@ -92,6 +103,7 @@ export type CoreServices =
   | RevitFleet
   | RevitRead
   | ActionJournal
+  | BuildReceipts
   | RunRegistry
   | WorkRead
   | WorkWrite
@@ -99,6 +111,9 @@ export type CoreServices =
   | HeavyReadCache
   | CheckpointHistory
   | SpaceObservations
+  | DesignSelectionResolver
+  | DesignAlternatives
+  | RehearsalOutcomes
   | ReadDoor
   | FactClock
   | HomesService
@@ -127,24 +142,19 @@ const openStamp = ({ act: { fence } }: FleetDocument) =>
  */
 const factFeedLayer = Layer.effectDiscard(
   Effect.gen(function* () {
-    const clock = yield* FactClock;
-    const db = yield* AuthorityDb;
     const fleet = yield* RevitFleet;
     const content = yield* ContentStore;
-    const commit = (deps: Iterable<FeedDep>) =>
-      Effect.gen(function* () {
-        const list = [...deps];
-        if (!list.length) return;
-        const nowMs = yield* Clock.currentTimeMillis;
-        // Persist reading facts in `host_fact` so `ReadDoor.seq` and `/feed` share one monotonic
-        // sequence space (P-064) and every subsequent `/feed` fact has `fact.seq > held.seq`.
-        const committed = yield* db
-          .tx("fact-feed.commit", (tx) => insertReadingFacts(tx, list, nowMs))
-          .pipe(Effect.orElseSucceed(() => list.map((dep) => ({ dep, seq: undefined }))));
-        for (const entry of committed) {
-          yield* clock.commit(entry.dep, entry.seq);
-        }
-      });
+    const db = yield* AuthorityDb;
+    const clock = yield* FactClock;
+    const moved = yield* makeMovedFacts;
+    /** A failed fact write still moves the clock: in-flight reads retry; the feed re-reads later. */
+    const commit = (deps: ReadonlyArray<FeedDep>) =>
+      deps.length === 0
+        ? Effect.void
+        : Clock.currentTimeMillis.pipe(
+            Effect.flatMap((nowMs) => db.tx("reading-facts.moved", (tx) => moved(tx, deps, nowMs))),
+            Effect.catch(() => Effect.sync(() => deps.forEach((dep) => clock.commitSync(dep)))),
+          );
 
     // `${sessionId}\0${documentKey}` → that row in the last roster this build saw. A session
     // ending is always followed by a roster without it, so the roster diff covers it.
@@ -237,17 +247,41 @@ export function hostCoreLayer(
   // share the single monotonic clock and history store (P-025, P-049, P-064).
   const clock = FactClock.layerWithDb(options.factClockMaxDeps);
   // One Work route registry: the journal checks puts against it and history reads stamps with it.
+  // History seals the document's observed Space evidence as point membership; the one selection
+  // resolver reads both, so every door resolves a side through the same owners.
+  // A point records its document's model state now (`live-state.ts`): the roster's opening and the
+  // links Revit reads loaded in it. The same link read serves the live Space door and Compare.
+  const liveSources = liveSourcesLayer.pipe(Layer.provide(fleet));
+  const historyOpening = Layer.effect(
+    HistoryOpening,
+    Effect.gen(function* () {
+      const revit = yield* RevitFleet;
+      return (document: DocumentKey) =>
+        Effect.map(revit.roster, (roster) => liveModelState(roster, document));
+    }),
+  ).pipe(Layer.provide(fleet));
+  const historyAndSpace = (
+    options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer
+  ).pipe(
+    Layer.provide(historyOpening),
+    Layer.provideMerge(liveSources),
+    Layer.provideMerge(rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
+  );
+  // History, rehearsal and pins move the same `clock` inside their own commits (`makeMovedFacts`).
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
-    options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer,
-    spaceObservationsLayer,
-  ).pipe(Layer.provideMerge(workRoutesLayer));
+    buildReceiptsLayer,
+    designSelectionResolverLayer.pipe(Layer.provideMerge(historyAndSpace)),
+  ).pipe(Layer.provideMerge(workRoutesLayer), Layer.provideMerge(clock));
   const journal = journalLayer().pipe(
     Layer.provideMerge(Layer.mergeAll(fleet, clock, cacheAndHistory)),
   );
-  const homes = Layer.mergeAll(homesServiceLayer, homeReadLayer(options.homeRead)).pipe(
-    Layer.provideMerge(journal),
-  );
+  // Alternatives publish adopted intent through the journal's Work owner, so they build over it.
+  const homes = Layer.mergeAll(
+    homesServiceLayer,
+    homeReadLayer(options.homeRead),
+    designAlternativesLayer,
+  ).pipe(Layer.provideMerge(journal));
   const readDeps = Layer.mergeAll(homes, ReadRegistry.from(options.reads ?? []));
   const readDoor = options.productFile
     ? ReadDoorLive.pipe(Layer.provide(Layer.succeed(ProductFileRead, options.productFile)))

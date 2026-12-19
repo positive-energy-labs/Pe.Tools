@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { callerRunRefSchema, shellTimelineActorSchema } from "./caller.ts";
+import { adoptionRecordSchema } from "./design-alternatives.ts";
 import { documentBasisSchema, documentKeySchema } from "./document-key.ts";
 import { RunPhase } from "./pea-session.ts";
 import { workKeySchema } from "./route-state.ts";
@@ -30,12 +31,48 @@ const targetSchema = z.discriminatedUnion("kind", [
     after: documentBasisSchema,
     observations: z.array(z.string()),
   }),
+  /** One immutable History point: `?at=<id>` views the document as it was sealed. */
+  z.strictObject({ kind: z.literal("point"), id: z.string(), document: documentKeySchema }),
+  /**
+   * One alternative revision (the event's own: 0 for its fork, the adopted one for an adoption),
+   * with the point it forked from, the crossing pins that revision keeps and what its own kept
+   * evidence says. Evidence is never a decision: nobody recorded a rejection.
+   */
+  z.strictObject({
+    kind: z.literal("alternative"),
+    id: z.uuid(),
+    revision: z.int().nonnegative(),
+    basePointId: z.string(),
+    adoption: adoptionRecordSchema.optional(),
+    pins: z.array(z.uuid()),
+    evidence: z.array(
+      z.strictObject({
+        /**
+         * `blocked-crossing`: a kept pin observed its path blocked; `unreadable-input`: a kept pin
+         * or Work of the revision cannot be read; `rehearsal`: the revision's standing rehearsal
+         * (its confirmed run, else its newest), with Revit's state.
+         */
+        kind: z.enum(["blocked-crossing", "unreadable-input", "rehearsal"]),
+        /** The pin id, Work address or rehearsal run it is about. */
+        subject: z.string(),
+        state: z.enum(["confirmed", "cancelled", "refused", "incident"]).nullable(),
+        text: z.string(),
+      }),
+    ),
+  }),
+  /** One kept crossing pin (`/crossing?pin=<id>`) with the host's verdict and its placed subject. */
+  z.strictObject({
+    kind: z.literal("pin"),
+    id: z.uuid(),
+    verdict: z.enum(["full-clear", "full-blocked", "sampled-gap", "unknown"]),
+    subject: z.string(),
+  }),
 ]);
 export type ShellTimelineTarget = z.infer<typeof targetSchema>;
 
 const eventFields = {
   source: z.strictObject({
-    owner: z.enum(["work", "thread", "receipt", "machine"]),
+    owner: z.enum(["work", "thread", "receipt", "machine", "history", "design"]),
     id: z.string(),
     revision: z.number().int().nonnegative(),
   }),
@@ -67,6 +104,10 @@ const shellTimelineEventSchema = z.discriminatedUnion("kind", [
       "document-closed",
       "document-moved",
       "document-sync",
+      "history-point",
+      "alternative-fork",
+      "alternative-adopted",
+      "crossing-pin",
     ]),
     lane: z.enum(["work", "machine"]),
     ...eventFields,

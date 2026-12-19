@@ -1,10 +1,11 @@
-import {
-  scheduleReadingSchema,
-  scheduleGridSnapshotSchema,
-  scheduleCatalogSchema,
-} from "./reads/schedule-data.ts";
+import { scheduleReadingSchema, scheduleCatalogSchema } from "./reads/schedule-data.ts";
 import { createHash } from "node:crypto";
-import { canonicalRouteInput, scheduleReads, type DocumentKey } from "@pe/host-contracts/agent";
+import {
+  canonicalRouteInput,
+  scheduleGridSnapshotSchema,
+  scheduleReads,
+  type DocumentKey,
+} from "@pe/host-contracts/agent";
 import type { RevitDetailSchedules, RevitCatalogSchedules } from "@pe/host-contracts/generated";
 import type { HeavyReadCache, RevitFleet } from "@pe/host-core";
 import { productDecode, productIO, productRefusal } from "@pe/host-internal/product-command";
@@ -17,7 +18,7 @@ import {
 } from "./fleet-helpers.ts";
 import { makeScheduleHeavyStore } from "./heavy-read-stores.ts";
 
-const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
+const scheduleReadingAddress = (document: DocumentKey, scheduleUniqueId: string) =>
   `schedule:${createHash("sha256")
     .update(canonicalRouteInput([document, scheduleUniqueId]))
     .digest("hex")}`;
@@ -38,10 +39,6 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
     const { workspaceId } = yield* productDecode(scheduleReads[key].input, raw.input);
     return yield* productIO("schedule.read", () => store.scheduleHistory(workspaceId));
   }
-  if (key === "schedule.grid.work") {
-    const { workspaceId } = yield* productDecode(scheduleReads[key].input, raw.input);
-    return yield* productIO("schedule.read", () => store.scheduleWork(workspaceId));
-  }
   if (!raw.target)
     return yield* productRefusal("A document key is required for a live Schedule reading");
   const { process, act, session } = yield* fleetLifetimeEffect(fleet, raw.target, "project");
@@ -61,7 +58,9 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
         .filter((e) => !e.isTemplate)
         .map((e) => ({
           scheduleId: e.scheduleId,
-          workspaceId: e.scheduleUniqueId ? scheduleWorkId(document, e.scheduleUniqueId) : null,
+          workspaceId: e.scheduleUniqueId
+            ? scheduleReadingAddress(document, e.scheduleUniqueId)
+            : null,
           name: e.name,
           categoryName: e.categoryName,
           rowCount: e.visibleBodyRowCount,
@@ -108,7 +107,7 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
   });
   if (!snapshot.scheduleUniqueId)
     return yield* productRefusal("Schedule unique identity is missing");
-  const workspaceId = scheduleWorkId(document, snapshot.scheduleUniqueId);
+  const workspaceId = scheduleReadingAddress(document, snapshot.scheduleUniqueId);
   yield* fleetCurrentDocumentEffect(fleet, target, "project", process);
   const value = { target, process, document, workspaceId, snapshot, capturedAt };
   const reading = yield* productDecode(scheduleReadingSchema, {

@@ -137,13 +137,25 @@ export function classifyRevitCliReply(
   if (c.kind === "refused") return { kind: "refused", message: c.message };
   if (c.kind === "unknown")
     return { kind: "unknown", dispatched: c.dispatched, message: c.message };
+  // A blocked queue admitted nothing; the journal has no wedge to act on (the rehearsal worker does).
+  if (c.kind === "wedged") return { kind: "unknown", dispatched: false, message: c.message };
   return c.outcome === "cancelled"
     ? { kind: "cancelled" }
     : { kind: "failed", status: c.status, message: c.message, payload: c.payload };
 }
 
-/** Delegate `pe-revit op result` recovery classification to the canonical `sdk-dispatch.ts` owner. */
-export const classifyRevitCliOpState = classifySdkOpState;
+/**
+ * Delegate `pe-revit op result` recovery classification to the canonical `sdk-cli-step.ts` owner.
+ * An op abandoned while still running stays uncertain for the journal: it may yet finish.
+ */
+export const classifyRevitCliOpState = (
+  requestId: string,
+  envelope: SdkEnvelopeShape<SdkOpRead>,
+): AttemptOutcome => {
+  const c = classifySdkOpState(requestId, envelope);
+  if (c.kind === "wedged") return { kind: "unknown", dispatched: true, message: c.message };
+  return c.kind === "gone" ? { kind: "failed", status: 410, message: c.message } : c;
+};
 
 /** Build the desktop `StepContribution` for `pe-revit` CLI steps (dispatch, opState recovery, cancel). */
 export function makeRevitLaunchStep(

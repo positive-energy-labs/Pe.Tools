@@ -32,12 +32,8 @@ import { settle } from "./effect-test.ts";
 import { desktopCacheDbLayer } from "../src/local/cache-db.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { contentIdOf } from "../src/sync-digest.ts";
-import {
-  compareSyncOccurrences,
-  importSyncSpool,
-  listSyncOccurrences,
-  timelineSyncs,
-} from "../src/sync-handoff.ts";
+import { importSyncSpool } from "../src/sync-handoff.ts";
+import { compareSyncOccurrences, listSyncOccurrences, timelineSyncs } from "../src/sync-store.ts";
 import {
   basis,
   digestOf,
@@ -296,6 +292,7 @@ const spaceCapture = (host: DocumentBasisRef, observedAt: string) => {
   return {
     manifest: {
       schema: SPACE_OBSERVATION_SCHEMA,
+      origin: { kind: "observed" },
       inputSchema: "pe.space-capture/1",
       ruleVersion: "space-rules/1",
       observedAt,
@@ -309,7 +306,6 @@ const spaceCapture = (host: DocumentBasisRef, observedAt: string) => {
           openWorksets: "",
         },
       ],
-      regions: [],
       chunks: [
         {
           sha256: sha256Hex(mesh),
@@ -325,7 +321,38 @@ const spaceCapture = (host: DocumentBasisRef, observedAt: string) => {
         schemaVersion: 1,
         observedAt,
         ruleVersion: "space-rules/1",
-        region: { hostDocumentKey: host.key, fence: host.fence, revision: host.revision },
+        frame: "host-internal-ft",
+        basis: {
+          hostDocumentKey: host.key,
+          fence: host.fence,
+          revision: host.revision,
+          sources: [
+            {
+              placement: { hostDocumentKey: host.key },
+              documentKey: host.key,
+              revision: {
+                kind: "observed",
+                changeRevision: host.revision,
+                opening: host.fence,
+                basis: host,
+              },
+              toHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+              availability: "loaded",
+              openWorksets: "",
+            },
+          ],
+        },
+        searches: [],
+        coverage: [],
+        sources: [
+          {
+            sourceIndex: 0,
+            kind: "Host",
+            placement: { hostDocumentKey: host.key },
+            documentKey: host.key,
+            elements: [],
+          },
+        ],
         chunks: [{ sha256: sha256Hex(mesh), byteLength: mesh.byteLength }],
       },
     },
@@ -355,11 +382,10 @@ test("the Timeline shows each sync and joins Space only at the exact After basis
     Effect.gen(function* () {
       yield* importSyncSpool(spoolRoot);
       const store = yield* SpaceObservations;
-      const dated = { standing: "dated" } as const;
       // Exactly the middle sync's After basis, taken an hour later.
-      const exact = yield* store.publish(spaceCapture(basis(6), "2026-12-16T11:02:00.000Z"), dated);
+      const exact = yield* store.publish(spaceCapture(basis(6), "2026-12-16T11:02:00.000Z"));
       // A different revision of the same opening, one second from the middle sync: must not join.
-      yield* store.publish(spaceCapture(basis(5), "2026-12-16T10:02:01.000Z"), dated);
+      yield* store.publish(spaceCapture(basis(5), "2026-12-16T10:02:01.000Z"));
       const syncs = yield* timelineSyncs([local1]);
       return {
         exact: exact.record.observationId,

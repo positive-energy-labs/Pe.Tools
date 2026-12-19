@@ -8,7 +8,7 @@ import {
   type ParsedPeInput,
 } from "@pe/host-contracts/pe-api";
 import { fileHomes, type FileHomes } from "./file-homes.ts";
-import type { ThreadPresence } from "./pe-services.ts";
+import type { SpaceServices, ThreadPresence } from "./pe-services.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
 import type { TurnElementNamesObservation, TurnElementNamesRequest } from "./turn-element-names.ts";
 import { hostAuthoredRefusal } from "./work-start.ts";
@@ -19,13 +19,15 @@ import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   ActionJournal,
-  CheckpointHistory,
+  DesignSelectionResolver,
   Refused,
   RequestIdentity,
   RunRegistry,
   writer,
   type RequestIdentityValue,
-  type VerifiedBlob,
+  readSpaceScene,
+  saveSpacePin,
+  readSpacePin,
   type Writer,
 } from "@pe/host-core";
 
@@ -36,7 +38,7 @@ import {
   type RouteWorkspaceRegistration,
   type TimelineReceipts,
 } from "@pe/runtime";
-import { Context, Effect, Option } from "effect";
+import { Context, Effect } from "effect";
 import {
   HttpEffect,
   HttpRouter,
@@ -64,6 +66,7 @@ import {
 } from "./http-problems.ts";
 import { readThreadWork, type NavigationSources } from "./navigation.ts";
 import { PackageDiscoveryExceeded, podIconResponse, type AdmittedPackage } from "./pod-index.ts";
+import { historyHeaders, historyReadOnly, pointSelection } from "@pe/host-core/selection";
 import { localHistory } from "./reads/history-routes.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
@@ -190,8 +193,7 @@ interface PeRoutesOptions {
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
   /** Aligns machine bootstrap through the core journal + read services. */
   alignBootstrap: (raw: unknown, by: Writer, identity: RequestIdentityValue) => Promise<unknown>;
-  /** One PSC1 picture by digest, verified: retained capture first, then the disposable cache. */
-  readScene: (sha256: string) => Promise<VerifiedBlob>;
+  runSpace: <A>(work: Effect.Effect<A, Refused, SpaceServices>) => Promise<A>;
   /** The one Work door, over the core Work owner. */
   workspace: RouteWorkspace;
   /** The newest `host_fact.seq`, which `work.get` returns beside the Work (`/feed?after=<seq>`). */
@@ -243,7 +245,19 @@ export type PeOwnerRouteHandler = (
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const HISTORICAL_PE_ROUTES = new Set(["reads.value", "features.get", "capabilities.list"]);
+/**
+ * Pe routes a viewed History point admits. Pin and scene reads are addressed by UUID or digest and
+ * never depend on the viewed point; pin creation is a live-view act and stays refused here.
+ */
+const HISTORICAL_PE_ROUTES = new Set([
+  "reads.value",
+  "features.get",
+  "capabilities.list",
+  "space.pin-read",
+  "space.scene-artifact",
+]);
+const asInvalidRead = (error: Refused) =>
+  new InvalidRead({ message: error.message, status: error.status, problem: error.problem });
 
 /** A Place act's refusal, in words Pea and a person can act on. */
 const placeRefusal = (result: Agent.ShellActResult) =>
@@ -413,10 +427,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const routeHandlers: RouteHandlers = {
     "reads.value": graphHandler,
 
+    "space.pin": async ({ body }) => json(await options.runSpace(saveSpacePin(body))),
+    "space.pin-read": async ({ params }) => json(await options.runSpace(readSpacePin(params.id!))),
     "space.scene-artifact": async ({ params }) => {
       const id = params.id!;
       if (!/^[a-f0-9]{64}$/.test(id)) return json({ error: "Invalid scene id" }, 400);
-      const scene = await options.readScene(id).catch(() => ({ kind: "missing" as const }));
+      const scene = await options.runSpace(readSpaceScene(id));
       if (scene.kind === "corrupt") return json({ error: "Scene artifact integrity failed" }, 409);
       if (scene.kind === "missing")
         return json(
@@ -1014,7 +1030,8 @@ const normalizedPeResponses = new WeakSet<HttpServerResponse.HttpServerResponse>
 export const addPeHttpRoutes = (
   router: HttpRouter.HttpRouter,
   handlers: Readonly<Record<string, PeOwnerRouteHandler>>,
-  history?: CheckpointHistory["Service"],
+  /** Absent (a bare route table): a viewed point serves nothing and every write stays closed. */
+  selections?: DesignSelectionResolver["Service"],
 ) =>
   Effect.gen(function* () {
     for (const route of Object.values(peRoutes)) {
@@ -1025,81 +1042,40 @@ export const addPeHttpRoutes = (
         Effect.gen(function* () {
           const context = yield* Effect.context<RequestIdentity | RunRegistry>();
           const rawParams = yield* HttpRouter.params;
-          const historyPoint = request.headers["x-pe-history-point"];
-          if (historyPoint && !HISTORICAL_PE_ROUTES.has(id)) {
-            const restorePoint = request.headers["x-pe-history-restore"];
-            const resolveHistoricalWork = () =>
-              Effect.gen(function* () {
-                if (!history) {
-                  return yield* new InvalidRead({
-                    message: "needs live Revit",
-                    status: 409,
-                    problem: "history.read-only",
-                  });
-                }
-                const identity = Context.get(context, RequestIdentity);
-                yield* localHistory(identity.caller);
-                const query = new URL(request.originalUrl, "http://host").searchParams;
-                const requestedTarget =
-                  !query.has("file") && !query.has("open") && !query.has("work")
-                    ? Agent.documentKeySchema.safeParse(query.get("target")).data
-                    : undefined;
-                const requestedRoute = rawParams.route;
-                const snapshot = yield* history.at(historyPoint);
-                // H1: checkpoint document must match the requested document target.
-                if (
-                  !requestedTarget ||
-                  Option.isNone(snapshot) ||
-                  snapshot.value.point.document !== requestedTarget
-                ) {
-                  return yield* new InvalidRead({
-                    message: "History checkpoint does not match the target document",
-                    status: 409,
-                    problem: "history.document-mismatch",
-                  });
-                }
-                // H2: checkpoint must hold a document-bound Work entry for the requested route.
-                const saved = requestedRoute
-                  ? snapshot.value.work.find(
-                      (entry) =>
-                        entry.key.binding === "document" &&
-                        entry.key.route === requestedRoute &&
-                        entry.key.target === snapshot.value.point.document,
-                    )
-                  : undefined;
-                if (!saved) {
-                  return yield* new InvalidRead({
-                    message: "History checkpoint holds no Work for this route",
-                    status: 409,
-                    problem: "history.document-mismatch",
-                  });
-                }
-                return { requestedRoute: requestedRoute!, saved };
-              });
-
-            if (id === "work.get") {
-              const { requestedRoute, saved } = yield* resolveHistoricalWork();
-              // Viewing ?at= serves the checkpoint's recorded Work, NEVER live Work; only explicit
-              // Restore opt-in (`x-pe-history-restore === x-pe-history-point`) reads live revision.
-              if (restorePoint !== historyPoint)
-                return HttpServerResponse.jsonUnsafe({
-                  route: requestedRoute,
-                  doc: saved.doc,
-                  revision: saved.revision,
-                  handle: Agent.workHandle(saved.key, saved.revision),
-                  // A checkpoint keeps the bare document and its revision, not the schema stamp.
-                  schemaVersion: null,
-                  seq: 0,
-                });
-            } else if (id === "work.apply" && restorePoint === historyPoint) {
-              yield* resolveHistoricalWork();
-            } else {
+          const held = historyHeaders(request.headers);
+          if (held.point !== null && !HISTORICAL_PE_ROUTES.has(id)) {
+            // Only a point's own Work, and its one explicit revision-checked Restore, pass a point.
+            const restoring = id === "work.apply" && held.restore;
+            if (!selections || (id !== "work.get" && !restoring))
+              return yield* asInvalidRead(historyReadOnly());
+            yield* localHistory(Context.get(context, RequestIdentity).caller);
+            const query = new URL(request.originalUrl, "http://host").searchParams;
+            const target =
+              !query.has("file") && !query.has("open") && !query.has("work")
+                ? Agent.documentKeySchema.safeParse(query.get("target")).data
+                : undefined;
+            const selection = target ? pointSelection(held, target) : null;
+            if (!selection || !rawParams.route)
               return yield* new InvalidRead({
-                message: "needs live Revit",
+                message: "History Work is addressed by a document target and route",
                 status: 409,
-                problem: "history.read-only",
+                problem: "selection.document-mismatch",
               });
-            }
+            const saved = yield* selections
+              .savedWork(selection, rawParams.route)
+              .pipe(Effect.mapError(asInvalidRead));
+            // Viewing serves the point's recorded Work, never live Work; only the explicit Restore
+            // reads the live revision (to fence its one Work edit) and then applies.
+            if (id === "work.get" && !held.restore)
+              return HttpServerResponse.jsonUnsafe({
+                route: rawParams.route,
+                doc: saved.doc,
+                revision: saved.revision,
+                handle: Agent.workHandle(saved.key, saved.revision),
+                // A checkpoint keeps the bare document and its revision, not the schema stamp.
+                schemaVersion: null,
+                seq: 0,
+              });
           }
           const response = yield* HttpEffect.fromWebHandler((web) =>
             serveDeclaredRoute(id, route, rawParams, web, (req, params, input) =>

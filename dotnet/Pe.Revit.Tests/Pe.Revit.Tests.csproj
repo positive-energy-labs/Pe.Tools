@@ -37,6 +37,8 @@
     </ItemGroup>
     <ItemGroup>
         <Compile Include="..\..\eng\PrivateFixtures.cs" Link="PrivateFixtures.cs" />
+        <!-- Sees Pe.Revit internals: the one copy of the compiler polyfills it shares (see that file). -->
+        <Compile Include="..\Pe.Revit\Compatibility\FriendPolyfills.cs" Link="Compatibility\FriendPolyfills.cs" />
         <None Include="Fixtures\Families\**\*.rfa" CopyToOutputDirectory="PreserveNewest" />
         <None Include="Fixtures\Projects\**\*.rvt" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
@@ -73,6 +75,23 @@
                 Condition="$([System.String]::Copy('$(Configuration)').Contains('.Tests')) != 'True'"
                 Text="`dotnet test` for `Pe.Revit.Tests` requires an explicit `.Tests` configuration such as `Debug.R25.Tests`. AGENT GUIDANCE: the attached lane validates against assemblies already loaded in the controlled session. If runtime code changed, coordinate runtime refresh through SDK `pe-revit session hr` before attached `.Tests`; an isolated dotnet build is not runtime freshness proof. Use SDK `pe-revit test --project &lt;csproj&gt;` (the fresh rung) when attached freshness is uncertain or current document state does not matter."
         />
+    </Target>
+    <!-- On .NET 8+ (Revit 2025+), Pe.App loads Pe.Revit.Space and Pe.Space into the Default ALC via
+         SpaceWorld.Wire at startup. Shipping a second Pe.Space.dll copy beside Pe.Revit.Tests.dll lets the
+         test runner's AssemblyLoadContext load a distinct Pe.Space identity, causing MissingMethodException on
+         every Pe.Revit.Space signature that crosses Pe.Space types. Keep Pe.Space compile-only here. -->
+    <Target Name="ExcludeDuplicatePeSpaceFromTestOutput"
+            AfterTargets="ResolveAssemblyReferences"
+            BeforeTargets="CopyFilesToOutputDirectory;GenerateBuildDependencyFile"
+            Condition="'$([MSBuild]::IsTargetFrameworkCompatible($(TargetFramework), net8.0))' == 'true'">
+        <ItemGroup>
+            <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)' == 'Pe.Space'" />
+            <ReferenceDependencyPaths Remove="@(ReferenceDependencyPaths)" Condition="'%(Filename)' == 'Pe.Space'" />
+            <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="'%(Filename)' == 'Pe.Space'" />
+        </ItemGroup>
+        <!-- Also clear any stale Pe.Space copy left behind by an earlier incremental build. -->
+        <Delete Files="$(OutDir)Pe.Space.dll;$(OutDir)Pe.Space.pdb;$(OutDir)Pe.Space.xml"
+                Condition="Exists('$(OutDir)Pe.Space.dll') Or Exists('$(OutDir)Pe.Space.pdb') Or Exists('$(OutDir)Pe.Space.xml')" />
     </Target>
     <!--
       Do not confuse isolated `.Tests` build outputs with isolated test execution.

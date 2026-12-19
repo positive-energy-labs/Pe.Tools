@@ -2,6 +2,8 @@ import * as Agent from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
 import type { Refusal } from "@pe/host-internal/refused";
 import { isPageDeniedOperation, resolveOperationIntent } from "./capability-act.ts";
+import { isTsOnlyOperationKey } from "@pe/product-catalog/operations";
+import { HISTORY_POINT_HEADER } from "@pe/host-core/selection";
 import { operationDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
 import { stateScope } from "./desktop-config.ts";
 import { pageSeenCodes } from "./page-publication.ts";
@@ -1285,12 +1287,16 @@ export function createPagesHandler(
         const bare = bareOp(body.data.key);
         const decl = operationDeclaration(bare);
         const axes = Agent.commandCatalogAxes[bare as keyof typeof Agent.commandCatalogAxes];
-        if (
-          !decl ||
-          !axes ||
-          (axes.effect !== "Read" && axes.effect !== "TransactRead") ||
-          isPageDeniedOperation(bare)
-        ) {
+        // A host read that needs nothing (`space.query`) answers from retained evidence, Revit open
+        // or closed; from a Page it never acquires (`/call` runs a Page's Space ask dated only).
+        // `/act` already admits the same reads to a Page under the same denylist, so this door
+        // widens nothing; it only lets `pe.read` reach them as Pea's `/call` does.
+        const intent = resolveOperationIntent(bare);
+        const hostRead =
+          isTsOnlyOperationKey(bare) && intent?.door === "call" && intent.needs === "nothing";
+        const nativeRead =
+          !!decl && !!axes && (axes.effect === "Read" || axes.effect === "TransactRead");
+        if ((!hostRead && !nativeRead) || isPageDeniedOperation(bare)) {
           return refused({
             code: "grant.context-cannot-hold",
             door: at,
@@ -1300,9 +1306,18 @@ export function createPagesHandler(
         const expected = body.data.expectedDocument;
         const key = bindDoc(expected);
         if (key instanceof Response) return key;
-        const resolution = resolvePageTarget(key, await sessionsFor(caller));
-        if (resolution.kind !== "resolved") return unresolved(at, resolution);
-        if (expected && !sameAct(expected, lifetimeOf(resolution))) return stalePageAct(at);
+        // No open document is resolved for a host read, exactly as at Pea's `/call`. It names its
+        // evidence inside its request, so an expected opening has nothing to check against.
+        if (hostRead && expected)
+          return problem(
+            400,
+            `'${bare}' selects its evidence in its request, not by expectedDocument`,
+          );
+        if (!hostRead) {
+          const resolution = resolvePageTarget(key, await sessionsFor(caller));
+          if (resolution.kind !== "resolved") return unresolved(at, resolution);
+          if (expected && !sameAct(expected, lifetimeOf(resolution))) return stalePageAct(at);
+        }
         const readOnlyIdentity: RequestIdentityValue = {
           requestId: identity?.requestId ?? randomUUID(),
           caller,
@@ -1317,6 +1332,11 @@ export function createPagesHandler(
             ...(!key && viewSession && { [HOST_RPC_BRIDGE_SESSION_HEADER]: viewSession }),
             ...(expected && {
               [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(expected.fence)),
+            }),
+            // The History side this Page views travels on, never stripped (r-host-page-door-point):
+            // `/call` then refuses it as History does (local callers only; point reads only).
+            ...(request.headers.has(HISTORY_POINT_HEADER) && {
+              [HISTORY_POINT_HEADER]: request.headers.get(HISTORY_POINT_HEADER)!,
             }),
           },
           {

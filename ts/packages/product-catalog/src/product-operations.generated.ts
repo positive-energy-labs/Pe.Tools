@@ -10,7 +10,7 @@ true satisfies keyof typeof product0.local & keyof typeof builtinLocalSchemas ex
 true satisfies keyof typeof product1.local & keyof typeof builtinLocalSchemas extends never ? true : never;
 true satisfies keyof typeof product2.local & keyof typeof builtinLocalSchemas extends never ? true : never;
 true satisfies keyof typeof product3.local & keyof typeof builtinLocalSchemas extends never ? true : never;
-export const tsOnlyOperationSchemas = { ...builtinLocalSchemas, ...product0.local, ...product1.local, ...product2.local, ...product3.local };
+export const tsOnlyOperationSchemas: typeof builtinLocalSchemas & typeof product0.local & typeof product1.local & typeof product2.local & typeof product3.local = { ...builtinLocalSchemas, ...product0.local, ...product1.local, ...product2.local, ...product3.local };
 /** Every local operation key, the platform's and each product's: this table is their one declaration. */
 export type TsOnlyOperationKey = keyof typeof tsOnlyOperationSchemas;
 export type AnyOperationKey = HostOperationKey | TsOnlyOperationKey;

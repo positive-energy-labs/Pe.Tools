@@ -46,6 +46,10 @@
             <_CatalogMetadataInput Include="$(TargetPath);@(ReferencePath->'%(FullPath)')" />
         </ItemGroup>
     </Target>
+    <ItemGroup>
+        <!-- Sees Pe.Revit internals: the one copy of the compiler polyfills it shares (see that file). -->
+        <Compile Include="..\Pe.Revit\Compatibility\FriendPolyfills.cs" Link="Compatibility\FriendPolyfills.cs" />
+    </ItemGroup>
     <!-- The embedded Pages and One Find overlay use Revit 2025+ WebView2. Older Revit opens the framed web shell in the external browser. -->
     <ItemGroup Condition="'$(RevitVersion)' == '2023' Or '$(RevitVersion)' == '2024'">
         <Compile Remove="Toolbar/**/*.cs;Find/**/*.cs;Commands/PeTools/CmdOneFind.cs;Commands/PeTools/CmdToolbarFocus.cs" />

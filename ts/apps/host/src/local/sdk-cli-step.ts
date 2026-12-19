@@ -39,8 +39,19 @@ export interface SdkEnvelopeShape<T = unknown> {
 
 export type SdkOpRead = OpReceiptResponseResult | OpReceiptResult | OpStateResult;
 
+/**
+ * The worker's Revit API thread is blocked by an op it can no longer cancel: an op settled
+ * `abandoned` while still running, or a later op refused `op.queue-unresponsive`. The worker cannot
+ * be reused; only a forced stop recycles it (J1 arm 5).
+ */
+interface SdkWorkerWedged {
+  readonly kind: "wedged";
+  readonly message: string;
+}
+
 export type SdkClassifiedEnvelope =
   | { readonly kind: "ok"; readonly value: unknown }
+  | SdkWorkerWedged
   | {
       readonly kind: "terminal-error";
       readonly outcome: "failed" | "cancelled";
@@ -72,6 +83,9 @@ export type SdkClassifiedOpState =
     }
   | { readonly kind: "refused"; readonly message: string }
   | { readonly kind: "cancelled" }
+  | SdkWorkerWedged
+  /** The Revit running the op died (`abandoned` + `op.process-dead`): its session is gone too. */
+  | { readonly kind: "gone"; readonly message: string }
   | { readonly kind: "unknown"; readonly dispatched: boolean; readonly message: string };
 
 const NOT_DISPATCHED = new Set([
@@ -249,6 +263,10 @@ export function classifySdkEnvelope(
     return { kind: "ok", value: envelope };
   }
 
+  // The SDK refused admission because the API thread is still blocked: nothing ran, nothing will.
+  if (envelope.diagnostics.some((d) => d.code === "op.queue-unresponsive"))
+    return { kind: "wedged", message: said };
+
   if (envelope.diagnostics.some((d) => d.code === "doc.missing-links")) {
     if (!identityMatches) {
       return {
@@ -401,11 +419,17 @@ export function classifySdkOpState(
       };
     }
     return {
-      kind: "failed",
-      status: 410,
+      kind: "gone",
       message: "The Revit running it is gone; what it did in that Revit ended with it.",
     };
   }
+
+  // Abandoned with its Revit alive: the op is still running on the API thread (`AbandonedStillRunning`).
+  if (result.state === "abandoned" && !isSupervisor)
+    return {
+      kind: "wedged",
+      message: "The op was abandoned while still running; its Revit cannot take another.",
+    };
 
   if (isSupervisor && !unknownRequest) {
     if (!answered || receipt?.requestId !== requestId || receipt.verdict !== result.state) {

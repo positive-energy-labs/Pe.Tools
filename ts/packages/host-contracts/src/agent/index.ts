@@ -8,6 +8,8 @@ export * from "./catalog-work.ts";
 export * from "./command.ts";
 export * from "./contribution.ts";
 export * from "./discovery-machine.ts";
+export * from "../build-receipt.ts";
+export * from "./design-alternatives.ts";
 export * from "./draft.ts";
 export * from "./families.ts";
 export * from "./family-actions.ts";
@@ -36,6 +38,8 @@ export { type PicturePage } from "./routes/picture.ts";
 export { spaceElementKey } from "./routes/space.ts";
 export * from "./run-registry.ts";
 export * from "./scene-view.ts";
+export * from "./space-pin.ts";
+export * from "./trial-identity.ts";
 export * from "./schedule-actions.ts";
 export * from "./schedule-grid-data.ts";
 export * from "./sdk-session.ts";
@@ -49,7 +53,7 @@ export * from "./write-intent.ts";
 export * from "./value.ts";
 export * from "./work-value.ts";
 
-export { codecOf, field, manyField } from "./route-field.ts";
+export { codecOf, field } from "./route-field.ts";
 
 export * from "./input-lane.ts";
 

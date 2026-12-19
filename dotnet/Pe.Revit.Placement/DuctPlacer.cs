@@ -1,4 +1,6 @@
 using Pe.Shared.Product;
+using Pe.Shared.RevitData.Placement;
+using Pe.Shared.RevitData.Space;
 using Pe.Revit.DocumentData.AgentContext;
 
 namespace Pe.Revit.Placement;
@@ -157,50 +159,91 @@ public sealed class DuctPlacer
         return sb.ToString();
     }
 
-    // ---------- Solve: parse intent STRING -> route -> draft placeholders -> report + diff ----------
+    // ---------- Solve: decode intent STRING once -> route -> draft placeholders -> report + diff ----------
     // Old-draft deletion, routing, drafting and the identity write share one owned unit: a refused
     // solve, caught or escaped, leaves the previous draft intact.
-    public string Solve(string intentJson) => SolveDraft(intentJson).Report;
+    public string Solve(string intentJson) => SolveDraft(PlacementIntent.Decode(intentJson)).Report;
 
-    private (SolveDto Solve, string Report) SolveDraft(string intentJson)
+    /// <summary>
+    ///     Single-owner structured execution entrypoint for Placement Solve, Manual/Automatic Convert, and Keep, over a
+    ///     plan whose intent <see cref="PreflightBuild" /> decoded once. Enforces live pre-mutation target recheck,
+    ///     Settled Decision #1 rollback/keep invariants, FE #3 lookalike preservation, and FE #4 terminal loop-back
+    ///     classification over the exact DraftUnit/DraftIdentity/Clearance pipeline.
+    /// </summary>
+    public PlacementBuildOutcome ExecuteBuild(PlacementBuildPlan plan) =>
+        PlacementBuildExecutor.Execute(this, _doc, _level, plan);
+
+    /// <summary>
+    ///     Read-only pre-mutation check run before opening an outer Revit transaction: decodes the intent once
+    ///     (<paramref name="plan" />), then read-only document, request shape, live target recheck and expected
+    ///     generation. Returns a typed <see cref="PlacementBuildState.Refused" /> outcome (and no plan) on failure, or
+    ///     null when preflight passes.
+    /// </summary>
+    public static PlacementBuildOutcome? PreflightBuild(Document doc, PlacementBuildRequest request, out PlacementBuildPlan? plan) =>
+        PlacementBuildExecutor.Preflight(doc, request, out plan);
+
+    /// <summary>The current draft's identity (generation and content digest) as it stands, or null without one. A
+    /// rehearsal of "convert the current draft" records it; a build citing that rehearsal is pinned to it.</summary>
+    public static PlacementDraftIdentity? CurrentDraft(Document doc) => DraftIdentity.Identity(doc);
+
+    /// <summary>
+    ///     Captures pre-transaction duct, fitting, placeholder, draft, and terminal state so an outer transaction owner
+    ///     can measure exact post-rollback draft retention, residue, and live surviving generation from the document.
+    /// </summary>
+    public static Func<(bool DraftRetained, int ResidueCount, string? LiveGeneration)> CapturePostRollbackCheck(
+        Document doc,
+        PlacementBuildPlan plan)
+    {
+        var snapshot = PlacementBuildExecutor.CaptureResidueSnapshot(doc, plan);
+        return () => PlacementBuildExecutor.MeasurePostRollback(doc, snapshot);
+    }
+
+    internal (SolveDto Solve, string Report) SolveDraft(PlacementIntentSpec spec)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var sb = new StringBuilder();
         var R = new List<string>();
         Action<string> Say = s => { sb.AppendLine(s); R.Add(s); };
 
-        var it = TK.ParseIntent(_doc, intentJson, _level);
+        var it = TK.ParseIntent(_doc, spec, _level);
         foreach (var w in it.Warnings) Say("WARN " + w);
 
-        var dto = DraftUnit.Run(_doc, "Placement solve", () =>
-        {
-            var prev = DraftIdentity.Read(_doc);
-            Say(Cleared(DraftIdentity.Clear(_doc)));
-
-            var solved = Engine.Solve(_doc, it, Say);       // throws with named-blocker refusal on trunk fail
-            var made = Draft.Materialize(_doc, solved, Say);   // only CLEAR routes are drafted
-            Report.EndpointGaps(_doc, solved, Say);         // declared-element endpoints must be physically reached
-            foreach (var line in TK.Diff(prev, solved)) Say(line);
-            Say(Report.Verdict(solved, false));
-            solved.Report = R;
-            DraftIdentity.Record(_doc, solved, made);
-            return solved;
-        });
+        var dto = DraftUnit.Run(_doc, "Placement solve", () => SolveDraftCore(it, Say, R));
         Say($"SOLVED in {sw.ElapsedMilliseconds} ms. Draft = placeholder ducts (draggable). Next: ExportPlan() to see it, refine the intent + re-solve, or Commit().");
         return (dto, sb.ToString());
+    }
+
+    internal SolveDto SolveDraftCore(Intent it, Action<string> Say, List<string> reportLines)
+    {
+        var prev = DraftIdentity.Read(_doc);
+        Say(Cleared(DraftIdentity.Replace(_doc)));   // refuses, deleting nothing, over a converted increment someone edited
+
+        var solved = Engine.Solve(_doc, it, Say);       // throws with named-blocker refusal on trunk fail
+        var made = Draft.Materialize(_doc, solved, Say);   // only CLEAR routes are drafted
+        Report.EndpointGaps(_doc, solved, Say);         // declared-element endpoints must be physically reached
+        foreach (var line in TK.Diff(prev, solved)) Say(line);
+        Say(Report.Verdict(solved, false));
+        solved.Report = reportLines;
+        DraftIdentity.Record(_doc, solved, made);
+        return solved;
     }
 
     // ---------- Commit: convert the marked placeholder draft -> real connected ducts + fittings ----------
     // Converts inside its own unit and verifies every joint from connectors; any refusal or exception
     // rolls the unit back to the exact draft and propagates as PlacementRefusedException.
-    public string Commit() => DraftUnit.Run(_doc, "Placement commit", ConvertDraft);
+    public string Commit() => DraftUnit.Run(_doc, "Placement commit", () => ConvertDraftDetailed().Report);
 
-    private string ConvertDraft()
+    private string ConvertDraft() => ConvertDraftDetailed().Report;
+
+    internal (SolveDto Solve, List<Element> Owned, string Report) ConvertDraftDetailed()
     {
         var sb = new StringBuilder();
         void W(string s) => sb.AppendLine(s);
 
         var (s, placeholders) = DraftIdentity.Require(_doc, _level);
+        // The exact placeholder content this conversion consumes, read before anything changes (Keep's lineage pin).
+        var from = DraftIdentity.Identity(_doc)?.Digest
+            ?? throw new PlacementRefusedException("stale draft: the draft's content could not be read before conversion.", failureKind: PlacementFailureKind.StaleDraft);
         W($"COMMIT '{s.IntentName}' (solved {s.SolvedAt}, source={s.Source}): {s.Paths.Count} paths");
 
         var live = Draft.Live(placeholders);   // the dragged draft as it stands, never the solved points
@@ -215,34 +258,77 @@ public sealed class DuctPlacer
         W("POST-COMMIT CHECK (Space: live draft centrelines to each terminal connector and every converted fitting's bounds against the post-conversion model; this conversion's members are self):");
         var space = Clearance.For(_doc, s, live.Values);
         var self = Clearance.Self(_doc, mine);
-        Report.Apply(space.Check(s, live, self), W);
+        var checks = space.Check(s, live, self);
+        Report.Apply(checks, W);
         var open = s.Paths.Where(p => p.Verdict != "CLEAR").Select(p => $"{p.Key} {p.Verdict}").ToList();
-        open.AddRange(space.Fittings(mine, self));   // after Check: it covers what Check verified
+        var routeTerminals = Clearance.RouteTerminals(_doc, s);
+        var fittingRefusals = space.CheckFittings(mine, self, routeTerminals);   // after Check: it covers what Check verified
+        open.AddRange(fittingRefusals.Select(f => f.Message));
         if (open.Count > 0)
-            throw new PlacementRefusedException($"COMMIT REFUSED ({string.Join("; ", open)}): conversion rolled back. Draft retained.\n{sb}");
+        {
+            var (failureKind, blocker) = ClassifyPostCommitFailure(checks, fittingRefusals);
+            throw new PlacementRefusedException(
+                $"COMMIT REFUSED ({string.Join("; ", open)}): conversion rolled back. Draft retained.\n{sb}",
+                failureKind: failureKind,
+                blocker: blocker);
+        }
         Report.EndpointGaps(_doc, s, W);
         W(Report.Verdict(s, true));
+        // What Keep re-verifies before it releases ownership: the joints just proven, each member's converted
+        // geometry, and the live centrelines this check cleared (KeepProof).
+        s.Converted = KeepProof.Converted(_doc, mine, live, from);
         DraftIdentity.Record(_doc, s, mine);   // the converted increment keeps its record and owned members
 
         var byCat = mine.GroupBy(e => e.Category?.Name ?? "?").Select(g => $"{g.Key} {g.Count()}");
         W($"PLACED: {mine.Count} elements [{string.Join(", ", byCat)}]");
         W($"IDS: {string.Join(",", mine.Take(40).Select(e => e.Id.Value()))}{(mine.Count > 40 ? ",..." : "")}");
         W("COMMITTED. Export evidence via ExportPlan()/ExportIso(). To refine: edit the intent, re-run Solve() (replaces this), re-commit. Done with this increment? Call Keep() BEFORE the next Solve — Solve replaces this increment's recorded members until Keep() releases them.");
-        return sb.ToString();
+        return (s, mine, sb.ToString());
+    }
+
+    private static (PlacementFailureKind Kind, string? Blocker) ClassifyPostCommitFailure(
+        IReadOnlyList<Checked> checks,
+        IReadOnlyList<FittingRefusal> fittings)
+    {
+        var terminalCheck = checks.FirstOrDefault(c => c.Verdict != RouteVerdict.Clear && c.IsTerminalLoop);
+        if (terminalCheck != null)
+            return (PlacementFailureKind.TerminalLoop, terminalCheck.Blocker ?? terminalCheck.Reason);
+
+        var terminalFitting = fittings.FirstOrDefault(f => f.IsTerminalLoop);
+        if (terminalFitting != null)
+            return (PlacementFailureKind.TerminalLoop, terminalFitting.Blocker ?? terminalFitting.Message);
+
+        var blockedCheck = checks.FirstOrDefault(c => c.Verdict == RouteVerdict.Blocked);
+        if (blockedCheck != null)
+            return (PlacementFailureKind.Collision, blockedCheck.Blocker);
+
+        var blockedFitting = fittings.FirstOrDefault(f => f.Verdict == RouteVerdict.Blocked);
+        if (blockedFitting != null)
+            return (PlacementFailureKind.Collision, blockedFitting.Blocker);
+
+        var unknownCheck = checks.FirstOrDefault(c => c.Verdict != RouteVerdict.Clear);
+        if (unknownCheck != null)
+            return (PlacementFailureKind.UnresolvedCheck, unknownCheck.Blocker);
+
+        return (PlacementFailureKind.UnresolvedCheck, fittings.FirstOrDefault()?.Blocker);
     }
 
     // ---------- Keep: graduate the committed increment out of the draft record ----------
     // After a Commit you intend to keep, call this before the next Solve: the next Solve's clear step
     // deletes the recorded members of the current increment, including committed real ducts and fittings.
     // Its own unit: a refusal (nothing converted, a tag that cannot change) leaves every tag as it was.
-    public string Keep() => DraftUnit.Run(_doc, "Placement keep", KeepConverted);
+    public string Keep() => DraftUnit.Run(_doc, "Placement keep", () => KeepConvertedDetailed().Report);
 
     // Only a converted increment graduates: a placeholder draft retagged PEA-TK-DONE would be neither a draft
     // (Solve and Cleanup never remove it) nor a real duct. Callers own the unit.
-    private string KeepConverted()
+    private string KeepConverted() => KeepConvertedDetailed().Report;
+
+    internal (IReadOnlyList<Element> Kept, PlacementKeepProof Proof, string Report) KeepConvertedDetailed()
     {
-        int n = DraftIdentity.Keep(_doc);
-        return $"KEEP: {n} recorded elements retagged {TK.DoneMarker} and released from the draft — safe from future Solve()/Cleanup(); the next solve treats them as existing ducts.";
+        var (kept, proof) = DraftIdentity.KeepMembers(_doc);
+        var report = $"KEEP: verified {proof.Members} members, {proof.Joints} joints and {proof.ClearanceChecks} clearance checks against the current model; " +
+                     $"retagged {TK.DoneMarker} and released from the draft — safe from future Solve()/Cleanup(); the next solve treats them as existing ducts.";
+        return (kept, proof, report);
     }
 
     // ---------- Cleanup: delete the recorded draft members (+ genuine copies of them) and their emptied systems ----------
@@ -278,7 +364,7 @@ public sealed class DuctPlacer
     // NOT COMMITTED with the draft retained: zero fittings, no Keep. Refused solves throw like Solve().
     public string SolveAndCommitIfClean(string intentJson)
     {
-        var (dto, report) = SolveDraft(intentJson);
+        var (dto, report) = SolveDraft(PlacementIntent.Decode(intentJson));
         var sb = new StringBuilder(report);
         if (dto.Incomplete != null)
         {

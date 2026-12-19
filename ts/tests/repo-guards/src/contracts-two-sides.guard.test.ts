@@ -152,6 +152,7 @@ const insulation = [
       ["agent/page-keys.ts", "OrbitLook"],
       ["agent/page-keys.ts", "orbitLooks"],
       ["agent/page-keys.ts", "toggleLayer"],
+      ["agent/page-keys.ts", "viewportCodec"],
       ["agent/places.ts", "PlaceOpenTicket"],
       ["agent/pods-actions.ts", "FAMILY_MODEL_SCHEMA"],
       ["agent/pods-actions.ts", "FAMILY_PATCH_SCHEMA"],
@@ -172,7 +173,6 @@ const insulation = [
       ["agent/route-query.ts", "windowHeldKeys"],
       ["agent/route-query.ts", "withoutWindowKeys"],
       ["agent/route-view.ts", "RouteViewRefusalCode"],
-      ["agent/routes/space.ts", "spaceElementKey"],
       ["agent/scene-view.ts", "SceneSection"],
       ["agent/scene-view.ts", "SceneView"],
       ["agent/schedule-grid-data.ts", "MeasuredDisplayUnit"],
@@ -180,7 +180,6 @@ const insulation = [
       ["agent/settings.ts", "FileWorkDocument"],
       ["agent/settings.ts", "settingsFieldPointer"],
       ["agent/shell-state.ts", "ShellCut"],
-      ["agent/shell-timeline.ts", "ShellTimelineTarget"],
       ["agent/slots/picture.ts", "Mark"],
       ["agent/slots/picture.ts", "PictureScope"],
       ["agent/slots/picture.ts", "Vec3"],
@@ -259,6 +258,9 @@ function forwarded(entry: string, origin: string) {
       return /\/node_modules\/@pe\/revit-client\/pe-service\.ts$/.test(origin);
     case `${contracts}agent/catalog.ts`:
       return origin === `${contractPackage}generated/host-ops.generated.ts`;
+    // The host answers' generated free-text positions (`scripts/host-answers.ts` classifies them).
+    case `${contracts}operation-types.ts`:
+      return origin === `${contractPackage}generated/host-answers.generated.ts`;
     default:
       return false;
   }

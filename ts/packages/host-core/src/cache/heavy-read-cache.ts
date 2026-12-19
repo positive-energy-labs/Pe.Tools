@@ -29,16 +29,30 @@ export const DEFAULT_MAX_CACHE_BYTES = 1024 * 1024 * 1024;
 /** Default age after which an entry (by its last write) is reclaimed (30 days). */
 export const DEFAULT_MAX_CACHE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
+/**
+ * Immutable partial Space pictures with no retained capture cache by digest within these bounds
+ * (settled decision 4). A missing picture is a miss that shows missing sources; never clearance.
+ */
+export const SPACE_SCENE_CACHE_LIMITS = { maxBytes: 512 * 1024 * 1024, maxEntries: 32 } as const;
+
 export interface HeavyReadCacheLimitsConfig {
   readonly maxBytes: number;
   readonly maxAgeMs: number;
+  /** Tighter per-kind bounds inside the pool; overflow drops that kind's oldest entries. */
+  readonly kinds: Readonly<
+    Record<string, { readonly maxBytes: number; readonly maxEntries: number }>
+  >;
 }
 
-/** Byte and age bounds `HeavyReadCache.reclaim` enforces on its disposable pool. */
+/** Byte, age and per-kind bounds `HeavyReadCache.reclaim` enforces on its disposable pool. */
 export const HeavyReadCacheLimits = Context.Reference<HeavyReadCacheLimitsConfig>(
   "pe/HeavyReadCacheLimits",
   {
-    defaultValue: () => ({ maxBytes: DEFAULT_MAX_CACHE_BYTES, maxAgeMs: DEFAULT_MAX_CACHE_AGE_MS }),
+    defaultValue: () => ({
+      maxBytes: DEFAULT_MAX_CACHE_BYTES,
+      maxAgeMs: DEFAULT_MAX_CACHE_AGE_MS,
+      kinds: { [HEAVY_READ_KINDS.spaceScene]: SPACE_SCENE_CACHE_LIMITS },
+    }),
   },
 );
 
@@ -108,6 +122,9 @@ export const makeHeavyReadCache: Effect.Effect<
   const limits = yield* HeavyReadCacheLimits;
   const maxBytes = Math.max(0, Math.trunc(limits.maxBytes));
   const maxAgeMs = Math.max(0, Math.trunc(limits.maxAgeMs));
+  const kindLimits = new Map(
+    Object.entries(limits.kinds).map(([kind, bound]) => [toStoredKind(kind), bound]),
+  );
   /** Digests a `put` is writing: reclamation neither drops their row nor unlinks their bytes. */
   const inFlight = new Map<string, number>();
   const hold = (sha: string) => inFlight.set(sha, (inFlight.get(sha) ?? 0) + 1);
@@ -297,7 +314,7 @@ export const makeHeavyReadCache: Effect.Effect<
 
   /**
    * One cache transaction picks what goes: unreferenced blob rows, rows older than `maxAgeMs`, then
-   * the oldest until the pool fits `maxBytes`. Rows go first; bytes are unlinked after commit, and a
+   * the oldest until each bounded kind fits its own bytes and entries and the pool fits `maxBytes`. Rows go first; bytes are unlinked after commit, and a
    * digest a `put` holds is skipped both times. A failed unlink leaves an orphan the shell's open
    * sweep removes. Losing a cache byte is a miss, never a wrong answer.
    */
@@ -308,6 +325,7 @@ export const makeHeavyReadCache: Effect.Effect<
         const rows = tx
           .select({
             sha256: cacheBlob.sha256,
+            kind: cacheBlob.kind,
             sizeBytes: cacheBlob.sizeBytes,
             lastSeenMs: cacheBlob.lastSeenMs,
           })
@@ -323,11 +341,28 @@ export const makeHeavyReadCache: Effect.Effect<
             .map((row) => row.sha),
         );
         let total = rows.reduce((sum, row) => sum + row.sizeBytes, 0);
+        const held = new Map<string, { bytes: number; entries: number }>();
+        for (const row of rows) {
+          const tally = held.get(row.kind) ?? { bytes: 0, entries: 0 };
+          tally.bytes += row.sizeBytes;
+          tally.entries += 1;
+          held.set(row.kind, tally);
+        }
         const drop = rows.filter((row) => {
           if (inFlight.has(row.sha256)) return false;
+          const bound = kindLimits.get(row.kind);
+          const tally = held.get(row.kind)!;
           const go =
-            !referenced.has(row.sha256) || nowMs - row.lastSeenMs > maxAgeMs || total > maxBytes;
-          if (go) total -= row.sizeBytes;
+            !referenced.has(row.sha256) ||
+            nowMs - row.lastSeenMs > maxAgeMs ||
+            total > maxBytes ||
+            (bound !== undefined &&
+              (tally.bytes > bound.maxBytes || tally.entries > bound.maxEntries));
+          if (go) {
+            total -= row.sizeBytes;
+            tally.bytes -= row.sizeBytes;
+            tally.entries -= 1;
+          }
           return go;
         });
         let dropped = 0;

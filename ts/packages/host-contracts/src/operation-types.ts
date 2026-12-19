@@ -1,5 +1,17 @@
+import { z } from "zod";
+import {
+  buildReceiptSchema,
+  placementBuildInputSchema,
+  type BuildReceipt,
+} from "./build-receipt.ts";
 import { Schema } from "effect";
-import { type HostOps } from "../generated/host-ops.generated.ts";
+import {
+  hostAnswerNatives,
+  hostAnswerRows,
+  type RehearsalAnswer,
+} from "../generated/host-answers.generated.ts";
+export { hostAnswerFreeText } from "../generated/host-answers.generated.ts";
+import { type HostOps, type RevitDetailSpaceScene } from "../generated/host-ops.generated.ts";
 import {
   bridgeDocumentSnapshotSchema,
   hostRuntimeAssemblyDataSchema,
@@ -64,20 +76,57 @@ const spaceBasisSchema = Schema.Struct({
 
 /**
  * `space.query` input. The document and dated selector live here, never in an outer live-session
- * target: `observationId` is exact (never substituted), `basis` matches all four fields, otherwise
- * the newest capture of `documentKey`. `question` is C# `SpaceReplayQuestion`; Pe.Space validates
- * its body (`RouteRequest`, `SweepClearanceRequest`, `PointContainmentRequest`, `CorridorQueryRequest`).
+ * target. An alternative computes over the base point's model state plus the revision's proposed
+ * edits; naming one of its confirmed rehearsals (`alternative.rehearsal`, a run id) reads instead
+ * the region Revit captured inside that rehearsal, labelled `rehearsed`. Otherwise `observationId` or `observationIds` is exact and `basis` matches all four fields. With no selector,
+ * `documentKey` asks live (the open document's exact opening; see `answerSpace`). Under a
+ * History point (`x-pe-history-point`) a question the document asked before the point returns its
+ * saved answer unchanged; any other is a new answer over that point's own evidence (every capture
+ * of the model state it was sealed at, when none is named), labelled `analysis`. `intent: "saved"`
+ * refuses anything but the saved answer matching every selector; `intent: "analysis"` skips it and
+ * may name later evidence of the point's own model state. `question` is
+ * C# `SpaceReplayQuestion`, every payload passed through: Pe.Space validates and bounds it.
  */
+const spaceQuestionKindSchema = Schema.Literals([
+  "route",
+  "clearance",
+  "containment",
+  "corridor",
+  "census",
+  "slice",
+  "probe",
+  "sweep",
+  "scene",
+]);
+const alternativeSelector = Schema.Struct({
+  id: Schema.String.check(Schema.isUUID()),
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+const proposalExclusions = Schema.optional(Schema.Array(Schema.String));
 const spaceQueryRequestSchema = Schema.Struct({
+  alternative: Schema.optional(
+    Schema.Struct({
+      ...alternativeSelector.fields,
+      rehearsal: Schema.optional(Schema.String.check(Schema.isUUID())),
+    }),
+  ),
   documentKey: Schema.optional(Schema.String),
   observationId: Schema.optional(Schema.String),
+  observationIds: Schema.optional(Schema.Array(Schema.String)),
   basis: Schema.optional(spaceBasisSchema),
+  intent: Schema.optional(Schema.Literals(["saved", "analysis"])),
   question: Schema.Struct({
-    kind: Schema.Literals(["route", "clearance", "containment", "corridor"]),
+    kind: spaceQuestionKindSchema,
+    proposalExclusions,
     route: Schema.optional(Schema.Unknown),
     clearance: Schema.optional(Schema.Unknown),
     containment: Schema.optional(Schema.Unknown),
     corridor: Schema.optional(Schema.Unknown),
+    census: Schema.optional(Schema.Unknown),
+    slice: Schema.optional(Schema.Unknown),
+    probe: Schema.optional(Schema.Unknown),
+    sweep: Schema.optional(Schema.Unknown),
+    scene: Schema.optional(Schema.Unknown),
   }),
 });
 
@@ -102,21 +151,355 @@ const syncCompareResultSchema = Schema.Struct({
   ),
 });
 
-const spaceQueryResultSchema = Schema.Struct({
+const spaceQueryCommon = {
   status: Schema.Literals(["answered", "gap"]),
   liveSession: Schema.Null,
   provenance: Schema.NullOr(
     Schema.Struct({
+      /** The newest capture of the answer's evidence set. */
       observationId: Schema.String,
+      /** Every capture of the one model state the answer composed, sorted. */
+      observationIds: Schema.Array(Schema.String),
       observedAt: Schema.String,
       basis: spaceBasisSchema,
       ruleVersion: Schema.NullOr(Schema.String),
       sources: Schema.NullOr(Schema.Array(Schema.Unknown)),
+      proposalExclusions,
     }),
   ),
   gap: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
-  answer: Schema.Unknown,
+  /** How this side used evidence: its point (if any) and later evidence an analysis admitted. */
+  selection: Schema.Union([
+    Schema.Struct({
+      origin: Schema.Literal("observed"),
+      alternative: Schema.Null,
+      intent: Schema.Literals(["saved", "analysis", "live"]),
+      point: Schema.NullOr(Schema.String),
+      laterEvidence: Schema.Array(Schema.String),
+    }),
+    Schema.Struct({
+      origin: Schema.Literal("proposed"),
+      alternative: Schema.Struct({
+        ...alternativeSelector.fields,
+        proposalsSha256: Schema.NullOr(Schema.String),
+      }),
+      intent: Schema.Literal("analysis"),
+      point: Schema.String,
+      laterEvidence: Schema.Array(Schema.String),
+    }),
+    /** The region one confirmed rehearsal of the alternative revision captured: trial, not reality. */
+    Schema.Struct({
+      origin: Schema.Literal("rehearsed"),
+      alternative: Schema.Struct({
+        ...alternativeSelector.fields,
+        run: Schema.String,
+        recipeSha256: Schema.String,
+      }),
+      intent: Schema.Literal("analysis"),
+      point: Schema.Null,
+      laterEvidence: Schema.Array(Schema.String),
+    }),
+  ]),
+};
+/**
+ * The scene arm's answer: the host-published projection. `spaceSceneAnswerSchema` (agent/space-pin)
+ * validates it at its one producer; this declaration only types the arm (no runtime decode here).
+ * The type stays anonymous: a generated product table spreads these schemas, and its declaration
+ * names every type it carries (a private named interface cannot be named there, TS4023).
+ */
+const spaceSceneAnswer = Schema.declare(
+  (
+    u: unknown,
+  ): u is {
+    readonly artifact: RevitDetailSpaceScene.Res.Response;
+    readonly omissions: ReadonlyArray<RevitDetailSpaceScene.Artifact.CoverageGap>;
+  } => typeof u === "object" && u !== null && "artifact" in u && "omissions" in u,
+);
+/** `kind` echoes the question, so the scene arm's answer is typed by its one producer. */
+const spaceQueryResultSchema = Schema.Union([
+  Schema.Struct({
+    ...spaceQueryCommon,
+    kind: Schema.Literal("scene"),
+    answer: Schema.NullOr(spaceSceneAnswer),
+  }),
+  Schema.Struct({
+    ...spaceQueryCommon,
+    kind: Schema.Literals([
+      "route",
+      "clearance",
+      "containment",
+      "corridor",
+      "census",
+      "slice",
+      "probe",
+      "sweep",
+    ]),
+    answer: Schema.Unknown,
+  }),
+]);
+
+// --- J10: Decision Compare and sync impact (host storage and offline Pe.Space only) ------------
+
+const uuid = Schema.String.check(Schema.isUUID());
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+/** `agent/route-state.ts` `WorkKey`: a Work bound to a document or a home file. */
+const workKeyShape = Schema.Union([
+  Schema.Struct({
+    binding: Schema.Literal("document"),
+    route: Schema.String,
+    target: Schema.String,
+  }),
+  Schema.Struct({
+    binding: Schema.Literal("file"),
+    route: Schema.String,
+    file: Schema.Struct({ home: Schema.String, path: Schema.String }),
+  }),
+]);
+const workPath = Schema.Array(Schema.Union([Schema.String, Schema.Number]));
+const sideGap = { subject: Schema.String, reason: Schema.String };
+// A side without a spatial question still names its unresolved opening and the available copies.
+const sideGapSchema = Schema.Union([
+  Schema.Struct({
+    ...sideGap,
+    kind: Schema.Literals(["ambiguous-opening", "stale-opening"]),
+    openings: Schema.Array(spaceBasisSchema.fields.fence),
+  }),
+  Schema.Struct(sideGap),
+]);
+
+/**
+ * `decision.compare`: each side is ONE J2 selection, resolved by the one selection owner
+ * (`compareDecisions`, `@pe/host-core/selection`) that the web Compare view and Pea both call.
+ */
+const compareSideSchema = Schema.Union([
+  /** An immutable History point (`?at=`): its captured Work, its sealed evidence and pins. */
+  Schema.Struct({ kind: Schema.Literal("point"), pointId: Schema.NonEmptyString }),
+  /** A named alternative at one exact revision (the latest when omitted). */
+  Schema.Struct({
+    kind: Schema.Literal("alternative"),
+    alternativeId: uuid,
+    revision: Schema.optional(count),
+  }),
+  /** Today: live Work at its current revisions and the newest observed Space state. */
+  Schema.Struct({ kind: Schema.Literal("live"), document: Schema.optional(Schema.String) }),
+]);
+const decisionCompareRequestSchema = Schema.Struct({
+  /** The document both sides belong to; a point or alternative of another refuses (409). */
+  document: Schema.String,
+  left: compareSideSchema,
+  right: compareSideSchema,
+  /** A `space.query` question, answered offline on each side. */
+  question: Schema.optional(spaceQueryRequestSchema.fields.question),
 });
+const rehearsalStateSchema = Schema.Literals(["confirmed", "cancelled", "refused", "incident"]);
+const compareViewSchema = Schema.Struct({
+  side: Schema.Struct({
+    selection: compareSideSchema,
+    /**
+     * "History point …", "Alternative B r2"; a live side says "Live" only while Revit holds the
+     * document open, else "Last captured <time>, opening <id>" or "Not open in Revit, never captured".
+     */
+    label: Schema.String,
+    /**
+     * What the side's Work and spatial answer stand on: `observed` captures (a point, live) or an
+     * alternative's `proposed` edits over its base point. Revit's rehearsal is `rehearsalStanding`.
+     */
+    origin: Schema.Literals(["observed", "proposed"]),
+    /** An alternative revision's standing rehearsal (its confirmed run, else its newest); null if none. */
+    rehearsalStanding: Schema.NullOr(rehearsalStateSchema),
+    document: Schema.String,
+    pointId: Schema.NullOr(Schema.String),
+    alternative: Schema.NullOr(
+      Schema.Struct({
+        id: uuid,
+        name: Schema.String,
+        revision: count,
+        latest: count,
+        basePointId: Schema.String,
+      }),
+    ),
+    /** The Space model state the side's evidence belongs to; null when none is attested. */
+    basisId: Schema.NullOr(Schema.String),
+    /** When the side was sealed, revised or (live) read. */
+    atMs: count,
+    gaps: Schema.Array(sideGapSchema),
+  }),
+  /** Each Work document exactly as the side holds it; revision null for an alternative's own. */
+  work: Schema.Array(
+    Schema.Struct({
+      key: workKeyShape,
+      revision: Schema.NullOr(count),
+      sha256: Schema.String,
+      doc: Schema.Unknown,
+    }),
+  ),
+  /** Kept crossing pins (`space.pin-read`): the host-derived measurement and unreadable evidence. */
+  pins: Schema.Array(Schema.Struct({ pin: Schema.Unknown, gaps: Schema.Array(Schema.Unknown) })),
+  /** The schedule readings an alternative revision keeps as evidence, each verified or its gap. */
+  scheduleReadings: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      state: Schema.Literals(["verified", "missing", "corrupt"]),
+    }),
+  ),
+  /** An alternative side's kept rehearsals, newest first; empty for any other side. */
+  rehearsals: Schema.Array(
+    Schema.Struct({
+      run: uuid,
+      state: rehearsalStateSchema,
+      claimed: rehearsalStateSchema,
+      reason: Schema.NullOr(Schema.String),
+      method: Schema.NullOr(Schema.Literals(["in-place", "detached-worker"])),
+      recipeSha256: Schema.String,
+      systems: Schema.Array(Schema.Unknown),
+      restorationConfirmed: Schema.Boolean,
+      observationId: Schema.NullOr(Schema.String),
+      recordedMs: count,
+      /** This run is the revision's answer (its newest confirmed run). */
+      answering: Schema.Boolean,
+    }),
+  ),
+  /** `space.query`'s own result on this side; null when no question was asked. */
+  spatialAnswer: Schema.NullOr(spaceQueryResultSchema),
+});
+const decisionCompareResultSchema = Schema.Struct({
+  document: Schema.String,
+  left: compareViewSchema,
+  right: compareViewSchema,
+  diff: Schema.Struct({
+    /** Leaf paths per Work, joined by Work address, with both actual values. */
+    workChanges: Schema.Array(
+      Schema.Struct({
+        key: workKeyShape,
+        presence: Schema.Literals(["both", "left", "right"]),
+        added: Schema.Array(Schema.Struct({ path: workPath, right: Schema.Unknown })),
+        removed: Schema.Array(Schema.Struct({ path: workPath, left: Schema.Unknown })),
+        changed: Schema.Array(
+          Schema.Struct({ path: workPath, left: Schema.Unknown, right: Schema.Unknown }),
+        ),
+      }),
+    ),
+    /**
+     * A pin's verdict, a rehearsal's standing or the spatial answer, each side as measured. A
+     * spatial side is `{ status, gap, answer }`: the whole answer of the question's kind with its
+     * timings removed, so any substantive difference (a section's elements, a probe's hit) changes.
+     */
+    measurementChanges: Schema.Array(
+      Schema.Struct({
+        kind: Schema.Literals(["pin", "rehearsal", "spatial"]),
+        /** The pin id, `rehearsal`, or the question kind. */
+        subject: Schema.String,
+        left: Schema.Unknown,
+        right: Schema.Unknown,
+        changed: Schema.Boolean,
+      }),
+    ),
+  }),
+});
+
+/**
+ * `document.sync.impact`: what two syncs changed, joined by element `uniqueId` only, and which
+ * alternatives of one document that change reaches, swept again offline over the capture at the
+ * later sync's own basis. A missed capture or a missing post-sync picture is named, never clear.
+ */
+const syncImpactRequestSchema = Schema.Struct({
+  /** Sync occurrence IDs (the Timeline's sync rows); they may come from two locals of one central. */
+  before: uuid,
+  after: uuid,
+  /** The document whose alternatives are checked (each at its latest revision). */
+  document: Schema.String,
+  /** The post-sync Space capture to sweep; by default the captures at the later sync's own basis. */
+  observationId: Schema.optional(Schema.String),
+});
+const sweepVerdictSchema = Schema.Literals([
+  "full-clear",
+  "full-blocked",
+  "sampled-gap",
+  "unknown",
+]);
+/** A clearance sweep of one kept pin's path, or one proposed run, over the post-sync capture. */
+const sweepCheckSchema = Schema.Struct({
+  kind: Schema.Literals(["pin", "edit"]),
+  /** The pin id or the proposal edit id. */
+  id: Schema.String,
+  status: Schema.Literals(["answered", "gap"]),
+  verdict: Schema.NullOr(sweepVerdictSchema),
+  minClearanceFt: Schema.NullOr(Schema.Number),
+  /** Every blocking host element's unique id, nearest first. */
+  obstructions: Schema.Array(Schema.String),
+  gap: Schema.NullOr(Schema.String),
+});
+const impactAlternativeSchema = Schema.Struct({
+  id: uuid,
+  name: Schema.String,
+  revision: count,
+  basePointId: Schema.String,
+});
+/** One reason an alternative is affected, naming the synced element and what it reaches. */
+const impactFindingSchema = Schema.Struct({
+  uniqueId: Schema.String,
+  elementId: Schema.Number,
+  change: Schema.Literals(["arrived", "departed", "moved", "changed"]),
+  /**
+   * `edit-subject`: a proposal edits the element; `pin-subject` / `pin-obstruction`: a kept pin's
+   * subject or recorded obstruction is it; `now-blocks`: the post-sync sweep is blocked by it;
+   * `now-clears`: it blocked the pin when pinned and the post-sync sweep no longer names it.
+   */
+  effect: Schema.Literals([
+    "edit-subject",
+    "pin-subject",
+    "pin-obstruction",
+    "now-blocks",
+    "now-clears",
+  ]),
+  edit: Schema.NullOr(Schema.String),
+  pin: Schema.NullOr(Schema.String),
+  verdict: Schema.NullOr(sweepVerdictSchema),
+  minClearanceFt: Schema.NullOr(Schema.Number),
+  reason: Schema.String,
+});
+const syncImpactResultSchema = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("gap"), gaps: syncCompareResultSchema.fields.gaps }),
+  Schema.Struct({
+    status: Schema.Literal("compared"),
+    /**
+     * What the sweeps prove: each kept pin path and proposed round run alone, over the observed
+     * post-sync capture. Other proposed edits are not applied there; each is listed in `unknowns`.
+     */
+    evaluationScope: Schema.Literal("observed-post-sync-path"),
+    afterBasis: spaceBasisSchema,
+    arrived: syncCompareResultSchema.fields.arrived,
+    departed: syncCompareResultSchema.fields.departed,
+    moved: syncCompareResultSchema.fields.moved,
+    changed: syncCompareResultSchema.fields.changed,
+    unchanged: count,
+    /** The post-sync captures every sweep used; null when none could be selected. */
+    observation: Schema.NullOr(
+      Schema.Struct({ observationIds: Schema.Array(Schema.String), observedAt: Schema.String }),
+    ),
+    /** Why nothing was swept again: no capture at the later sync's basis, or its gap. */
+    observationGap: Schema.NullOr(Schema.String),
+    affectedAlternatives: Schema.Array(
+      Schema.Struct({
+        alternative: impactAlternativeSchema,
+        findings: Schema.NonEmptyArray(impactFindingSchema),
+        checks: Schema.Array(sweepCheckSchema),
+        /** What stays unresolved beside the findings: unreadable inputs, unchecked edits, sweeps. */
+        unknowns: Schema.Array(Schema.String),
+      }),
+    ),
+    /** The rest: `unaffected` only when nothing stays unknown; otherwise `unknown`, with why. */
+    otherAlternatives: Schema.Array(
+      Schema.Struct({
+        alternative: impactAlternativeSchema,
+        status: Schema.Literals(["unaffected", "unknown"]),
+        reason: Schema.NullOr(Schema.String),
+        checks: Schema.Array(sweepCheckSchema),
+        unknowns: Schema.Array(Schema.String),
+      }),
+    ),
+  }),
+]);
 
 // Preserve the long-standing operation-types import surface while the transport constant itself
 // lives below the generated-contract boundary (host-typegen must not import its own output).
@@ -685,7 +1068,12 @@ type BuiltinOperation = Omit<
   | "visibility"
   | "requestTypeName"
 > &
-  Partial<Pick<HostLocalCatalogEntry<string>, "effect" | "costTier" | "visibility">> & {
+  Partial<
+    Pick<
+      HostLocalCatalogEntry<string>,
+      "subject" | "touches" | "needs" | "effect" | "costTier" | "visibility"
+    >
+  > & {
     response: Schema.Top;
   } & (
     | { request?: never; requestTypeName?: never }
@@ -694,6 +1082,29 @@ type BuiltinOperation = Omit<
 
 /** Local wire schemas and discovery are authored together. Products add their own rows. */
 export const builtinLocalSchemas = {
+  "placement.build.apply": {
+    request: Schema.declare(
+      (u: unknown): u is z.infer<typeof placementBuildInputSchema> =>
+        placementBuildInputSchema.safeParse(u).success,
+    ),
+    response: Schema.declare(
+      (u: unknown): u is BuildReceipt => buildReceiptSchema.safeParse(u).success,
+    ),
+    requestSchemaJson: JSON.stringify(z.toJSONSchema(placementBuildInputSchema)),
+    responseSchemaJson: JSON.stringify(z.toJSONSchema(buildReceiptSchema)),
+    requestTypeName: "PlacementBuildInput",
+    responseTypeName: "BuildReceipt",
+    subject: "Document",
+    touches: "Geometry",
+    needs: "project-document",
+    effect: "ModelWrite",
+    costTier: "Mutation",
+    principal: ["human", "pea"],
+    displayName: "Build placement",
+    description:
+      "Solve a duct draft with intentJson, convert it on the live level, or Keep a manual conversion. Manual conversion stays replaceable until Keep. Automatic conversion keeps on success. Pin expectedGeneration and expectedTerminalIds to recheck the draft. Optionally name an alternative revision and confirmed rehearsalRunId to compare the real build. Returns a separate build receipt. Synchronization is a separate action.",
+    searchTerms: ["placement", "duct", "convert", "keep", "draft", "build"],
+  },
   "pointers.point": {
     request: pointersPointRequestSchema,
     response: pointersDataSchema,
@@ -952,11 +1363,27 @@ export const builtinLocalSchemas = {
     response: spaceQueryResultSchema,
     displayName: "Ask a Dated Space Question",
     description:
-      "Answer a new route, clearance, containment or corridor question from a stored Space observation, with Revit open or closed. Select by observationId (exact), basis (exact opening and revision) or the newest capture of documentKey, all inside the input. Returns the observation's date, basis, rules and sources with liveSession null, and either the answer or a named gap (missing-observation, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision). Never asks Revit and never falls back to a live session; use revit.detail.space-route for a live answer.",
-    costTier: "Bounded",
+      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select an unbuilt design with alternative { id, revision } alone or with its documentKey. This computes a proposed answer from the base point and that revision’s space-proposals Work, never acquiring or saving it. Add alternative.rehearsal (a run id from rehearsal.run) to read instead the region Revit captured inside that confirmed rehearsal of the same alternative revision, labelled origin rehearsed with the run; every element the rehearsal created is named trial:<run>:<uniqueId> or trial:<run>:#<elementId> (never a real id; real writes refuse it), a scene of a rehearsal is refused (rehearsal.scene-unavailable: ask for sections), another alternative or revision, or a run that is not confirmed, is refused by name, and a question outside the captured region is an outside-reach gap. Omit basis and History headers. To exclude proposed geometry such as a pipe from its own clearance sweep, supply edit IDs in question.proposalExclusions (except for route and scene). Only explicit intent analysis can name a later observation of the same model state. For observed reality select by observationId (one exact capture), observationIds (the exact set from picture provenance, without an alternative), or basis (exact opening and revision), inside the input. A documentKey alone asks live. Multiple copies require an exact session or opening, otherwise the result is an ambiguous-opening gap. A selected opening that no longer matches returns stale-opening. With one matching opening the host binds its exact opening and revision, consults every unsuperseded capture of the newest model state at that basis together (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap acquires the requested bounds or placed focus through bounded revit.detail.space-scene slices (Expensive). Conflicting chunk digests prompt one fresh live read superseding the conflicting captures; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observations and rules it used; intent saved returns only that recorded answer or refuses; only intent analysis may name a later observation, and only one of the point's own model state (the same sources at the same revisions), and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, point-without-basis, other-document, other-basis, outside-point, incompatible-evidence, superseded-observation, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, proposal-unresolved, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
+
+    // A live ask may acquire through revit.detail.space-scene; a dated one is Bounded.
+    costTier: "Expensive",
     requestTypeName: "SpaceQueryRequest",
     responseTypeName: "SpaceQueryResult",
-    searchTerms: ["space", "route", "clearance", "offline", "observation", "dated", "replay"],
+    searchTerms: [
+      "space",
+      "route",
+      "clearance",
+      "census",
+      "slice",
+      "probe",
+      "sweep",
+      "scene",
+      "offline",
+      "observation",
+      "dated",
+      "alternative",
+      "replay",
+    ],
   },
   "document.sync.compare": {
     request: syncCompareRequestSchema,
@@ -977,6 +1404,46 @@ export const builtinLocalSchemas = {
       "element-digest",
     ],
   },
+  "document.sync.impact": {
+    request: syncImpactRequestSchema,
+    response: syncImpactResultSchema,
+    displayName: "Which Designs a Sync Reaches",
+    description:
+      "Given two sync occurrence IDs (before, after: the Timeline's sync rows, possibly from two locals of one central) and the document whose alternatives to check, compare the two retained captures by element uniqueId and report which alternatives the arrived, departed, moved or changed elements reach, and why: a proposal that edits the element, a kept crossing pin whose subject or recorded obstruction it is, or a clearance sweep of the pin's path or a proposed run, replayed offline through Pe.Space over the observed Space capture at the later sync's own whole basis (or an observationId of exactly that basis; a capture of another revision or document is observationGap, a rehearsal refuses), that the element now blocks or, only on a conclusive full-clear, no longer blocks. evaluationScope observed-post-sync-path: each pin path and proposed round run is swept alone; moves, removals, replacements, boxes and rectangular runs are not applied and are listed in unknowns. Each finding names the uniqueId, elementId, change, alternative, edit or pin and the verdict and clearance. The document must be the later sync's or a local of the same central (selection.document-mismatch, 409). A sync with no retained capture is a dated gap; unreadable proposals or pins, incomplete sweeps (sampled-gap, unknown, a capped witness list) and caller-measured pins are unknowns, and no alternative is called unaffected while any remains. Never asks Revit.",
+    costTier: "Bounded",
+    requestTypeName: "SyncImpactRequest",
+    responseTypeName: "SyncImpactResult",
+    searchTerms: ["sync", "impact", "obstacle", "alternative", "proposal", "blocked", "route"],
+  },
+  // J10. One owner (`compareDecisions`, `@pe/host-core/selection`) answers web and Pea alike.
+  "decision.compare": {
+    request: decisionCompareRequestSchema,
+    response: decisionCompareResultSchema,
+    displayName: "Compare Two Design Sides",
+    description:
+      "Compare two sides of one document by actual values: each side is exactly one selection, a History point { kind: point, pointId }, an alternative { kind: alternative, alternativeId, revision? (latest when omitted) } or today { kind: live, document? }. Each side returns its actual Work documents (key, revision, sha256, doc), its kept crossing pins with the host-derived verdict, clearance and obstructions plus any unreadable evidence (a point holds only pins committed before its seal), an alternative's kept schedule readings (verified, missing or corrupt) and rehearsals (state, reason, systems, method, restoration), and, when question (a space.query question) is given, that question answered offline on the side: a point over its own sealed evidence, an alternative over its base point plus its space-proposals (origin proposed; Revit's rehearsal is rehearsalStanding), live over the uniquely matching open copy or a dated last capture when closed. Multiple copies without a unique target give an ambiguous-opening gap (never acquiring; its basisId names exactly the captures that answered). diff.workChanges lists added, removed and changed paths per Work with both values; diff.measurementChanges compares pin verdicts, rehearsal standing and the spatial answer of any kind (status, gap and the whole answer without timings). A side never reads another side's state; a point, alternative or live side of another document refuses selection.document-mismatch (409) before anything is read. Never acquires geometry or changes the model: a live side makes one lightweight space-status read of the open copy's sources (its links, placements and revisions) to decide which captures stand for it now, and gaps when Revit cannot report them.",
+    costTier: "Bounded",
+    requestTypeName: "DecisionCompareRequest",
+    responseTypeName: "DecisionCompareResult",
+    searchTerms: ["compare", "decision", "alternative", "history", "point", "live", "options"],
+  },
+  // The host's own operation (`local/rehearsal-dispatch.ts`) over native `rehearsal.native-run`: it
+  // binds, keeps and re-spells the run, so its public answer is `RehearsalAnswer`, not the native
+  // wire outcome. The row is the native row with that answer (generated: scripts/host-answers.ts).
+  "rehearsal.run": (({ key: _key, ...row }) => ({
+    ...row,
+    request: Schema.declare(
+      (u: unknown): u is HostOps[(typeof hostAnswerNatives)["rehearsal.run"]]["request"] =>
+        typeof u === "object" && u !== null && !Array.isArray(u),
+    ),
+    // The published schema is the contract; this guard only types the row (the dispatch decodes
+    // the request against it and builds the answer from a decoded outcome).
+    response: Schema.declare(
+      (u: unknown): u is RehearsalAnswer =>
+        typeof u === "object" && u !== null && "run" in u && "createdUniqueIds" in u,
+    ),
+    principal: ["human", "pea"] as const,
+  }))(hostAnswerRows["rehearsal.run"]),
   "logs.tail": {
     request: hostLogsRequestSchema,
     response: hostLogsDataSchema,
@@ -988,6 +1455,20 @@ export const builtinLocalSchemas = {
     searchTerms: ["logs", "tail", "host log", "revit log", "diagnostics"],
   },
 } satisfies Readonly<Record<string, BuiltinOperation>>;
+
+/**
+ * The native operations a host operation owns (scripts/host-answers.ts): only that operation's
+ * dispatch names one. Discovery drops them, and `/call`, `/pe/do` and native read handles refuse them.
+ */
+export type HostOwnedNativeKey = (typeof hostAnswerNatives)[keyof typeof hostAnswerNatives];
+const hostOwnedNatives: ReadonlySet<string> = new Set(Object.values(hostAnswerNatives));
+export const isHostOwnedNative = (key: string): key is HostOwnedNativeKey =>
+  hostOwnedNatives.has(key);
+/** The refusal every public door gives a host-owned native key, naming the operation to call. */
+export const hostOwnedNativeMessage = (key: HostOwnedNativeKey) =>
+  `'${key}' is the native implementation of ${
+    Object.entries(hostAnswerNatives).find(([, native]) => native === key)![0]
+  }; call that operation instead.`;
 
 /** GET /ops lists these beside native operations, without needing a Revit session. */
 export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = (

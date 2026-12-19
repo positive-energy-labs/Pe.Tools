@@ -1,4 +1,5 @@
 using System.IO;
+using System.Threading;
 using Newtonsoft.Json;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Space;
@@ -8,9 +9,14 @@ using Pe.Space;
 namespace Pe.Revit.Tests;
 
 /// <summary>
-///     Native proofs for J6 incremental slices, Astra D8 per-source ledger basis validation, and Astra B8 bounded
-///     forward progress (cropped straddler picture-only reuse, warm replay never spending the uncached slice budget,
-///     terminal partial when uncached work exhausts the budget without caching anything).
+///     Native proofs for bounded scene acquisition on the single-projection path (<see cref="SceneProjector" />)
+///     and single-owner <see cref="SpaceAcquisitionStore" />:
+///     1) Repeated identical bounded slices resume warm without re-exporting prefix elements and match unbounded bytes.
+///     2) Bounds-only straddler + interior elements acquire in requested-area-centre-first order (not ElementId order),
+///        store whole source-local geometry in the single store, replay offline once complete, and match unbounded bytes.
+///     3) Open-transaction uncached time exhaustion declares terminal <c>slice-budget-exhausted</c> without staging.
+///     4) Warm prefix replay never pre-expires a tight <c>sliceMaxMilliseconds</c> budget.
+///     5) Mid-acquisition cancellation leaves <see cref="SpaceAcquisitionStore" /> consistent and resumable.
 /// </summary>
 public sealed class SpaceAcquisitionSliceProofTests {
     [Test]
@@ -18,14 +24,13 @@ public sealed class SpaceAcquisitionSliceProofTests {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             DirectShape focus;
-            using (var tx = new Transaction(doc, "Create J6 slice cubes")) {
+            using (var tx = new Transaction(doc, "Create J2 slice cubes")) {
                 tx.Start();
                 focus = Box(doc, 20000, 0, 0, 1, 1, 1);
                 for (var i = 1; i <= 12; i++) Box(doc, 20000 + i * 2, 0, 0, 1, 1, 1);
                 tx.Commit();
             }
 
-            // Drive repeated identical bounded calls (same SliceMaxElements: 3 every time) until Complete == true.
             var request = new SceneRequest(
                 [focus.Id.Value()],
                 ContextPaddingFt: 50,
@@ -34,6 +39,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 SliceMaxElements: 3);
 
             var slices = new List<SceneMetadata>();
+            byte[] finalSliceBytes = [];
             var prevElements = 0;
             var prevDeferred = int.MaxValue;
             var totalNativeCalls = 0;
@@ -45,16 +51,17 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 slices.Add(meta);
                 totalNativeCalls += meta.Work.NativeGeometryCalls;
 
-                Assert.That(meta.Work.BasisValidations, Is.EqualTo(1), "Astra D8: one basis validation per source document, never per element.");
+                Assert.That(meta.Work.BasisValidations, Is.EqualTo(1), "One basis validation per source document, never per element.");
                 Assert.That(meta.Work.LedgerTouches, Is.GreaterThan(0));
                 Assert.That(meta.Work.LongestApiHoldMilliseconds, Is.GreaterThan(0));
                 Assert.That(meta.Work.CumulativeApiHoldMilliseconds, Is.GreaterThanOrEqualTo(meta.Work.LongestApiHoldMilliseconds));
                 Assert.That(meta.Work.PhaseMilliseconds, Does.ContainKey("ledger"));
                 Assert.That(meta.Work.PhaseMilliseconds, Does.ContainKey("plan"));
                 Assert.That(meta.Work.SessionHits, Is.EqualTo(prevElements),
-                    $"Slice {step + 1} must serve all {prevElements} previously captured element(s) from SessionAcquisition.");
+                    $"Slice {step + 1} must serve all {prevElements} previously captured element(s) from SpaceAcquisitionStore.");
                 Assert.That(meta.Elements.Count, Is.GreaterThan(prevElements),
                     $"Slice {step + 1} must strictly advance element count.");
+                Assert.That(meta.OmittedElements, Is.Zero);
 
                 var newlyAcquired = meta.Elements.Count - prevElements;
                 if (step == 0) {
@@ -72,46 +79,64 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 }
 
                 prevElements = meta.Elements.Count;
-                if (meta.Completeness.Complete) break;
+                if (meta.Completeness.Complete) {
+                    finalSliceBytes = bytes.ToArray();
+                    break;
+                }
 
                 Assert.That(meta.Completeness.LimitReason, Is.EqualTo("slice-budget"));
+                Assert.That(meta.Completeness.Class, Is.EqualTo(SceneCompletenessClass.Limited));
                 Assert.That(meta.Completeness.DeferredCandidates, Is.Not.Null);
                 Assert.That(meta.Completeness.DeferredCandidates!.Value, Is.LessThan(prevDeferred),
                     $"Slice {step + 1} must strictly reduce deferred candidates.");
                 prevDeferred = meta.Completeness.DeferredCandidates.Value;
             }
 
-            Assert.That(slices.Count, Is.EqualTo(5), "13 elements at SliceMaxElements=3 must complete in exactly 5 slices (3+3+3+3+1).");
-            var final = slices[slices.Count - 1];
+            Assert.That(slices.Count, Is.EqualTo(5), "13 elements at SliceMaxElements=3 must complete in 5 slices (3+3+3+3+1).");
+            var final = slices[^1];
             Assert.That(final.Completeness.Complete, Is.True);
             Assert.That(final.Completeness.DeferredCandidates, Is.EqualTo(0));
             Assert.That(final.Elements, Has.Count.EqualTo(13));
             Assert.That(totalNativeCalls, Is.EqualTo(13 * nativeCallsPerCube),
                 "Across all 5 slices, every element must be tessellated natively exactly once.");
+
+            // Single cold unbounded acquisition must produce byte-identical vertex output to the final resumed slice.
+            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            SpaceAcquisitionStore.Closed(docKey);
+            using var unboundedBytes = new MemoryStream();
+            var unbounded = Scene.Write(doc, request with { SliceMaxElements = null }, unboundedBytes);
+            Assert.That(unbounded.Completeness.Complete, Is.True);
+            Assert.That(unbounded.Elements, Has.Count.EqualTo(13));
+            Assert.That(finalSliceBytes, Is.EqualTo(unboundedBytes.ToArray()),
+                "Final sliced scene bytes must equal a single unbounded acquisition.");
         } finally {
             var docKey = PeDocumentIdentity.KeyOf(doc).Value;
-            SessionAcquisition.Closed(docKey);
+            SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);
         }
     }
 
     [Test]
-    public void BoundedCroppedStraddlerAdvancesToCompletionUnderSameElementLimit(UIApplication uiApplication) {
+    public void BoundedStraddlerAndInteriorAdvanceToCompletionInAreaFirstOrderAndMatchUnbounded(UIApplication uiApplication) {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
-        var stagingRoot = Path.Combine(Path.GetTempPath(), "pe-j6-straddler-" + Guid.NewGuid().ToString("N"));
+        var stagingRoot = Path.Combine(Path.GetTempPath(), "pe-w2-straddler-slice-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stagingRoot);
         SpaceStaging.RootOverride = stagingRoot;
         try {
             DirectShape straddler;
-            DirectShape interior;
+            DirectShape farInterior;
+            DirectShape nearInterior;
             using (var tx = new Transaction(doc, "Create straddler and interior elements")) {
                 tx.Start();
-                // Created first so lower ElementId -> candidate 0 under empty focus index.
-                // Crosses request.Bounds MinX = 40000 (39995..40003).
+                // Request bounds [40000..40010, -2..4, -2..4] has centre (40005, 1, 1).
+                // Deliberately create in reverse distance order so ElementId order disagrees with area-first order:
+                // 1) straddler (lowest ID): [39995..40003, 0..1, 0..1], crosses MinX = 40000, distSq = 4.
                 straddler = Box(doc, 39995, 0, 0, 8, 1, 1);
-                // Strictly inside request.Bounds (40005..40007).
-                interior = Box(doc, 40005, 0, 0, 2, 1, 1);
+                // 2) farInterior (middle ID): [40008..40009, 0..1, 0..1], inside bounds, distSq = 9.
+                farInterior = Box(doc, 40008, 0, 0, 1, 1, 1);
+                // 3) nearInterior (highest ID): [40004.5..40005.5, 0..1, 0..1], contains centre (40005, 1, 1), distSq = 0.
+                nearInterior = Box(doc, 40004.5, 0, 0, 1, 1, 1);
                 tx.Commit();
             }
 
@@ -124,49 +149,73 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 ContextRepresentation: SceneContextRepresentation.Meshes,
                 SliceMaxElements: 1);
 
-            // Call 1: acquires cropped straddler, caches it in picture-only cache, defers interior.
+            // Slice 1: area-first ordering picks nearInterior (distSq = 0), defers straddler + farInterior.
             using var slice1Bytes = new MemoryStream();
             var slice1 = Scene.Write(doc, request, slice1Bytes);
+            var callsPerBox = slice1.Work.NativeGeometryCalls;
+            Assert.That(callsPerBox, Is.GreaterThan(0));
             Assert.That(slice1.Completeness.Complete, Is.False);
             Assert.That(slice1.Completeness.LimitReason, Is.EqualTo("slice-budget"));
-            Assert.That(slice1.Completeness.DeferredCandidates, Is.EqualTo(1));
-            Assert.That(slice1.Elements, Has.Count.EqualTo(1));
-            Assert.That(slice1.Elements[0].Handle.ElementId, Is.EqualTo(straddler.Id.Value()));
+            Assert.That(slice1.Completeness.DeferredCandidates, Is.EqualTo(2));
+            Assert.That(slice1.OmittedElements, Is.Zero);
             Assert.That(slice1.Work.SessionHits, Is.Zero);
+            Assert.That(slice1.Elements.Select(e => e.Handle.ElementId), Is.EqualTo(new[] { nearInterior.Id.Value() }),
+                "Bounds-only acquisition must prioritize requested-area centre first, not ElementId order.");
 
-            // Call 2 (EXACT SAME Bounds and SliceMaxElements: 1): reuses cropped straddler from picture-only cache
-            // and acquires the interior element cleanly to completion.
+            // Slice 2: reuses nearInterior warm (zero native calls), acquires straddler whole (distSq = 4), defers farInterior.
             using var slice2Bytes = new MemoryStream();
+            var slice2 = Scene.Write(doc, request, slice2Bytes);
+            Assert.That(slice2.Completeness.Complete, Is.False);
+            Assert.That(slice2.Completeness.LimitReason, Is.EqualTo("slice-budget"));
+            Assert.That(slice2.Completeness.DeferredCandidates, Is.EqualTo(1));
+            Assert.That(slice2.OmittedElements, Is.Zero);
+            Assert.That(slice2.Work.SessionHits, Is.EqualTo(1), "Slice 2 must reuse nearInterior without re-exporting it.");
+            Assert.That(slice2.Work.NativeGeometryCalls, Is.EqualTo(callsPerBox), "Slice 2 must read only straddler natively.");
+            Assert.That(slice2.Elements.Select(e => e.Handle.ElementId),
+                Is.EqualTo(new[] { nearInterior.Id.Value(), straddler.Id.Value() }));
+
+            // Slice 3: reuses nearInterior + straddler warm, acquires farInterior (distSq = 9) to completion.
+            using var slice3Bytes = new MemoryStream();
             using var staging = SpaceStaging.Begin();
-            var slice2 = Scene.Write(doc, request, slice2Bytes, staging: staging);
+            var slice3 = Scene.Write(doc, request, slice3Bytes, staging: staging);
             var receipt = staging.Complete();
 
-            Assert.That(slice2.Completeness.Complete, Is.True);
-            Assert.That(slice2.Completeness.DeferredCandidates, Is.EqualTo(0));
-            Assert.That(slice2.Elements, Has.Count.EqualTo(2));
-            Assert.That(slice2.Work.SessionHits, Is.GreaterThanOrEqualTo(1),
-                "Call 2 must reuse the cropped straddler from the picture-only cache instead of re-reading it.");
-            Assert.That(slice2.Elements.Select(e => e.Handle.ElementId),
-                Is.EquivalentTo(new[] { straddler.Id.Value(), interior.Id.Value() }));
+            Assert.That(slice3.Completeness.Complete, Is.True);
+            Assert.That(slice3.Completeness.LimitReason, Is.Null);
+            Assert.That(slice3.Completeness.DeferredCandidates, Is.EqualTo(0));
+            Assert.That(slice3.OmittedElements, Is.Zero);
+            Assert.That(slice3.Work.SessionHits, Is.EqualTo(2),
+                "Slice 3 must reuse both nearInterior and whole straddler from SpaceAcquisitionStore.");
+            Assert.That(slice3.Work.NativeGeometryCalls, Is.EqualTo(callsPerBox), "Slice 3 must read only farInterior natively.");
+            Assert.That(slice3.Elements.Select(e => e.Handle.ElementId),
+                Is.EqualTo(new[] { nearInterior.Id.Value(), straddler.Id.Value(), farInterior.Id.Value() }));
 
-            // Prove cropped straddler NEVER enters offline replay as a whole element: SpaceSnapshot exports it Partial.
+            // Completed snapshot stages all 3 elements whole (including the straddler) for offline replay.
             Assert.That(receipt?.Snapshot, Is.Not.Null, "Completed bounds scene must stage snapshot.json.");
-            var snapshotPath = Path.Combine(staging.Folder, "snapshot.json");
             var snapshot = JsonConvert.DeserializeObject<SpaceObservationSnapshot>(
-                File.ReadAllText(snapshotPath), SpaceReplayProtocol.CreateJsonSettings())!;
+                File.ReadAllText(Path.Combine(staging.Folder, "snapshot.json")), SpaceReplayProtocol.CreateJsonSettings())!;
             var hostElements = snapshot.Sources[0].Elements;
-            var straddlerRef = hostElements.Single(e => e.SubjectUniqueId == straddler.UniqueId);
-            var interiorRef = hostElements.Single(e => e.SubjectUniqueId == interior.UniqueId);
-            Assert.That(straddlerRef.Outcome, Is.EqualTo(AcquisitionOutcome.Partial),
-                "Cropped straddler must remain Partial / non-replayable offline even after picture-only cache hit.");
-            Assert.That(straddlerRef.ChunkSha256, Is.Null);
-            Assert.That(interiorRef.Outcome, Is.EqualTo(AcquisitionOutcome.Acquired));
-            Assert.That(interiorRef.ChunkSha256, Is.Not.Null);
+            foreach (var uid in new[] { nearInterior.UniqueId, straddler.UniqueId, farInterior.UniqueId }) {
+                var elRef = hostElements.Single(e => e.SubjectUniqueId == uid);
+                Assert.That(elRef.Outcome, Is.EqualTo(AcquisitionOutcome.Acquired));
+                Assert.That(elRef.ChunkSha256, Is.Not.Null);
+            }
+
+            // Final sliced scene bytes must equal a single cold unbounded acquisition's bytes.
+            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            SpaceAcquisitionStore.Closed(docKey);
+            using var unboundedBytes = new MemoryStream();
+            var unbounded = Scene.Write(doc, request with { SliceMaxElements = null }, unboundedBytes);
+            Assert.That(unbounded.Completeness.Complete, Is.True);
+            Assert.That(unbounded.Elements.Select(e => e.Handle.ElementId),
+                Is.EqualTo(new[] { nearInterior.Id.Value(), straddler.Id.Value(), farInterior.Id.Value() }));
+            Assert.That(slice3Bytes.ToArray(), Is.EqualTo(unboundedBytes.ToArray()),
+                "Final resumed scene bytes must be byte-identical to a single unbounded acquisition.");
         } finally {
             SpaceStaging.RootOverride = null;
             if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
             var docKey = PeDocumentIdentity.KeyOf(doc).Value;
-            SessionAcquisition.Closed(docKey);
+            SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);
         }
@@ -175,6 +224,9 @@ public sealed class SpaceAcquisitionSliceProofTests {
     [Test]
     public void TinyTimeBudgetDeclaresTerminalPartialInsteadOfStalling(UIApplication uiApplication) {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        var stagingRoot = Path.Combine(Path.GetTempPath(), "pe-w2-open-tx-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stagingRoot);
+        SpaceStaging.RootOverride = stagingRoot;
         try {
             DirectShape focus;
             using (var tx = new Transaction(doc, "Create tiny-budget elements")) {
@@ -184,10 +236,9 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 tx.Commit();
             }
 
-            // The real remaining zero-progress path: inside an open transaction the document is modifiable, so
-            // partition.CanUseSession is false and nothing is retained in session memory. Candidate 0 is reached (no
-            // uncached work spent yet), is read uncached, and spends more than 0.0001 ms with cachedInSession false;
-            // candidate 1 then stops with terminal "slice-budget-exhausted": repeating the call could never advance.
+            // Inside an open transaction the document is modifiable, so partition.CanUseSession is false and nothing
+            // enters session memory. Candidate 0 is read uncached and spends > 0.0001 ms with cachedInSession false;
+            // candidate 1 then stops with terminal "slice-budget-exhausted": repeating could never advance.
             var request = new SceneRequest(
                 [focus.Id.Value()],
                 ContextPaddingFt: 50,
@@ -198,7 +249,9 @@ public sealed class SpaceAcquisitionSliceProofTests {
             open.Start();
             Assert.That(doc.IsModifiable, Is.True);
             using var bytes = new MemoryStream();
-            var result = Scene.Write(doc, request, bytes);
+            using var staging = SpaceStaging.Begin();
+            var result = Scene.Write(doc, request, bytes, staging: staging);
+            var receipt = staging.Complete();
             open.RollBack();
 
             Assert.That(result.Completeness.Complete, Is.False);
@@ -210,9 +263,12 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(result.Work.ContextGeometryCalls, Is.GreaterThan(0), "Candidate 0 was read natively, uncached.");
             Assert.That(result.Work.LongestApiHoldMilliseconds, Is.GreaterThan(0.0001),
                 "The API hold still measures the whole call, setup included.");
+            Assert.That(receipt?.Snapshot, Is.Null, "Uncommitted transaction must never stage a replayable snapshot.");
         } finally {
+            SpaceStaging.RootOverride = null;
+            if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
             var docKey = PeDocumentIdentity.KeyOf(doc).Value;
-            SessionAcquisition.Closed(docKey);
+            SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);
         }
@@ -230,7 +286,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 tx.Commit();
             }
 
-            // Warm the focus and the nearest context cube (SliceMaxElements: 2 = focus + candidate 0), leaving 3 uncached.
+            // Warm focus + candidate 0 (SliceMaxElements: 2), leaving 3 uncached.
             var request = new SceneRequest(
                 [focus.Id.Value()],
                 ContextPaddingFt: 50,
@@ -244,9 +300,8 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 Assert.That(warm.Elements, Has.Count.EqualTo(2));
             }
 
-            // Chadds R25 j6-acq-3cd408229: warm replay spent sliceMaxMilliseconds and ended every later slice in
-            // slice-budget-exhausted. Now warm hits spend nothing: each identical tight call replays its warm prefix,
-            // reaches the first miss, caches it, and stops resumably until the scene completes.
+            // Warm hits spend nothing on the slice clock: each identical tight call replays its warm prefix,
+            // reaches the first miss, caches it, and stops resumably until complete.
             var tight = request with { SliceMaxElements = null, SliceMaxMilliseconds = 0.0001 };
             var prevElements = 2;
             var prevDeferred = 3;
@@ -255,7 +310,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 using var bytes = new MemoryStream();
                 result = Scene.Write(doc, tight, bytes);
                 Assert.That(result.Work.SessionHits, Is.EqualTo(prevElements),
-                    $"Tight call {step + 1} replays all {prevElements} warm element(s) from session memory.");
+                    $"Tight call {step + 1} replays all {prevElements} warm element(s) from SpaceAcquisitionStore.");
                 Assert.That(result.Work.ContextGeometryCalls, Is.EqualTo(1),
                     $"Tight call {step + 1} must reach and acquire exactly one uncached candidate after its warm prefix.");
                 Assert.That(result.Elements, Has.Count.EqualTo(prevElements + 1));
@@ -272,7 +327,198 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(result.Elements, Has.Count.EqualTo(5));
         } finally {
             var docKey = PeDocumentIdentity.KeyOf(doc).Value;
-            SessionAcquisition.Closed(docKey);
+            SpaceAcquisitionStore.Closed(docKey);
+            GeometryLedger.Closed(docKey);
+            doc.Close(false);
+        }
+    }
+
+    [Test]
+    public void CancelMidAcquisitionLeavesStoreConsistentAndResumesWithoutReexport(UIApplication uiApplication) {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        var stagingRoot = Path.Combine(Path.GetTempPath(), "pe-w2-cancel-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stagingRoot);
+        SpaceStaging.RootOverride = stagingRoot;
+        try {
+            DirectShape focus;
+            using (var tx = new Transaction(doc, "Create cancel-resume cubes")) {
+                tx.Start();
+                focus = Box(doc, 70000, 0, 0, 1, 1, 1);
+                for (var i = 1; i <= 5; i++) Box(doc, 70000 + i * 2, 0, 0, 1, 1, 1);
+                tx.Commit();
+            }
+
+            var request = new SceneRequest(
+                [focus.Id.Value()],
+                ContextPaddingFt: 50,
+                MaxTriangles: 100000,
+                ContextRepresentation: SceneContextRepresentation.Meshes);
+
+            // Deterministically cancel right after 2 elements have been recorded into SpaceAcquisitionStore.
+            using var cts = new CancellationTokenSource();
+            var recordedCount = 0;
+            string cancelledFolder;
+            using (var cancelledBytes = new MemoryStream())
+            using (var cancelledStaging = SpaceStaging.Begin()) {
+                cancelledFolder = cancelledStaging.Folder;
+                Assert.Throws<OperationCanceledException>(() =>
+                    Scene.Write(doc, request, cancelledBytes, cts.Token, cancelledStaging, onRecorded: _ => {
+                        if (++recordedCount == 2) cts.Cancel();
+                    }));
+            }
+
+            Assert.That(recordedCount, Is.EqualTo(2));
+            Assert.That(Directory.Exists(cancelledFolder), Is.False,
+                "Disposing an interrupted staging must leave no partial folder behind.");
+
+            // Resume with a fresh token: the 2 completed pre-cancel elements hit warm, only the remaining 4 read natively.
+            using var resumedBytes = new MemoryStream();
+            var resumed = Scene.Write(doc, request, resumedBytes);
+            Assert.That(resumed.Completeness.Complete, Is.True);
+            Assert.That(resumed.Elements, Has.Count.EqualTo(6));
+            Assert.That(resumed.Work.SessionHits, Is.EqualTo(2),
+                "The 2 elements completed before cancel must remain intact in SpaceAcquisitionStore and not re-export.");
+            Assert.That(resumed.Work.ContextGeometryCalls, Is.EqualTo(4),
+                "Only the 4 elements not yet acquired before cancel may read native geometry.");
+
+            // Final resumed bytes must equal a fresh unbounded acquisition from an empty store.
+            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            SpaceAcquisitionStore.Closed(docKey);
+            using var freshBytes = new MemoryStream();
+            var fresh = Scene.Write(doc, request, freshBytes);
+            Assert.That(fresh.Completeness.Complete, Is.True);
+            Assert.That(resumedBytes.ToArray(), Is.EqualTo(freshBytes.ToArray()),
+                "Resuming after mid-acquisition cancel must produce byte-identical output to a fresh acquisition.");
+        } finally {
+            SpaceStaging.RootOverride = null;
+            if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
+            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            SpaceAcquisitionStore.Closed(docKey);
+            GeometryLedger.Closed(docKey);
+            doc.Close(false);
+        }
+    }
+
+    [Test]
+    public void ColdOverviewAbove64ElementsResumesWarmAcrossSlicesToCompletion(UIApplication uiApplication) {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        try {
+            DirectShape focus;
+            using (var tx = new Transaction(doc, "Create >64 cold overview elements")) {
+                tx.Start();
+                focus = Box(doc, 80000, 0, 0, 1, 1, 1);
+                for (var i = 1; i <= 75; i++) Box(doc, 80000 + i * 2, 0, 0, 1, 1, 1);
+                tx.Commit();
+            }
+
+            var request = new SceneRequest(
+                [focus.Id.Value()],
+                ContextPaddingFt: 200,
+                MaxTriangles: 100000,
+                ContextRepresentation: SceneContextRepresentation.Overview,
+                SliceMaxElements: 64);
+
+            using var slice1Bytes = new MemoryStream();
+            var slice1 = Scene.Write(doc, request, slice1Bytes);
+            Assert.That(slice1.Completeness.Complete, Is.False);
+            Assert.That(slice1.Completeness.LimitReason, Is.EqualTo("slice-budget"),
+                "Cold Overview above 64 elements outside a transaction must stop resumably, never slice-budget-exhausted.");
+            Assert.That(slice1.Completeness.DeferredCandidates, Is.EqualTo(11));
+            Assert.That(slice1.Work.SessionHits, Is.Zero);
+
+            using var slice2Bytes = new MemoryStream();
+            var slice2 = Scene.Write(doc, request, slice2Bytes);
+            Assert.That(slice2.Completeness.Complete, Is.True);
+            Assert.That(slice2.Completeness.LimitReason, Is.Null);
+            Assert.That(slice2.Completeness.DeferredCandidates, Is.EqualTo(0));
+            Assert.That(slice2.Work.SessionHits, Is.EqualTo(64),
+                "Slice 2 must replay the first 64 overview elements from SpaceAcquisitionStore without re-reading Revit.");
+            Assert.That(slice2.Elements, Has.Count.EqualTo(76));
+        } finally {
+            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            SpaceAcquisitionStore.Closed(docKey);
+            GeometryLedger.Closed(docKey);
+            doc.Close(false);
+        }
+    }
+
+    /// <summary>
+    ///     One search per capture with one box per focus member, staging each omission once and resolving each box to only
+    ///     the omissions that bear on it: each slice stop's deferrals as one placement-wide omission and one counted gap, never
+    ///     an element row (Chadds SA 7 detailed wrote 35,377 of each, 39.46 MB), and every bounded omission on the member box
+    ///     it lies in only (Chadds SA 7 overview, Cleremont SA 19 and Walden EX 37
+    ///     detailed once repeated the whole list on every box, then each overlapping-box omission once per box).
+    /// </summary>
+    [Test]
+    public void ManyMemberSlicesStageEachBoxWithOnlyTheOmissionsThatBearOnIt(UIApplication uiApplication) {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        var stagingRoot = Path.Combine(Path.GetTempPath(), "pe-scope-omissions-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stagingRoot);
+        SpaceStaging.RootOverride = stagingRoot;
+        try {
+            var focus = new List<long>();
+            using (var tx = new Transaction(doc, "Create three far-apart member clusters")) {
+                tx.Start();
+                for (var cluster = 0; cluster < 3; cluster++) {
+                    var x0 = 90000 + cluster * 1000;
+                    focus.Add(Box(doc, x0, 0, 0, 1, 1, 1).Id.Value());
+                    for (var i = 0; i < 30; i++) Box(doc, x0 + 2 + i % 10 * 1.5, i / 10 * 2, 0, 1, 1, 1);
+                }
+                tx.Commit();
+            }
+
+            SpaceObservationSnapshot Staged(SceneRequest request, out SceneMetadata metadata) {
+                using var bytes = new MemoryStream();
+                using var staging = SpaceStaging.Begin();
+                metadata = Scene.Write(doc, request, bytes, staging: staging);
+                Assert.That(staging.Complete()?.Snapshot, Is.Not.Null);
+                return JsonConvert.DeserializeObject<SpaceObservationSnapshot>(
+                    File.ReadAllText(Path.Combine(staging.Folder, "snapshot.json")), SpaceReplayProtocol.CreateJsonSettings())!;
+            }
+            void EachBoundedOmissionOnExactlyItsBox(SpaceObservationSnapshot snapshot) {
+                Assert.That(snapshot.Searches, Has.Count.EqualTo(1), "One capture stages one search.");
+                var staged = snapshot.Searches[0].Omissions;
+                Assert.That(staged, Has.Count.EqualTo(staged.Distinct().Count()), "The search stages each omission once.");
+                var boxes = snapshot.SearchedBoxes();
+                Assert.That(boxes, Has.Count.EqualTo(3));
+                foreach (var sb in boxes)
+                    Assert.That(sb.Omissions.Where(o => o.Box is not null).All(o => o.Box!.Value.Overlaps(sb.Box)), Is.True);
+                var bounded = boxes.SelectMany(sb => sb.Omissions.Where(o => o.Box is not null)).ToList();
+                Assert.That(bounded, Has.Count.EqualTo(bounded.Distinct().Count()), "Disjoint member boxes share no bounded omission.");
+            }
+
+            var overview = Staged(new SceneRequest(focus, ContextPaddingFt: 20, MaxTriangles: 100000,
+                ContextRepresentation: SceneContextRepresentation.Overview, SliceMaxElements: 64), out var overviewRead);
+            Assert.That(overviewRead.Completeness.Complete, Is.False);
+            Assert.That(overviewRead.Completeness.DeferredCandidates, Is.EqualTo(26));
+            EachBoundedOmissionOnExactlyItsBox(overview);
+            foreach (var sb in overview.SearchedBoxes())
+                Assert.That(sb.Omissions.Where(o => o.Reason == CoverageReason.Deferred), Is.EqualTo(new[] {
+                    new Omission(new Pe.Shared.RevitData.Space.Placement(overview.Basis.HostDocumentKey, null), null, CoverageReason.Deferred)
+                }), "The slice stop's 26 unbounded deferrals are one placement-wide omission on each box.");
+            Assert.That(overview.Coverage.Where(g => g.Reason == CoverageReason.Deferred), Is.EqualTo(new[] {
+                new CoverageGap(new Pe.Shared.RevitData.Space.Placement(overview.Basis.HostDocumentKey, null), null, CoverageReason.Deferred, 26)
+            }), "The 26 deferrals are one counted, unbounded gap, never a gap each.");
+            Assert.That(overview.Sources.SelectMany(s => s.Elements).Any(e => e.Outcome == AcquisitionOutcome.Deferred), Is.False,
+                "A deferred context element is never an element row.");
+
+            var detailed = Staged(new SceneRequest(focus, ContextPaddingFt: 20, MaxTriangles: 100000,
+                ContextRepresentation: SceneContextRepresentation.Meshes, SliceMaxElements: 10), out var detailedRead);
+            Assert.That(detailedRead.Completeness.Complete, Is.False);
+            EachBoundedOmissionOnExactlyItsBox(detailed);
+            var deferredGap = detailed.Coverage.Single(g => g.Reason == CoverageReason.Deferred);
+            Assert.That(deferredGap is { SubjectUniqueId: null, Box: not null }, Is.True,
+                "Detailed deferrals are one counted gap bounded by their union.");
+            Assert.That(deferredGap.Count, Is.GreaterThanOrEqualTo(detailedRead.Completeness.DeferredCandidates!.Value).And.GreaterThan(0),
+                "The gap counts every element the slice deferred.");
+            Assert.That(detailed.SearchedBoxes().SelectMany(sb => sb.Omissions).Where(o => o.Reason == CoverageReason.Deferred)
+                .All(o => o.SubjectUniqueId is null), Is.True, "Every deferral omission is placement-wide.");
+            Assert.That(detailed.Sources.SelectMany(s => s.Elements).Any(e => e.Outcome == AcquisitionOutcome.Deferred), Is.False);
+        } finally {
+            SpaceStaging.RootOverride = null;
+            if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
+            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);
         }

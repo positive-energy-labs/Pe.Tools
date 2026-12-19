@@ -32,7 +32,9 @@ public sealed record SceneRequest(
     SceneContextRepresentation ContextRepresentation = SceneContextRepresentation.Overview,
     Region? Region = null,
     int? SliceMaxElements = null,
-    double? SliceMaxMilliseconds = null
+    double? SliceMaxMilliseconds = null,
+    IReadOnlyList<string>? UniqueIds = null,
+    IReadOnlyList<SubjectExclusion>? LinkedFocus = null
 );
 
 /// <summary>Straight physical run in host feet, including host insulation. Curved runs use native meshes.</summary>
@@ -100,18 +102,28 @@ public sealed record SceneCompleteness(
         SpatialEvidence evidence,
         int? deferredCandidates,
         int acquisitionLimitedElements,
-        string? limitReason
+        string? limitReason,
+        IReadOnlyList<FocusOutcome>? focusOutcomes = null,
+        bool exactDetail = true
     ) {
         var approximate = Math.Max(
             evidence.Coverage.Where(g => g.Reason == CoverageReason.Approximate).Sum(g => g.Count),
             evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Approximate));
         var hasNested = evidence.Coverage.Any(g => g.Reason == CoverageReason.Nested);
         var hasHardGap = evidence.Coverage.Any(g => g.Reason != CoverageReason.Approximate);
-        var effectiveLimit = limitReason ?? (hasNested ? "nested" : null);
-        var limited = effectiveLimit is not null || hasHardGap;
+        var focusIssue = focusOutcomes?.FirstOrDefault(o => o.Kind != FocusOutcomeKind.Drawn);
+        var focusLimit = focusIssue?.Kind switch {
+            FocusOutcomeKind.Cropped => "focus-cropped",
+            FocusOutcomeKind.ConfirmedAbsent => "focus-absent",
+            FocusOutcomeKind.Failed => "focus-unavailable",
+            FocusOutcomeKind.RemovedByProposal => "focus-removed-by-proposal",
+            _ => null
+        };
+        var effectiveLimit = limitReason ?? focusLimit ?? (hasNested ? "nested" : null);
+        var limited = effectiveLimit is not null || hasHardGap || focusIssue is not null;
         var completenessClass = limited
             ? SceneCompletenessClass.Limited
-            : approximate > 0
+            : approximate > 0 || !exactDetail
                 ? SceneCompletenessClass.Approximate
                 : SceneCompletenessClass.Exact;
         return new SceneCompleteness(!limited, deferredCandidates, acquisitionLimitedElements, effectiveLimit, approximate, completenessClass);

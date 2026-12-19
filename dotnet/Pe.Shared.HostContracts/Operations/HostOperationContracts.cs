@@ -32,7 +32,6 @@ public enum OpNeeds {
 // so callers classify errors from a C#-owned taxonomy instead of regexing messages.
 public enum HostErrorKind {
     Disconnected,
-    BridgeBusy,
     InvalidRequest,
     Conflict,
     HostFailure

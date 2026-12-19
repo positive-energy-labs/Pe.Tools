@@ -239,7 +239,10 @@ const nothingWritten = (host: Host, tag: string) =>
     const history = yield* Context.get(host.ctx, HomesService).history(edit.at);
     return { receipts: receipts.length, revision: work.revision, homeWrites: history.length };
   });
-const feedDepsSink = Layer.succeed(FeedDeps, { record: () => Effect.void });
+const feedDepsSink = Layer.succeed(FeedDeps, {
+  record: () => Effect.void,
+  consume: () => Effect.void,
+});
 
 /* ── 1. identity: the whole matrix ─────────────────────────────────────────────────────────── */
 

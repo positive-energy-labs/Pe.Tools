@@ -1,10 +1,18 @@
+export { answerSpace } from "./dispatch.ts";
+export {
+  LiveSources,
+  liveModelState,
+  liveSourcesLayer,
+  type LiveModelState,
+} from "./live-state.ts";
+export { listSpacePins, pinGaps, readSpacePin, saveSpacePin } from "./pins.ts";
 export {
   SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,
+  evidenceBasisIdOf,
   makeSpaceObservations,
   spaceObservationManifestSchema,
   spaceObservationsLayer,
-  type PublishStanding,
   type Published,
   type SpaceCapture,
   type SpaceObservationChunk,
@@ -14,16 +22,6 @@ export {
   type VerifiedBlob,
   type VerifiedSpaceObservation,
 } from "./observations.ts";
-export {
-  SPACE_SNAPSHOT_INPUT_SCHEMA,
-  ingestSpaceStaging,
-  manifestOfSnapshot,
-  querySpace,
-  readSpaceScene,
-  spaceSceneCacheKey,
-  type SpaceQueryGap,
-  type SpaceQueryGapKind,
-  type SpaceQueryInput,
-  type SpaceQueryProvenance,
-  type SpaceQueryResult,
-} from "./replay.ts";
+export { SPACE_SNAPSHOT_INPUT_SCHEMA, ingestSpaceStaging, manifestOfSnapshot } from "./staging.ts";
+export { querySpace, readSpaceScene, type SpaceQueryInput } from "./replay.ts";
+export { spaceSceneCacheKey } from "./recipes.ts";

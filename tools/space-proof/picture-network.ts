@@ -20,6 +20,7 @@ type Wire = {
 };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const scene = "revit.detail.space-scene";
+const sceneQuery = "space.query";
 const network = "ducts.network";
 
 /** A picked readout's identity (scene/readout.tsx, ducts screen/picture.tsx): the element it names
@@ -64,14 +65,17 @@ async function psc1Metadata(url: string, headers: Record<string, string>) {
   } finally { await reader.cancel().catch(() => {}); }
 }
 
-// use-read.ts:135-159, host-read.ts:64-77, host/client.ts:32-49, scene/scene-data.ts:110-123,
-// scene/artifact.ts:7. Record all HTTP, including streams and boot failures. Only picture work
+// use-read.ts:135-159, host-read.ts:64-77, host/client.ts:32-49, scene/scene-source.ts (`fetchScene`,
+// `Source.resolve`). Record all HTTP, including streams and boot failures. Only picture work
 // gates quiescence. A long-lived feed is reported in flight, never awaited.
 export function record(page: BrowserPage, target: string) {
   const calls: Call[] = [];
   const active = new Map<string, Call>();
   const ids = new Map<Call, ReadonlySet<number>>();
+  const uids = new Map<Call, ReadonlySet<string>>();
   const inspecting = new Set<Call>();
+  // Each artifact's element rows, kept out of the receipt: a pick records only its own subject's row.
+  const rows = new Map<Call, { handle: { elementId: number; uniqueId?: string; linkInstanceId?: number | null }; focus?: boolean; [k: string]: unknown }[]>();
   const start = performance.now();
   const elapsed = () => Math.round(performance.now() - start);
   async function inspect(c: Call) {
@@ -79,6 +83,7 @@ export function record(page: BrowserPage, target: string) {
     try {
       if (c.operation === "artifact") {
         const meta = await psc1Metadata(c.url, c.headers ?? {});
+        rows.set(c, meta.elements ?? []);
         c.sources = (meta.sources ?? []).map((s: Record<string, unknown>) => ({ placement: s.placement, documentKey: s.documentKey,
           linkInstanceId: s.linkInstanceId, state: s.state, name: s.name }));
         c.evidenceSources = (meta.evidence?.sources ?? []).map((o: Record<string, unknown>) => ({ placement: o.placement,
@@ -92,6 +97,19 @@ export function record(page: BrowserPage, target: string) {
         if (s?.hostDocumentKey !== target || !(s.focusElements > 0) || !/^[a-f0-9]{64}$/.test(result.id))
           throw Error("wrong document or empty scene");
         c.artifact = result.id;
+        c.response = JSON.stringify({ elements: s.elements, focus: s.focusElements, completeness: s.completeness });
+      } else if (c.operation === sceneQuery) {
+        if (result.status === "gap" &&
+            (result.gap?.kind === "missing-observation" || result.gap?.kind === "outside-reach")) {
+          c.response = JSON.stringify({ status: "gap", gap: result.gap.kind });
+          return;
+        }
+        const a = result.answer?.artifact;
+        const s = a?.scene;
+        if (result.status !== "answered" || result.kind !== "scene" ||
+            s?.hostDocumentKey !== target || !(s.focusElements > 0) || !/^[a-f0-9]{64}$/.test(a?.id))
+          throw Error(`wrong document, gap, or empty scene (${result.status ?? "unknown"})`);
+        c.artifact = a.id;
         c.response = JSON.stringify({ elements: s.elements, focus: s.focusElements, completeness: s.completeness });
       } else {
         const snapshot = c.operation === network ? result.value : result.value?.network;
@@ -113,7 +131,7 @@ export function record(page: BrowserPage, target: string) {
     const { requestId, request: r } = p;
     if (method === "Network.requestWillBeSent" && r && /^https?:/.test(r.url)) {
       const previous = active.get(requestId);
-      if (previous) Object.assign(previous, { endMs: elapsed(), error: "redirect" });
+      if (previous) Object.assign(previous, { endMs: elapsed() });
       const body = r.postData ?? "";
       const signature = hash(JSON.stringify([r.method, r.url, body]));
       const c: Call = { requestId, method: r.method, url: r.url, startMs: elapsed(), signature,
@@ -135,6 +153,16 @@ export function record(page: BrowserPage, target: string) {
           c.mode = data.request.contextRepresentation;
           c.radius = data.request.contextPaddingFt;
           ids.set(c, new Set<number>(data.request.elementIds));
+        } else if (data.key === sceneQuery && data.request?.question?.kind === "scene") {
+          const q = data.request.question.scene;
+          c.document = data.request.documentKey;
+          c.mode = q?.contextRepresentation;
+          c.radius = q?.contextPaddingFt;
+          uids.set(c, new Set<string>(
+            (q?.focus ?? [])
+              .map((f: { subjectUniqueId?: unknown }) => f?.subjectUniqueId)
+              .filter((u: unknown): u is string => typeof u === "string" && u.length > 0),
+          ));
         } else if (data.read?.startsWith("ducts.")) {
           c.document = data.args.target;
           if (data.args.system?.length === 1) c.system = data.args.system[0];
@@ -153,12 +181,14 @@ export function record(page: BrowserPage, target: string) {
     active.delete(requestId);
     c.endMs = elapsed();
     c.encodedBytes = p.encodedDataLength;
-    if (method === "Network.loadingFailed" || !(c.status && c.status >= 200 && c.status < 300) || !c.bytes)
+    if (method === "Network.loadingFailed" || !(c.status && c.status >= 200 && c.status < 300) || (c.status !== 204 && !c.bytes))
       c.error = p.errorText || `HTTP ${c.status}, ${c.bytes ?? 0} bytes`;
     else if (c.operation === "artifact" || c.document === target && (c.operation === scene ||
+      (c.operation === sceneQuery && c.mode != null) ||
       (c.system && (c.operation === network || c.operation === "ducts.pricing")))) void inspect(c);
   });
   const pictureCall = (c: Call) => c.operation === "artifact" || c.operation === scene ||
+    (c.operation === sceneQuery && c.mode != null) ||
     c.operation?.startsWith("ducts.") || /\/(?:captures|ducts|space-scenes)(?:\/|$)/.test(new URL(c.url).pathname);
   const pending = () => [...active.values(), ...inspecting].filter(pictureCall);
   function proof(system: string, mode: string, radius: number) {
@@ -166,9 +196,26 @@ export function record(page: BrowserPage, target: string) {
     const net = scoped.findLast(c => c.operation === network);
     const price = scoped.findLast(c => c.operation === "ducts.pricing");
     const members = net && ids.get(net);
-    const capture = members && calls.findLast(c => c.document === target && c.mode === mode &&
-      c.radius === radius && members.isSubsetOf(ids.get(c)!));
-    const blob = capture?.artifact && calls.findLast(c => new URL(c.url).pathname.endsWith(`/space/scenes/${capture.artifact}/artifact`));
+    const blobOf = (c: Call) => c.artifact && calls.findLast(b => b.operation === "artifact" &&
+      new URL(b.url).pathname.endsWith(`/space/scenes/${c.artifact}/artifact`));
+    const matchesScene = (c: Call) => {
+      if (!members || c.document !== target || c.mode !== mode || c.radius !== radius || !c.artifact || c.error) return false;
+      const b = blobOf(c);
+      if (!b) return false;
+      if (c.operation === scene) return members.isSubsetOf(ids.get(c)!);
+      if (c.operation === sceneQuery) {
+        const reqUids = uids.get(c);
+        const blobRows = rows.get(b);
+        if (!reqUids?.size || !blobRows) return false;
+        const hostFocus = blobRows.filter(r => r.focus === true && r.handle?.linkInstanceId == null);
+        const focusIds = new Set(hostFocus.map(r => r.handle.elementId));
+        const focusUids = new Set(hostFocus.map(r => r.handle.uniqueId).filter((u): u is string => typeof u === "string" && u.length > 0));
+        return members.isSubsetOf(focusIds) && reqUids.isSubsetOf(focusUids);
+      }
+      return false;
+    };
+    const capture = members && calls.findLast(matchesScene);
+    const blob = capture && blobOf(capture);
     const evidence = [net, price, capture, blob || undefined];
     return { ready: !pending().length && evidence.every(c => c?.endMs != null && !c.error),
       requests: evidence.map(c => c?.requestId ?? null), errors: evidence.map(c => c?.error).filter(Boolean),
@@ -182,14 +229,23 @@ export function record(page: BrowserPage, target: string) {
     // call repeating an earlier request), an aborted call, or a Ducts re-read (checkpoint-j1 §1).
     const idsOf = (keep: (c: Call) => boolean) => picture.filter(keep).map(c => c.requestId);
     const failed = (c: Call) => !!c.error;
+    const nativeCaptures = idsOf(c => c.operation === scene && !failed(c));
+    const sceneQueries = idsOf(c => c.operation === sceneQuery && c.mode != null && !failed(c));
     const sceneRecaptures = idsOf(c => c.operation === scene && !!c.duplicateOf && !failed(c));
     const artifactRefetches = idsOf(c => c.operation === "artifact" && !!c.duplicateOf && !failed(c));
     const ductsRereads = idsOf(c => !!c.operation?.startsWith("ducts.") && !!c.duplicateOf && !failed(c));
     const aborted = idsOf(failed);
     const scenes = picture.filter(c => c.operation === "artifact" && c.sources).map(c => ({ requestId: c.requestId,
       artifact: new URL(c.url).pathname.split("/").at(-2), sources: c.sources, evidenceSources: c.evidenceSources }));
-    return { count: requests.length, pictureCount: picture.length, sceneRecaptures, artifactRefetches, ductsRereads,
-      aborted, scenes, duplicates, inFlight: [...active.keys()], requests };
+    return { count: requests.length, pictureCount: picture.length, nativeCaptures, sceneQueries, sceneRecaptures,
+      artifactRefetches, ductsRereads, aborted, scenes, duplicates, inFlight: [...active.keys()], requests };
   }
-  return { calls, proof, slice, stop };
+  /** The latest artifact's rows for these host element ids: handle, representation and host-internal-ft bounds. */
+  function subject(hit: readonly number[]) {
+    const artifact = calls.findLast(c => rows.has(c));
+    return (artifact ? rows.get(artifact)! : []).filter(r => hit.includes(r.handle.elementId) && r.handle.linkInstanceId == null)
+      .map(r => ({ artifact: new URL(artifact!.url).pathname.split("/").at(-2), handle: r.handle,
+        representation: r.representation, focus: r.focus, bounds: r.bounds }));
+  }
+  return { calls, proof, slice, subject, stop };
 }

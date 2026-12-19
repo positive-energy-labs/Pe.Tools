@@ -74,9 +74,11 @@ import {
 } from "react";
 import { browserAddress } from "#/route/url";
 import { cutCurtain } from "#/scene/cut-curtain";
-import { sceneRequest, type ContextRepresentation } from "#/scene/host";
+import { DesignBar } from "#/scene/design-switch";
 import { useLiveOrbit } from "#/scene/live-orbit";
+import { useProposedLook } from "#/scene/proposed";
 import { PictureReadout } from "#/scene/readout";
+import { sceneFocusRequest, type ContextRepresentation } from "#/scene/scene-source";
 import { Scene3D } from "#/scene/scene3d";
 import { SectionControls, SectionHandles } from "#/scene/section-controls";
 import { SectionEditor } from "#/scene/section-editor";
@@ -86,7 +88,7 @@ import { pictureModes } from "#/scene/stage-teaching";
 import { strandLayers } from "#/scene/strands";
 import { DetailedRead } from "./detail";
 import { Docked, Docks, usePictureFloaters, type PictureFloater } from "./floaters";
-import { useCapture, usePictureRead } from "./read";
+import { usePictureScene } from "./read";
 import "./picture.css";
 
 type PictureContext = Extract<ContextRepresentation, "overview" | "meshes">;
@@ -101,6 +103,7 @@ const CONTEXT_LIMITS: Record<string, string> = {
   "memory-headroom": "Context limited to protect Revit memory",
   "element-acquisition-limit": "Some context elements exceed the geometry limit",
   nested: "Context limited (nested links not read)",
+  "focus-removed-by-proposal": "A focus element is removed in this design",
 };
 
 const centrelinePoints = (
@@ -141,15 +144,13 @@ function captureRequest(
 ) {
   const ids = [...new Set([...focus.walked, ...focus.near])].filter((id) => id > 0);
   if (!ids.length) return null;
-  return {
-    ...sceneRequest(
-      ids.sort((a, b) => a - b),
-      representation !== "meshes" && !context,
-      representation === "meshes" ? Math.max(5, radiusFt) : radiusFt,
-      representation,
-    ),
+  return sceneFocusRequest(
+    ids.sort((a, b) => a - b),
+    representation !== "meshes" && !context,
+    representation === "meshes" ? Math.max(5, radiusFt) : radiusFt,
+    representation,
     maxTriangles,
-  };
+  );
 }
 
 function leavesOf(members: Members, key: SubjectKey, seen = new Set<SubjectKey>()): SubjectKey[] {
@@ -348,21 +349,16 @@ export function Picture<L extends string, F extends string>({
       content.capture?.maxTriangles,
     ],
   );
-  const overviewRequest = request
-    ? { ...request, contextRepresentation: "overview" as const }
-    : null;
-  const captured = useCapture(
-    pictureSize ? (contextRepresentation === "meshes" ? request : overviewRequest) : null,
-    native,
-    source.version,
-    content.capture?.cuts,
-    overviewRequest,
-  );
-  const fixture = content.capture?.meshes;
-  const capture = fixture ? { ...captured, meshes: fixture, focusMeshes: fixture } : captured;
   const pictureDocument = native ?? source.doc;
+  // One scene at a time: the overview, or the detailed read once asked; never staged.
+  const { read, holding } = usePictureScene(
+    { document: native, revision: source.version, request: pictureSize ? request : null },
+    { document: request ? pictureDocument : null, focus: detailScope, system: source.label },
+    source.refreshing,
+    content.capture?.cuts,
+    content.capture?.meshes,
+  );
   const pictureKey = request ? pictureDocument : null;
-  const { read, holding } = usePictureRead(capture, pictureKey, source.label, source.refreshing);
   const meshes = read.meshes;
   const bounds = useMemo<PictureBounds | null>(() => {
     if (meshes)
@@ -487,7 +483,12 @@ export function Picture<L extends string, F extends string>({
 
   // Section, clip, plane, and annotation overlay state (folded from ModelPicture).
   const sceneView = useMemo(() => sceneViewSchema.parse(page.sceneView), [page.sceneView]);
-  const paintOf = useMemo(() => content.paint?.(meshes), [content.paint, meshes]);
+  const own = useMemo(() => content.paint?.(meshes), [content.paint, meshes]);
+  const {
+    paintOf,
+    kinds,
+    layers: proposedLayers,
+  } = useProposedLook(read.proposals, own, content.kinds);
   const sectionSubject = useMemo(
     () =>
       meshes
@@ -570,11 +571,12 @@ export function Picture<L extends string, F extends string>({
   const pictureLayers = useMemo(
     () => [
       ...baseLayers,
+      ...proposedLayers,
       ...(editing && section?.kind === "cuts" && bounds && !draft?.refusal && !clip.refusal
         ? [cutCurtain(section.cuts, bounds.scene)]
         : []),
     ],
-    [baseLayers, editing, section, bounds, draft?.refusal, clip.refusal],
+    [baseLayers, proposedLayers, editing, section, bounds, draft?.refusal, clip.refusal],
   );
   const commitSection = (next: Section) => {
     setSectionDraft(undefined);
@@ -771,7 +773,7 @@ export function Picture<L extends string, F extends string>({
       : !meshes
         ? "no meshes: choose a system on a Revit document"
         : null);
-  useBusy(capture.pending, "capturing meshes…");
+  useBusy(read.capturing, "capturing meshes…");
 
   return (
     <PictureStage
@@ -817,6 +819,11 @@ export function Picture<L extends string, F extends string>({
             className="relative min-h-0 flex-1 overflow-hidden"
             onPointerMove={() => holdCitation(registry)}
           >
+            {pictureDocument && (
+              <Docked corner="tl">
+                <DesignBar document={pictureDocument} drawn={read.drawn} quiet />
+              </Docked>
+            )}
             {!read.pending && status && (
               <Docked corner="tl">
                 <div className="flex min-w-0 p-1">
@@ -843,7 +850,7 @@ export function Picture<L extends string, F extends string>({
                     ? "lines"
                     : page.context
               }
-              kinds={content.kinds}
+              kinds={kinds}
               colour={content.colour}
               contextRadiusFt={page.contextRadiusFt}
               preset={preset}
@@ -910,7 +917,6 @@ export function Picture<L extends string, F extends string>({
                   kind="advisory"
                   text={[
                     contextRepresentation === "meshes" ? "Detailed context" : "Overview",
-                    read.notice ?? "",
                     read.contextError
                       ? `context: ${read.contextError instanceof Error ? read.contextError.message : JSON.stringify(read.contextError)}`
                       : "",

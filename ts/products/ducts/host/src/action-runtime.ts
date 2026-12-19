@@ -34,6 +34,7 @@ import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
 
 import { firmLayer, workLayer, acquireSnapshotInputs, terminalFlowSlot } from "./ducts-inputs.ts";
 import { toSettingTierReads } from "./index.ts";
+import { acquireFreshDuctWalk, type WalkRequest } from "./walk-owner.ts";
 import { resolveFirm } from "@pe/host-internal/firm-file";
 
 import type { DuctsApply } from "@pe/host-contracts/generated";
@@ -48,7 +49,7 @@ type Intent = {
   walk?: { unitId: number; portIndex: number };
   fan?: { unitId: number; systemId: number };
 };
-type ReadNative = <K extends "ducts.snapshot.roster" | "ducts.snapshot.walk" | "ducts.tables">(
+type ReadNative = <K extends "ducts.tables">(
   key: K,
   input: unknown,
 ) => ReadResult<z.output<ReturnType<typeof nativeResponseSchema<K>>>>;
@@ -231,6 +232,10 @@ export function ductActionBody(
           );
           const criteria = resolveCriteria(workLayer(design), firm);
           const native = yield* RevitRead;
+          const freshWalk = (request: WalkRequest) =>
+            acquireFreshDuctWalk(ctx.target, request).pipe(
+              Effect.provideService(RevitRead, native),
+            );
           const readNative: ReadNative = (key, input) =>
             native
               .native(key, {
@@ -240,23 +245,25 @@ export function ductActionBody(
               })
               .pipe(Effect.map((answer) => nativeResponseSchema(key).parse(answer.body)));
           const { flow } = yield* acquireSnapshotInputs(settings, (slots) =>
-            readNative("ducts.snapshot.roster", { slots, selector: { kind: "roster" } }),
+            freshWalk({ slots, selector: { kind: "roster" } }).pipe(
+              Effect.map((answer) => answer.body),
+            ),
           );
-          const read: ReadSnapshot = (selector) =>
-            readNative(
-              selector.kind === "roster" ? "ducts.snapshot.roster" : "ducts.snapshot.walk",
-              {
-                selector:
-                  selector.kind === "from"
-                    ? {
-                        ...selector,
-                        autoJoinGapIn: criteria.autoJoinGapIn.value,
-                        candidateBoxIn: criteria.healBoxIn.value,
-                      }
-                    : selector,
-                slots: flow.slots,
-              },
-            );
+          const read: ReadSnapshot = (selector) => {
+            const scopedSelector = (
+              selector.kind === "from"
+                ? {
+                    ...selector,
+                    autoJoinGapIn: criteria.autoJoinGapIn.value,
+                    candidateBoxIn: criteria.healBoxIn.value,
+                  }
+                : selector
+            ) as WalkRequest["selector"];
+            return freshWalk({
+              selector: scopedSelector,
+              slots: flow.slots,
+            }).pipe(Effect.map((answer) => answer.body));
+          };
           const snapshot = yield* action.snapshot(intent, read);
           const p = yield* action.derive({
             flow,

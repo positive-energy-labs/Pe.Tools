@@ -1,83 +1,114 @@
 using System.IO;
-using System.Text;
-using Newtonsoft.Json;
+using Pe.Revit.Loader.Documents;
 using Pe.Shared.Product;
 
 namespace Pe.Revit.Space;
 
-/// <summary>One element an operation read: its outcome, and its whole source-local capture when it has one.</summary>
+/// <summary>One element an operation read: its outcome, whole source-local capture when it has one, and scene representation metadata.</summary>
 internal sealed record CapturedElement(
     long ElementId,
     string UniqueId,
     string? Category,
     ObservationKey? Key,
-    SessionAcquisition.LocalGeometry? Local,
-    Acquisition Acquisition
+    SpaceAcquisitionStore.LocalGeometry? Local,
+    Acquisition Acquisition,
+    long? CategoryId = null,
+    HeightRole? HeightRole = null,
+    SceneRun? Run = null,
+    SceneOrientedBox? OrientedBox = null
 );
 
 /// <summary>
 ///     The immutable, replayable record of what one live acquisition actually searched (<see cref="SpaceObservationSnapshot" />),
 ///     taken from the operation's own world during that acquisition. Never inferred from visible rows, a union box or a later
-///     lookup in evictable session memory. An element read without a whole source-local capture (cropped, or a document
-///     inside a transaction) is exported as <see cref="AcquisitionOutcome.Partial" />, so replay treats it as a gap.
+///     lookup in evictable session memory. An element read without a whole source-local capture (inside a transaction)
+///     is exported as <see cref="AcquisitionOutcome.Partial" />, so replay treats it as a gap.
 /// </summary>
 internal static class SpaceSnapshot {
     internal sealed record Export(SpaceObservationSnapshot Snapshot, IReadOnlyList<EncodedGeometryChunk> Chunks);
 
-    /// <summary>Null when the acquisition searched no complete region: nothing is replayable, and nothing is claimed.</summary>
-    internal static Export? From(World world, SpatialEvidence evidence) {
-        if (evidence.SearchedRegion is not { } region) return null;
+    /// <summary>Builds an immutable observation snapshot export from the operation's world.
+    /// Every retainable capture (including overview and focus-only) exports its exact <paramref name="searches" />
+    /// (empty for focus-only/no-context; never fabricating a fallback region) and <paramref name="focusReadings" />.
+    /// Deferred context elements are counted in coverage, never listed as elements.</summary>
+    internal static Export Build(
+        World world,
+        SpatialEvidence evidence,
+        SceneLevels? levels,
+        IReadOnlyList<SpaceSearch> searches,
+        IReadOnlyList<FocusReading>? focusReadings = null
+    ) {
+        var basis = world.EvidenceBasis;
+        var focus = (focusReadings ?? []).Select(f => (f.Subject.Placement, f.Subject.SubjectUniqueId)).ToHashSet();
         var byKey = new Dictionary<ObservationKey, EncodedGeometryChunk>();
-        var sources = new List<PlacedSourceSnapshot>(region.Sources.Count);
-        for (var index = 0; index < region.Sources.Count; index++) {
-            var observed = region.Sources[index];
+        var sources = new List<PlacedSourceSnapshot>(basis.Sources.Count);
+        for (var index = 0; index < basis.Sources.Count; index++) {
+            var observed = basis.Sources[index];
             var partition = world.Partitions.FirstOrDefault(p => p.Placement == observed.Placement);
             if (partition is null) {
-                // An unread placement: replay refuses it as an unloaded source before reading any element.
-                sources.Add(new PlacedSourceSnapshot(index, SourceKind.RevitLink, observed.Placement, observed.DocumentKey, []));
+                var unread = world.Unread.FirstOrDefault(u => u.PlacementChainUniqueId == observed.Placement.LinkUniqueId);
+                sources.Add(new PlacedSourceSnapshot(index, SourceKind.RevitLink, observed.Placement, observed.DocumentKey, [],
+                    unread?.LinkInstanceId, unread?.Name, null));
                 continue;
             }
             var captured = new Dictionary<string, CapturedElement>(StringComparer.Ordinal);
             foreach (var c in partition.Captured)
-                if (!captured.TryGetValue(c.UniqueId, out var seen) || seen.Local is null) captured[c.UniqueId] = c;
+                if (!captured.TryGetValue(c.UniqueId, out var seen) || (seen.Local is null && seen.Run is null && seen.OrientedBox is null))
+                    captured[c.UniqueId] = c;
             var elements = new List<PlacedElementRef>();
             foreach (var subject in partition.Outcomes.GroupBy(a => a.SubjectUniqueId, StringComparer.Ordinal)) {
-                var worst = subject.OrderBy(Severity).First();
+                var worst = subject.OrderBy(a => SpatialEvidenceRules.OutcomeSeverity(a.Outcome)).First();
+                // A deferred context element was never read: the placement's one deferral omission and counted coverage gap
+                // stand for it, so it is no row (Chadds SA 7 detailed: 35,374 geometry-less rows were 11 MB). A focus subject
+                // keeps its row, so the picture says it was not drawn rather than absent.
+                if (worst.Outcome == AcquisitionOutcome.Deferred && !focus.Contains((partition.Placement, subject.Key))) continue;
                 captured.TryGetValue(subject.Key, out var c);
                 var elementId = c?.ElementId ?? partition.Doc.GetElement(subject.Key)?.Id.Value() ?? 0;
                 var hostBox = partition.KnownBox(subject.Key);
+                var category = c?.Category;
+                var categoryId = c?.CategoryId;
+                var heightRole = c?.HeightRole;
+                var run = c?.Run;
+                var orientedBox = c?.OrientedBox;
+
                 if (worst.Outcome != AcquisitionOutcome.Acquired || worst.Reason != AcquisitionReason.None) {
-                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, worst.Outcome, worst.Reason, hostBox));
+                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, worst.Outcome, worst.Reason,
+                        hostBox, category, categoryId, heightRole, run, orientedBox));
                     continue;
                 }
                 if (c?.Local is not { } local || c.Key is not { } key) {
-                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, AcquisitionOutcome.Partial, AcquisitionReason.None, hostBox));
+                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, AcquisitionOutcome.Partial, AcquisitionReason.None,
+                        hostBox, category, categoryId, heightRole, run, orientedBox));
                     continue;
                 }
                 if (local.Rows.Length == 0) {
-                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, AcquisitionOutcome.Empty, AcquisitionReason.None, hostBox));
+                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, AcquisitionOutcome.Empty, AcquisitionReason.None,
+                        hostBox, category, categoryId, heightRole, run, orientedBox));
                     continue;
                 }
-                // One chunk per element version: a link element placed twice is stored once and placed twice on replay.
-                if (!byKey.TryGetValue(key, out var chunk))
-                    byKey[key] = chunk = SpaceGeometryChunkCodec.Encode(key, c.Category ?? local.Rows[0].Category, local.Rows,
-                        local.Triangles.Select(t => t.AsTriangle()).ToArray(), GeometryCoordinatePrecision.Float32);
-                elements.Add(new PlacedElementRef(elementId, subject.Key, chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, hostBox));
+                // One chunk per source-local element version, lazily memoized on the single SpaceAcquisitionStore entry.
+                if (!byKey.TryGetValue(key, out var chunk)) {
+                    chunk = SpaceAcquisitionStore.GetOrEncodeChunk(
+                        partition.SessionScope,
+                        key,
+                        category ?? local.Rows[0].Category,
+                        local,
+                        partition.CanUseSession);
+                    byKey[key] = chunk;
+                }
+                elements.Add(new PlacedElementRef(elementId, subject.Key, chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None,
+                    hostBox, category ?? local.Rows[0].Category, categoryId, heightRole, run, orientedBox));
             }
-            sources.Add(new PlacedSourceSnapshot(index, partition.Kind, observed.Placement, partition.DocumentKey, elements));
+            sources.Add(new PlacedSourceSnapshot(index, partition.Kind, observed.Placement, partition.DocumentKey, elements,
+                partition.LinkInstanceId, partition.Doc.Title, PeDocumentIdentity.SourceOf(partition.Doc).Value));
         }
         var chunks = byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
+        var readings = focusReadings is { Count: > 0 } ? focusReadings : null;
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", evidence.ObservedAt,
-            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, region, evidence.Coverage, sources,
-            chunks.Select(c => c.Ref).ToArray());
+            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searches, evidence.Coverage, sources,
+            chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings);
         return new Export(snapshot, chunks);
     }
-
-    // Same severity as World.EvidenceFor, with geometry preferred over an empty read of the same subject.
-    private static int Severity(Acquisition a) => a.Outcome switch {
-        AcquisitionOutcome.Failed => 0, AcquisitionOutcome.Partial => 1, AcquisitionOutcome.Deferred => 2,
-        AcquisitionOutcome.Approximate => 3, AcquisitionOutcome.Acquired => 4, AcquisitionOutcome.Empty => 5, _ => 6
-    };
 }
 
 /// <summary>
@@ -92,7 +123,6 @@ public sealed class SpaceStaging : IDisposable {
     internal static string? RootOverride;
     /// <summary>Set only by proofs: runs after each staged file lands (relative name), as a failed write would throw.</summary>
     internal static Action<string>? WriteFault;
-    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
     private static string Root => RootOverride ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-staging");
 
     private readonly List<SpaceStagedFile> _chunks = [];
@@ -122,20 +152,15 @@ public sealed class SpaceStaging : IDisposable {
                 throw new InvalidOperationException($"Chunk {chunk.Ref.Sha256} does not match its own bytes.");
             this._chunks.Add(this.Write(Path.Combine("chunks", sha + ".pesg"), chunk.Bytes));
         }
-        var json = JsonConvert.SerializeObject(export.Snapshot with { ObservationId = this.Token }, SpaceReplayProtocol.CreateJsonSettings());
-        this._snapshot = this.Write("snapshot.json", Utf8.GetBytes(json));
+        // Streamed: a large capture never asks Revit's managed heap for the whole document as one string.
+        var snapshot = export.Snapshot with { ObservationId = this.Token };
+        this._snapshot = this.WriteStreamed("snapshot.json", output => SpaceReplayProtocol.WriteJson(output, snapshot));
     }
 
     /// <summary>Streams the scene bytes into <c>scene.psc1</c> and returns their length and digest.</summary>
     public SpaceStagedFile Scene(Action<Stream> write) {
         if (this._scene is not null) throw new InvalidOperationException("One scene per staging.");
-        var path = Path.Combine(this.Folder, "scene.psc1");
-        using (var output = File.Create(path)) write(output);
-        WriteFault?.Invoke("scene.psc1");
-        using (var input = File.OpenRead(path))
-        using (var sha = System.Security.Cryptography.SHA256.Create())
-            this._scene = new SpaceStagedFile(Hex(sha.ComputeHash(input)), new FileInfo(path).Length);
-        return this._scene;
+        return this._scene = this.WriteStreamed("scene.psc1", write);
     }
 
     /// <summary>A scratch file inside this staging, deleted with it; never named in the receipt.</summary>
@@ -158,6 +183,15 @@ public sealed class SpaceStaging : IDisposable {
         File.WriteAllBytes(Path.Combine(this.Folder, relative), bytes);
         WriteFault?.Invoke(relative);
         return new SpaceStagedFile(SpaceGeometryChunkCodec.ComputeSha256Hex(bytes), bytes.LongLength);
+    }
+
+    private SpaceStagedFile WriteStreamed(string relative, Action<Stream> write) {
+        var path = Path.Combine(this.Folder, relative);
+        using (var output = File.Create(path)) write(output);
+        WriteFault?.Invoke(relative);
+        using (var input = File.OpenRead(path))
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            return new SpaceStagedFile(Hex(sha.ComputeHash(input)), new FileInfo(path).Length);
     }
 
     private static string Hex(byte[] hash) => BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();

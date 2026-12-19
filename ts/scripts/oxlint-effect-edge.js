@@ -35,7 +35,11 @@ const EFFECT_SOURCE = /^(?:effect(?:\/.*)?|@effect\/.*)$/;
 const ISLAND = "island, phase 5";
 /** edge id -> the files (path suffixes under `ts/`) that may carry it. */
 const EDGE_FILES = {
-  "process-main": ["apps/host/src/plugin.ts", "apps/host/scripts/pe-db-crash-loop.ts"],
+  "process-main": [
+    "apps/host/src/plugin.ts",
+    "apps/host/scripts/pe-db-crash-loop.ts",
+    "apps/host/scripts/j5-seed.ts",
+  ],
   "als-crossing": ["apps/host/src/request-identity.ts", "packages/mcps/src/server.ts"],
   "cli-main": [
     "apps/host/scripts/history-bench.ts",
@@ -44,6 +48,8 @@ const EDGE_FILES = {
   ],
   "test-runner": [
     "apps/host/tests/effect-test.ts",
+    // `vite-plus/test`-free, so the J8 browser seed boots `space-host.ts` from a plain script.
+    "apps/host/tests/settle.ts",
     "packages/host-core/tests/effect-test.ts",
     "packages/host-internal/src/tests/effect-test.ts",
   ],

@@ -27,7 +27,8 @@ export const isNavigation = (req: HttpServerRequest.HttpServerRequest) =>
 const refused = (message: string, problem = "domain.refused", status = 409) =>
   new Refused({ problem, status, message });
 
-const operationRows = (native: ReturnType<typeof boundOperations>) => [
+/** The merged public catalog: native rows less host-local keys, then every host-local row. */
+export const operationRows = (native: ReturnType<typeof boundOperations>["operations"]) => [
   ...native.filter((op) => !isTsOnlyOperationKey(op.key)),
   ...tsOnlyOperationCatalog,
 ];
@@ -69,14 +70,14 @@ export const readOpsCatalog = Effect.fn("OpsCatalog.read")(
             : error,
         ),
       );
-    const operations = yield* Effect.try({
+    const bound = yield* Effect.try({
       try: () => boundOperations(answer.body),
       catch: (error) => refused(error instanceof Error ? error.message : String(error)),
     });
     return {
-      operations: operationRows(operations),
+      operations: operationRows(bound.operations),
       bridgeSessionId: sessionId,
-      nativeBoundKeys: operations.map((op) => op.key),
+      nativeBoundKeys: bound.keys,
     };
   },
   Effect.catch((error) => Effect.succeed(unavailableCatalog(error))),

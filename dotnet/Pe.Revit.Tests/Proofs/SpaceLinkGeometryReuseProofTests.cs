@@ -185,7 +185,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             foreach (var element in this.Elements(partition.Doc).Where(Ingest.Allowed)) {
                 var (own, mesh) = (new List<PrimRow>(), new List<Tri>());
                 Ingest.Element(element, 0, 0, mesh, Transform.Identity, own, new GeometryRead(), false);
-                var (placedRows, placedTris) = SessionAcquisition.Place(new SessionAcquisition.LocalGeometry(own.ToArray(), mesh.ToArray(),
+                var (placedRows, placedTris) = SpaceAcquisitionStore.Place(new SpaceAcquisitionStore.LocalGeometry(own.ToArray(), mesh.ToArray(),
                     AcquisitionOutcome.Acquired, AcquisitionReason.None), partition.Source, partition.Transform, includeCurves: false);
                 triangles.AddRange(placedTris.Select(t => t with { Prim = rows.Count + t.Prim }));
                 rows.AddRange(placedRows);

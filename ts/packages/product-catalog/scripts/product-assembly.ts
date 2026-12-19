@@ -109,7 +109,9 @@ export function renderProductAssembly(checkout: string) {
           (product) =>
             `true satisfies keyof typeof ${product}.local & keyof typeof builtinLocalSchemas extends never ? true : never;`,
         ),
-        `export const tsOnlyOperationSchemas = { ...builtinLocalSchemas, ${spread(members("local"))} };`,
+        // The keys are disjoint (above), so the spread is exactly this intersection. Spelled from the rows' own
+        // names, the declaration never reaches for a type a package does not export (TS2883).
+        `export const tsOnlyOperationSchemas: ${["builtinLocalSchemas", ...members("local")].map((rows) => `typeof ${rows}`).join(" & ")} = { ...builtinLocalSchemas, ${spread(members("local"))} };`,
         "/** Every local operation key, the platform's and each product's: this table is their one declaration. */",
         "export type TsOnlyOperationKey = keyof typeof tsOnlyOperationSchemas;",
         "export type AnyOperationKey = HostOperationKey | TsOnlyOperationKey;",

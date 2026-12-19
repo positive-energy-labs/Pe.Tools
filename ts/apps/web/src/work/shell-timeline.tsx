@@ -10,9 +10,13 @@ import {
   CircleHelp,
   CircleStop,
   Clock,
+  Crosshair,
   Diamond,
   FilePlus,
   FileX,
+  GitBranch,
+  GitMerge,
+  History,
   Minus,
   Pause,
   Pencil,
@@ -37,7 +41,11 @@ import { isActiveRun } from "@pe/host-contracts/agent/pea-session";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { Hint } from "@pe/ui/overlay";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
+import { explicitPeClient } from "#/host/pe-client";
+import { browserAddress } from "#/route/url";
+import { crossingHref } from "./decision";
 import { TimelineButtons, type TimelineOwner } from "./situation-band";
+import { AlternativeDetail, atHref, SyncDetail } from "./timeline-detail";
 import { useRead } from "./use-read";
 import "./shell-timeline.css";
 
@@ -58,7 +66,7 @@ function timelinePositions(events: readonly ShellTimelineEvent[], now: number, w
   return offsets;
 }
 
-function timelineDestination(target: ShellTimelineTarget, document: DocumentKey) {
+function timelineDestination(target: ShellTimelineTarget, document: DocumentKey, pathname: string) {
   switch (target.kind) {
     case "thread":
       return routeAddress("chat").link({}, { thread: target.thread, target: document });
@@ -66,7 +74,13 @@ function timelineDestination(target: ShellTimelineTarget, document: DocumentKey)
       return routeAddress("ops").link({ actionId: target.id }, { target: document });
     case "document":
       return routeAddress("chat").link({}, { target: target.document });
-    // A sync row has no page of its own yet: compare is chosen in the picture's Sync changes.
+    // A point opens here as it was sealed; a pin opens its crossing.
+    case "point":
+      return atHref(pathname, target.document, target.id);
+    case "pin":
+      return crossingHref(target.id);
+    // These open their detail in place (`timeline-detail.tsx`): provenance, rejection, impact.
+    case "alternative":
     case "sync":
       return null;
     case "work": {
@@ -106,6 +120,10 @@ const glyphs = {
   "document-closed": [FileX, "Document closed"],
   "document-moved": [ArrowRightLeft, "Document moved"],
   "document-sync": [RefreshCw, "Synchronized"],
+  "history-point": [History, "History point"],
+  "alternative-fork": [GitBranch, "Alternative forked"],
+  "alternative-adopted": [GitMerge, "Work adopted"],
+  "crossing-pin": [Crosshair, "Crossing pinned"],
 } satisfies Record<Exclude<ShellTimelineEvent["kind"], "pea-run">, readonly [LucideIcon, string]>;
 type PeaRun = Extract<ShellTimelineEvent, { kind: "pea-run" }>;
 const peaGlyphs = {
@@ -146,18 +164,32 @@ function actorLabel(actor: ShellTimelineEvent["actor"]) {
   }
 }
 
+/** The detail a mark opens in place, when its target has more to say than one address. */
+function detailOf(event: ShellTimelineEvent, previousSync: string | null, pathname: string) {
+  const target = event.target;
+  if (target?.kind === "alternative")
+    return <AlternativeDetail event={event} target={target} pathname={pathname} />;
+  if (target?.kind === "sync") return <SyncDetail event={event} previous={previousSync} />;
+  return null;
+}
+
 function Mark({
   event,
   offset,
   crowded,
+  previousSync,
 }: {
   event: ShellTimelineEvent;
   offset: number;
   crowded: boolean;
+  /** The sync before this one in the window, for a sync mark's impact check. */
+  previousSync: string | null;
 }) {
   const [Glyph, kind] = event.kind === "pea-run" ? peaGlyphs[event.phase] : glyphs[event.kind];
   const target = event.target;
-  const destination = target && timelineDestination(target, event.scope.document);
+  const pathname = browserAddress().pathname;
+  const destination = target && timelineDestination(target, event.scope.document, pathname);
+  const detail = detailOf(event, previousSync, pathname);
   const label = [
     kind,
     event.label === kind ? null : event.label,
@@ -177,10 +209,21 @@ function Mark({
       data-timeline="mark"
       style={{ right: offset }}
       data-event={event.kind}
+      data-source={event.source.id}
       data-phase={event.kind === "pea-run" ? event.phase : undefined}
       data-crowded={crowded || undefined}
+      data-target={target?.kind}
     >
-      {destination ? (
+      {detail ? (
+        <Popover>
+          <PopoverTrigger aria-label={label} data-hint={label}>
+            {content}
+          </PopoverTrigger>
+          <PopoverContent aria-label={kind} side="bottom" align="end">
+            {detail}
+          </PopoverContent>
+        </Popover>
+      ) : destination ? (
         <a href={destination} aria-label={label} data-hint={label}>
           {content}
         </a>
@@ -217,6 +260,14 @@ function TimelineLanes({
   says: string | null;
 }) {
   const offsets = timelinePositions(events, now);
+  const previousSyncs = events.reduce<{ last: string | null; of: (string | null)[] }>(
+    (acc, event) => {
+      acc.of.push(acc.last);
+      if (event.kind === "document-sync") acc.last = event.source.id;
+      return acc;
+    },
+    { last: null, of: [] },
+  ).of;
   const width = Math.max(360, ...offsets) + timelineHitWidth;
   return (
     <div data-timeline="tape">
@@ -247,6 +298,7 @@ function TimelineLanes({
                     event={event}
                     offset={offset}
                     crowded={offset > scaled + 1}
+                    previousSync={previousSyncs[index] ?? null}
                   />
                 );
               })}
@@ -274,10 +326,12 @@ export function ShellTimelineBand({
   owner: TimelineOwner;
   recorded?: ReactNode;
 }) {
+  // The whole tape, also at `?at=`: the point is a place on it, never a read of it at that point
+  // (a point keeps only the answers it sealed, and the Timeline is not one).
   const read = useRead<ShellTimeline>(
     SHELL_TIMELINE_READ,
     { document },
-    { schema: shellTimelineSchema },
+    { schema: shellTimelineSchema, client: explicitPeClient },
   );
   const value = read.data ?? null;
   const reason = read.error ?? (read.status === "loading" && !value ? "Reading Timeline" : null);

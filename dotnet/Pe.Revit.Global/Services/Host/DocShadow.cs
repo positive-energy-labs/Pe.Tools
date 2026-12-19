@@ -154,6 +154,10 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
 
         foreach (var id in delta.Added.Concat(delta.Modified)) {
             var impact = classify(id);
+            if (impact.Unresolved) {
+                this.Clear("unresolved element in edit");
+                return;
+            }
             if (impact.EvictFamilyId is { } familyId)
                 _ = familyEvictions.Add(familyId);
             browserDirty |= impact.AffectsBrowserStructure;

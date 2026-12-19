@@ -12,11 +12,13 @@ public sealed class SpaceRegionTests {
         [PrimKind.Solid, PrimKind.Mesh], [], [new SubjectExclusion("doc", Host, "self")]);
     private static readonly SearchedRegion Searched = new("doc", Fence, 9, new(0, 0, 0, 10, 10, 10), Rules, [], [ObservedSource(Host, Basis("doc", 9))]);
     private static SearchedRegion Asked(Aabb reach) => Searched with { Reach = reach };
+    private static RegionGap? CoverGap(SearchedRegion searched, SearchedRegion asked) =>
+        SpaceCoverage.Cover(searched.ToBasis(), searched.ToSearchedBoxes(), asked.ToCoverageAsk()).Gap?.RegionGap;
 
     [Test]
     public void OpeningAWorksetInvalidatesEvenAnEmptyRegion() {
         var now = Searched with { Sources = [Searched.Sources.Single() with { OpenWorksets = "1,2" }] };
-        Assert.That(Searched.CoverageGap(now), Is.Not.Null);
+        Assert.That(CoverGap(Searched, now), Is.Not.Null);
         Assert.That(Searched.Rebase([], now.Sources, []).Rebase.Kind, Is.EqualTo(RegionRebaseKind.Gap));
     }
 
@@ -26,7 +28,7 @@ public sealed class SpaceRegionTests {
         var linked = Searched with { Sources = [..Searched.Sources, link] };
         var changed = link with { Revision = link.Revision with { Version = "reloaded" } };
         var now = linked with { Sources = [..Searched.Sources, changed] };
-        Assert.That(linked.CoverageGap(now), Is.Not.Null);
+        Assert.That(CoverGap(linked, now), Is.Not.Null);
         Assert.That(linked.Rebase([], now.Sources, []).Rebase.Kind, Is.EqualTo(RegionRebaseKind.Gap));
     }
 
@@ -48,7 +50,7 @@ public sealed class SpaceRegionTests {
         var surviving = new Aabb(1, 1, 1, 2, 2, 2);
         var failed = new Aabb(7, 7, 7, 8, 8, 8);
         var partial = Searched with { Omissions = [new(Host, "compound", CoverageReason.PartialGeometry, surviving)] };
-        Assert.That(partial.CoverageGap(Asked(failed)), Is.EqualTo(RegionGap.Omitted));
+        Assert.That(CoverGap(partial, Asked(failed)), Is.EqualTo(RegionGap.Omitted));
     }
 
     [Test]
@@ -57,7 +59,7 @@ public sealed class SpaceRegionTests {
             from y in new[] { 0, 1 } from z in new[] { 0, 1 } from v in new[] { x, y, z } select (double)v).ToArray();
         var crop = new Aabb(0, 0, 0, 101, 1, 1);
         var scene = Searched with { Reach = crop, Rules = Rules with { Scope = crop, Reach = [Cube(0), Cube(100)] } };
-        Assert.That(scene.CoverageGap(Asked(new(50, 0, 0, 51, 1, 1))), Is.EqualTo(RegionGap.OutsideReach));
+        Assert.That(CoverGap(scene, Asked(new(50, 0, 0, 51, 1, 1))), Is.EqualTo(RegionGap.OutsideReach));
     }
 
     [Test]
@@ -65,46 +67,52 @@ public sealed class SpaceRegionTests {
         var column = new Aabb(1, 2, 0, 1, 2, 10);
         var corners = Enumerable.Repeat(new double[] { 1, 2, 0, 1, 2, 10 }, 4).SelectMany(p => p).ToArray();
         var probe = Searched with { Reach = column, Rules = Rules with { Scope = column, Reach = [corners] } };
-        Assert.That(probe.CoverageGap(probe), Is.Null);
-        Assert.That(probe.CoverageGap(Asked(column.Expand(1))), Is.EqualTo(RegionGap.OutsideReach));
+        Assert.That(CoverGap(probe, probe), Is.Null);
+        Assert.That(CoverGap(probe, Asked(column.Expand(1))), Is.EqualTo(RegionGap.OutsideReach));
     }
 
     [Test]
     public void ARegionAnswersOnlyNarrowerQuestionsInsideItsOwnReach() {
-        Assert.That(Searched.CoverageGap(Searched), Is.Null);
+        Assert.That(CoverGap(Searched, Searched), Is.Null);
         var narrower = Asked(new(2, 2, 2, 8, 8, 8)) with {
             Rules = Rules with { Sources = [SourceKind.Host], Categories = ["walls"], Kinds = [PrimKind.Solid],
                 Exclusions = [..Rules.Exclusions, new SubjectExclusion("doc", Host, "other")] }
         };
-        Assert.That(Searched.CoverageGap(narrower), Is.Null);
+        Assert.That(CoverGap(Searched, narrower), Is.Null);
+        // Stricter Detail (Mesh) satisfies looser Detail (Outline) asks.
+        Assert.That(CoverGap(Searched, Searched with { Rules = Rules with { Detail = SpaceDetail.Outline, AcquisitionRequested = false } }), Is.Null);
 
-        Assert.That(Searched.CoverageGap(Searched with { HostDocumentKey = "other" }), Is.EqualTo(RegionGap.OtherDocument));
-        Assert.That(Searched.CoverageGap(Searched with { Fence = Fence with { OpenId = "open-2" } }), Is.EqualTo(RegionGap.OtherOpening));
-        Assert.That(Searched.CoverageGap(Searched with { Revision = 10 }), Is.EqualTo(RegionGap.IncompleteInterval));
-        Assert.That(Searched.CoverageGap(Asked(new(2, 2, 2, 10.001, 8, 8))), Is.EqualTo(RegionGap.OutsideReach));
+        Assert.That(CoverGap(Searched, Searched with { HostDocumentKey = "other" }), Is.EqualTo(RegionGap.OtherDocument));
+        Assert.That(CoverGap(Searched, Searched with { Fence = Fence with { OpenId = "open-2" } }), Is.EqualTo(RegionGap.OtherOpening));
+        Assert.That(CoverGap(Searched, Searched with { Revision = 10 }), Is.EqualTo(RegionGap.IncompleteInterval));
+        Assert.That(CoverGap(Searched, Asked(new(2, 2, 2, 10.001, 8, 8))), Is.EqualTo(RegionGap.OutsideReach));
         foreach (var broader in new[] {
             Rules with { Categories = ["Ducts", "Walls", "Beams"] },
             Rules with { Exclusions = [] },
-            Rules with { Representation = nameof(SceneContextRepresentation.Overview) },
+            Rules with { Detail = SpaceDetail.MeshWithCurves },
             Rules with { Kinds = [PrimKind.Solid, PrimKind.Mesh, PrimKind.Curve2D] }
-        }) Assert.That(Searched.CoverageGap(Searched with { Rules = broader }), Is.EqualTo(RegionGap.BroaderRules));
+        }) Assert.That(CoverGap(Searched, Searched with { Rules = broader }), Is.EqualTo(RegionGap.BroaderRules));
+
+        // Looser Detail (Outline) cannot satisfy a stricter Detail (Mesh) ask.
+        var outlineOnly = Searched with { Rules = Rules with { Detail = SpaceDetail.Outline, AcquisitionRequested = false } };
+        Assert.That(CoverGap(outlineOnly, Searched), Is.EqualTo(RegionGap.BroaderRules));
     }
 
     [Test]
     public void AnOmissionWithheldOnlyWhereItCouldBeOrEverywhereWhenItsExtentIsUnknown() {
         var located = Searched with { Omissions = [new(Host, "pipe", CoverageReason.FailedGeometry, new(8, 8, 8, 9, 9, 9))] };
-        Assert.That(located.CoverageGap(Asked(new(0, 0, 0, 5, 5, 5))), Is.Null);
-        Assert.That(located.CoverageGap(Asked(new(0, 0, 0, 8.5, 8.5, 8.5))), Is.EqualTo(RegionGap.Omitted));
+        Assert.That(CoverGap(located, Asked(new(0, 0, 0, 5, 5, 5))), Is.Null);
+        Assert.That(CoverGap(located, Asked(new(0, 0, 0, 8.5, 8.5, 8.5))), Is.EqualTo(RegionGap.Omitted));
         var unread = Searched with { Omissions = [new(new("doc", "link"), null, CoverageReason.SourceUnread)] };
-        Assert.That(unread.CoverageGap(Asked(new(0, 0, 0, 1, 1, 1))), Is.EqualTo(RegionGap.Omitted));
+        Assert.That(CoverGap(unread, Asked(new(0, 0, 0, 1, 1, 1))), Is.EqualTo(RegionGap.Omitted));
     }
 
     [Test]
     public void UnrestrictedCategoryAcquisitionServesNarrowerQuestionsAndSameSourcesDetectsDrift() {
         var unrestricted = Searched with { Rules = Rules with { Categories = [], Exclusions = [] } };
-        Assert.That(unrestricted.CoverageGap(unrestricted), Is.Null);
-        Assert.That(unrestricted.CoverageGap(unrestricted with { Rules = unrestricted.Rules with { Categories = ["Walls"] } }), Is.Null);
-        Assert.That(Searched.CoverageGap(Searched with { Rules = Rules with { Categories = [] } }), Is.EqualTo(RegionGap.BroaderRules));
+        Assert.That(CoverGap(unrestricted, unrestricted), Is.Null);
+        Assert.That(CoverGap(unrestricted, unrestricted with { Rules = unrestricted.Rules with { Categories = ["Walls"] } }), Is.Null);
+        Assert.That(CoverGap(Searched, Searched with { Rules = Rules with { Categories = [] } }), Is.EqualTo(RegionGap.BroaderRules));
 
         var link = new Placement("doc", "link-1");
         var hostObs = Searched.Sources.Single();
@@ -143,7 +151,7 @@ public sealed class SpaceRegionTests {
         Assert.That(result.Rebase.Spans.Single(), Is.EqualTo(new SourceRebaseSpan(Host, span)));
         Assert.That(result.Region, Is.Not.Null);
         Assert.That(result.Region!.Revision, Is.EqualTo(10));
-        Assert.That(result.Region.CoverageGap(Searched with { Revision = 10, Sources = [ObservedSource(Host, after)] }), Is.Null);
+        Assert.That(CoverGap(result.Region, Searched with { Revision = 10, Sources = [ObservedSource(Host, after)] }), Is.Null);
     }
 
     [Test]

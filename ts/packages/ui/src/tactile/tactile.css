@@ -38,10 +38,14 @@
     translate: 0 4px;
   }
 }
+/* A panel opens in place (no portal), so it would inherit its anchor's line rules: a band row's
+   `nowrap` would push its text past the sheet. Its own text wraps inside it, long ids included. */
 .pe-float-panel {
   inline-size: 300px;
   max-inline-size: var(--available-width, 92vw);
   padding: var(--spacing-gutter) 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .pe-float-list {
   min-inline-size: max(var(--anchor-width, 0px), 200px);

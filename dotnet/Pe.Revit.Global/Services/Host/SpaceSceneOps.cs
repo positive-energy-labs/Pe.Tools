@@ -1,51 +1,17 @@
-using Newtonsoft.Json;
-using Newtonsoft.Json.Converters;
-using Newtonsoft.Json.Serialization;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using Pe.Shared.HostContracts.Operations;
-using System.Text;
 using ProjectDocument = Pe.Revit.Operations.ProjectDocument;
 
 namespace Pe.Revit.Global.Services.Host;
 
 internal static class SpaceSceneOps {
-    [Op("revit.detail.space-scene", OpSubject.Region, OpTouches.Geometry, Does = "Export native meshes, full 3D family frames and sized physical runs in host internal feet, including host insulation. Round and flat-oval profiles use 32 circumscribed facets. radialOverdrawFraction discloses the radius expansion, including float32 vertex rounding; round radial overdraw is below 0.484%. Physical diameterFt remains the outside diameter including insulation; bounds include the drawn expansion. Flex and curved runs retain native meshes. focusOnly captures host elementIds without context. Context is read per focus element: each element's own box (a run's location line and size) grown by contextPaddingFt, in every host and link placement, as one quick filter per source before any element loads; explicit bounds replace that reach. A region is admission: with elementIds, every focus element must lie inside it and keeps its own reach and the caller's focusOnly; with none, the region box is the bounds. Focus and context are planned together before capture, with cost in the stamp. Centre-line helpers, view-owned elements, CAD and link noise classes are excluded before iteration. Meshes context retains separate insulation meshes for runs and fittings. Every source placement (loaded, unloaded or unavailable) reports what reach counted, kept, excluded by class and cut by a bound; detachedElementIds names focus members far from the rest. Context defaults to overview: runs and bounding boxes with no native geometry acquisition. Select meshes for native context with at least 5 ft of reach. Select none to omit context and use family frames where available. Primitive rows own zero vertices; representation distinguishes mesh, oriented-box and run. Oriented boxes carry center, three unit axes and half sizes. Symbol meshes are tessellated once per native geometry identity and detail during the operation, then placed through the instance and link transforms. Metadata phase distinguishes focus/context, unavailableElements identifies requested ids without meshes, omittedElements counts context excluded by the output budget, and completeness reports deferred context and acquisition resource limits. Successful artifacts preserve focus membership; unsupported parametric focus retains Medium/Fine meshes. Native triangle counts stop further acquisition after each tessellated face, so one already allocated face can exceed the acquisition budget. Completeness discloses omitted or deferred context. RPC returns bounded counts and the artifact id; full typed membership and source transforms remain in PSC1. No document mutation. Browser orbit, visibility and cuts need no further native calls.", Title = "Export Space Scene", ArtifactMetadata = typeof(SceneMetadata), Finds = ["space", "3d", "mesh", "viewer", "context", "section"], Cost = OpCost.Expensive, Example = "{ \"elementIds\": [123], \"focusOnly\": true, \"maxTriangles\": 1500000 }")]
+    [Op("revit.detail.space-scene", OpSubject.Region, OpTouches.Geometry, Does = "Capture immutable spatial evidence (host and linked source basis, searched boxes, focus readings, placed element metadata, and source-local geometry chunks) in host internal feet, including host insulation. No unused PSC1 picture is drawn or retained during capture; pictures are projected on demand by Pe.Space from the ingested observation. uniqueIds names host focus by UniqueId (joined with elementIds). linkedFocus names each linked subject by source document, host placement and UniqueId. Absent focus subjects are recorded as confirmed-absent focus readings. focusOnly captures focus without context (zero searched boxes). Context is read per focus element's grown box or explicit bounds; overview records outline detail with no native mesh acquisition, meshes acquires native meshes with at least 5 ft of reach. Bounded slices (sliceMaxElements / sliceMaxMilliseconds) report resumable slice-budget or terminal slice-budget-exhausted in completeness and measure the full synchronous native callback hold through staging exit. Every retainable capture outside a transaction stages snapshot.json and chunks for host ingestion. No document mutation.", Title = "Capture Space Evidence", ArtifactMetadata = typeof(SceneMetadata), Finds = ["space", "3d", "mesh", "viewer", "context", "section"], Cost = OpCost.Expensive, Example = "{ \"uniqueIds\": [\"guid\"], \"focusOnly\": true, \"maxTriangles\": 1500000 }")]
     private static SceneArtifact Export(SceneRequest request, ProjectDocument document, CancellationToken cancellationToken) {
-        // Scene.Write owns the region: admission for focus elements (each keeps its own context reach), the bounds only when no focus is named.
-        if (request.Region is null && request.Bounds is null && request.ElementIds is not { Count: > 0 })
-            throw new ArgumentException("Choose a region or explicit focus elements.");
-        // The PSC1 bytes and (when a complete region was searched) the replayable snapshot share one private staging;
-        // the host verifies and ingests them and serves the picture from its own store. Nothing here names a cache path.
+        if (request.Region is null && request.Bounds is null && request.ElementIds is not { Count: > 0 } && request.UniqueIds is not { Count: > 0 } && request.LinkedFocus is not { Count: > 0 })
+            throw new ArgumentException("Choose a region, bounds, or explicit focus elements.");
+        // Capture stages immutable evidence (snapshot.json + chunks/*.pesg) ONLY — no unused PSC1 picture is drawn or retained.
         using var staging = SpaceStaging.Begin();
-        var vertexTemp = staging.Scratch("vertices.tmp");
-        try {
-            SceneMetadata metadata;
-            using (var vertices = File.Create(vertexTemp)) metadata = Scene.Write(document.Value, request, vertices, cancellationToken, staging);
-            using (var input = File.OpenRead(vertexTemp)) {
-                var artifact = Publish(metadata, input, staging);
-                return artifact with { Evidence = artifact.Evidence with { Staging = staging.Complete() } };
-            }
-        } finally {
-            if (File.Exists(vertexTemp)) File.Delete(vertexTemp);
-        }
-    }
-
-    /// <summary>Encodes PSC1 (magic, metadata JSON length and bytes, 4-byte padding, vertices) into the staging.</summary>
-    internal static SceneArtifact Publish(SceneMetadata metadata, Stream vertices, SpaceStaging staging) {
-        var json = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(metadata, new JsonSerializerSettings {
-            ContractResolver = new CamelCasePropertyNamesContractResolver(),
-            Converters = [new StringEnumConverter()]
-        }));
-        var staged = staging.Scene(output => {
-            using var writer = new BinaryWriter(output, Encoding.UTF8, true);
-            writer.Write(0x31435350); // PSC1, little endian.
-            writer.Write(json.Length);
-            writer.Write(json);
-            while (output.Position % 4 != 0) writer.Write((byte)0);
-            vertices.CopyTo(output);
-        });
-        var reference = new SceneArtifactReference(staged.Sha256, $"/pe/space/scenes/{staged.Sha256}/artifact", staged.ByteLength);
-        return new SceneArtifact(metadata.ToReceipt(), SceneEvidence.From(metadata.Evidence, reference));
+        return Scene.Capture(document.Value, request, cancellationToken, staging).Artifact;
     }
 }

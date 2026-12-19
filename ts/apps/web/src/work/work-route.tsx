@@ -362,7 +362,6 @@ function Owner<R extends RouteKey, S extends Doc>({
       route={route}
       address={place.historyAddress}
       snapshot={recorded}
-      compare={place.compare}
       onRestore={recorded && matchesRecordedWork(recorded) ? restore : undefined}
     />
   );

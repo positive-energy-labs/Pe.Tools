@@ -32,6 +32,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -294,6 +295,10 @@ def run_scene_sequence(
 
         validated["slice"] = step
         slices.append(validated)
+        # A later slice answers for the whole scene so far: fewer elements than before is lost progress, even when final.
+        if prev_elements is not None and isinstance(validated["elements"], int) and validated["elements"] < prev_elements:
+            error = f"Slice {step} lost prior progress: elements {prev_elements} -> {validated['elements']}."
+            break
         work = validated["work"]
         longest_hold = max(longest_hold, work["longestApiHoldMilliseconds"])
         cumulative_hold += work["cumulativeApiHoldMilliseconds"]
@@ -766,6 +771,43 @@ def run_script_checked(
     return {"elapsedMs": ms, "status": parsed.get("status"), "data": data}
 
 
+DETACHED_ACTION_RE = re.compile(
+    r"\b([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):\s*detached:\s*this client stopped waiting"
+)
+
+
+def parse_detached_action_id(stderr: str) -> str | None:
+    """Extract the server action UUID when `pea host call` detaches at its 30 s client wait."""
+    match = DETACHED_ACTION_RE.search(stderr or "")
+    return match.group(1) if match else None
+
+
+def call_pea_host_with_reattach(
+    base_argv: list[str],
+    *,
+    env: dict[str, str],
+    max_wait_s: float = 900.0,
+    runner: Callable[[list[str]], tuple[int, str, str, float]] | None = None,
+) -> tuple[int, str, str, float]:
+    """Run `pea host call` and re-attach with `--action-id` if a long native hold exceeds 30 s."""
+    exec_fn = runner or (lambda argv: run_cmd(argv, cwd=PEA_CWD, env=env, timeout=int(max_wait_s)))
+    argv = list(base_argv)
+    total_ms = 0.0
+    t0 = time.monotonic()
+    seen_action_id: str | None = None
+    while True:
+        code, out, err, ms = exec_fn(argv)
+        total_ms += ms
+        if code == 0:
+            return code, out, err, round(total_ms, 2)
+        action_id = parse_detached_action_id(err)
+        if not action_id or (time.monotonic() - t0) >= max_wait_s:
+            return code, out, err, round(total_ms, 2)
+        if seen_action_id is None:
+            seen_action_id = action_id
+            argv = [*base_argv, "--action-id", action_id]
+
+
 def probe_foreground_loop(
     stop_event: threading.Event,
     run_id: str,
@@ -775,27 +817,25 @@ def probe_foreground_loop(
     failures: list[dict[str, Any]],
 ) -> None:
     empty_req = HERE / "empty.json"
+    probe_argv = [
+        sys.executable,
+        str(CHECKOUT / "tools" / "acceptance.py"),
+        "run",
+        run_id,
+        "--",
+        *PEA_ARGV,
+        "host",
+        "call",
+        "--key",
+        "revit.detail.space-status",
+        "--document-key",
+        doc_key,
+        "--request-file",
+        str(empty_req),
+    ]
     while not stop_event.is_set():
-        code, out, err, ms = run_cmd(
-            [
-                sys.executable,
-                str(CHECKOUT / "tools" / "acceptance.py"),
-                "run",
-                run_id,
-                "--",
-                *PEA_ARGV,
-                "host",
-                "call",
-                "--key",
-                "revit.detail.space-status",
-                "--document-key",
-                doc_key,
-                "--request-file",
-                str(empty_req),
-            ],
-            cwd=PEA_CWD,
-            env=env,
-            timeout=120,
+        code, out, err, ms = call_pea_host_with_reattach(
+            probe_argv, env=env, max_wait_s=300.0
         )
         payload = parse_last_json(out)
         if code != 0 or not isinstance(payload, dict) or payload.get("kind") != "executed":
@@ -852,7 +892,7 @@ def run_live_scene(
         fg_thread.start()
 
     def invoke_slice(_step: int) -> tuple[int, Any, str, float]:
-        code, out, err, wall_ms = run_cmd(
+        code, out, err, wall_ms = call_pea_host_with_reattach(
             [
                 sys.executable,
                 str(CHECKOUT / "tools" / "acceptance.py"),
@@ -869,9 +909,8 @@ def run_live_scene(
                 "--request-file",
                 str(req_file),
             ],
-            cwd=PEA_CWD,
             env=env,
-            timeout=900,
+            max_wait_s=900.0,
         )
         return code, parse_last_json(out), err, wall_ms
 
@@ -1471,11 +1510,46 @@ def run_selftest() -> int:
     tri_mismatch = evaluate_gate(fewer_triangles, cold_inc, warm_ss_reps, warm_inc_reps, post_edit)
     assert tri_mismatch["decision"] == "INVALID" and "triangles" in tri_mismatch["verdictLine"], tri_mismatch
 
+    # 16. A slice that answers fewer elements than the slice before it lost prior progress, even as the final slice.
+    shrinking = [
+        _fake_outcome(complete=False, limit_reason="slice-budget", deferred=4, elements=9),
+        _fake_outcome(complete=True, limit_reason=None, deferred=0, elements=7),
+    ]
+    lost = run_scene_sequence(lambda s: (0, shrinking[s - 1], "", 100.0))
+    assert lost["status"] == "invalid" and "lost prior progress: elements 9 -> 7" in (lost["error"] or ""), lost
+
+    # 17. Detached >30 s `pea host call` re-attaches with --action-id and accumulates wall time,
+    #     while non-detached exit-1 failures still fail immediately without retry.
+    uid = "c739db88-dbfa-4728-ad01-05e6ac59b215"
+    seen_argvs: list[list[str]] = []
+
+    def fake_detached_runner(argv: list[str]) -> tuple[int, str, str, float]:
+        seen_argvs.append(argv)
+        if len(seen_argvs) == 1:
+            return (1, "", f"{uid}: detached: this client stopped waiting; the run is not cancelled", 30100.0)
+        return (0, json.dumps(_fake_outcome(complete=True, longest_hold_ms=42000.0)), "", 12400.0)
+
+    rc, out_s, _err_s, total_wall = call_pea_host_with_reattach(["pea", "host", "call"], env={}, runner=fake_detached_runner)
+    assert rc == 0 and total_wall == 42500.0, (rc, total_wall)
+    assert seen_argvs[1] == ["pea", "host", "call", "--action-id", uid], seen_argvs
+    assert parse_last_json(out_s)["kind"] == "executed"
+
+    fail_calls = 0
+
+    def fake_real_fail(_argv: list[str]) -> tuple[int, str, str, float]:
+        nonlocal fail_calls
+        fail_calls += 1
+        return (1, "", "boom: refused", 25.0)
+
+    rc_fail, _, _, _ = call_pea_host_with_reattach(["pea", "host", "call"], env={}, runner=fake_real_fail)
+    assert rc_fail == 1 and fail_calls == 1, (rc_fail, fail_calls)
+
     print(
         json.dumps(
             {
                 "selftest": "ok",
-                "cases": 15,
+                "cases": 17,
+                "lostProgressError": lost["error"],
                 "unloadedLinksLine": linked_gate["verdictLine"],
                 "sceneMismatchLine": mismatch["verdictLine"],
                 "scopeMismatchLine": scope_mismatch["verdictLine"],

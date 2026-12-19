@@ -6,30 +6,11 @@ using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.Tests;
 
 /// <summary>
-///     A Region is admission, never the read (spatial ledger, 2026-11-02): Sweep, Probe and a scene's focus keep their own
+///     A Region is admission, never the read (spatial ledger, 2026-11-02): Probe and a scene's focus keep their own
 ///     reach, and every geometry prepare reports its acquisition cost.
 /// </summary>
 public sealed class SpaceRegionAdmissionProofTests {
     private static readonly Filter Ribbons = new(Kinds: [PrimKind.Curve2D]);
-
-    [Test]
-    public void SweepOutsideItsRegionIsRefusedAndInsideItReadsOnlyItsOwnReach(UIApplication uiApplication) {
-        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
-        try {
-            long under = Blocks(doc, out _, out _);
-            // The region holds both blocks; the sweep's reach holds only the lower one.
-            var region = new Region("box", Box: [-5, -5, 0, 5, 5, 12]).Resolve(doc);
-            XYZ[] inside = [new(-2, 0.5, 2.25), new(3, 0.5, 2.25)];
-            region.AdmitSweep(inside);
-            var sweep = Verbs.Sweep(doc, inside, 1, 0.5, 1.5);
-            Assert.That(sweep.Segments.Single().Nearest!.ElementId, Is.EqualTo(under));
-            Assert.That(sweep.Evidence.Acquisition.Count, Is.EqualTo(1), "Region is admission: the upper block inside the region is never read.");
-
-            Assert.Throws<ArgumentException>(() => region.AdmitSweep([new XYZ(-2, 0.5, 2.25), new XYZ(8, 0.5, 2.25)]),
-                "A polyline point outside the region is refused.");
-            region.AdmitSweep([new XYZ(-5, 0, 0), new XYZ(5, 5, 12)]);
-        } finally { doc.Close(false); }
-    }
 
     [Test]
     public void ProbeInsideARegionStillFindsTheFloorAndCeilingPastItsBox(UIApplication uiApplication) {
@@ -43,20 +24,6 @@ public sealed class SpaceRegionAdmissionProofTests {
             var probe = Verbs.Probe(doc, at);
             Assert.That((probe.Floor!.Handle.ElementId, probe.Ceiling!.Handle.ElementId), Is.EqualTo((floor, ceiling)));
             Assert.Throws<ArgumentException>(() => region.AdmitProbe(new XYZ(0.5, 0.5, 9)), "A probe point outside the region is refused.");
-        } finally { doc.Close(false); }
-    }
-
-    [Test]
-    public void Curve2DSweepWorksOnTheVerbsOwnPrepareAndIsRefusedOnARegionPrepare(UIApplication uiApplication) {
-        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
-        try {
-            Blocks(doc, out _, out _);
-            XYZ[] line = [new(-2, 0.5, 2.25), new(3, 0.5, 2.25)];
-            var answer = Verbs.Sweep(doc, line, 1, 0.5, 1.5, Ribbons);
-            Assert.That(answer.Segments.Single().Verdict, Is.EqualTo("UNKNOWN"), "No surface witness cannot certify clearance.");
-            var regionWorld = SpaceWorld.Prepare(doc, new Aabb(-5, -5, 0, 5, 5, 12));
-            Assert.Throws<ArgumentException>(() => Verbs.Sweep(regionWorld, line, 1, 0.5, 1.5, Ribbons),
-                "The defect this replaces: a region-prepared world carries no ribbons and refuses Curve2D.");
         } finally { doc.Close(false); }
     }
 
@@ -141,7 +108,7 @@ public sealed class SpaceRegionAdmissionProofTests {
             }
             var scope = new Aabb(-1, -1, 4, 11, 1, 5);
             var source = SpaceWorld.SceneSources(doc).Partitions[0];
-            var plan = source.WithImports(source.Plan([scope.Corners()], scope.Corners(), obstacles: true), scope);
+            var plan = source.WithImports(source.Plan([scope.Corners()], scope.Corners()), scope);
             Assert.That(plan.Keep, Does.Contain(imported));
             var world = SpaceWorld.Prepare(doc, scope, curves: true);
             Assert.That(world.GeometryCost!.PlannedCount, Is.GreaterThanOrEqualTo(1));

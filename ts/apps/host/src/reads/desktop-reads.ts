@@ -5,6 +5,7 @@ import {
   readingRequestSchema,
   workKey,
   type FeedDep,
+  type DocumentKey,
   type ShellTimeline,
   type WorkKey,
 } from "@pe/host-contracts/agent";
@@ -44,6 +45,7 @@ import { podsReads } from "./pods.ts";
 import { settingsReads } from "./settings.ts";
 import { contentHomesFound } from "../content-roots.ts";
 import { makeFamiliesHeavyStore } from "../heavy-read-stores.ts";
+import { operationRows } from "../ops-catalog.ts";
 import type { openHostCatalog } from "../host-catalog.ts";
 import { getHostStatus, listBridgeSessions } from "../local-ops.ts";
 import { readThreadWork, type NavigationSources } from "../navigation.ts";
@@ -65,7 +67,14 @@ export interface DesktopReadRuntime {
   journal?: ActionJournal["Service"];
   fleet?: RevitFleet["Service"];
   openDocuments?: () => Promise<readonly DocumentRow[]>;
-  shellTimeline?: (args: unknown) => Promise<ShellTimeline>;
+  /**
+   * The Timeline, and every document key it consulted (the asked one and those it moved to). Local
+   * History's design events (points, alternatives, pins) only for a caller who keeps local History.
+   */
+  shellTimeline?: (
+    args: unknown,
+    access: { readonly localHistory: boolean },
+  ) => Promise<{ readonly view: ShellTimeline; readonly documents: ReadonlyArray<DocumentKey> }>;
 }
 /** A Work and, when it is bound to a document, that document's observation. */
 const workDeps = (work: WorkKey): FeedDep[] => [
@@ -171,7 +180,8 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
       );
     }
     case "ops-catalog":
-      return { operations: hostOpCatalog };
+      // The same merged catalog `GET /ops` serves without a bridge: one public answer per key.
+      return { operations: operationRows(hostOpCatalog) };
     case "inventory":
       return yield* listBridgeSessions(fleet.roster);
     case "work": {

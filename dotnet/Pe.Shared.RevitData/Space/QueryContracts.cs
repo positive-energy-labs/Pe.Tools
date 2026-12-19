@@ -1,4 +1,37 @@
+using System.Runtime.Serialization;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
+
 namespace Pe.Shared.RevitData.Space;
+
+/// <summary>Host-derivable sweep clearance verdict matching Space pin verdicts.
+/// <see cref="FullClear" /> is emitted only over complete coverage with verified closed-solid containment;
+/// <see cref="SampledGap" /> stays distinct and never promotes to full clearance.</summary>
+[JsonConverter(typeof(StringEnumConverter))]
+public enum SweepClearanceVerdict {
+    [EnumMember(Value = "full-clear")] FullClear,
+    [EnumMember(Value = "full-blocked")] FullBlocked,
+    [EnumMember(Value = "sampled-gap")] SampledGap,
+    [EnumMember(Value = "unknown")] Unknown
+}
+
+/// <summary>One distinct obstructing subject observed within clearance along a swept polyline.</summary>
+/// <param name="SegmentIndex">Zero-based polyline segment index where the nearest contact occurs.</param>
+/// <param name="Subject">Placed subject identity of the obstructing element.</param>
+/// <param name="Handle">Obstacle handle metadata.</param>
+/// <param name="Verdict"><c>HIT</c> when penetrating or enclosed; <c>NEAR</c> when inside clearance.</param>
+/// <param name="DistanceFt">Signed host feet: below zero the swept profile runs into the solid by that much (intrudes); zero touches.</param>
+/// <param name="ClosestPoint">Closest surface witness point in host internal feet, or null when none.</param>
+/// <param name="SurfaceObservation">How the obstruction was witnessed (e.g. <c>surface-witness</c> or <c>enclosed-in-solid</c>).</param>
+public sealed record SweepObstruction(
+    int SegmentIndex,
+    SubjectExclusion Subject,
+    Handle Handle,
+    string Verdict,
+    double DistanceFt,
+    double[]? ClosestPoint,
+    string SurfaceObservation
+);
 
 /// <summary>One segment of a swept profile and what it found.</summary>
 public sealed record SweepSegment(
@@ -11,8 +44,26 @@ public sealed record SweepSegment(
     string ClearanceReason
 );
 
-/// <summary>Stamped clearance verdicts for each consecutive polyline segment, with search accounting and elapsed milliseconds.</summary>
-public sealed record SweepAnswer(SpatialEvidence Evidence, Searched Searched, IReadOnlyList<SweepSegment> Segments, double Ms) : IEvidenced<SpatialEvidence>;
+/// <summary>Stamped clearance verdicts for each consecutive polyline segment, with search accounting,
+/// aggregate host-derivable verdict, minimum clearance distance, and distinct obstructing subjects.</summary>
+/// <param name="Evidence">Stamped spatial evidence covering the swept reach.</param>
+/// <param name="Searched">Search accounting across sources, categories, candidates, and examined triangles.</param>
+/// <param name="Segments">Per-segment clearance verdicts in polyline order.</param>
+/// <param name="Ms">Elapsed sweep execution time in milliseconds.</param>
+/// <param name="Verdict">Aggregate host-derivable clearance verdict.</param>
+/// <param name="MinClearanceFt">Signed host feet: below zero the swept profile runs into the solid by that much (intrudes); zero touches. Null when no obstruction lies within clearance.</param>
+/// <param name="Obstructions">Distinct obstructing subjects ordered nearest first.</param>
+/// <param name="AttributionIncomplete">Some subjects may be missing even when a collision is conclusive.</param>
+public sealed record SweepAnswer(
+    SpatialEvidence Evidence,
+    Searched Searched,
+    IReadOnlyList<SweepSegment> Segments,
+    double Ms,
+    SweepClearanceVerdict Verdict,
+    double? MinClearanceFt,
+    IReadOnlyList<SweepObstruction> Obstructions,
+    bool AttributionIncomplete
+) : IEvidenced<SpatialEvidence>;
 
 /// <summary>One census row. <see cref="Layer" /> is the DWG layer on a Curve2D bucket, null otherwise.</summary>
 /// <summary>
@@ -27,7 +78,9 @@ public sealed record SliceAnswer(
     Searched Searched,
     IReadOnlyList<SliceElement> Elements,
     int Pieces,
-    double Ms
+    double Ms,
+    int? Total = null,
+    bool Truncated = false
 ) : IEvidenced<SpatialEvidence>;
 
 /// <summary>What a vertical probe met, and how far away it was.</summary>
@@ -48,13 +101,15 @@ public sealed record ProbeAnswer(
     ProbePurpose Purpose = ProbePurpose.Obstructions
 ) : IEvidenced<SpatialEvidence>;
 
+/// <param name="Proposal">The proposed edit whose geometry this bucket counts; observed rows never share a bucket with it.</param>
 public sealed record CensusBucket(
     SourceKind Source,
     string Category,
     PrimKind Kind,
     int Elements,
     int Triangles,
-    string? Layer = null
+    string? Layer = null,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] string? Proposal = null
 );
 
 public sealed record CensusTop(Handle Handle, int Triangles);
@@ -73,9 +128,6 @@ public sealed record Region(string Kind, string? UniqueId = null, double[]? Box 
 
 /// <summary>Read rows passing Filter; omitted axes use the resolved defaults in the answer stamp.</summary>
 public sealed record RowsRequest(Region Region, FilterRequest? Filter = null);
-
-/// <summary>Read Source's BVH through MaxDepth inclusive. Source defaults to host (0), depth to 8.</summary>
-public sealed record TreeRequest(Region Region, int? Source = null, int? MaxDepth = null);
 
 /// <summary>Count rows overlapping Box, six ordered host-internal-feet bounds, under Filter.</summary>
 public sealed record CensusRequest(double[] Box, FilterRequest? Filter = null);
@@ -154,23 +206,6 @@ public sealed record RowsAnswer(
     double[] Box,
     double Ms
 ) : IEvidenced<SpatialEvidence>;
-
-/// <summary>
-///     A <see cref="SliceAnswer" /> cut to a piece budget, whole elements or nothing, for the
-///     browser frame budget: a knee band across a whole storey is 164 k pieces. <see cref="Total" /> is what the slice found regardless.
-/// </summary>
-public sealed record SliceCapped(
-    SpatialEvidence Evidence,
-    Searched Searched,
-    IReadOnlyList<SliceElement> Elements,
-    int Pieces,
-    int Total,
-    bool Truncated,
-    double Ms
-) : IEvidenced<SpatialEvidence>;
-
-/// <summary>One source BVH, through MaxDepth inclusive, in post-order with the root last.</summary>
-public sealed record TreeAnswer(SpatialEvidence Evidence, int Source, int MaxDepth, IReadOnlyList<BvhNode> Nodes, double Ms) : IEvidenced<SpatialEvidence>;
 
 /// <summary>One BVH node: its index, depth, leaf flag, subtree triangle count, and six host-feet bounds.</summary>
 public readonly record struct BvhNode(int Index, int Depth, bool Leaf, int Triangles, float[] Box);

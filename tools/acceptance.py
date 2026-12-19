@@ -982,6 +982,22 @@ def teardown_owned(run: str) -> None:
             try:
                 try:
                     browser_pids, browser_ports = browser_targets(state)
+                    # Owned browser guardians/keepers and --web Vite children close asynchronously
+                    # after browser.close() / host shutdown; wait up to 30 s (matching host
+                    # shutdown) so fast runs do not race teardown_receipt while genuinely leaked
+                    # processes still fail past the bound.
+                    checkout_key = str(Path(state.get("checkout", CHECKOUT))).lower()
+                    host_info = state.get("host") or {}
+                    tracked_pids = browser_pids | {host_info.get("launcher"), host_info.get("pid")} - {None}
+                    deadline = time.time() + 30
+                    while time.time() < deadline:
+                        active = processes()
+                        live = {p["ProcessId"] for p in active}
+                        has_tracked = bool(live & tracked_pids)
+                        has_residue = any(checkout_key in (p.get("CommandLine") or "").lower() for p in active)
+                        if not has_tracked and not has_residue:
+                            break
+                        time.sleep(0.5)
                 finally:
                     try:
                         clean_home(state)
@@ -1017,11 +1033,15 @@ def teardown_receipt(run: str, state: dict, sessions_stopped: list[str],
     ports = browser_ports | {host.get("port"), web_port}
     active = processes()
     live_pids = {p["ProcessId"] for p in active}
+    residue_rows = [p for p in active if str(checkout).lower() in (p.get("CommandLine") or "").lower()]
+    if residue_rows:
+        for row in residue_rows:
+            log(run, f"teardown residue pid={row['ProcessId']} name={row.get('Name')} cmd={row.get('CommandLine')}")
     receipt = {"run": run, "lane": state.get("lane"), "commit": state.get("commit"),
                "sessionsStopped": sessions_stopped, "hostPid": host.get("pid"),
                "hostAlive": host.get("pid") in live_pids,
                "newRevit": [p["ProcessId"] for p in active if is_revit(p) and p["ProcessId"] not in state["revitBefore"]],
-               "residue": [p["ProcessId"] for p in active if str(checkout).lower() in (p.get("CommandLine") or "").lower()],
+               "residue": [p["ProcessId"] for p in residue_rows],
                "livePids": sorted(live_pids & pids),
                "listeners": [row for row in listeners() if row["pid"] in pids or row["port"] in ports],
                "gitStatus": git("status", "--porcelain", cwd=checkout),

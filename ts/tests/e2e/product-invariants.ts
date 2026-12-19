@@ -797,7 +797,8 @@ export async function verifyTwoTabPlacePersistenceAndClose(options: {
  * Invariant 6: Live History `?at=` read-only view (recorded Work never leaks live Work, `Recorded ...`
  * banner + `409 history.read-only` write fence), non-redundant H1/H2/H3 guards (cross-document 409,
  * cross-route 409, anonymous/non-local 403 `history.local-only`), in-page SPA retained-Place
- * isolation (N1), `"Compare to now"`, `"Restore"`, and `"Live"` return.
+ * isolation (N1), `"Compare to now"` (the `/compare` route, recorded point vs live), `"Restore"`,
+ * and `"Live"` return.
  */
 export async function verifyLiveHistoryCompareAndRestore(options: {
   readonly browser: BrowserSession;
@@ -1008,9 +1009,9 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     assert.equal(
       forgedCrossDoc.status,
       409,
-      `Expected 409 history.document-mismatch on cross-doc Restore, got ${forgedCrossDoc.status}: ${forgedCrossDoc.text}`,
+      `Expected 409 selection.document-mismatch on cross-doc Restore, got ${forgedCrossDoc.status}: ${forgedCrossDoc.text}`,
     );
-    assert.match(forgedCrossDoc.text, /history\.document-mismatch/);
+    assert.match(forgedCrossDoc.text, /selection\.document-mismatch/);
 
     // H2 witness (same document, wrong route): forged Restore write against `fans` (no Work in pointB) -> 409.
     const forgedWrongRoute = await fetchJsonInPage(
@@ -1033,9 +1034,9 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     assert.equal(
       forgedWrongRoute.status,
       409,
-      `Expected 409 history.document-mismatch on wrong-route Restore, got ${forgedWrongRoute.status}: ${forgedWrongRoute.text}`,
+      `Expected 409 history.unavailable on wrong-route Restore, got ${forgedWrongRoute.status}: ${forgedWrongRoute.text}`,
     );
-    assert.match(forgedWrongRoute.text, /history\.document-mismatch/);
+    assert.match(forgedWrongRoute.text, /history\.unavailable/);
 
     // H3 witness (localHistory enforcement): anonymous loopback GET on matching pointB/docB/takeoffs
     // passes door-permission `read` and MUST fail closed at `localHistory` with 403 history.local-only.
@@ -1202,25 +1203,101 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     );
     assert.match(recordedBanner, /^Recorded /);
 
+    // 5. Compare to now opens the dedicated Compare route for Doc B: the recorded point on the left,
+    //    live on the right, both resolved by ONE host `decision.compare` and drawn side by side.
+    const atPointHref = await historyPage.evaluate(() => location.pathname + location.search);
     await click("Compare to now");
-    const compareBanner = await wait(
+    const compared = await wait(
       async () => {
-        assert.deepEqual(historyExceptions, [], "browser threw toggling Compare to now");
+        assert.deepEqual(historyExceptions, [], "browser threw opening Compare to now");
         const found = await historyPage.evaluate(() => {
-          const compare = new URLSearchParams(location.search).get("compare");
-          const text = [
-            ...document.querySelectorAll('[aria-label="Timeline controls"] [data-tone="caution"]'),
-          ]
-            .map((el) => el.textContent?.trim() ?? "")
-            .find((t) => t.startsWith("Now · comparing to "));
-          return compare === "now" && text ? text : null;
+          const sp = new URLSearchParams(location.search);
+          const error = document.querySelector("[data-compare-error]")?.textContent?.trim();
+          const request =
+            document
+              .querySelector("[data-compare-request]")
+              ?.getAttribute("data-compare-request") ?? null;
+          const rows = [
+            ...document.querySelectorAll('[data-compare-work="takeoffs"] tr[data-path]'),
+          ].map((tr) => ({
+            path: tr.getAttribute("data-path"),
+            change: tr.getAttribute("data-change"),
+            left: (tr.querySelector('[data-side="left"]') as HTMLElement | null)?.innerText ?? null,
+            right:
+              (tr.querySelector('[data-side="right"]') as HTMLElement | null)?.innerText ?? null,
+          }));
+          return {
+            pathname: location.pathname,
+            target: sp.get("target"),
+            left: sp.get("left"),
+            right: sp.get("right"),
+            from: sp.get("from"),
+            error: error ?? null,
+            request,
+            rows,
+          };
         });
-        return found ?? undefined;
+        if (found.error) throw new Error(`Compare refused in the page: ${found.error}`);
+        const row = found.rows.find(
+          (r) => r.left === "docB-checkpoint-v1" && r.right === "docB-live-v2",
+        );
+        return found.pathname === "/compare" && found.request && row
+          ? { ...found, request: found.request, row }
+          : undefined;
       },
-      "Compare to now activated",
+      "Compare to now drew Doc B's recorded point beside live",
+      20_000,
+    );
+    assert.equal(compared.target, docB, "Compare to now must compare the viewed document (Doc B)");
+    assert.equal(compared.left, `point:${pointB}`);
+    assert.equal(compared.right, "live");
+    assert.match(compared.from ?? "", /^\/takeoffs(\?|$)/, "Return to live lands on Takeoffs");
+    assert.deepEqual(JSON.parse(compared.request), {
+      document: docB,
+      left: { kind: "point", pointId: pointB },
+      right: { kind: "live" },
+    });
+    assert.equal(compared.row.change, "changed", "checkpoint vs live value must read as changed");
+    assert.ok(
+      !compared.rows.some((r) => r.left === "docA-v1" || r.right === "docA-v1"),
+      "Doc A's Work must never appear in Doc B's comparison",
+    );
+
+    // The person's own browser Back returns to the recorded point; its History popover holds
+    // Restore and Return to live.
+    const visited = await historyPage.send("Page.getNavigationHistory");
+    const previous = visited.entries[visited.currentIndex - 1];
+    assert.ok(previous, "Compare must have been reached by a navigation from the History point");
+    await historyPage.send("Page.navigateToHistoryEntry", { entryId: previous.id });
+    await wait(
+      async () => {
+        assert.deepEqual(historyExceptions, [], "browser threw returning to the History point");
+        const here = await historyPage.evaluate(() => ({
+          href: location.pathname + location.search,
+          hasHistory: !!document.querySelector('button[aria-label="History"]'),
+        }));
+        return here.href === atPointHref && here.hasHistory ? true : undefined;
+      },
+      "Back from Compare restored ?at=pointB&target=docB",
       15_000,
     );
-    assert.match(compareBanner, /^Now · comparing to /);
+    await click("History");
+    await wait(
+      async () => {
+        assert.deepEqual(historyExceptions, [], "browser threw reopening History popover");
+        const ready = await historyPage.evaluate(() => {
+          const shown = (el: Element | null) =>
+            !!el && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+          return (
+            shown(document.querySelector('button[aria-label="Restore recorded Work"]')) &&
+            shown(document.querySelector('button[aria-label="Return to live"]'))
+          );
+        });
+        return ready ? true : undefined;
+      },
+      "Restore/Live controls after returning from Compare",
+      15_000,
+    );
 
     await click("Restore recorded Work");
     const restored = await wait(
@@ -1259,7 +1336,7 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     assert.deepEqual(exceptions, [], "main page threw during History check");
     assert.deepEqual(historyExceptions, [], "history page threw during History check");
     console.log(
-      `  [ok] 6. live History ?at= recorded-work (r${revB1}!=live r${revB2}), H1/H2 409 + H3 403 + 3x 409 fence, SPA N1 isolation, compare-now, Restore Doc B (r${revB2}->r${restored.revision}, Doc A r${revA1} untouched), Live return`,
+      `  [ok] 6. live History ?at= recorded-work (r${revB1}!=live r${revB2}), H1/H2 409 + H3 403 + 3x 409 fence, SPA N1 isolation, /compare point-vs-live, Restore Doc B (r${revB2}->r${restored.revision}, Doc A r${revA1} untouched), Live return`,
     );
   });
 }

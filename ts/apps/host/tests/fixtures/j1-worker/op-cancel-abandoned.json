@@ -1,0 +1,63 @@
+{
+  "result": {
+    "state": "abandoned",
+    "requestId": "6d1e2798-9985-4e25-a501-34cb460ffb1b",
+    "key": "scripting.execute",
+    "result": null,
+    "late": null,
+    "dialogs": null,
+    "touched": null
+  },
+  "resolved": {
+    "id": "lp-j1-aux2",
+    "how": "pinned",
+    "origin": "cli",
+    "pid": 16592,
+    "processStartUtc": "2026-12-17T09:49:25.3236774Z",
+    "buildStamp": "e506fad051ad",
+    "observedAtUtc": "2026-12-17T09:51:36.2461705Z",
+    "payload": "checkout",
+    "sourceRoot": "C:\\Users\\kaitp\\source\\verify\\Pe.Tools",
+    "installedRoot": null
+  },
+  "diagnostics": [
+    {
+      "code": "AbandonedStillRunning",
+      "detail": "'scripting.execute' did not yield within the abandon grace and is still running on the API thread (started 2026-12-17T09:51:30.1538027Z)",
+      "fix": "pe-revit op result 6d1e2798-9985-4e25-a501-34cb460ffb1b",
+      "data": null
+    }
+  ],
+  "binary": {
+    "origin": "dev-installed",
+    "assembly": "C:\\Users\\kaitp\\.nuget\\packages\\pe.revit.cli\\0.1.0-beta.247\\tools\\net8.0\\any\\Pe.Revit.Cli.dll",
+    "sha256": "CFD50C4B130544C66A06ACC3AF1E4000EB9E77DA3A158FD5129C2F67D88E65C5",
+    "informationalVersion": "0.1.0-beta.247+221b696ee28c880022c93cb71ee09e9d9dbc5f64",
+    "hostExecutable": "C:\\Program Files\\dotnet\\dotnet.exe"
+  },
+  "command": {
+    "cwd": "C:\\Users\\kaitp\\source\\verify\\Pe.Tools",
+    "commandRoot": "C:\\Users\\kaitp\\source\\verify\\Pe.Tools",
+    "commandRule": "checkout-manifest",
+    "commandManifest": "C:\\Users\\kaitp\\source\\verify\\Pe.Tools\\product.payloads.json"
+  },
+  "nextSteps": [
+    "pe-revit session list",
+    "re-issue the operation with a new --request-id"
+  ],
+  "guide": "session",
+  "related": [
+    "pe-revit op list",
+    "pe-revit op result <requestId>",
+    "pe-revit guide session"
+  ],
+  "exitCode": 1,
+  "contract": {
+    "hash": "8e0437cb81519163c407924e78ebdb12d59225e153148408f8c3ee957bc5c3a4",
+    "sdkVersion": "0.1.0-beta.247"
+  },
+  "effect": {
+    "state": "sent-effect-unknown",
+    "name": "op.cancel"
+  }
+}

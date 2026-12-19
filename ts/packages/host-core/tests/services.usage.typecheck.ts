@@ -96,7 +96,11 @@ export const command = Effect.gen(function* () {
   yield* runs.assertRunAdmission({ kind: "human", via: "local" });
   const roster = yield* fleet.roster;
   const answer = yield* door.value({ read: "families.loaded", args: { document: doc } });
-  yield* history.keep(doc, { read: "families.loaded", argsKey: "{}", answer });
+  yield* history.keep(
+    doc,
+    { read: "families.loaded", argsKey: "{}", answer, inputs: { work: [] } },
+    [],
+  );
   const point = yield* history.record(doc, { kind: "captured" });
   const stored = yield* history.at(point.id);
   yield* journal.cancelRun({ thread: "t", turn: "u" });

@@ -9,7 +9,8 @@
  * One stamp, `.cache/ops-catalog.stamp.json`, keeps a warm run in the tens of milliseconds:
  * - `source` digests every nonignored dotnet C# source outside tests; a change re-runs the dotnet
  *   exporter (about a minute warm), which rewrites `.cache/ops-catalog.json`;
- * - `projection` digests that catalog plus host-typegen; a change re-runs host-typegen (seconds).
+ * - `projection` digests that catalog plus host-typegen and its inputs (the host answer positions,
+ *   the trial spelling); a change re-runs host-typegen (seconds).
  *
  * The checked-in command table (`host-contracts/src/agent/generated/command-axes.generated.ts`) derives
  * from these projections and product actions; `ts/scripts/refresh-command-table.ts` owns its
@@ -34,8 +35,15 @@ const ROOT = resolve(PACKAGE, "../../..");
 const CATALOG = resolve(PACKAGE, ".cache/ops-catalog.json");
 const STAMP = resolve(PACKAGE, ".cache/ops-catalog.stamp.json");
 const GENERATOR = resolve(import.meta.dirname, "host-typegen.ts");
-const outputs = ["host-ops", "host-catalog", "native-homes", "native-commands"].map((name) =>
-  resolve(PACKAGE, `generated/${name}.generated.ts`),
+// The host's answer positions and the trial spelling shape one projection, the host answers.
+const GENERATOR_INPUTS = [
+  GENERATOR,
+  resolve(import.meta.dirname, "host-answers.ts"),
+  resolve(import.meta.dirname, "answer-positions.ts"),
+  resolve(PACKAGE, "src/agent/trial-identity.ts"),
+];
+const outputs = ["host-ops", "host-catalog", "native-homes", "native-commands", "host-answers"].map(
+  (name) => resolve(PACKAGE, `generated/${name}.generated.ts`),
 );
 const stampSchema = z.object({ source: z.string(), projection: z.string() });
 
@@ -78,7 +86,7 @@ function sourceDigest(): string {
 
 function projectionDigest(): string {
   const hash = createHash("sha256");
-  for (const file of [CATALOG, GENERATOR])
+  for (const file of [CATALOG, ...GENERATOR_INPUTS])
     hash.update(readFileSync(file, "utf8").replaceAll("\r\n", "\n"));
   return hash.digest("hex");
 }

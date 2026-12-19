@@ -15,7 +15,7 @@ import { gzipSync } from "node:zlib";
 import { desktopAuthorityDbLayer } from "../src/local/authority-db.ts";
 import { desktopBlobStoreLayer } from "../src/local/blob-store.ts";
 import { contentIdOf, type ElementVersionDigest } from "../src/sync-digest.ts";
-import { settle } from "./effect-test.ts";
+import { settle } from "./settle.ts";
 
 export const local1 = documentKeySchema.parse("doc:central-local-1");
 export const local2 = documentKeySchema.parse("doc:central-local-2");

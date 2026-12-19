@@ -149,4 +149,3 @@ export const spaceSceneSchema = z.string().regex(/^[a-f0-9]{64}$/);
 /** One canonical cut per axis; the retained volume is the intersection of all three.
  * Frames (u, v | w): top (X, Y | Z), north (-X, Z | Y), east (Y, Z | X). An empty polyline clips nothing. */
 export const spaceCutsSchema = z.strictObject({ top: cut, north: cut, east: cut });
-export const emptySpaceCut = { polyline: [], closed: false, offset: 0, keepInside: true };

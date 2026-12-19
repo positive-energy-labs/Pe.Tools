@@ -9,7 +9,6 @@ import {
   type DocumentKey,
   type HistoryPoint,
   type StatelessRead,
-  type WorkKey,
 } from "@pe/host-contracts/agent";
 import { documentKeySchema } from "@pe/host-contracts/agent/subject-ref";
 import { z } from "zod";
@@ -19,14 +18,19 @@ import {
   Refused,
   RequestIdentity,
   sha256Hex,
+  type CapturedWork,
   type HistoryPoint as CoreHistoryPoint,
+  type PointView,
   type Publication,
 } from "@pe/host-core";
-import { assertNotHistoryReadOnly, HISTORY_READ_ONLY_HEADER } from "@pe/host-core/history";
+import { assessAnswerFreshness } from "@pe/host-core/reads";
+import { NO_INPUTS, requireLive } from "@pe/host-core/selection";
 import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
 import { requireHostMount } from "../command-registry.ts";
+import { alternativeRoutes } from "./alternative-routes.ts";
+import { buildRoutes } from "./build-routes.ts";
 import { httpProblems, InvalidRead } from "../http-problems.ts";
 
 const historyPoseKind = "page";
@@ -55,10 +59,13 @@ const mapRefused = (error: Refused) =>
     problem: error.problem,
   });
 
+/** Who keeps local History: Pea, or a person here (`local` or `cli`); never a remote/shared caller. */
+export const keepsLocalHistory = (caller: Caller): boolean =>
+  caller.kind === "pea" || (caller.kind === "human" && ["local", "cli"].includes(caller.via));
+
 /** Local History requires a local/cli human caller or Pea; remote/shared callers are refused. */
 export function localHistory(caller: Caller): Effect.Effect<void, InvalidRead> {
-  if (caller.kind === "pea" || (caller.kind === "human" && ["local", "cli"].includes(caller.via)))
-    return Effect.void;
+  if (keepsLocalHistory(caller)) return Effect.void;
   return Effect.fail(
     new InvalidRead({
       message: "History is local; sharing a checkpoint needs explicit publication",
@@ -81,11 +88,11 @@ export const keepHistoryPose = (
     ranOn: { kind: "live", capturing: true },
     evaluation: sha256Hex(canonicalRouteInput([HISTORY_POSE_READ, pose])),
   };
-  return history.keep(document, {
-    read: HISTORY_POSE_READ,
-    argsKey: pose.instance,
-    answer,
-  });
+  return history.keep(
+    document,
+    { read: HISTORY_POSE_READ, argsKey: pose.instance, answer, inputs: NO_INPUTS },
+    [],
+  );
 };
 
 const wireReason = (reason: CoreHistoryPoint["reason"]): HistoryPoint["reason"] => {
@@ -109,12 +116,9 @@ const fallbackPoseFor = (read: string): HistoryPose => {
   };
 };
 
-/** Project a `@pe/host-core` `CheckpointHistory.at()` snapshot into the wire `HistoryPoint` schema. */
-function projectHistoryPoint(snapshot: {
-  readonly point: CoreHistoryPoint;
-  readonly publications: ReadonlyArray<Publication>;
-}): HistoryPoint {
-  const { point, publications } = snapshot;
+/** Project a `@pe/host-core` `CheckpointHistory.at()` view into the wire `HistoryPoint` schema. */
+function projectHistoryPoint(snapshot: PointView): HistoryPoint {
+  const { point, publications, work } = snapshot;
   const poseMap = new Map<string, HistoryPose>();
   const dataPubs: Publication[] = [];
 
@@ -140,6 +144,7 @@ function projectHistoryPoint(snapshot: {
   const bindings: HistoryBinding[] = dataPubs.slice(0, 128).map((pub) => {
     const pose = routePose(pub.read);
     const key = sha256Hex(canonicalRouteInput([[pub.read, pub.argsKey]]));
+    const freshness = assessAnswerFreshness(pub, work);
     return {
       instance: pose.instance,
       read: pub.read,
@@ -147,7 +152,8 @@ function projectHistoryPoint(snapshot: {
       evaluation: pub.answer.evaluation,
       inputs: pub.argsKey,
       taking: point.id,
-      state: "current",
+      state: freshness.state,
+      ...(freshness.state === "refresh-needed" ? { reason: freshness.reason } : {}),
     };
   });
 
@@ -157,6 +163,7 @@ function projectHistoryPoint(snapshot: {
     at: point.atMs,
     takingRange: { start: 0, end: point.seq },
     reason: wireReason(point.reason),
+    openingGap: point.openingGap,
     history: {
       address: point.document,
       poses: [...poseMap.values()],
@@ -167,7 +174,7 @@ function projectHistoryPoint(snapshot: {
 
 /** Project stored checkpoint Work entries into the wire `recordedWorkSchema` array for Restore. */
 const projectHistoryWork = (
-  work: ReadonlyArray<{ readonly key: WorkKey; readonly revision: number; readonly doc: unknown }>,
+  work: ReadonlyArray<CapturedWork>,
 ): Array<z.infer<typeof recordedWorkSchema>> =>
   work.map(({ key, revision, doc }) =>
     recordedWorkSchema.parse({ handle: workHandle(key, revision), revision, doc }),
@@ -223,6 +230,7 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
             return HttpServerResponse.jsonUnsafe({
               point: projectHistoryPoint(found.value),
               work: projectHistoryWork(found.value.work),
+              gaps: found.value.gaps,
             });
           }
 
@@ -243,6 +251,12 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
             const snapshot = yield* history.at(entry.id);
             if (Option.isSome(snapshot)) {
               points.push(projectHistoryPoint(snapshot.value));
+              for (const gap of snapshot.value.gaps)
+                unavailable.push({
+                  point: entry.id,
+                  instance: gap.subject,
+                  reason: `Retained ${gap.role} is ${gap.reason}`,
+                });
             } else {
               unavailable.push({
                 point: entry.id,
@@ -254,7 +268,8 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
           return HttpServerResponse.jsonUnsafe({
             points,
             unavailable,
-            problem: null,
+            // A refused seal (byte cap, fenced store) stays visible until the next point seals.
+            problem: Option.getOrNull(yield* history.stopped(document)),
             capturing: true,
           });
         }),
@@ -271,9 +286,7 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
               problem: "history.read-only",
             });
           }
-          yield* assertNotHistoryReadOnly({
-            [HISTORY_READ_ONLY_HEADER]: request.headers[HISTORY_READ_ONLY_HEADER],
-          }).pipe(Effect.mapError(mapRefused));
+          yield* requireLive(request.headers).pipe(Effect.mapError(mapRefused));
 
           const body = yield* request.json.pipe(
             Effect.mapError(
@@ -304,4 +317,8 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
         }),
       );
     }),
-  ).pipe(Layer.provide(httpProblems));
+  ).pipe(
+    Layer.merge(alternativeRoutes(localHistory)),
+    Layer.merge(buildRoutes(localHistory)),
+    Layer.provide(httpProblems),
+  );

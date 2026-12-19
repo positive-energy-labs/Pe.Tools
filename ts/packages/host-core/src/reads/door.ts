@@ -7,8 +7,11 @@
  * - Shared flights are keyed by `(readKey, canonicalArgs, caller, seq)` via `Deferred` + `Scope`
  *   and return `Flight<A> = { value, deps }` so concurrent/late joiners receive every dep.
  * - `FactClock` drift retries up to `maxRetries` times, then fails `409 read.refresh-needed`.
- * - `?at=` answers solely from `CheckpointHistory.at(pointId)` with zero live re-reads.
- * - `nested(handle, input)` joins the shared flight and merges its deps into caller's `FeedDeps`.
+ * - A selection is always a retained side's saved answer (`SavedSelection`): it answers solely
+ *   through `DesignSelectionResolver` with zero live re-reads. No other intent reaches this door.
+ * - Each live answer's consumed Work (exact revision + content SHA) is frozen onto the publication
+ *   it keeps, apart from the Work a point captures later.
+ * - `nested(handle, input)` joins the shared flight and merges its deps and inputs into the caller's.
  */
 import {
   canonicalRouteInput,
@@ -17,7 +20,7 @@ import {
   type FeedDep,
   type StatelessRead,
 } from "@pe/host-contracts/agent";
-import { Context, Deferred, Effect, Exit, Layer, Option, Scope } from "effect";
+import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { RequestIdentity } from "../ports.ts";
 import {
   CheckpointHistory,
@@ -33,6 +36,7 @@ import {
   type Flight,
   type ReadSource,
 } from "../services.ts";
+import { DesignSelectionResolver } from "../selection/resolver.ts";
 import { sha256Hex } from "../sha256.ts";
 import { FactClock } from "./fact-clock.ts";
 import { collectFeedDeps } from "./feed-deps.ts";
@@ -75,12 +79,19 @@ const documentKeyOf = (args: unknown): DocumentKey | null => {
 
 /**
  * Live `ReadDoor` Layer: owns flight dedupe, fiber-scoped `FeedDeps`, `FactClock` drift fencing,
- * and `?at=` delegation to `CheckpointHistory`. Holds all mutable flight state in its closure.
+ * and saved sides through `DesignSelectionResolver`. Holds all mutable flight state in its closure.
  */
 export const ReadDoorLive: Layer.Layer<
   ReadDoor,
   never,
-  RevitRead | WorkRead | HomeRead | HeavyReadCache | CheckpointHistory | FactClock | ReadRegistry
+  | RevitRead
+  | WorkRead
+  | HomeRead
+  | HeavyReadCache
+  | CheckpointHistory
+  | DesignSelectionResolver
+  | FactClock
+  | ReadRegistry
 > = Layer.effect(
   ReadDoor,
   Effect.gen(function* () {
@@ -89,6 +100,7 @@ export const ReadDoorLive: Layer.Layer<
     const homeRead = yield* HomeRead;
     const heavyCache = yield* HeavyReadCache;
     const history = yield* CheckpointHistory;
+    const selections = yield* DesignSelectionResolver;
     const factClock = yield* FactClock;
     const file = yield* ProductFileRead;
     const registry = yield* ReadRegistry;
@@ -196,7 +208,7 @@ export const ReadDoorLive: Layer.Layer<
         const parsed = definition.input.safeParse(request.args);
         if (parsed.success) {
           normalizedArgs = parsed.data;
-        } else if (request.at === undefined) {
+        } else if (!request.selection) {
           return yield* new Refused({
             problem: "read.input",
             status: 400,
@@ -206,35 +218,24 @@ export const ReadDoorLive: Layer.Layer<
       }
       const normalizedCanonical = canonicalArgsOf(normalizedArgs);
 
-      // `?at=` answers solely from CheckpointHistory — zero live re-reads.
-      if (request.at !== undefined) {
-        const rawCanonical = canonicalArgsOf(request.args);
-        const argsDigest = sha256Hex(canonicalRouteInput([request.read, normalizedArgs ?? {}]));
-        const rawDigest = sha256Hex(canonicalRouteInput([request.read, request.args ?? {}]));
-        const stored = yield* history.at(request.at);
-        if (Option.isNone(stored)) {
-          return yield* new Refused({
-            problem: "history.unavailable",
-            status: 409,
-            message: `History point '${request.at}' is unavailable.`,
-          });
-        }
-        const matched = stored.value.publications.find(
-          (pub) =>
-            pub.read === request.read &&
-            (pub.argsKey === normalizedCanonical ||
-              pub.argsKey === rawCanonical ||
-              pub.argsKey === argsDigest ||
-              pub.argsKey === rawDigest),
-        );
-        if (!matched) {
-          return yield* new Refused({
-            problem: "history.unavailable",
-            status: 409,
-            message: `History point '${request.at}' has no saved answer for '${request.read}'.`,
-          });
-        }
-        return matched.answer;
+      const docKey = documentKeyOf(normalizedArgs);
+      const { selection } = request;
+      if (selection && docKey && docKey !== selection.document)
+        return yield* new Refused({
+          problem: "selection.document-mismatch",
+          status: 409,
+          message: `'${request.read}' reads another document than its selection.`,
+        });
+      // A saved side answers solely from its point: zero live re-reads.
+      if (selection) {
+        const argsKeys = [
+          normalizedCanonical,
+          canonicalArgsOf(request.args),
+          sha256Hex(canonicalRouteInput([request.read, normalizedArgs ?? {}])),
+          sha256Hex(canonicalRouteInput([request.read, request.args ?? {}])),
+        ];
+        const saved = yield* selections.savedAnswer(selection, request.read, argsKeys);
+        return saved.answer;
       }
 
       if (!definition) {
@@ -276,14 +277,15 @@ export const ReadDoorLive: Layer.Layer<
             ranOn: { kind: "live", capturing: false },
             evaluation,
           };
-          // Capture off the live read path when the read addresses a document.
-          const docKey = documentKeyOf(normalizedArgs);
+          // Capture off the live read path when the read addresses a document, with the exact
+          // inputs this drift-checked answer consumed.
           if (docKey) {
-            yield* history.keep(docKey, {
-              read: request.read,
-              argsKey: normalizedCanonical,
-              answer,
-            });
+            const inputs = { work: flight.inputs.map((input) => input.ref) };
+            yield* history.keep(
+              docKey,
+              { read: request.read, argsKey: normalizedCanonical, answer, inputs },
+              flight.inputs.map((input) => input.bytes),
+            );
           }
           return answer;
         }
@@ -317,6 +319,7 @@ export const ReadDoorLive: Layer.Layer<
         const flight = yield* runSharedFlight(definition, args, canonicalArgsOf(args), seq);
         const deps = yield* FeedDeps;
         for (const dep of flight.deps) yield* deps.record(dep);
+        for (const consumed of flight.inputs) yield* deps.consume(consumed);
         // A definition reference above is the exact registered object; a contract reference decodes its result.
         if (!("data" in source)) return flight.value as O;
         const output = source.data.safeParse(flight.value);

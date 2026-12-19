@@ -8,6 +8,7 @@ import {
   type Principal,
 } from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { hostOwnedNativeMessage, isHostOwnedNative } from "@pe/host-contracts/operation-types";
 import { Effect, Schema } from "effect";
 import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
 
@@ -43,8 +44,12 @@ const boundOperationsSchema = Schema.Struct({
  * A Revit session's `host.ops.catalog` answer joined to the generated catalog, which owns every
  * row's schemas and metadata (HostProtocol 58). A key the generated catalog does not know, or another
  * contract version, means the host and the Revit add-in come from different builds: refused, named.
+ * Revit binds the host-owned natives too: they are in `keys`, never in the public `operations`.
  */
-export function boundOperations(value: unknown): readonly GeneratedOperation[] {
+export function boundOperations(value: unknown): {
+  readonly keys: readonly string[];
+  readonly operations: readonly GeneratedOperation[];
+} {
   const answer = Schema.decodeUnknownSync(boundOperationsSchema)(value);
   if (answer.hostContractVersion !== HOST_CONTRACT_VERSION)
     throw refuse(
@@ -52,14 +57,17 @@ export function boundOperations(value: unknown): readonly GeneratedOperation[] {
       409,
       `Revit speaks host contract ${answer.hostContractVersion} and this host speaks ${HOST_CONTRACT_VERSION}; rebuild the one that is behind.`,
     );
-  const unknown = answer.keys.filter((key) => !generatedByKey.has(key));
+  const unknown = answer.keys.filter((key) => !generatedByKey.has(key) && !isHostOwnedNative(key));
   if (unknown.length)
     throw refuse(
       "operation.contract",
       409,
       `Revit binds operations this host's generated catalog does not know: ${unknown.join(", ")}. Regenerate the catalog (pnpm --filter @pe/host-contracts codegen) or rebuild the Revit add-in.`,
     );
-  return answer.keys.flatMap((key) => generatedByKey.get(key) ?? []);
+  return {
+    keys: answer.keys,
+    operations: answer.keys.flatMap((key) => generatedByKey.get(key) ?? []),
+  };
 }
 
 /** One rule for /call and /actions: a declared human-only op refuses every other caller. */
@@ -133,6 +141,7 @@ export async function operationDefinition(
 ) {
   const local = tsOnlyOperationCatalog.find((row) => row.key === key);
   if (local) return local;
+  if (isHostOwnedNative(key)) throw refuse("native.host-owned", 404, hostOwnedNativeMessage(key));
   const generated = generatedByKey.get(key);
   if (!generated) throw refuse("read.contract", 404, `Generated metadata unavailable for '${key}'`);
   if (!revitRead || !sessionId) return generated;
@@ -153,7 +162,7 @@ export async function operationDefinition(
         }),
       ),
   );
-  const bound = boundOperations(answer.body).find((row) => row.key === key);
+  const bound = boundOperations(answer.body).operations.find((row) => row.key === key);
   if (!bound)
     throw refuse(
       "operation.unavailable",

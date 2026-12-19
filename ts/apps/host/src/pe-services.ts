@@ -18,6 +18,8 @@ import type { Receipt, HostFacts } from "./host-facts.ts";
 import { HostLifecycle } from "./host-lifecycle.ts";
 import { httpProblems } from "./http-problems.ts";
 import { readLines } from "./run-files.ts";
+import type { RehearsalOutcomes } from "@pe/host-core/rehearsal";
+import type { DesignAlternatives } from "@pe/host-core/history";
 import { bindShellInventory } from "./session-inventory.ts";
 
 import {
@@ -25,7 +27,9 @@ import {
   AuthorityDb,
   BlobStore,
   CheckpointHistory,
+  DesignSelectionResolver,
   ContentStore,
+  FactClock,
   HeavyReadCache,
   HomeRead,
   HomesService,
@@ -35,10 +39,11 @@ import {
   RevitRead,
   RunRegistry,
   SpaceObservations,
+  SpaceRunner,
+  SpaceStagingInbox,
   WorkRead,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { readSpaceScene } from "@pe/host-core/space";
 
 import type { ShellBasis } from "@pe/host-contracts/agent";
 import { settleOnce } from "@pe/runtime/obligation";
@@ -78,16 +83,31 @@ import { createPluginsHandler } from "./plugins-handler.ts";
 import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
 import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
-import { projectShellTimeline, shellTimelineLogFact } from "./reads/shell-timeline.ts";
+import {
+  projectShellTimeline,
+  shellTimelineLogFact,
+  timelineDesign,
+} from "./reads/shell-timeline.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
 import { ReceiptExport } from "./receipt-export.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
 import { createHomeWriteTimelineSource } from "./tiered-settings.ts";
-import { syncImporter, timelineSyncs } from "./sync-handoff.ts";
+import { syncImporter } from "./sync-handoff.ts";
+import { timelineSyncs } from "./sync-store.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
 
+export type SpaceServices =
+  | SpaceObservations
+  | SpaceRunner
+  | SpaceStagingInbox
+  | AuthorityDb
+  | BlobStore
+  | HeavyReadCache
+  | DesignSelectionResolver
+  | RehearsalOutcomes
+  | FactClock;
 export type SdkReading = z.infer<typeof sdkReadingSchema>;
 
 export type ThreadPresence = z.infer<typeof threadPresenceSchema>;
@@ -110,10 +130,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const fleet = yield* RevitFleet;
   const revitRead = yield* RevitRead;
   const spaceObservations = yield* SpaceObservations;
-  const heavyReadCache = yield* HeavyReadCache;
+  const space = yield* Effect.context<SpaceServices>();
   const journal = yield* ActionJournal;
   const readDoor = yield* ReadDoor;
   const history = yield* CheckpointHistory;
+  const selections = yield* DesignSelectionResolver;
   const homeRead = yield* HomeRead;
   const workRead = yield* WorkRead;
   const runs = yield* RunRegistry;
@@ -452,6 +473,14 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     canonical(feedDep.home("pods"));
   };
   const authorityDb = yield* AuthorityDb;
+  const designs = yield* Effect.context<
+    | CheckpointHistory
+    | DesignAlternatives
+    | RehearsalOutcomes
+    | AuthorityDb
+    | BlobStore
+    | SpaceObservations
+  >();
   const routes = createPeRoutes({
     shell,
     journal,
@@ -467,13 +496,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
         ),
       ),
     workspace: hostWork.workspace,
-    readScene: (sha256) =>
-      runRouteEffect(
-        readSpaceScene(sha256).pipe(
-          Effect.provideService(SpaceObservations, spaceObservations),
-          Effect.provideService(HeavyReadCache, heavyReadCache),
-        ),
-      ),
+    runSpace: (work) => runPort(Effect.provideContext(work, space)),
     seq: () => facts.last,
     readGraph: (raw, headers, identity) =>
       runRouteEffect(
@@ -553,7 +576,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime.journal = journal;
   readRuntime.fleet = fleet;
   readRuntime.openDocuments = navigationSources.documents;
-  readRuntime.shellTimeline = async (rawArgs) => {
+  readRuntime.shellTimeline = async (rawArgs, access) => {
     const { document } = shellTimelineArgsSchema.parse(rawArgs);
     const { entries } = facts.read(0, (entry) => shellTimelineLogFact(entry));
     const keys = new Set([document]);
@@ -570,13 +593,16 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     const workHistory = await Promise.all(
       [...keys].map((key) => routes.workspace.documentWorkHistory(key)),
     );
-    const syncs = await runPort(
-      timelineSyncs([...keys]).pipe(
-        Effect.provideService(AuthorityDb, authorityDb),
-        Effect.provideService(SpaceObservations, spaceObservations),
-      ),
-    );
-    return projectShellTimeline(document, workHistory.flat(), entries, [], syncs);
+    const syncs = await runPort(timelineSyncs([...keys]).pipe(Effect.provideContext(designs)));
+    // History points, alternatives and pins, joined by ID from their durable owners (zero Revit).
+    // They are local History: a caller who may not keep it sees the Timeline without them.
+    const design = access.localHistory
+      ? await runPort(timelineDesign([...keys]).pipe(Effect.provideContext(designs)))
+      : undefined;
+    return {
+      view: projectShellTimeline(document, workHistory.flat(), entries, [], syncs, design),
+      documents: [...keys],
+    };
   };
   const stopFeedSources = yield* publishFeedSources(facts, {
     workspace: routes.workspace,
@@ -611,7 +637,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   };
   return {
     routes,
-    history,
+    selections,
     machineSpec,
     register,
     plugins,
@@ -632,7 +658,7 @@ export const peRoutesLayer = (
   HttpRouter.use((router) =>
     Effect.gen(function* () {
       const fleet = yield* RevitFleet;
-      const { routes, history, machineSpec, register, plugins, shell, inventoryInput } =
+      const { routes, selections, machineSpec, register, plugins, shell, inventoryInput } =
         yield* makeHostPeRoutes(
           facts,
           readRecents,
@@ -660,6 +686,6 @@ export const peRoutesLayer = (
         plugins: plugins.fetch,
       };
       yield* addCapabilityIconRoutes(router, routes);
-      yield* addPeHttpRoutes(router, handlers, history);
+      yield* addPeHttpRoutes(router, handlers, selections);
     }),
   ).pipe(Layer.provide(httpProblems));

@@ -1,10 +1,9 @@
 /**
- * Desktop read door adapter over `@pe/host-core` `ReadDoor` and `CheckpointHistory` (ADR 0072).
+ * Desktop read door adapter over `@pe/host-core` `ReadDoor` (ADR 0072, ADR 0075).
  *
- * Serves `POST /pe/reads/value` for live reads, `?at=` read-only historical views, and
- * compare-now (`x-pe-history-compare: now`) directly through `@pe/host-core`'s single `ReadDoor`
- * (flight dedupe, fiber-scoped `FeedDeps`, `FactClock` drift fencing, and off-path checkpoint
- * keeping), with zero legacy evaluator/clock duplication.
+ * Serves `POST /pe/reads/value`. The shared History header parser names this side: a viewed
+ * point's saved side, or live (no point, or Compare `now`). `ReadDoor` resolves a saved side
+ * through the one `DesignSelectionResolver`; this adapter never matches saved answers itself.
  */
 import {
   documentKeySchema,
@@ -16,23 +15,19 @@ import {
   type WorkAuthor,
 } from "@pe/host-contracts/agent";
 import { CheckpointHistory, ReadDoor, Refused, RequestIdentity } from "@pe/host-core";
-import { HISTORY_READ_ONLY_HEADER } from "@pe/host-core/history";
+import { historyHeaders, pointSelection, type HeaderBag } from "@pe/host-core/selection";
 import { InvalidRead } from "../http-problems.ts";
 import { Effect } from "effect";
 import { z } from "zod";
 import { keepHistoryPose, localHistory } from "./history-routes.ts";
 import { withTimelineCaller } from "./work-timeline.ts";
 
-const HISTORY_COMPARE_HEADER = "x-pe-history-compare";
 const HISTORY_PAGE_HEADER = "x-pe-history-page";
 
-const headerValue = (
-  headers: Headers | Readonly<Record<string, string | undefined>> | undefined,
-  name: string,
-): string | null => {
+const headerValue = (headers: HeaderBag | undefined, name: string): string | null => {
   if (!headers) return null;
-  if (headers instanceof Headers) return headers.get(name);
-  return headers[name] ?? headers[name.toLowerCase()] ?? headers[name.toUpperCase()] ?? null;
+  const value = headers instanceof Headers ? headers.get(name) : headers[name];
+  return (Array.isArray(value) ? value[0] : value) ?? null;
 };
 
 const documentKeyOfArgs = (args: unknown): DocumentKey | null => {
@@ -56,18 +51,17 @@ const mapRefused = (error: Refused): InvalidRead =>
   });
 
 /**
- * Evaluate one `POST /pe/reads/value` request through `@pe/host-core` `ReadDoor` + `CheckpointHistory`.
- * - Live reads delegate directly to `ReadDoor.value({ read, args })`.
- * - Historical views (`x-pe-history-point` without `x-pe-history-compare: now`) enforce local
- *   history admission and read strictly from `CheckpointHistory` via `ReadDoor.value({ ..., at })`.
- * - Compare-now (`x-pe-history-compare: now`) evaluates live via `ReadDoor.value({ read, args })`.
+ * Evaluate one `POST /pe/reads/value` request through `@pe/host-core` `ReadDoor`.
+ * - A viewed point (local History only) reads its saved side: `ReadDoor.value({ ..., selection })`.
+ *   A read naming no document has no saved side at any point.
+ * - Live, and Compare `now`, evaluate live.
  * - When `x-pe-history-page` carries a valid Page pose on a live document read, keeps it off-path.
  */
 export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
   readDoor: ReadDoor["Service"],
   history: CheckpointHistory["Service"] | undefined,
   rawRequest: unknown,
-  headers?: Headers | Readonly<Record<string, string | undefined>>,
+  headers?: HeaderBag,
 ): Effect.fn.Return<StatelessRead, InvalidRead, RequestIdentity> {
   const parsed = statelessReadRequest.safeParse(rawRequest);
   if (!parsed.success) {
@@ -94,14 +88,19 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
       }),
   });
 
-  const atHeader = headerValue(headers, HISTORY_READ_ONLY_HEADER);
-  const compareHeader = headerValue(headers, HISTORY_COMPARE_HEADER);
-  const useSavedPoint = Boolean(atHeader && compareHeader !== "now");
-
-  if (useSavedPoint && atHeader) {
+  const held = historyHeaders(headers);
+  const docKey = documentKeyOfArgs(args);
+  if (held.point !== null) {
     yield* localHistory(identity.caller);
+    const selection = docKey ? pointSelection(held, docKey) : null;
+    if (!selection)
+      return yield* new InvalidRead({
+        message: `History point '${held.point}' saves no answer for '${parsed.data.read}'.`,
+        status: 409,
+        problem: "history.unavailable",
+      });
     return yield* readDoor
-      .value({ read: parsed.data.read, args, at: atHeader })
+      .value({ read: parsed.data.read, args, selection })
       .pipe(Effect.mapError(mapRefused));
   }
 
@@ -110,7 +109,6 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
     .pipe(Effect.mapError(mapRefused));
 
   if (history) {
-    const docKey = documentKeyOfArgs(args);
     const rawPose = headerValue(headers, HISTORY_PAGE_HEADER);
     if (docKey && rawPose) {
       const parsedPose = yield* Effect.sync(() => {

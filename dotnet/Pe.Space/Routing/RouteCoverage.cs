@@ -3,7 +3,7 @@ using System.Numerics;
 namespace Pe.Space.Routing;
 
 public sealed partial class CorridorRouter {
-    private sealed record Obstacle(Aabb Box, SubjectExclusion? Subject, int? KeepOut, double Error);
+    private sealed record Obstacle(Aabb Box, SubjectExclusion? Subject, int? KeepOut, double Error, string? Proposal = null);
 
     // Read only complete, unfiltered native meshes from one full corridor query. Check both
     // directions: a lost triangle run, a lost row or a lost partition is not an empty corridor.
@@ -19,14 +19,17 @@ public sealed partial class CorridorRouter {
             return "Nested attached link was not acquired; corridor clearance is unknown.";
         var gate = evidence.Resolved;
         // Resolved categories describe the rows found. The search must have admitted every category.
-        var asked = new SearchedRegion(evidence.DocumentKey, region.Fence, revision, this.Corridor,
-            gate with { Categories = [] }, [], evidence.Sources);
+        var ask = new CoverageAsk(
+            new EvidenceBasis(evidence.DocumentKey, region.Fence, revision, evidence.Sources),
+            this.Corridor,
+            SpaceDetail.Mesh,
+            new SpaceCaptureRules(gate.Sources, [], gate.Kinds, gate.Layers, gate.Exclusions, gate.AcquisitionRequested));
         if (region.Reach != this.Corridor || region.Rules.Scope != this.Corridor || region.Omissions.Count != 0
-            || region.CoverageGap(asked) is not null)
+            || !SpaceCoverage.Cover(region.ToBasis(), region.ToSearchedBoxes(), ask).IsCovered)
             return "No complete matching corridor search.";
         var categories = new HashSet<string>(gate.Categories, StringComparer.OrdinalIgnoreCase);
         var uncertain = evidence.Coverage.Count != 0 || evidence.Sources.Any(s => s.Availability != SceneSourceState.Loaded)
-            || gate.Exclusions.Count != 0 || gate.Layers.Count != 0 || gate.Representation != "native-mesh"
+            || gate.Exclusions.Count != 0 || gate.Layers.Count != 0 || gate.Detail < SpaceDetail.Mesh
             || !gate.Kinds.Contains(PrimKind.Solid) || !gate.Kinds.Contains(PrimKind.Mesh)
             || !categories.SetEquals(sources.SelectMany(s => s.Rows).Select(row => row.Category))
             || !new HashSet<SourceKind>(gate.Sources).SetEquals(sources.Select(s => s.Kind))
@@ -62,7 +65,8 @@ public sealed partial class CorridorRouter {
                 cancellation.ThrowIfCancellationRequested();
                 var row = source.Rows[i];
                 var subject = new SubjectExclusion(source.DocumentKey, source.Placement, row.UniqueId);
-                if (!missing.Remove(subject) || row.Source != source.Index || row.Triangles <= 0
+                // A proposed added shape is exact tessellated geometry with no acquisition to account for.
+                if ((!ProposalWorld.IsAddedShape(row) && !missing.Remove(subject)) || row.Source != source.Index || row.Triangles <= 0
                     || row.Triangles > source.Triangles.Length - offset)
                     return "Missing or inconsistent element triangles.";
                 var run = new ArraySegment<T>(source.Triangles, offset, row.Triangles);
@@ -89,11 +93,11 @@ public sealed partial class CorridorRouter {
                 // The terminal the route lands on is no member: it is an obstacle verified like any other body,
                 // and only Verify's confirmed final approach may meet it.
                 if (this._self.Contains(subject)) continue;
-                obstacles.Add(new(bounds, subject, null, error));
+                obstacles.Add(new(bounds, subject, null, error, row.Proposal));
                 if (uncertain != null) continue;
                 if (row.Kind != PrimKind.Solid || row.Layer != null || row.Extrusion != null
                     || !ClosedConvex(run, bounds, ref supportBudget))
-                    uncertain ??= $"Unverified solid for {row.UniqueId}.";
+                    uncertain ??= row.Proposal is { } edit && row.UniqueId.Length == 0 ? $"Unverified solid for proposed {edit}." : $"Unverified solid for {row.UniqueId}.";
                 foreach (var port in new[] { this._from, this._to }) {
                     if (port.Connection != subject) continue;
                     if (packed || !run.Any(t => Geom.PointTriangle(port.Point, t.AsTriangle()) == 0))

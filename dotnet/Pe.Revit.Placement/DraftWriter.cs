@@ -1,3 +1,5 @@
+using Pe.Shared.RevitData.Placement;
+
 namespace Pe.Revit.Placement;
 
 // Draft: placeholders are THE draft medium (mep-sketch's insight) — visible, user-draggable,
@@ -108,7 +110,7 @@ internal static class Draft
         // Solve owns replacement; DraftIdentity already refused a converted, copied or changed draft.
         // chains from the CURRENT model state (hand-dragged placeholders are honored)
         if (phs.Count == 0)
-            throw new PlacementRefusedException("no placeholder draft in the model — call Solve() (or run a verbs session) first");
+            throw new PlacementRefusedException("no placeholder draft in the model — call Solve() (or run a verbs session) first", failureKind: PlacementFailureKind.StaleDraft);
         RefuseForeignTerminals(doc, s);
         var chains = Chains(phs);
         log.Add($"COMMIT: {phs.Count} placeholders in {chains.Count} chains [{string.Join(", ", chains.Keys)}]");
@@ -123,9 +125,9 @@ internal static class Draft
             {
                 double gap = chain[i].b.DistanceTo(chain[i + 1].a);
                 if (gap > 0.05)
-                    throw new PlacementRefusedException($"corner gap {key}#{i}->{i + 1}: {gap:F2} ft. Drag back or re-solve.");
+                    throw new PlacementRefusedException($"corner gap {key}#{i}->{i + 1}: {gap:F2} ft. Drag back or re-solve.", failureKind: PlacementFailureKind.JointFailure);
                 if (!MechanicalUtils.ConnectDuctPlaceholdersAtElbow(doc, chain[i].ph.Id, chain[i + 1].ph.Id))
-                    throw new PlacementRefusedException($"elbow-connect {key}#{i}->{i + 1} failed.");
+                    throw new PlacementRefusedException($"elbow-connect {key}#{i}->{i + 1} failed.", failureKind: PlacementFailureKind.JointFailure);
                 elbowOk++;
             }
         }
@@ -147,7 +149,7 @@ internal static class Draft
         doc.Regenerate();
         int ducts = owned.Count(e => e is Duct { IsPlaceholder: false }), fits = owned.Count - ducts;
         if (ducts == 0 || owned.Any(e => e is Duct { IsPlaceholder: true }) || phIds.Any(id => doc.GetElement(id) != null))
-            throw new PlacementRefusedException("Revit did not replace the draft with converted ducts.");
+            throw new PlacementRefusedException("Revit did not replace the draft with converted ducts.", failureKind: PlacementFailureKind.JointFailure);
         var own = owned.Select(e => e.Id).ToHashSet();
         IEnumerable<Duct> Mine() => owned.OfType<Duct>();
         log.Add($"CONVERT: in={phIds.Count} out={outIds.Count} (ducts={ducts} fittings={fits})");
@@ -167,7 +169,7 @@ internal static class Draft
         {
             branchCount++;
             if (!chains.TryGetValue(p.Key, out var branch))
-                throw new PlacementRefusedException($"takeoff {p.Key}: the branch has no drafted members.");
+                throw new PlacementRefusedException($"takeoff {p.Key}: the branch has no drafted members.", failureKind: PlacementFailureKind.JointFailure);
             var start = branch[0].a;   // the live (possibly dragged) branch start, not the solved point
             if (ChainToTrunk(Mine(), own, branch[^1].b, trunk) is { } tap) { converted++; log.Add($"  takeoff {p.Key}: tap emitted by conversion (fitting {tap.Id.Value()})"); continue; }
             var host = reals.FirstOrDefault(r => DistToSeg(start, r.a, r.b) < 0.1
@@ -175,7 +177,7 @@ internal static class Draft
                 && !(r.a.DistanceTo(start) < 0.15 || r.b.DistanceTo(start) < 0.15));
             var mine = reals.FirstOrDefault(r => (r.a.DistanceTo(start) < 0.5 || r.b.DistanceTo(start) < 0.5) && r.d != host.d);
             if (host.d == null || mine.d == null || NearestConnector(mine.d, start) is not { } bc)
-                throw new PlacementRefusedException($"takeoff {p.Key}: missing trunk or branch connection at ({start.X:F2},{start.Y:F2},{start.Z:F2}).");
+                throw new PlacementRefusedException($"takeoff {p.Key}: missing trunk or branch connection at ({start.X:F2},{start.Y:F2},{start.Z:F2}).", failureKind: PlacementFailureKind.JointFailure);
             var takeoff = doc.Create.NewTakeoffFitting(bc, host.d);
             TK.Tag(takeoff);
             owned.Add(takeoff);
@@ -203,7 +205,7 @@ internal static class Draft
                 .OrderBy(x => x.c.Origin.DistanceTo(tc.Origin))
                 .FirstOrDefault();
             if (end.c == null || end.c.Origin.DistanceTo(tc.Origin) > 0.5)
-                throw new PlacementRefusedException($"connect {p.Key}: no free duct end near the selected connector.");
+                throw new PlacementRefusedException($"connect {p.Key}: no free duct end near the selected connector.", failureKind: PlacementFailureKind.JointFailure);
             end.c.ConnectTo(tc);
             log.Add($"  connect {p.Key}: CONNECTED");
         }
@@ -217,12 +219,12 @@ internal static class Draft
                 && c.ConnectorType == ConnectorType.End && c.IsConnectedTo(terminal) && terminal.IsConnectedTo(c)
                 && c.Origin.DistanceTo(terminal.Origin) < 1e-5);
             if (attached != (path.Connect && !path.Occupied) || terminal.IsConnected != (path.Occupied || path.Connect))
-                throw new PlacementRefusedException($"connect {path.Key}: actual terminal connection disagrees with the draft.");
+                throw new PlacementRefusedException($"connect {path.Key}: actual terminal connection disagrees with the draft.", failureKind: PlacementFailureKind.JointFailure);
         }
         // Every branch is one physical chain from its end duct through its elbows and its takeoff to a trunk duct.
         foreach (var path in s.Paths.Where(p => p.Kind == "branch"))
             if (ChainToTrunk(Mine(), own, chains[path.Key][^1].b, trunk) == null)
-                throw new PlacementRefusedException($"branch {path.Key}: no physical connector chain from its end to the trunk.");
+                throw new PlacementRefusedException($"branch {path.Key}: no physical connector chain from its end to the trunk.", failureKind: PlacementFailureKind.JointFailure);
         return (log, owned);
     }
 
@@ -264,7 +266,7 @@ internal static class Draft
         return null;
     }
 
-    static IEnumerable<Connector> Physical(Element e) =>
+    internal static IEnumerable<Connector> Physical(Element e) =>
         ((e as MEPCurve)?.ConnectorManager ?? (e as FamilyInstance)?.MEPModel?.ConnectorManager)?.Connectors.Cast<Connector>()
             .Where(c => c.Domain == Domain.DomainHvac && c.ConnectorType is ConnectorType.End or ConnectorType.Curve)
         ?? [];
@@ -276,16 +278,21 @@ internal static class Draft
     static void RefuseForeignTerminals(Document doc, SolveDto s)
     {
         var run = (doc.GetElement(s.SystemTypeId.ToElementId()) as MechanicalSystemType)?.SystemClassification
-            ?? throw new PlacementRefusedException($"stale system type {s.SystemTypeId}: re-solve.");
+            ?? throw new PlacementRefusedException($"stale system type {s.SystemTypeId}: re-solve.", failureKind: PlacementFailureKind.StaleDraft);
         foreach (var p in s.Paths.Where(p => p.Kind == "branch" && p.TerminalId != 0 && p.Connect && !p.Occupied))
         {
             var terminal = DraftIdentity.Target(doc, p).DuctSystemType;
-            if (Air(run) is { } duct && terminal is DuctSystemType.SupplyAir or DuctSystemType.ReturnAir
-                    or DuctSystemType.ExhaustAir or DuctSystemType.OtherAir && terminal != duct)
+            if (!IsSystemCompatible(run, terminal))
                 throw new PlacementRefusedException(
-                    $"connect {p.Key}: incompatible duct system classification (duct {duct} vs terminal {terminal}).");
+                    $"connect {p.Key}: incompatible duct system classification (duct {Air(run)} vs terminal {terminal}).",
+                    failureKind: PlacementFailureKind.JointFailure);
         }
     }
+
+    internal static bool IsSystemCompatible(MEPSystemClassification run, DuctSystemType terminal) =>
+        Air(run) is not { } duct
+        || terminal is not (DuctSystemType.SupplyAir or DuctSystemType.ReturnAir or DuctSystemType.ExhaustAir or DuctSystemType.OtherAir)
+        || terminal == duct;
 
     static DuctSystemType? Air(MEPSystemClassification c) => c switch
     {

@@ -5,10 +5,11 @@ public sealed class SceneFocusIndex {
     private sealed record Node(Aabb Box, Node? Left, Node? Right);
     private readonly Node? _root;
     public SceneFocusIndex(Aabb[] boxes) => this._root = Build(boxes, 0, boxes.Length);
+    public bool IsEmpty => this._root is null;
     private static Node? Build(Aabb[] boxes, int start, int count) {
         if (count == 0) return null;
         var box = boxes[start];
-        for (var i = start + 1; i < start + count; i++) box = Union(box, boxes[i]);
+        for (var i = start + 1; i < start + count; i++) box = box.Union(boxes[i]);
         if (count == 1) return new Node(box, null, null);
         var x = box.MaxX - box.MinX; var y = box.MaxY - box.MinY; var z = box.MaxZ - box.MinZ;
         var axis = x >= y && x >= z ? 0 : y >= z ? 1 : 2;
@@ -35,6 +36,4 @@ public sealed class SceneFocusIndex {
         Visit(this._root);
         return this._root is null ? 0 : best;
     }
-    private static Aabb Union(Aabb a, Aabb b) => new(Math.Min(a.MinX, b.MinX), Math.Min(a.MinY, b.MinY), Math.Min(a.MinZ, b.MinZ),
-        Math.Max(a.MaxX, b.MaxX), Math.Max(a.MaxY, b.MaxY), Math.Max(a.MaxZ, b.MaxZ));
 }

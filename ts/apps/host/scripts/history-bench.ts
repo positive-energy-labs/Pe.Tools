@@ -8,9 +8,11 @@ import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { documentKeySchema, type StatelessRead } from "@pe/host-contracts/agent";
-import { CheckpointHistory } from "@pe/host-core";
+import { NO_INPUTS } from "@pe/host-core/selection";
+import { CheckpointHistory, FactClock } from "@pe/host-core";
 import { checkpointHistoryLayer } from "@pe/host-core/history";
 import { workRoutesLayer } from "@pe/host-core/journal";
+import { spaceObservationsLayer } from "@pe/host-core/space";
 import { Context, Effect, Layer } from "effect";
 import { desktopAuthorityDbLayer, desktopBlobStoreLayer } from "../src/local/index.ts";
 
@@ -56,11 +58,13 @@ const timed = <A, E>(effect: Effect.Effect<A, E>) =>
 const bench = Effect.scoped(
   Effect.gen(function* () {
     const layer = checkpointHistoryLayer.pipe(
+      Layer.provideMerge(spaceObservationsLayer),
       Layer.provideMerge(
         Layer.mergeAll(
           desktopAuthorityDbLayer(join(bundle, "pe.db"), { walCheckpointInterval: "250 millis" }),
           desktopBlobStoreLayer(bundle),
           workRoutesLayer,
+          FactClock.layer(),
         ),
       ),
     );
@@ -89,7 +93,11 @@ const bench = Effect.scoped(
             ranOn: { kind: "fixture", name: "bench" },
             evaluation: `bench-${i}`,
           };
-          yield* history.keep(doc, { read: "ducts.snapshot", argsKey: "{}", answer });
+          yield* history.keep(
+            doc,
+            { read: "ducts.snapshot", argsKey: "{}", answer, inputs: NO_INPUTS },
+            [],
+          );
         }),
       );
       on.push(ms);

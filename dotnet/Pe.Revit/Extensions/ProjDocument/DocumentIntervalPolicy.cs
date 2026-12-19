@@ -1,4 +1,5 @@
 using Pe.Revit.Loader.Documents;
+using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Extensions.ProjDocument;
 
@@ -9,10 +10,8 @@ public readonly record struct IntervalOpacity(bool IsOpaque, string? Reason) {
 }
 
 /// <summary>
-///     The single opacity rule for SDK document edits shared by Space, Families, and DocShadow.
-///     A save moves the revision without changing content; any incomplete change, non-edit transition
-///     (sync/close), gap to the observed basis, or Edit that names zero elements (transaction-group rollback)
-///     is opaque and must force re-acquisition or cache invalidation.
+///     The single opacity rule for SDK document edits shared by Space, Families, Ducts, and DocShadow.
+///     Delegates to <see cref="DocumentIntervalEvaluator" /> so Revit and portable .NET share one rule.
 /// </summary>
 public static class DocumentIntervalPolicy {
     public static bool IsOpaqueEdit(this DocumentChange change) =>
@@ -22,22 +21,32 @@ public static class DocumentIntervalPolicy {
             && change.Modified.Count == 0
             && change.Deleted.Count == 0);
 
+    public static DocumentIntervalKind ToPortable(this DocumentChangeKind kind) => kind switch {
+        DocumentChangeKind.Edit => DocumentIntervalKind.Edit,
+        DocumentChangeKind.Saved => DocumentIntervalKind.Saved,
+        DocumentChangeKind.SavedAs => DocumentIntervalKind.SavedAs,
+        DocumentChangeKind.Synchronized => DocumentIntervalKind.Synchronized,
+        DocumentChangeKind.Closed => DocumentIntervalKind.Closed,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown DocumentChangeKind.")
+    };
+
+    public static DocumentIntervalSnapshot ToPortable(this DocumentInterval interval) =>
+        new(
+            interval.Complete,
+            interval.Changes
+                .Select(c => new DocumentIntervalStep(
+                    c.Before.ToWire(),
+                    c.After.ToWire(),
+                    c.Kind.ToPortable(),
+                    c.Added,
+                    c.Modified,
+                    c.Deleted,
+                    c.Complete))
+                .ToArray()
+        );
+
     public static IntervalOpacity CheckInterval(DocumentInterval interval, DocumentBasis since, DocumentBasis after) {
-        if (!interval.Complete)
-            return IntervalOpacity.Opaque("The edit history since the prior reading is incomplete.");
-        if (interval.Changes.Count == 0)
-            return since == after
-                ? IntervalOpacity.Clear
-                : IntervalOpacity.Opaque("The edit history does not reach the current revision.");
-        if (interval.Changes[^1].After != after)
-            return IntervalOpacity.Opaque("An edit landed after the edit history was read.");
-        foreach (var change in interval.Changes) {
-            if (change.Kind == DocumentChangeKind.Saved) continue;
-            if (change.Kind != DocumentChangeKind.Edit)
-                return IntervalOpacity.Opaque($"The document was {change.Kind}.");
-            if (change.IsOpaqueEdit())
-                return IntervalOpacity.Opaque("An edit named no elements or was incomplete.");
-        }
-        return IntervalOpacity.Clear;
+        var result = DocumentIntervalEvaluator.CheckOpacity(interval.ToPortable(), since.ToWire(), after.ToWire());
+        return result.IsOpaque ? IntervalOpacity.Opaque(result.Reason!) : IntervalOpacity.Clear;
     }
 }

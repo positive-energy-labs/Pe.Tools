@@ -5,7 +5,8 @@ import {
   nativeRequestSchema,
   nativeResponseSchema,
 } from "../native-schemas.ts";
-import type { HostOperationKey, OpRequestOf, OpResponseOf } from "../operation-types.ts";
+import type { HostOps } from "../../generated/host-ops.generated.ts";
+import type { HostOperationKey } from "../operation-types.ts";
 import {
   captureReceiptSchema,
   VIEW_IMAGE_KEY,
@@ -19,8 +20,11 @@ import { executionTargetSchema, type ExecutionTarget } from "./target.ts";
 export const isViewImage = (key: string): key is ViewImageKey =>
   key === VIEW_IMAGE_KEY || key === FOCUSED_VIEW_IMAGE_KEY;
 export type NativeReadOutput<K extends HostOperationKey> = K extends ViewImageKey
-  ? Omit<OpResponseOf<K>, "filePath"> & { capture: CaptureReceipt | null; imageUrl: string | null }
-  : OpResponseOf<K>;
+  ? Omit<HostOps[K]["response"], "filePath"> & {
+      capture: CaptureReceipt | null;
+      imageUrl: string | null;
+    }
+  : HostOps[K]["response"];
 const viewImage = (key: ViewImageKey) => {
   const entry = hostOpCatalog.find((op) => op.key === key)!;
   const json = JSON.parse(entry.responseSchemaJson);
@@ -54,7 +58,7 @@ const nativeArgs = z.object({
   role: role.optional(),
 });
 export type NativeArgs<K extends HostOperationKey> = {
-  request: OpRequestOf<K>;
+  request: HostOps[K]["request"];
   target: ExecutionTarget;
   version?: string;
   role?: z.output<typeof role>;

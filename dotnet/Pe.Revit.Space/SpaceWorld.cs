@@ -7,14 +7,17 @@ namespace Pe.Revit.Space;
 public static class SpaceWorld {
     /// <summary>Retires session acquisition once per document event: SDK close and re-key are the only invalidation routes.</summary>
     public static void Wire(IDocumentTracker documents) {
+        // Bind Pe.Space into the host add-in's load context at startup alongside Pe.Revit.Space so
+        // Revit test assemblies never split Pe.Space type identity across load contexts.
+        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(SceneProjector).TypeHandle);
         documents.Closed += key => {
             GeometryLedger.Closed(key.Value);
-            SessionAcquisition.Closed(key.Value);
+            SpaceAcquisitionStore.Closed(key.Value);
         };
         documents.KeyChanged += (tracked, oldKey) => {
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
             // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
-            SessionAcquisition.Renamed(oldKey.Value, tracked.Key.Value);
+            SpaceAcquisitionStore.Renamed(oldKey.Value, tracked.Key.Value);
         };
     }
 
@@ -53,7 +56,7 @@ public sealed class World {
     private readonly List<Partition> _partitions = [];
     private IReadOnlyList<SourceObservation> _observations = [];
     internal IReadOnlyList<IReadOnlyList<double>>? Reach { get; set; }
-    internal string Representation { get; set; } = "native-mesh";
+    internal SpaceDetail Detail { get; set; } = SpaceDetail.Mesh;
     internal bool AcquisitionRequested { get; set; }
     internal Aabb? QuestionScope { get; set; }
     internal GeometryLedger.Read? Acquisition { get; set; }
@@ -62,6 +65,7 @@ public sealed class World {
     internal bool Reused { get; set; }
     internal RegionRebase? Rebase { get; set; }
     internal IReadOnlyList<SourceObservation> Observations => this._observations;
+    internal EvidenceBasis EvidenceBasis => new(this.HostDocumentKey, this.HostFence, this.CurrentEpoch, this._observations);
     public GeometryCost? GeometryCost => this.Acquisition?.Report();
 
     internal World(string hostKey, Aabb? scope = null, bool curves = true) {
@@ -98,7 +102,7 @@ public sealed class World {
         foreach (var partition in this._partitions)
             partition.Placement = new Placement(this.HostDocumentKey, partition.LinkInstanceUniqueId);
         this._observations = this._partitions.Select(p => new SourceObservation(p.Placement, p.DocumentKey,
-            Revision(p.SessionScope.Basis, Version(p.Doc)), Matrix(p.Transform), SceneSourceState.Loaded, p.SessionScope.Worksets))
+            Revision(p.SessionScope.Basis, Version(p.Doc)), SpaceAcquisitionStore.FrameOf(p.Transform).ToMatrix(), SceneSourceState.Loaded, p.SessionScope.OpenWorksets))
             .Concat(SourceInventory.UnreadObservations(this.HostDocumentKey, this._unread)).ToArray();
         this.BuiltUtc = DateTime.UtcNow;
     }
@@ -128,23 +132,17 @@ public sealed class World {
                 topLevelTransforms[link.UniqueId] = transform;
             nodes.Add(new LinkPlacementNode<Document>(
                 link.Id.Value(), link.UniqueId, type?.Name ?? link.Name, state, attachment,
-                FrameOf(transform), linked, loadedKey, isNestedInHost));
+                SpaceAcquisitionStore.FrameOf(transform), linked, loadedKey, isNestedInHost));
         }
         return nodes;
     }
 
-    private static Frame3 FrameOf(Transform t) => new(
-        new(t.Origin.X, t.Origin.Y, t.Origin.Z),
-        new(t.BasisX.X, t.BasisX.Y, t.BasisX.Z),
-        new(t.BasisY.X, t.BasisY.Y, t.BasisY.Z),
-        new(t.BasisZ.X, t.BasisZ.Y, t.BasisZ.Z));
-
     internal void BuildAll(Document host) {
         this.InitializeSources(host);
         this.AcquisitionRequested = true;
-        var asked = this.AskedRegion(SessionAcquisition.WholeModelReach, curves: true);
+        var asked = this.AskedRegion(SpaceAcquisitionStore.WholeModelReach, curves: true);
         RegionRebase? rebase = null;
-        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach: null, curves: true, out rebase)) {
+        if (!host.IsModifiable && SpaceAcquisitionStore.TryReuseRegion(this, asked, reach: null, curves: true, out rebase)) {
             this.Reused = true;
             this.Rebase = rebase;
             this.Acquisition = new GeometryLedger.Read(this._partitions.Select(ReachPlan.Empty).ToList());
@@ -159,7 +157,7 @@ public sealed class World {
         this.SearchedRegion = recorded;
         if (!host.IsModifiable) {
             var entries = this._partitions.SelectMany(p => p.SessionEntries).ToArray();
-            SessionAcquisition.RecordRegion(recorded, entries, this.BuiltUtc);
+            SpaceAcquisitionStore.RecordRegion(recorded, entries, this.BuiltUtc);
         }
     }
 
@@ -170,7 +168,7 @@ public sealed class World {
         var scope = this.Scope!.Value;
         var asked = this.AskedRegion(scope, this.Curves);
         RegionRebase? rebase = null;
-        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach, this.Curves, out rebase)) {
+        if (!host.IsModifiable && SpaceAcquisitionStore.TryReuseRegion(this, asked, reach, this.Curves, out rebase)) {
             this.Reused = true;
             this.Rebase = rebase;
             this.Acquisition = new GeometryLedger.Read(this._partitions.Select(ReachPlan.Empty).ToList());
@@ -178,7 +176,7 @@ public sealed class World {
         }
         this.Rebase = rebase;
         // Plan every source and CAD ribbon reach before geometry acquisition.
-        var plans = this._partitions.Select(partition => partition.Plan(reach, scope.Corners(), obstacles: true)).ToList();
+        var plans = this._partitions.Select(partition => partition.Plan(reach, scope.Corners())).ToList();
         if (this.Curves) plans = plans.Select(plan => plan.Source.WithImports(plan, scope)).ToList();
         this.Acquisition = new GeometryLedger.Read(plans);
         foreach (var plan in plans) {
@@ -191,7 +189,7 @@ public sealed class World {
             this.SearchedRegion = recorded;
             if (!host.IsModifiable) {
                 var entries = this._partitions.SelectMany(p => p.SessionEntries).ToArray();
-                SessionAcquisition.RecordRegion(recorded, entries, this.BuiltUtc);
+                SpaceAcquisitionStore.RecordRegion(recorded, entries, this.BuiltUtc);
             }
         }
     }
@@ -209,26 +207,21 @@ public sealed class World {
             [],
             this.QuestionScope ?? this.Scope,
             this.Reach,
-            this.Representation,
+            curves ? SpaceDetail.MeshWithCurves : this.Detail,
             this.AcquisitionRequested),
         [], this._observations);
 
+    /// <summary>What these partitions did not read, every deferral folded into one per placement
+    /// (<see cref="SpaceCoverage.CollapseDeferrals(IEnumerable{Omission})" />): a slice stop defers tens of thousands.</summary>
     internal IReadOnlyList<Omission> OmissionsFor(IEnumerable<Partition> partitions) {
         var list = new List<Omission>(SourceInventory.UnreadOmissions(this._observations));
         foreach (var partition in partitions)
             foreach (var acq in partition.Outcomes) {
-                var reason = acq.Outcome switch {
-                    AcquisitionOutcome.Partial => CoverageReason.PartialGeometry,
-                    AcquisitionOutcome.Failed => CoverageReason.FailedGeometry,
-                    AcquisitionOutcome.Deferred => CoverageReason.Deferred,
-                    AcquisitionOutcome.Approximate => CoverageReason.Approximate,
-                    _ => (CoverageReason?)null
-                };
-                if (reason is { } gapReason)
+                if (SpatialEvidenceRules.ToCoverageReason(acq.Outcome) is { } gapReason)
                     list.Add(new Omission(acq.Placement, acq.SubjectUniqueId, gapReason,
                         gapReason == CoverageReason.PartialGeometry ? null : partition.KnownBox(acq.SubjectUniqueId)));
             }
-        return list.Distinct().ToArray();
+        return SpaceCoverage.CollapseDeferrals(list);
     }
 
     /// <summary>Refuses a question this world was not read for: geometry outside its scope was never loaded.</summary>
@@ -242,19 +235,17 @@ public sealed class World {
     internal SpatialEvidence EvidenceFor(IEnumerable<Partition> touched, Filter filter) {
         var seen = touched as IReadOnlyList<Partition> ?? touched.ToList();
         var sources = this._observations;
-        var outcomes = seen.SelectMany(p => p.Outcomes).Where(a => filter.Exclusions is null || !filter.Exclusions.Any(e =>
-            e.Placement == a.Placement && e.SubjectUniqueId == a.SubjectUniqueId
-            && sources.Any(s => s.Placement == a.Placement && s.DocumentKey == e.DocumentKey))).ToArray();
-        var acquisition = outcomes.GroupBy(a => (a.Placement, a.SubjectUniqueId)).Select(g => g.OrderBy(a => a.Outcome switch {
-            AcquisitionOutcome.Failed => 0, AcquisitionOutcome.Partial => 1, AcquisitionOutcome.Deferred => 2,
-            AcquisitionOutcome.Approximate => 3, _ => 4
-        }).First()).ToArray();
-        var gaps = SourceInventory.UnreadCoverageGaps(sources)
-            .Concat(outcomes.Where(a => a.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed or AcquisitionOutcome.Deferred or AcquisitionOutcome.Approximate)
-                .Select(a => new CoverageGap(a.Placement, a.SubjectUniqueId, a.Outcome switch {
-                    AcquisitionOutcome.Partial => CoverageReason.PartialGeometry, AcquisitionOutcome.Failed => CoverageReason.FailedGeometry,
-                    AcquisitionOutcome.Deferred => CoverageReason.Deferred, _ => CoverageReason.Approximate
-                }, 1))).Distinct().ToArray();
+        var outcomes = seen.SelectMany(p => p.Outcomes.Select(a => (Partition: p, Acquisition: a)))
+            .Where(x => filter.Exclusions is null || !filter.Exclusions.Any(e =>
+                e.Placement == x.Acquisition.Placement && e.SubjectUniqueId == x.Acquisition.SubjectUniqueId
+                && sources.Any(s => s.Placement == x.Acquisition.Placement && s.DocumentKey == e.DocumentKey))).ToArray();
+        var acquisition = SpatialEvidenceRules.DeduplicateAcquisitions(outcomes.Select(x => x.Acquisition));
+        // Deferrals fold into one counted, bounded gap per placement; each other gap names its one subject.
+        var gaps = SpaceCoverage.CollapseDeferrals(SourceInventory.UnreadCoverageGaps(sources)
+            .Concat(outcomes.Select(x => (x.Partition, x.Acquisition, Reason: SpatialEvidenceRules.ToCoverageReason(x.Acquisition.Outcome)))
+                .Where(x => x.Reason is not null)
+                .Select(x => new CoverageGap(x.Acquisition.Placement, x.Acquisition.SubjectUniqueId, x.Reason!.Value, 1,
+                    x.Reason == CoverageReason.Deferred ? x.Partition.KnownBox(x.Acquisition.SubjectUniqueId) : null))));
         return new SpatialEvidence(this.HostDocumentKey, this.CurrentEpoch, this.BuiltUtc, SpatialEvidence.HostInternalFt,
             Resolve(seen, filter), sources, acquisition, gaps) {
             GeometryCost = this.GeometryCost,
@@ -272,11 +263,6 @@ public sealed class World {
         catch { return null; }
     }
 
-    private static IReadOnlyList<double> Matrix(Transform t) => [
-        t.BasisX.X, t.BasisX.Y, t.BasisX.Z, 0, t.BasisY.X, t.BasisY.Y, t.BasisY.Z, 0,
-        t.BasisZ.X, t.BasisZ.Y, t.BasisZ.Z, 0, t.Origin.X, t.Origin.Y, t.Origin.Z, 1
-    ];
-
     /// <summary>
     ///     Spells out the gate the verb ran under. A null axis on the filter is replaced by what the
     ///     default actually means: every partition kind in the world, every category the touched
@@ -291,5 +277,5 @@ public sealed class World {
         // Layers are echoed only when they were a gate. Empty means no layer restriction was in
         // force, which the Kinds line already makes decisive: without Curve2D nothing has a layer.
         filter.Layers?.ToList() ?? [],
-        filter.Exclusions?.ToList() ?? [], this.QuestionScope ?? this.Scope, this.Reach, this.Representation, this.AcquisitionRequested);
+        filter.Exclusions?.ToList() ?? [], this.QuestionScope ?? this.Scope, this.Reach, this.Curves ? SpaceDetail.MeshWithCurves : this.Detail, this.AcquisitionRequested);
 }

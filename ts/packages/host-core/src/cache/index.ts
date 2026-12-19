@@ -3,6 +3,7 @@ export {
   DEFAULT_MAX_CACHE_BYTES,
   HEAVY_READ_KINDS,
   HeavyReadCacheLimits,
+  SPACE_SCENE_CACHE_LIMITS,
   bytesCacheCodec,
   cacheKey,
   heavyReadCacheLayer,

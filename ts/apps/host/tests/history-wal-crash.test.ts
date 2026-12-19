@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { documentKeySchema, type DocumentKey, type StatelessRead } from "@pe/host-contracts/agent";
+import { NO_INPUTS } from "@pe/host-core/selection";
 import {
   BlobError,
   BlobStore,
@@ -20,6 +21,7 @@ import {
   Refused,
   sha256Hex,
   type Sha256,
+  FactClock,
 } from "@pe/host-core";
 import {
   HEAVY_READ_KINDS,
@@ -34,6 +36,7 @@ import {
   type CheckpointHistoryLimitsConfig,
 } from "@pe/host-core/history";
 import { workRoutesLayer } from "@pe/host-core/journal";
+import { spaceObservationsLayer } from "@pe/host-core/space";
 import { createCasStore } from "@pe/host-internal/cas";
 import { openPeDb } from "@pe/host-internal/sqlite";
 import { and, eq, gte, lt } from "drizzle-orm";
@@ -77,10 +80,11 @@ const desktopServicesLayer = (
     desktopCacheDbLayer(cachePath),
     desktopBlobStoreLayer(dir),
     workRoutesLayer,
+    FactClock.layer(),
   );
-  const history = historyLimits
-    ? checkpointHistoryLayerWith(historyLimits)
-    : checkpointHistoryLayer;
+  const history = (
+    historyLimits ? checkpointHistoryLayerWith(historyLimits) : checkpointHistoryLayer
+  ).pipe(Layer.provideMerge(spaceObservationsLayer));
   return Layer.mergeAll(heavyReadCacheLayer, history).pipe(Layer.provideMerge(base));
 };
 
@@ -89,11 +93,12 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
     const root = makeTempDir("pe-history-wal-bound-");
     const doc = docKey("wal-bound");
     const basePayload = "x".repeat(4096);
-    const argsPad = "a".repeat(2048);
-    // 2,000 points × ~2.5 KiB kv rows per transaction pushes >20 MiB of SQLite WAL frames across
-    // 40 evenly spaced samples so a missing WAL checkpointer genuinely exceeds WAL_BOUND_BYTES.
-    const totalPoints = 2_000;
-    const sampleEvery = 50;
+    // This proves the WAL bound, not per-ask cost (each ask is a synced commit; BACKLOG
+    // w4-history-ask-sync-cost). 400 points × ~16 KiB kv rows write ~60 MiB per stream through the
+    // WAL and leave a ~13 MiB pe.db, sampled 40 times (2,000 × 2 KiB measured ~180 MiB, 4× the time).
+    const argsPad = "a".repeat(16_384);
+    const totalPoints = 400;
+    const sampleEvery = 10;
     try {
       for (const stream of ["repeat", "distinct"] as const) {
         const dir = join(root, stream);
@@ -114,11 +119,16 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
                   stream === "repeat"
                     ? { stream, body: basePayload }
                     : { stream, seq: i, body: basePayload };
-                yield* history.keep(doc, {
-                  read: "ducts.snapshot",
-                  argsKey: `{"stream":"${stream}","pad":"${argsPad}"}`,
-                  answer: makeAnswer(payload, i + 1, `eval-${stream}-${i}`),
-                });
+                yield* history.keep(
+                  doc,
+                  {
+                    read: "ducts.snapshot",
+                    argsKey: `{"stream":"${stream}","pad":"${argsPad}"}`,
+                    answer: makeAnswer(payload, i + 1, `eval-${stream}-${i}`),
+                    inputs: NO_INPUTS,
+                  },
+                  [],
+                );
                 yield* history.record(doc, { kind: "captured" });
                 if ((i + 1) % sampleEvery === 0) {
                   yield* Effect.promise(() => new Promise((r) => setImmediate(r)));
@@ -164,15 +174,20 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
             const initialDbBytes = fileSize(dbPath);
 
             for (let i = 0; i < 30; i++) {
-              yield* history.keep(doc, {
-                read: "idle.probe",
-                argsKey: `{"seq":${i}}`,
-                answer: makeAnswer(
-                  { seq: i, body: "idle-checkpoint-payload-".repeat(120) },
-                  i + 1,
-                  `idle-${i}`,
-                ),
-              });
+              yield* history.keep(
+                doc,
+                {
+                  read: "idle.probe",
+                  argsKey: `{"seq":${i}}`,
+                  answer: makeAnswer(
+                    { seq: i, body: "idle-checkpoint-payload-".repeat(120) },
+                    i + 1,
+                    `idle-${i}`,
+                  ),
+                  inputs: NO_INPUTS,
+                },
+                [],
+              );
               yield* history.record(doc, { kind: "captured" });
             }
 
@@ -234,11 +249,16 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
               const answer = makeAnswer(payload, version, `eval-${label}-${version}`);
               version++;
 
-              yield* history.keep(doc, {
-                read: "main",
-                argsKey: "{}",
-                answer,
-              });
+              yield* history.keep(
+                doc,
+                {
+                  read: "main",
+                  argsKey: "{}",
+                  answer,
+                  inputs: NO_INPUTS,
+                },
+                [],
+              );
               const point = yield* history.record(doc, { kind: "captured" });
 
               const answerBytes = new TextEncoder().encode(JSON.stringify(answer));
@@ -320,10 +340,16 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
                   expect(err?.code).toBe("corrupt");
                 }
               }
-              expect(
-                Option.isNone(yield* history.at(target.pointId)),
-                `${label}: CheckpointHistory.at refuses corrupt blob`,
-              ).toBe(true);
+              // The point still opens; only the torn answer is a named gap, never its bytes.
+              const torn = Option.getOrThrow(yield* history.at(target.pointId));
+              expect(torn.publications, `${label}: no torn answer served`).toEqual([]);
+              expect(torn.gaps).toEqual([
+                {
+                  role: "publication",
+                  reason: label === "missing" ? "missing" : "corrupt",
+                  subject: "main",
+                },
+              ]);
               expect(
                 Option.isNone(yield* cache.get(target.digestKey, codec)),
                 `${label}: HeavyReadCache.get treats corrupt blob as miss`,
@@ -348,11 +374,16 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
 
             for (const label of ["zero", "truncated"] as const) {
               const target = cases.get(label)!;
-              yield* history.keep(doc, {
-                read: "main",
-                argsKey: "{}",
-                answer: target.answer,
-              });
+              yield* history.keep(
+                doc,
+                {
+                  read: "main",
+                  argsKey: "{}",
+                  answer: target.answer,
+                  inputs: NO_INPUTS,
+                },
+                [],
+              );
               yield* history.record(doc, { kind: "captured" });
               yield* cache.put(target.digestKey, codec, target.payload);
             }
@@ -376,6 +407,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
                 `${label}: healed after CheckpointHistory recapture`,
               ).toBe(true);
               if (Option.isSome(healed)) {
+                expect(healed.value.gaps).toEqual([]);
                 const pub = healed.value.publications.find((p) => p.read === "main");
                 expect(pub?.answer.evaluation).toBe(target.answer.evaluation);
               }
@@ -400,7 +432,9 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       import { join } from "node:path";
       import { Context, Effect, Layer } from "effect";
       import { documentKeySchema } from "@pe/host-contracts/agent";
-      import { CheckpointHistory } from "@pe/host-core";
+      import { NO_INPUTS } from "@pe/host-core/selection";
+      import { spaceObservationsLayer } from "@pe/host-core/space";
+      import { CheckpointHistory, FactClock } from "@pe/host-core";
       import { checkpointHistoryLayer } from "@pe/host-core/history";
       import { workRoutesLayer } from "@pe/host-core/journal";
       import { desktopAuthorityDbLayer } from "./src/local/authority-db.ts";
@@ -412,11 +446,13 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       const doc = documentKeySchema.parse("doc:sigkill");
 
       const layer = checkpointHistoryLayer.pipe(
+      Layer.provideMerge(spaceObservationsLayer),
         Layer.provideMerge(
           Layer.mergeAll(
             desktopAuthorityDbLayer(join(dir, "pe.db"), { walCheckpointInterval: "50 millis" }),
             desktopBlobStoreLayer(dir),
             workRoutesLayer,
+            FactClock.layer(),
           ),
         ),
       );
@@ -438,8 +474,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
                   deps: [],
                   ranOn: { kind: "fixture", name: "sigkill" },
                   evaluation: \`r\${runId}-s\${seq}\`,
-                },
-              });
+                }, inputs: NO_INPUTS }, []);
               yield* history.record(doc, { kind: "captured" });
               seq++;
               if (seq === targetWrites) {
@@ -495,7 +530,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
         });
 
         // Verify SQLite integrity after SIGKILL and read stored publication refs for refusal checks.
-        const pubShaByPoint = new Map<string, Sha256>();
+        const pubShaBySeq = new Map<number, Sha256>();
         const peDb = openPeDb(join(dir, "pe.db"));
         try {
           const check = peDb.raw.prepare("PRAGMA integrity_check").get() as
@@ -506,14 +541,13 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           const pubRows = peDb.db
             .select({ key: historyKv.key, value: historyKv.value })
             .from(historyKv)
-            .where(eq(historyKv.ns, "history_publication"))
+            .where(eq(historyKv.ns, "history_answer"))
             .all();
+          // Answer keys end in the zero-padded seq of the point that first showed the answer.
           for (const row of pubRows) {
-            const sep = row.key.indexOf(":");
-            if (sep <= 0) continue;
-            const pointId = row.key.slice(0, sep);
+            const seq = Number(row.key.slice(row.key.lastIndexOf("\0") + 1));
             const parsed = JSON.parse(row.value) as { readonly blobSha?: string };
-            if (parsed.blobSha) pubShaByPoint.set(pointId, parsed.blobSha as Sha256);
+            if (parsed.blobSha) pubShaBySeq.set(seq, parsed.blobSha as Sha256);
           }
         } finally {
           peDb.close();
@@ -532,7 +566,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
                 totalPointsChecked++;
                 const snap = yield* history.at(pt.id);
                 if (Option.isNone(snap)) {
-                  const sha = pubShaByPoint.get(pt.id);
+                  const sha = pubShaBySeq.get(pt.seq);
                   if (!sha) {
                     totalCorruptServed++;
                     continue;
@@ -611,11 +645,16 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
 
             for (let i = 0; i < 8; i++) {
               const value = { seq: i, body: String(i).repeat(5000) };
-              yield* history.keep(doc, {
-                read: "cap.distinct",
-                argsKey: "{}",
-                answer: makeAnswer(value, i + 1, `cap-${i}`),
-              });
+              yield* history.keep(
+                doc,
+                {
+                  read: "cap.distinct",
+                  argsKey: "{}",
+                  answer: makeAnswer(value, i + 1, `cap-${i}`),
+                  inputs: NO_INPUTS,
+                },
+                [],
+              );
               const exit = yield* Effect.exit(history.record(doc, { kind: "captured" }));
               if (Exit.isSuccess(exit)) {
                 expect(refused, "once full, no later oversized checkpoint slips past the cap").toBe(
@@ -681,10 +720,11 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
             ),
           )
           .all();
-        const pubRows = peDb.db
+        // One answer row per kept point; a refused seal writes none, not even a `withdrawn` one.
+        const answerRows = peDb.db
           .select({ key: historyKv.key })
           .from(historyKv)
-          .where(eq(historyKv.ns, "history_publication"))
+          .where(eq(historyKv.ns, "history_answer"))
           .all();
         const seqRow = peDb.db
           .select({ value: historyKv.value })
@@ -694,7 +734,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           .get();
         expect(pointRows).toHaveLength(kept);
         expect(docPointRows).toHaveLength(kept);
-        expect(pubRows).toHaveLength(kept);
+        expect(answerRows).toHaveLength(kept);
         expect(seqRow?.value).toBe(String(kept));
       } finally {
         peDb.close();

@@ -90,6 +90,9 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
     "/duct-systems",
     "/duct-loss",
     "/settings/machine",
+    "/crossing",
+    "/crossing?pin=00000000-0000-4000-8000-000000000000",
+    "/change-picture",
   ]) {
     expect(claimsPeHttpPath(path), `expected Pe to claim ${path}`).toBe(true);
   }

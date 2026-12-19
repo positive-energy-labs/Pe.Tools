@@ -114,6 +114,16 @@ public sealed class DocShadowTests {
 
         Assert.That(shadow.TryGet(1, out _), Is.True);
     }
+
+    [Test]
+    public void Unresolved_element_clears_cached_families_matching_relevance() {
+        var shadow = new DocShadow();
+        shadow.Store(Record(1));
+
+        shadow.Apply(Delta(modified: [77]), _ => new DeltaImpact(null, true, true, Unresolved: true));
+
+        Assert.That(shadow.CachedFamilyCount, Is.Zero);
+    }
 }
 
 /// <summary>The verdict rule over a synthetic SDK interval: opacity first, then the element table's impacts.</summary>

@@ -2,6 +2,10 @@
  * A real desktop host for Space tests: `desktopHostLayer` + `makePeAppLayer` on a loopback port, real
  * `pe.db`, cache and CAS under one state folder (reopened by the next boot), the real built
  * `Pe.Space.Runner`, and a scripted Revit transport that counts every exchange it is asked for.
+ *
+ * The scripted roster speaks as SDK `0.1.0-beta.248` does: top-level documents only, each with
+ * `hosts: []`, and never a row for a loaded link. The links loaded in the host are what Revit
+ * answers to `revit.detail.space-status` (its sources as a capture records them).
  */
 import { NodeHttpServer } from "@effect/platform-node";
 import {
@@ -38,17 +42,45 @@ import {
   type DesktopHostConfigValue,
 } from "../src/desktop-config.ts";
 import { desktopSpaceRunnerLayer } from "../src/local/index.ts";
+import type { RehearsalWorkerCli } from "../src/local/rehearsal-worker.ts";
 import type { mintContext } from "../src/page-identity.ts";
-import { settle } from "./effect-test.ts";
+import { settle } from "./settle.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
 
 const SESSION = "revit-space-session";
 const encoder = new TextEncoder();
 type Context_ = ReturnType<typeof mintContext>;
 
+/** One link loaded in the host document, at its own opening and revision. */
+/**
+ * One link placement as Revit reads it (C# `SourceObservation`): the document it places, at which
+ * opening and revision, under which instance and transform. A capture binds every field, so a test
+ * names the placements and transforms its captures read (`inst-a`, `inst-b`, ... and identity when
+ * omitted). `unloaded` is a placement Revit reads with no document; `basis: false` is a loaded row
+ * Revit reports without the basis a capture needs (an incomplete reading). `version` is the
+ * document's version GUID (`lv1` when omitted, as the snapshot fixtures record it).
+ */
+interface RosterLink {
+  readonly key: string;
+  readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
+  readonly revision: number;
+  readonly version?: string;
+  readonly placement?: string;
+  readonly toHost?: ReadonlyArray<number>;
+  readonly unloaded?: boolean;
+  readonly basis?: false;
+}
+export interface RosterState {
+  readonly revision: number;
+  readonly links: ReadonlyArray<RosterLink> | null;
+}
+
 export interface WireLog {
+  /** Every native exchange except the link read (`revit.detail.space-status`), counted apart. */
   readonly count: () => number;
   readonly keys: () => ReadonlyArray<string>;
+  /** The link reads Space made: one per live state it weighed captures against. */
+  readonly linkReads: () => number;
 }
 
 const sessionRef = (): RevitSessionRef => ({
@@ -71,14 +103,34 @@ const waitFor = async (check: () => Promise<boolean>, what: string) => {
 
 export async function bootSpaceHost(options: {
   readonly stateRoot: string;
+  /**
+   * A seed for a real host names that host's own state root here, and the host keeps its caches and
+   * blobs where a desktop host does, so the real host restarted over the same root opens them.
+   * Unnamed, state lives under `<stateRoot>/state` with the cache and blobs at its top, for tests
+   * that evict or remove them by path.
+   */
+  readonly desktopRoot?: string;
   readonly doc: string;
+  /** Optional on-disk path reported for the open document (defaults to `/models/Space.rvt`). */
+  readonly docPath?: string;
   readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
   /** Whether a Revit session with the document open is in the roster at boot. */
   readonly sessions: boolean;
+  /** A second session holding another open copy, sorted by session id in the real fleet. */
+  readonly copy?: { sessionId: string; fence: RosterLink["fence"] };
   /** The op result for a dispatched native key, or null for an empty result. */
   readonly reply: (key: string, body: unknown) => unknown;
+  /** The detached rehearsal worker's CLI; the real `pe-revit` CLI when absent. */
+  readonly rehearsalWorkerCli?: Layer.Layer<RehearsalWorkerCli>;
+  /**
+   * The model Revit reports: the host document's change revision (its roster row, read at boot and
+   * on every `rosterChanged()`) and the links loaded in it, which Revit reports whenever Space reads
+   * its sources (`revit.detail.space-status`). `links: null` is a Revit that cannot report them (the
+   * read fails). Default: revision 9 and no links.
+   */
+  readonly roster?: () => RosterState;
 }) {
-  const stateDir = join(options.stateRoot, "state");
+  const stateDir = options.desktopRoot ?? join(options.stateRoot, "state");
   const userHome = join(options.stateRoot, "user-home");
   const firmHome = join(options.stateRoot, "firm");
   for (const dir of [stateDir, userHome, firmHome]) mkdirSync(dir, { recursive: true });
@@ -98,38 +150,119 @@ export async function bootSpaceHost(options: {
   };
 
   const exchanged: string[] = [];
-  const docFrame = (seq: number) =>
-    JSON.stringify({
-      incarnationId: options.fence.incarnationId,
+  let linkReads = 0;
+  const rosterState = options.roster ?? (() => ({ revision: 9, links: [] }));
+  const docFrame = (seq: number, fence = options.fence) => {
+    const { revision } = rosterState();
+    return JSON.stringify({
+      event: "snapshot",
+      incarnationId: fence.incarnationId,
       seq,
       documents: [
         {
-          openId: options.fence.openId,
+          openId: fence.openId,
           key: options.doc,
           source: options.doc,
-          fence: options.fence,
+          fence,
           title: "Space.rvt",
-          path: "/models/Space.rvt",
+          path: options.docPath ?? "/models/Space.rvt",
           isActive: true,
           isFamilyDocument: false,
-          changeRevision: 9,
+          changeRevision: revision,
           projectHome: null,
+          hosts: [],
         },
       ],
     });
+  };
+  /** Revit's sources now, as `SpaceView.Status` reports them: the host, then each loaded link. */
+  const status = () => {
+    const { revision, links } = rosterState();
+    if (links === null) return null;
+    const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const observed = (l: RosterLink, link: string | null, version = l.version ?? "lv1") =>
+      l.unloaded
+        ? {
+            placement: { hostDocumentKey: options.doc, linkUniqueId: link },
+            documentKey: l.key,
+            revision: { kind: "unavailable", reason: "source-unread" },
+            toHost: l.toHost ?? IDENTITY,
+            availability: "unloaded",
+            openWorksets: "",
+          }
+        : {
+            placement: { hostDocumentKey: options.doc, linkUniqueId: link },
+            documentKey: l.key,
+            revision: {
+              kind: "observed",
+              changeRevision: l.revision,
+              version,
+              opening: l.fence,
+              ...(l.basis === false
+                ? {}
+                : { basis: { key: l.key, source: l.key, fence: l.fence, revision: l.revision } }),
+            },
+            toHost: l.toHost ?? IDENTITY,
+            availability: "loaded",
+            openWorksets: "",
+          };
+    return {
+      evidence: {
+        documentKey: options.doc,
+        revision,
+        sources: [
+          observed({ key: options.doc, fence: options.fence, revision }, null, "v1"),
+          ...links.map((l, i) => observed(l, l.placement ?? `inst-${String.fromCharCode(97 + i)}`)),
+        ],
+      },
+    };
+  };
+  let rosterSeq = 0;
   const sse = await settle(Queue.unbounded<string>());
-  await settle(Queue.offer(sse, docFrame(0)));
+  await settle(Queue.offer(sse, docFrame(rosterSeq)));
   const roster = await settle(
     Queue.unbounded<{ sessions: ReadonlyArray<RevitSessionRef>; complete: true }>(),
   );
-  await settle(
-    Queue.offer(roster, { sessions: options.sessions ? [sessionRef()] : [], complete: true }),
-  );
+  const sessions = options.sessions ? [sessionRef()] : [];
+  const copyEvents = await settle(Queue.unbounded<string>());
+  if (options.copy) {
+    const first = sessionRef();
+    sessions.push({
+      ...first,
+      sessionId: options.copy.sessionId,
+      sdkSessionId: "sdk-copy",
+      process: { ...first.process, id: first.process.id + 1, instanceId: "inst-copy" },
+    });
+    await settle(Queue.offer(copyEvents, docFrame(0, options.copy.fence)));
+  }
+  await settle(Queue.offer(roster, { sessions, complete: true }));
   const exchange = (_sessionId: string, request: WireRequest) => {
     const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
     const key = String(body.key ?? "");
-    exchanged.push(key || request.path);
     const requestId = String(body.requestId ?? "");
+    if (key === "revit.detail.space-status") {
+      linkReads++;
+      const result = status();
+      return Effect.succeed(
+        result
+          ? {
+              status: 200,
+              body: encoder.encode(JSON.stringify({ requestId, key, verdict: "ok", result })),
+            }
+          : {
+              status: 500,
+              body: encoder.encode(
+                JSON.stringify({
+                  requestId,
+                  key,
+                  verdict: "failed",
+                  error: { code: "space.status", message: "Revit could not read its links" },
+                }),
+              ),
+            },
+      );
+    }
+    exchanged.push(key || request.path);
     const result =
       key === "host.ops.catalog"
         ? { hostContractVersion: HOST_CONTRACT_VERSION, keys: ["host.ops.catalog"] }
@@ -143,7 +276,7 @@ export async function bootSpaceHost(options: {
     RevitTransport,
     RevitTransport.of({
       roster: Stream.fromQueue(roster),
-      events: () => Stream.fromQueue(sse),
+      events: (id) => Stream.fromQueue(id === SESSION ? sse : copyEvents),
       exchange,
     }),
   );
@@ -159,11 +292,16 @@ export async function bootSpaceHost(options: {
     readRuntime,
     ports: {
       authorityDb: { path: dbPath },
-      cacheDb: { path: join(stateDir, "cache.db") },
-      blobs: { rootDir: join(stateDir, "blobs") },
+      ...(options.desktopRoot
+        ? {}
+        : {
+            cacheDb: { path: join(stateDir, "cache.db") },
+            blobs: { rootDir: join(stateDir, "blobs") },
+          }),
       revitTransportLayer: transport,
       principalVerifier: { port: () => port },
-      spaceRunner: desktopSpaceRunnerLayer({ command: { executable: RUNNER_BINARY } }),
+      spaceRunner: desktopSpaceRunnerLayer({ config, command: { executable: RUNNER_BINARY } }),
+      ...(options.rehearsalWorkerCli ? { rehearsalWorkerCli: options.rehearsalWorkerCli } : {}),
     },
   });
   const { routes, services } = makePeAppLayer(
@@ -214,6 +352,11 @@ export async function bootSpaceHost(options: {
   const documentOpen = async () =>
     (await settle(fleet.roster)).documents.some((d) => d.act.key === options.doc);
   if (options.sessions) await waitFor(documentOpen, "the Revit document to open");
+  const openings = async () =>
+    (await settle(fleet.roster)).documents
+      .filter((d) => d.act.key === options.doc)
+      .map((d) => d.act.fence.openId);
+  if (options.copy) await waitFor(async () => (await openings()).length === 2, "both copies");
   const baseUrl = `http://127.0.0.1:${port}`;
   const headers = (who: Context_) => ({
     "content-type": "application/json",
@@ -223,12 +366,26 @@ export async function bootSpaceHost(options: {
 
   return {
     stateDir,
-    wire: { count: () => exchanged.length, keys: () => [...exchanged] } satisfies WireLog,
-    http: async (path: string, body: unknown, who: Context_, target?: { document: string }) => {
+    dbPath,
+    baseUrl,
+    openings,
+    wire: {
+      count: () => exchanged.length,
+      keys: () => [...exchanged],
+      linkReads: () => linkReads,
+    } satisfies WireLog,
+    http: async (
+      path: string,
+      body: unknown,
+      who: Context_,
+      target?: { document: string },
+      extra: Record<string, string> = {},
+    ) => {
       const res = await fetch(`${baseUrl}${path}`, {
         method: "POST",
         headers: {
           ...headers(who),
+          ...extra,
           ...(target
             ? {
                 [HOST_RPC_DOCUMENT_KEY_HEADER]: target.document,
@@ -245,8 +402,8 @@ export async function bootSpaceHost(options: {
       } catch {}
       return { status: res.status, text, json };
     },
-    get: async (path: string, who: Context_) => {
-      const res = await fetch(`${baseUrl}${path}`, { headers: headers(who) });
+    get: async (path: string, who: Context_, extra: Record<string, string> = {}) => {
+      const res = await fetch(`${baseUrl}${path}`, { headers: { ...headers(who), ...extra } });
       return { status: res.status, bytes: new Uint8Array(await res.arrayBuffer()) };
     },
     mcp: async () => {
@@ -296,6 +453,18 @@ export async function bootSpaceHost(options: {
           return { isError: Boolean(rpc.result?.isError || parsed.isError), parsed, text };
         },
       };
+    },
+    /**
+     * Revit reports `roster()` anew (a snapshot frame); waits until the host's roster holds its host
+     * revision. A link change alone moves no roster row: only the next link read sees it.
+     */
+    rosterChanged: async () => {
+      const { revision } = rosterState();
+      await settle(Queue.offer(sse, docFrame(++rosterSeq)));
+      await waitFor(async () => {
+        const { documents } = await settle(fleet.roster);
+        return documents.find((d) => d.act.key === options.doc)?.changeRevision === revision;
+      }, "the roster to report the new model state");
     },
     /** A Revit session with the document open joins the roster; waits until the wire is quiet. */
     connectRevit: async () => {

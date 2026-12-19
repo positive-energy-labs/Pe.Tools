@@ -38,7 +38,11 @@ import type {
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
-import { documentChangeSpanSchema, sameOpenFence } from "@pe/host-contracts/agent";
+import {
+  documentChangeSpanSchema,
+  sameOpenFence,
+  SPACE_PROPOSALS_ROUTE,
+} from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { productPathNames } from "@pe/host-contracts/contracts";
 // The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
@@ -46,6 +50,7 @@ import { command, opAttempt } from "../../../host-internal/src/sqlite/schema-jou
 import { hostFact } from "../../../host-internal/src/sqlite/schema-facts.ts";
 import { kv } from "../../../host-internal/src/sqlite/schema-meta.ts";
 import { homeWrite } from "../homes/schema.ts";
+import { notReality } from "../rehearsal/trial.ts";
 import {
   AuthorityDb,
   BlobStore,
@@ -76,10 +81,12 @@ import {
   type RetirementCellSpec,
   type StepRecovery,
   type StepRunner,
+  type WorkPut,
   type WriteEvidence,
 } from "../services.ts";
 import { readBoundAuthority, readConfirmationToken } from "./confirmation.ts";
 import { FactClock } from "../reads/fact-clock.ts";
+import { workInput } from "../selection/inputs.ts";
 import { sha256Hex } from "../sha256.ts";
 import { canonicalJson, sameJson, workAddress } from "./json.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
@@ -88,7 +95,7 @@ import {
   landedMoves,
   listWorks,
   moveWorks,
-  putWork,
+  putWorks,
   readWork,
   restoreWork,
   retireRoutes,
@@ -876,6 +883,12 @@ export function makeWorkRoutes(): WorkRoutes["Service"] {
   >();
   return WorkRoutes.of({
     check: (route, doc) => {
+      if (route === SPACE_PROPOSALS_ROUTE)
+        return new Refused({
+          problem: "work.alternative-only",
+          status: 409,
+          message: "Stage spatial proposals on a design alternative revision.",
+        });
       const problem = rules.get(route)?.check(doc);
       return problem
         ? new Refused({ problem: "work.invalid", message: problem, status: 422 })
@@ -963,6 +976,8 @@ export const makeJournal = () =>
           const oldest = recordedHistory.values().next().value;
           if (oldest !== undefined) recordedHistory.delete(oldest);
         }
+        // Never aborts the write it follows. A refusal is not swallowed: History persists it as the
+        // document's `stopped` reason (served as the History list `problem`) and logs it there.
         yield* Effect.forkIn(
           history
             .record(draft.target.key, { kind: "write", receipt: draft.id })
@@ -1248,7 +1263,10 @@ export const makeJournal = () =>
                     status: CANCELLED,
                   })
                 : null);
-            const refusal = stopped ?? (route instanceof Refused ? route : null);
+            // Rehearsal elements never address a real write (ADR 0075): every step's exact payload,
+            // checked as it is sent, whatever command built it.
+            const refusal =
+              stopped ?? (route instanceof Refused ? route : null) ?? notReality(spec.input);
             const step: Step = {
               id: stepId,
               key: spec.key,
@@ -2048,6 +2066,8 @@ export const makeJournal = () =>
           const stored = yield* db
             .read((tx) => readWork(tx, key, workRoutes))
             .pipe(Effect.mapError(storage));
+          // The stamper: the exact revision and content this answer consumed, frozen beside it.
+          yield* (yield* FeedDeps).consume(workInput(key, stored.revision, stored.doc));
           return { doc: stored.doc, revision: stored.revision };
         }),
       history: (key) =>
@@ -2090,15 +2110,29 @@ export const makeJournal = () =>
       );
     };
 
+    /** Every put or none, in one transaction; a fact for each Work whose revision moved. */
+    const publish = (
+      label: string,
+      puts: ReadonlyArray<{ readonly key: WorkKey; readonly update: WorkPut }>,
+      by: Writer,
+    ) =>
+      guarded(label, by, (tx, caller, at) => {
+        const before = puts.map(({ key }) => readWork(tx, key, workRoutes).revision);
+        const stored = putWorks(tx, puts, caller, workRoutes, at);
+        if (stored instanceof Refused) return stored;
+        return stored.map((entry, i) => {
+          const key = puts[i]!.key;
+          if (entry.revision !== before[i]) published(tx, key, entry.revision, at);
+          return { key, doc: entry.doc, revision: entry.revision };
+        });
+      });
+
     const workWrite = WorkWrite.of({
       put: (key, update, by) =>
-        guarded("work.put", by, (tx, caller, at) => {
-          const before = readWork(tx, key, workRoutes).revision;
-          const stored = putWork(tx, key, update, caller, workRoutes, at);
-          if (stored instanceof Refused) return stored;
-          if (stored.revision !== before) published(tx, key, stored.revision, at);
-          return { doc: stored.doc, revision: stored.revision };
-        }),
+        publish("work.put", [{ key, update }], by).pipe(
+          Effect.map(([written]) => ({ doc: written!.doc, revision: written!.revision })),
+        ),
+      putAll: (puts, by) => publish("work.put-all", puts, by),
       undo: (key, by, options) =>
         guarded("work.undo", by, (tx, caller, at) => {
           const stored = restoreWork(tx, key, options ?? {}, caller, workRoutes, at);

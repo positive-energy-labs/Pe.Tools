@@ -81,24 +81,23 @@ public sealed class SpaceReplayTests {
         IReadOnlyList<EncodedGeometryChunk>? encodedChunks = null,
         IReadOnlyList<Omission>? omissions = null,
         IReadOnlyList<CoverageGap>? coverage = null,
-        Resolved? rulesOverride = null,
+        SpaceCaptureRules? rulesOverride = null,
+        SpaceDetail detail = SpaceDetail.Mesh,
         long revision = 9
     ) {
         var box = reach ?? DefaultReach;
         var srcObs = sources ?? [HostObs(revision)];
         var kinds = (placedSources?.Select(s => s.Kind).Distinct().ToArray()
             ?? srcObs.Select(s => s.Placement.LinkUniqueId is null ? SourceKind.Host : SourceKind.RevitLink).Distinct().ToArray());
-        var rules = rulesOverride ?? new Resolved(
+        var rules = rulesOverride ?? new SpaceCaptureRules(
             kinds,
             [],
             [PrimKind.Solid, PrimKind.Mesh],
             [],
             [],
-            box,
-            [Corners(box)],
-            "native-mesh",
-            AcquisitionRequested: true);
-        var region = new SearchedRegion("host-doc", OpenFence, revision, box, rules, omissions ?? [], srcObs);
+            AcquisitionRequested: detail != SpaceDetail.Outline);
+        var basis = new EvidenceBasis("host-doc", OpenFence, revision, srcObs);
+        var searched = new SpaceSearch([box], detail, rules, omissions ?? []);
         var pSources = placedSources ?? [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [])];
         var chunkList = encodedChunks ?? [];
         var snapshot = new SpaceObservationSnapshot(
@@ -107,7 +106,8 @@ public sealed class SpaceReplayTests {
             FixedObservedAt,
             SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt,
-            region,
+            basis,
+            [searched],
             coverage ?? [],
             pSources,
             chunkList.Select(c => c.Ref).ToArray());
@@ -275,12 +275,13 @@ public sealed class SpaceReplayTests {
         Assert.That(sweepGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
 
         // Disjoint multi-box scene (two focus boxes, not one complete covering box) cannot certify the gap between them!
-        var croppedRules = snap.Region.Rules with {
-            Reach = [Corners(new Aabb(0, 0, 0.5, 10, 20, 11.5)), Corners(new Aabb(22, 0, 0.5, 32, 20, 11.5))]
+        var disjointSnap = snap with {
+            Searches = [
+                snap.Searches.Single() with { Boxes = [new Aabb(0, 0, 0.5, 10, 20, 11.5), new Aabb(22, 0, 0.5, 32, 20, 11.5)] }
+            ]
         };
-        var (croppedSnap, _) = BuildSnapshot(reach: DefaultReach, rulesOverride: croppedRules);
         var croppedGap = SpaceReplay.Execute(
-            new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, croppedSnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
+            new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, disjointSnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
             chunks);
         Assert.That(croppedGap.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(croppedGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
@@ -305,6 +306,9 @@ public sealed class SpaceReplayTests {
         Assert.That(sweepResp.Clearance!.Segments.Single().Verdict, Is.EqualTo("HIT"));
         Assert.That(sweepResp.Clearance.Segments.Single().SurfaceObservation, Is.EqualTo("enclosed-in-solid"));
         Assert.That(sweepResp.Clearance.Segments.Single().Nearest!.UniqueId, Is.EqualTo("solid-enclosing"));
+        Assert.That(sweepResp.Clearance.Segments.Single().MinGapFt, Is.EqualTo(-5.0).Within(1e-6));
+        Assert.That(sweepResp.Clearance.MinClearanceFt, Is.EqualTo(-5.0).Within(1e-6));
+        Assert.That(sweepResp.Clearance.Obstructions!.Single().DistanceFt, Is.EqualTo(-5.0).Within(1e-6));
 
         // Point containment inside vs outside closed solid.
         var insideResp = SpaceReplay.Execute(
@@ -409,8 +413,8 @@ public sealed class SpaceReplayTests {
             chunks);
         Assert.That(wsGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.IncompatibleRevision));
 
-        // 5. Overview/proxy representation cannot certify clearance -> BroaderRules gap.
-        var (overviewSnap, _) = BuildSnapshot(rulesOverride: goodSnap.Region.Rules with { Representation = "overview" });
+        // 5. Outline/overview detail cannot certify mesh clearance -> BroaderRules gap.
+        var (overviewSnap, _) = BuildSnapshot(detail: SpaceDetail.Outline);
         var overviewGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, overviewSnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
             chunks);

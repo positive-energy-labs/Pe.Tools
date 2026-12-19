@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
 import type { hostOpSafety } from "../../generated/host-ops.generated.ts";
-import type { HostOperationKey } from "../operation-types.ts";
+import type { HostOperationKey, HostOwnedNativeKey } from "../operation-types.ts";
 import { nativeAxes, type CatalogAxes } from "./catalog.ts";
 import {
   nativeReadInput,
@@ -47,12 +47,16 @@ export interface ReadContract<
 const costs = ["Cheap", "Bounded", "Expensive", "Mutation"] as const;
 export type Safety = typeof hostOpSafety;
 /** The generated effect admits Read and TransactRead keys. */
-export type CatalogReadKey = {
-  [K in keyof Safety]: Safety[K] extends { effect: "Read" } | { effect: "TransactRead" }
-    ? K
-    : never;
-}[keyof Safety] &
-  HostOperationKey;
+export type CatalogReadKey = Exclude<
+  {
+    [K in keyof Safety]: Safety[K] extends { effect: "Read" } | { effect: "TransactRead" }
+      ? K
+      : never;
+  }[keyof Safety] &
+    HostOperationKey,
+  // A host-owned native key has one caller, its host operation's dispatch (`RevitRead.owned`).
+  HostOwnedNativeKey
+>;
 // Only `native()` writes this table, under the handle's own key, so the key says which handle it is.
 const nativeHandles = new Map<string, AnyReadHandle>();
 const mintedFor = <K extends CatalogReadKey>(
@@ -71,6 +75,7 @@ export function native<K extends CatalogReadKey>(
   const made = nativeHandles.get(key);
   if (mintedFor(made, key)) return made;
   const op = hostOpCatalog.find((op) => op.key === key);
+  // `hostOpCatalog` is public natives only: a host-owned native is no catalog Read either.
   if (!op || !(op.effect === "Read" || op.effect === "TransactRead"))
     throw Error(`Not a catalog Read: ${key}`);
   const { subject, touches, effect, cost, cardinality, rollsBack } = nativeAxes(op);

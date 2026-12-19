@@ -185,6 +185,9 @@ type CommandDependencies = PodDependencies &
     families?: FamiliesReader["Service"];
     pictures: PictureCaptureStore["Service"];
     workspace: RouteWorkspace;
+    placementBuild: Effect.Success<
+      typeof import("./local/build-dispatch.ts").dispatchPlacementBuild
+    >;
     homesServices: Context.Context<HomesServices>;
     findings?: FindingsRuntimeValue;
   };
@@ -260,6 +263,7 @@ export function bindCommandRuntime(
         deps.workspace.publish(work, work.route, by, patches, revision, receipt),
       readWork: (work) => deps.workspace.read(work, work.route),
     }),
+    "placement.build.apply": deps.placementBuild,
     "machine.bootstrap": bootstrapExecutor(deps.config),
     "work.start": workStartExecutor(deps.workspace, deps.config),
     "page.publish": pagePublicationExecutor(productPagesRoots, origin, pageLibrary, {

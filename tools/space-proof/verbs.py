@@ -33,6 +33,18 @@ PINS = HERE / "verbs-requests.json"
 
 # ---------------------------------------------------------------- requests (pure)
 
+def space_ask(doc, verb, request):
+    """The one Space dispatch: a live `space.query` ask. The host acquires only the missing region
+    through revit.detail.space-scene and Pe.Space answers; the retired revit.detail.space-<verb> ops are gone."""
+    return {"documentKey": doc, "question": {"kind": verb, verb: request}}
+
+
+def space_answer(resp):
+    """The verb answer of a `space.query` reply; None when it gapped or the call failed."""
+    r = (resp or {}).get("response") or {}
+    return r.get("answer") if r.get("status") == "answered" else None
+
+
 def build_requests(picks, pad_ft=10.0):
     """Two requests per verb per picked duct, all in host internal feet. Sweep runs along the duct excluding itself; the others look
     at the same neighbourhood. Returns an ordered list of {id, verb, idx, request}."""
@@ -213,7 +225,7 @@ def run_variant(variant, name, args, out, results, pins):
         if args.first_only or light:
             reqs = [r for r in reqs if r["idx"] == 0]
         for r in reqs:
-            (ev / f"req-{r['id']}.json").write_text(json.dumps(r["request"]), encoding="utf8")
+            (ev / f"req-{r['id']}.json").write_text(json.dumps(space_ask(s.doc, r["verb"], r["request"])), encoding="utf8")
         proc["requests"] = [r["id"] for r in reqs]
         proc["packAfterOpen"] = pack_state()
         # pass 1 is first touch in the process; passes 2..repeats+1 repeat it (spread needs several)
@@ -223,15 +235,15 @@ def run_variant(variant, name, args, out, results, pins):
                 peak = R.Peak(s.pid)
                 peak.start()
                 tag = f"{r['id']}-p{pas}"
-                code, resp, wall = s.pea(tag, ["host", "call", "--key", f"revit.detail.space-{r['verb']}", "--document-key", s.doc, "--request-file", str(ev / f"req-{r['id']}.json"), "--verbosity", "full"])
+                code, resp, wall = s.pea(tag, ["host", "call", "--key", "space.query", "--request-file", str(ev / f"req-{r['id']}.json"), "--verbosity", "full"])
                 peak.stop_ = True
                 after = ps.memory_info().private
                 mod = s.modified()
                 read = {"id": r["id"], "verb": r["verb"], "pass": pas, "file": f"{s.n:03d}-{tag}.stdout", "wallS": round(wall, 2), "privateBefore": before, "privateAfter": after,
                         "privatePeak": max(peak.peak, after), "deltaMiB": round((after - before) / MIB, 1), "isModified": mod,
-                        "elapsedMs": (resp or {}).get("elapsedMs"), "queryMs": ((resp or {}).get("response") or {}).get("ms")}
+                        "elapsedMs": (resp or {}).get("elapsedMs"), "queryMs": (space_answer(resp) or {}).get("ms")}
                 proc["reads"].append(read)
-                if code != 0 or resp is None or "response" not in resp:
+                if code != 0 or space_answer(resp) is None:
                     read["error"] = json.dumps({k: v for k, v in (resp or {}).items() if k not in ("operation", "resolvedTarget")})[:1500] if resp else f"pea exit {code}"
                     raise RuntimeError(f"{tag}: {read['error'][:400]}")
                 if mod is None or any(mod):
@@ -326,7 +338,7 @@ def answers(d, res, variant, pas=1, model=None):
                 path = next((d / "ev" / p.get("model", res["run"]["model"]) / variant).glob(f"*-{tag}.stdout"))
                 text = path.read_text(encoding="utf8")
                 resp = json.loads(text[text.index("{"):])
-                out[r["id"]] = (r["verb"], resp["response"])
+                out[r["id"]] = (r["verb"], space_answer(resp))
     return out
 
 
@@ -460,11 +472,11 @@ def run_witness(args, out, results, pins):
             excl, ambiguous = exclusion_ids(cand, r["request"]["filter"]["excludeElementIds"][0])
             req = {**r["request"], "filter": {"excludeElementIds": excl}}
             rf = ev / f"req-{r['id']}-witness.json"
-            rf.write_text(json.dumps(req), encoding="utf8")
-            code, resp, wall = s.pea(f"{r['id']}-witness", ["host", "call", "--key", "revit.detail.space-census", "--document-key", s.doc, "--request-file", str(rf), "--verbosity", "full"])
-            if resp is None or "response" not in resp:
+            rf.write_text(json.dumps(space_ask(s.doc, "census", req)), encoding="utf8")
+            code, resp, wall = s.pea(f"{r['id']}-witness", ["host", "call", "--key", "space.query", "--request-file", str(rf), "--verbosity", "full"])
+            if space_answer(resp) is None:
                 raise RuntimeError(f"{r['id']} witness census: exit {code} {json.dumps(resp)[:500] if resp else None}")
-            a = analyze_witness(cand, bucket_sums(main_ans[r["id"]][1]) if r["id"].startswith("census") and r["id"] in main_ans else {}, bucket_sums(scoped_ans[r["id"]][1]) if r["id"].startswith("census") and r["id"] in scoped_ans else {}, bucket_sums(resp["response"]))
+            a = analyze_witness(cand, bucket_sums(main_ans[r["id"]][1]) if r["id"].startswith("census") and r["id"] in main_ans else {}, bucket_sums(scoped_ans[r["id"]][1]) if r["id"].startswith("census") and r["id"] in scoped_ans else {}, bucket_sums(space_answer(resp)))
             a.update({"region": r["request"]["box"], "candidates": len(cand), "excludedIds": len(excl), "ambiguousIdsKept": ambiguous,
                       "intersecting": sum(x[5] for x in cand), "intersectingGrown": sum(x[6] for x in cand), "noGeometryCandidates": sum(1 for x in cand if x[4] == 0)})
             out_analysis[r["id"]] = a
