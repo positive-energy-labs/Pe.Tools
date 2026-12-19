@@ -1,8 +1,8 @@
 /**
- * The J8 world (MAP J8), shared by the real-host proof (`j8-alternative-space.test.ts`) and the
- * browser journey's seed (`scripts/j8-seed.ts`): one host duct and one fan seen through two link
- * placements (east at identity, west shifted 30 ft), plus the J8 proposals — move the east fan into
- * the aisle at x = 14, replace the duct with a run at x = 24 and add a pipe that crosses it.
+ * The J8 world (MAP J8) for the browser journey's seed (`scripts/j8-seed.ts`): one host duct and
+ * one fan seen through two link placements (east at identity, west shifted 30 ft), plus the J8
+ * proposals — move the east fan into the aisle at x = 14, replace the duct with a run at x = 24 and
+ * add a pipe that crosses it.
  */
 import { encodeSolidBoxChunk, IDENTITY } from "./space-fixtures.ts";
 import {
@@ -15,9 +15,9 @@ import {
   snapshotOf,
 } from "./space-snapshot-fixtures.ts";
 
-export { DOC, FENCE, LINK };
+export { DOC, FENCE };
 export const basis = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
-export const shift = (dx: number) => [...IDENTITY.slice(0, 12), dx, 0, 0, 1];
+const shift = (dx: number) => [...IDENTITY.slice(0, 12), dx, 0, 0, 1];
 /** The roster Revit reports while the J8 world is read: host revision 9, the link at 5 placed east
  * (identity) and west (30 ft), exactly as its capture records them. */
 export const J8_ROSTER = {
@@ -58,31 +58,17 @@ export const snapshot = snapshotOf({
   ],
   chunks: [fan.ref, duct.ref],
 });
-export const placement = (linkUniqueId: string | null) => ({
+const placement = (linkUniqueId: string | null) => ({
   hostDocumentKey: DOC,
   linkUniqueId,
 });
-/** A 0.5 ft square vertical sweep through (x, 10) from z = 2 to z = 8: x = 14 is the aisle. */
-export const cross = (x: number) => ({
-  kind: "clearance",
-  clearance: {
-    polyline: [
-      [x, 10, 2],
-      [x, 10, 8],
-    ],
-    widthFt: 0.5,
-    heightFt: 0.5,
-    clearanceFt: 0,
-  },
-});
-
-export const move = {
+const move = {
   id: "move-fan",
   kind: "move",
   subject: { placement: placement("east"), uniqueId: "fan" },
   delta: shift(10),
 };
-export const replace = {
+const replace = {
   id: "reroute-duct",
   kind: "replace",
   subject: { placement: placement(null), uniqueId: "duct" },
@@ -95,7 +81,7 @@ export const replace = {
     },
   },
 };
-export const pipe = {
+const pipe = {
   id: "new-pipe",
   kind: "add",
   shape: {

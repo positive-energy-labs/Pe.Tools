@@ -16,12 +16,15 @@ internal sealed class TrayContext : ApplicationContext {
     private readonly WebView2 _web = new() { Dock = DockStyle.Fill };
     private readonly ContextMenuStrip _menu = new();
     private readonly NotifyIcon _icon;
+    private readonly ActivityRecorder? _activity;
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false }) {
         Timeout = TimeSpan.FromSeconds(2)
     };
     private readonly System.Windows.Forms.Timer _health = new() { Interval = 3_000 };
     private readonly CancellationTokenSource _stop = new();
     private bool _ready;
+    private bool _webFailed;
+    private Panel? _fallbackPanel;
     private bool _rendererReady;
     private bool _rendererObservationWritten;
     private bool _hasPage;
@@ -68,10 +71,11 @@ internal sealed class TrayContext : ApplicationContext {
             _window.Activate();
         });
         _menu.Opening += async (_, _) => await RefreshPwaMenuAsync();
+        if (!launch.IsDev) _activity = new ActivityRecorder(_menu, _icon, _stop.Token);
         _menu.Items.Add("Quit host", null, async (_, _) => await QuitHostAsync());
         _icon.MouseClick += (_, e) => {
             if (e.Button != MouseButtons.Left) return;
-            if (!_ready) { _menu.Show(Cursor.Position); return; }
+            if (!_ready && !_webFailed) { _menu.Show(Cursor.Position); return; }
             if (_window.Visible && _window.WindowState != FormWindowState.Minimized) { _window.Hide(); return; }
             RequestShow(null);
         };
@@ -93,6 +97,8 @@ internal sealed class TrayContext : ApplicationContext {
 
     /** Under the product's one machine-local root, which `PE_TOOLS_PRODUCT_HOME` moves. */
     internal static string WebViewProfileRoot => Path.Combine(ProductRuntimeLayout.Current.RootPath, "tray-webview");
+
+    private void SetStatus(string text) => _icon.Text = text + _activity?.Status;
 
     private async Task WatchParentAsync() {
         try {
@@ -181,7 +187,14 @@ internal sealed class TrayContext : ApplicationContext {
     private async Task WatchDisposalAsync() {
         // Host disposal closes stdin; parent death is independently watched even if that pipe is wedged.
         try {
-            var command = await Console.In.ReadLineAsync(_stop.Token);
+            string? command;
+            while ((command = await Console.In.ReadLineAsync(_stop.Token)) is not null
+                   && command.StartsWith("revit ", StringComparison.Ordinal)) {
+                if (command.Split(' ') is [_, var pidText, var startText]
+                    && int.TryParse(pidText, out var pid) && pid > 0
+                    && long.TryParse(startText, out var start) && start > 0)
+                    _ = RevitProcessWatch.ReportAsync(pid, start, _stop.Token);
+            }
             Guid? requestId = command is not null && command.StartsWith("update ", StringComparison.Ordinal)
                 && Guid.TryParseExact(command[7..], "D", out var request) ? request : null;
             ExitOnUiThread(remember: requestId is not null, updateRequestId: requestId);
@@ -227,11 +240,11 @@ internal sealed class TrayContext : ApplicationContext {
     private async Task InitializeWebAsync() {
         var stage = "runtime discovery";
         try {
-            _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
+            var browserFolder = WebViewRuntimeResolver.ResolveBrowserExecutableFolder();
             stage = "environment creation";
             var profile = WebViewProfileRoot;
             if (_launch.IsDev) profile = Path.Combine(profile, _launch.ProfileKey);
-            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+            var environment = await CoreWebView2Environment.CreateAsync(browserExecutableFolder: browserFolder, userDataFolder: profile);
             if (_closing) return;
             stage = "panel controller";
             await _web.EnsureCoreWebView2Async(environment);
@@ -314,10 +327,107 @@ internal sealed class TrayContext : ApplicationContext {
                                        or InvalidOperationException or IOException or UnauthorizedAccessException) {
             if (_closing) return;
             _ready = false;
-            _icon.Text = "Pe.Tools: WebView2 unavailable";
+            _webFailed = true;
+            SetStatus("Pe.Tools: WebView2 unavailable");
+            ShowWebFallback(stage, error);
             LogWebStartupFailure(stage, error);
             RecordFirstRenderer("failed", $"WebView2 startup failed at {stage} (HRESULT 0x{error.HResult:X8}).");
         }
+    }
+
+    private void ShowWebFallback(string stage, Exception error) {
+        if (_closing || _fallbackPanel is not null) return;
+        _web.Visible = false;
+        var scale = Math.Max(1f, _window.DeviceDpi / 96f);
+        int Px(int v) => (int)Math.Round(v * scale);
+
+        var panel = new Panel {
+            Dock = DockStyle.Fill,
+            BackColor = Color.FromArgb(24, 24, 27),
+            ForeColor = Color.FromArgb(244, 244, 245),
+            Padding = new Padding(Px(24)),
+        };
+        var layout = new TableLayoutPanel {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 4,
+            BackColor = Color.Transparent,
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var heading = new Label {
+            Text = "Tray view unavailable",
+            AutoSize = true,
+            Font = new Font("Segoe UI", 13f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(244, 244, 245),
+            Margin = new Padding(0, 0, 0, Px(10)),
+        };
+        var body = new Label {
+            Text = "Microsoft Edge WebView2 could not start on this machine. The Pe.Tools host is still running — open it in Microsoft Edge instead.",
+            AutoSize = true,
+            MaximumSize = new Size(Px(460), 0),
+            Font = new Font("Segoe UI", 9.5f),
+            ForeColor = Color.FromArgb(212, 212, 216),
+            Margin = new Padding(0, 0, 0, Px(10)),
+        };
+        var detail = new Label {
+            Text = $"WebView2 startup failed at {stage} (HRESULT 0x{error.HResult:X8}).",
+            AutoSize = true,
+            MaximumSize = new Size(Px(460), 0),
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = Color.FromArgb(161, 161, 170),
+            Margin = new Padding(0, 0, 0, Px(18)),
+        };
+        var actions = new FlowLayoutPanel {
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0),
+        };
+        var openButton = new Button {
+            Text = "Open in Edge",
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(244, 244, 245),
+            ForeColor = Color.FromArgb(24, 24, 27),
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Padding = new Padding(Px(12), Px(6), Px(12), Px(6)),
+            Margin = new Padding(0, 0, Px(10), 0),
+            Cursor = Cursors.Hand,
+        };
+        openButton.FlatAppearance.BorderSize = 0;
+        openButton.Click += (_, _) => {
+            OpenWindow();
+            _window.Hide();
+        };
+        var hideButton = new Button {
+            Text = "Hide",
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(39, 39, 42),
+            ForeColor = Color.FromArgb(228, 228, 231),
+            Font = new Font("Segoe UI", 9.5f),
+            Padding = new Padding(Px(12), Px(6), Px(12), Px(6)),
+            Margin = new Padding(0),
+            Cursor = Cursors.Hand,
+        };
+        hideButton.FlatAppearance.BorderColor = Color.FromArgb(63, 63, 70);
+        hideButton.Click += (_, _) => _window.Hide();
+
+        actions.Controls.Add(openButton);
+        actions.Controls.Add(hideButton);
+        layout.Controls.Add(heading, 0, 0);
+        layout.Controls.Add(body, 0, 1);
+        layout.Controls.Add(detail, 0, 2);
+        layout.Controls.Add(actions, 0, 3);
+        panel.Controls.Add(layout);
+        _fallbackPanel = panel;
+        _window.Controls.Add(panel);
+        panel.BringToFront();
     }
 
     // Both WebViews use the same browser session flow as Edge. Only the native
@@ -432,7 +542,7 @@ internal sealed class TrayContext : ApplicationContext {
             || !TryGetExternalUrl(value, userInitiated, out var destination)) return;
         try { Process.Start(new ProcessStartInfo(destination) { UseShellExecute = true })?.Dispose(); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) {
-            _icon.Text = "Pe.Tools: browser link could not open";
+            SetStatus("Pe.Tools: browser link could not open");
         }
     }
 
@@ -476,7 +586,7 @@ internal sealed class TrayContext : ApplicationContext {
 
     private async Task ShowConnectionAsync() {
         if (_closing || !_ready) return;
-        _icon.Text = _connected ? $"Pe.Tools {(_launch.IsDev ? "DEV" : _service.Version)}" : "Pe.Tools: disconnected";
+        SetStatus(_connected ? $"Pe.Tools {(_launch.IsDev ? "DEV" : _service.Version)}" : "Pe.Tools: disconnected");
         _web.Enabled = _connected;
         // Keep the host-rendered page in place; this shell only marks its transport as stale.
         try {
@@ -570,7 +680,7 @@ internal sealed class TrayContext : ApplicationContext {
         var service = _service;
         destination ??= _service.ViewOrigin + "/";
         try {
-            if (PwaLauncher.EdgeExecutable is not { } edge) { _icon.Text = "Pe.Tools: Edge unavailable"; return; }
+            if (PwaLauncher.EdgeExecutable is not { } edge) { SetStatus("Pe.Tools: Edge unavailable"); return; }
             var installed = await FindPwaAsync();
             if (!IsOriginalService() || service != _service) return;
             _openWindow.Text = "Open window";
@@ -581,7 +691,7 @@ internal sealed class TrayContext : ApplicationContext {
         } catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or HttpRequestException
                                        or JsonException or UnauthorizedAccessException or ArgumentException or OperationCanceledException
                                        or System.Security.SecurityException or InvalidOperationException) {
-            if (!_closing) _icon.Text = "Pe.Tools: cannot open window";
+            if (!_closing) SetStatus("Pe.Tools: cannot open window");
         }
     }
 
@@ -599,15 +709,16 @@ internal sealed class TrayContext : ApplicationContext {
             using var request = new HttpRequestMessage(HttpMethod.Post, _service.Origin + "/admin/shutdown");
             request.Headers.Add(TokenHeader, _service.Token);
             using var response = await _http.SendAsync(request, _stop.Token);
-            if (!response.IsSuccessStatusCode) { _quitRequested = false; _icon.Text = "Pe.Tools: shutdown refused"; }
+            if (!response.IsSuccessStatusCode) { _quitRequested = false; SetStatus("Pe.Tools: shutdown refused"); }
         } catch (Exception error) when (error is HttpRequestException or OperationCanceledException) {
-            if (!_closing) _icon.Text = "Pe.Tools: shutdown unavailable";
+            if (!_closing) SetStatus("Pe.Tools: shutdown unavailable");
         }
     }
 
     protected override void Dispose(bool disposing) {
         if (disposing && !_closing) {
             _closing = true;
+            _activity?.Dispose();
             _stop.Cancel();
             _health.Dispose();
             _icon.Visible = false;

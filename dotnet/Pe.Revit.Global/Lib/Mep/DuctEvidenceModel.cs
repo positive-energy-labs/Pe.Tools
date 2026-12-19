@@ -155,10 +155,17 @@ internal sealed class DuctEvidenceModel(Document doc, DuctParameterSlots? slots 
         }
     }
 
+    /// <summary>
+    ///     Peers and vacancy come from the snapshot's own classifier (`MepConnectors.Classify`), so the evidence walk and
+    ///     the `from`/`systems` reads agree on which ports are open ends and which elements are walked.
+    /// </summary>
     private DuctEvidencePort Port(Connector c) {
         IReadOnlyList<long>? peers;
+        var vacant = false;
         try {
-            peers = DuctSnapshots.Peers(c).Select(p => p.Owner).Where(DuctSnapshots.Walkable).Select(o => o.Id.Value()).Distinct().OrderBy(i => i).ToList();
+            var classified = MepConnectors.Classify(c, Domain.DomainHvac, DuctSnapshots.Walkable);
+            vacant = classified.Peer.Kind == DuctPeerKind.Vacant;
+            peers = classified.WalkablePeers.Select(p => p.Owner.Id.Value()).Distinct().OrderBy(i => i).ToList();
         } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) {
             peers = null;
         }
@@ -171,7 +178,7 @@ internal sealed class DuctEvidenceModel(Document doc, DuctParameterSlots? slots 
         var flow = this.network
             ? DuctReading.Withhold("network-based calculations: Revit's connector flow is not read")
             : Read(() => Raw(c.Flow));
-        return new DuctEvidencePort(c.Id, Read(() => PortText(c)), flow, peers, system);
+        return new DuctEvidencePort(c.Id, Read(() => PortText(c)), flow, peers, system, vacant);
     }
 
     private static string PortText(Connector c) {
@@ -181,7 +188,8 @@ internal sealed class DuctEvidenceModel(Document doc, DuctParameterSlots? slots 
         var frame = c.CoordinateSystem;
         text.Append(Xyz(frame.BasisZ)).Append('>').Append(Xyz(frame.BasisX)).Append('/')
             .Append(c.DuctSystemType).Append('/').Append(c.Direction).Append("/sys=").Append(c.MEPSystem?.Id.Value())
-            .Append("/to=").Append(string.Join("|", DuctSnapshots.Peers(c).Select(o => $"{o.Owner.Id.Value()}:{o.Id}").OrderBy(k => k, StringComparer.Ordinal)));
+            .Append("/peer=").Append(MepConnectors.Classify(c, Domain.DomainHvac, DuctSnapshots.Walkable).Peer.Kind)
+            .Append("/to=").Append(string.Join("|", MepConnectors.Peers(c, Domain.DomainHvac).Select(o => $"{o.Owner.Id.Value()}:{o.Id}").OrderBy(k => k, StringComparer.Ordinal)));
         // A unit's port that is in no system is picked by the system of each connector joined to it (DuctFanAssigner.Port).
         // Peer ids and the system's member set cannot say which connector of a multiport partner is in the system, so
         // each partner connector (the assigner's own Partners) is read here with its own system. A partner in no system
@@ -420,16 +428,11 @@ public static class DuctWritePreflight {
             request.Groups.SelectMany(g => g.Items).Where(i => i.Kind == DuctHealKind.Cap).Select(i => $"flow:{EndKey(i.End)}"));
 
     /// <summary>
-    ///     The canonical `element:connector` of a heal end, parsed exactly as the healer finds it (DuctHealer.Find:
-    ///     current-culture integer parse of each half), so `0003:1` measures `flow:3:1`, the connector the cap is placed on.
-    ///     An end the healer cannot parse stays raw: no live subject has that name, so a cap on it is unusable.
+    ///     The canonical `element:connector` of a heal end, by the healer's own parse (<see cref="DuctHealer.ParseEnd" />),
+    ///     so `0003:1` measures `flow:3:1`, the connector the cap is placed on. An end the healer cannot parse stays raw:
+    ///     no live subject has that name, so a cap on it is unusable.
     /// </summary>
-    internal static string EndKey(string? key) {
-        var parts = (key ?? "").Split(':');
-        return parts.Length == 2 && long.TryParse(parts[0], out var id) && int.TryParse(parts[1], out var index)
-            ? new DuctEnd(id, index).ToString()
-            : key ?? "";
-    }
+    internal static string EndKey(string? key) => DuctHealer.ParseEnd(key)?.ToString() ?? key ?? "";
 
     /// <summary>
     ///     A fan assignment decides from the system (its classification, members and base equipment) and the unit's end

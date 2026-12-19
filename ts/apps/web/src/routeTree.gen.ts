@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from "./routes/__root";
 import { Route as IndexRouteImport } from "./routes/index";
+import { Route as ActivityRouteImport } from "./routes/activity";
 import { Route as ChangePictureRouteImport } from "./routes/change-picture";
 import { Route as CompareRouteImport } from "./routes/compare";
 import { Route as CrossingRouteImport } from "./routes/crossing";
@@ -32,6 +33,11 @@ import { Route as DesignSystemRevitRouteImport } from "./routes/design-system_.r
 const IndexRoute = IndexRouteImport.update({
   id: "/",
   path: "/",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const ActivityRoute = ActivityRouteImport.update({
+  id: "/activity",
+  path: "/activity",
   getParentRoute: () => rootRouteImport,
 } as any);
 const ChangePictureRoute = ChangePictureRouteImport.update({
@@ -127,6 +133,7 @@ const DesignSystemRevitRoute = DesignSystemRevitRouteImport.update({
 
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
+  "/activity": typeof ActivityRoute;
   "/change-picture": typeof ChangePictureRoute;
   "/compare": typeof CompareRoute;
   "/crossing": typeof CrossingRoute;
@@ -148,6 +155,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
+  "/activity": typeof ActivityRoute;
   "/change-picture": typeof ChangePictureRoute;
   "/compare": typeof CompareRoute;
   "/crossing": typeof CrossingRoute;
@@ -170,6 +178,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport;
   "/": typeof IndexRoute;
+  "/activity": typeof ActivityRoute;
   "/change-picture": typeof ChangePictureRoute;
   "/compare": typeof CompareRoute;
   "/crossing": typeof CrossingRoute;
@@ -193,6 +202,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath;
   fullPaths:
     | "/"
+    | "/activity"
     | "/change-picture"
     | "/compare"
     | "/crossing"
@@ -214,6 +224,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo;
   to:
     | "/"
+    | "/activity"
     | "/change-picture"
     | "/compare"
     | "/crossing"
@@ -235,6 +246,7 @@ export interface FileRouteTypes {
   id:
     | "__root__"
     | "/"
+    | "/activity"
     | "/change-picture"
     | "/compare"
     | "/crossing"
@@ -257,6 +269,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute;
+  ActivityRoute: typeof ActivityRoute;
   ChangePictureRoute: typeof ChangePictureRoute;
   CompareRoute: typeof CompareRoute;
   CrossingRoute: typeof CrossingRoute;
@@ -284,6 +297,13 @@ declare module "@tanstack/react-router" {
       path: "/";
       fullPath: "/";
       preLoaderRoute: typeof IndexRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/activity": {
+      id: "/activity";
+      path: "/activity";
+      fullPath: "/activity";
+      preLoaderRoute: typeof ActivityRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/change-picture": {
@@ -417,6 +437,7 @@ declare module "@tanstack/react-router" {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ActivityRoute: ActivityRoute,
   ChangePictureRoute: ChangePictureRoute,
   CompareRoute: CompareRoute,
   CrossingRoute: CrossingRoute,

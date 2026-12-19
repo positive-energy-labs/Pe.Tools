@@ -12,7 +12,12 @@ export function noTerminalSnapshot(): DuctSnapshot {
     nodes: [
       {
         ...fan,
-        connectors: [{ ...fan.connectors[0]!, connectedTo: { elementId: 11620957, connector: 0 } }],
+        connectors: [
+          {
+            ...fan.connectors[0]!,
+            peer: { kind: "element", target: { elementId: 11620957, connector: 0 } },
+          },
+        ],
       },
     ],
     segments: [
@@ -21,8 +26,11 @@ export function noTerminalSnapshot(): DuctSnapshot {
         id: 11620957,
         systemName: "EX 1",
         connectors: [
-          { ...duct.connectors[0]!, connectedTo: { elementId: 100, connector: 0 } },
-          { ...duct.connectors[1]!, point: [10, 0, 0], connectedTo: null, flowCfm: 444 },
+          {
+            ...duct.connectors[0]!,
+            peer: { kind: "element", target: { elementId: 100, connector: 0 } },
+          },
+          { ...duct.connectors[1]!, point: [10, 0, 0], peer: { kind: "vacant" }, flowCfm: 444 },
         ],
       },
     ],

@@ -37,6 +37,8 @@ public sealed class AppCore : IPePayload {
     internal static RevitTaskQueue ApiQueue => _revitTaskQueue
         ?? throw new InvalidOperationException("The Revit API queue is unavailable.");
     private IDisposable? _sdkOperations;
+    private Action? _stopOpenTelemetry;
+    private RevitActivityObserver? _observations;
     private HostStartupReadiness? _devHostStartup;
 #if REVIT2025_OR_GREATER
     internal static ToolbarWebViews? Toolbar { get; private set; }
@@ -60,9 +62,10 @@ public sealed class AppCore : IPePayload {
 
         // The SDK document tracker is the app's single document-event surface: identity, MRU,
         // and caches subscribe here instead of raw Revit events.
-        // The SDK owns its teardown; nothing to unsubscribe in Shutdown.
+        // The SDK owns tracker teardown. The observation sender owns its pending work.
         var documents = context.Documents;
         DocumentTrackerAccessor.Current = documents;
+        this._observations = new RevitActivityObserver(documents, context.BuildStamp);
         documents.Observed += (tracked, change) => {
             var sandbox = change.Kind == DocumentChangeKind.Edit && change.Complete &&
                 (DocumentSandbox.RollbackScopeActive || DocumentSandbox.IsSandboxTransaction(change.Transactions));
@@ -86,6 +89,7 @@ public sealed class AppCore : IPePayload {
         _revitTaskQueue = revitTaskQueue;
 
         RevitReceipts.Boot(context.Application.ControlledApplication.VersionNumber);
+        _stopOpenTelemetry = RevitReceipts.ObserveOpens(context.Application, documents);
         // Raw Revit pre-events, not the SDK tracker: the tracker carries no cancellable save event.
         Pe.Revit.Scripting.Execution.ScriptSaveHold.Register(context.Application.ControlledApplication);
         Autodesk.Windows.ComponentManager.ItemExecuted += OnRibbonItemExecuted;
@@ -167,6 +171,10 @@ public sealed class AppCore : IPePayload {
         RevitTabColorizer.Stop(); // unhook LayoutUpdated from Revit's docking manager (leaked handles are not fine)
         DocumentTrackerAccessor.Current = null;
 
+        this._observations?.Dispose();
+        this._observations = null;
+        _stopOpenTelemetry?.Invoke();
+        _stopOpenTelemetry = null;
         RevitReceipts.Stop();
         this._devHostStartup?.Fail("Revit shut down before the local dev host finished starting.");
         if (ReferenceEquals(HostEndpoint.DevHostStartup, this._devHostStartup))

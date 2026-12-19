@@ -13,6 +13,7 @@ import { appRouteByPath } from "@pe/host-contracts/agent";
 import { InvalidRead } from "./http-problems.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { requireHostMount } from "./command-registry.ts";
+import { normalizePePath } from "./pe-path.ts";
 
 /**
  * Where the built SPA lives (Pillar 5):
@@ -77,11 +78,15 @@ export function staticSpaLayer(
             asset &&
             (representation.status === 200 || representation.status === 206) &&
             !representation.headers["content-type"]?.startsWith("text/html");
-          return HttpServerResponse.setHeader(
+          const cached = HttpServerResponse.setHeader(
             response,
             "cache-control",
             immutable ? "public, max-age=31536000, immutable" : "no-cache",
           );
+          // The policy follows the path Pe admits and routes (`/activity/`, `/%61ctivity` too).
+          const path = normalizePePath(request.url);
+          const policy = path ? appRouteByPath(path)?.referrerPolicy : undefined;
+          return policy ? HttpServerResponse.setHeader(cached, "referrer-policy", policy) : cached;
         });
       if (!refused) return HttpRouter.add("GET", "/*", serveWeb);
       // One fallback dispatcher: API/control requests never compete with the SPA wildcard.

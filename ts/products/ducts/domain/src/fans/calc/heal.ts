@@ -1,6 +1,7 @@
 import {
   classOf,
   connectorKey,
+  isAligned,
   segmentClass,
   type ConnectorPairRuling,
   type Element,
@@ -87,21 +88,29 @@ export function proposeHeals(
         "accept"
     )
       continue;
-    if (c.connectedTo) {
-      // An occupied mouth is offered only with an explicit fitting change, never as a join. A cap
-      // there is removed for a transition (MUAS-1's intake 2.63 in from louver plenum 14106988's
-      // capped end, cap 14107111); any other occupant needs a tee.
-      if (p.cappedBy != null)
-        add("transition", target, c.index, c.point, p.gapIn, true, p.cappedBy);
-      else if ("polyline" in target || target.connectors.length >= 3)
-        add("tee", target, c.index, c.point, p.gapIn, true);
-    } else {
-      const sameSize =
-        port.shape === c.shape &&
-        port.diameterIn === c.diameterIn &&
-        port.widthIn === c.widthIn &&
-        port.heightIn === c.heightIn;
-      add("join", target, c.index, c.point, p.gapIn, !p.aligned || !sameSize);
+    switch (c.peer.kind) {
+      case "vacant": {
+        const sameSize =
+          port.shape === c.shape &&
+          port.diameterIn === c.diameterIn &&
+          port.widthIn === c.widthIn &&
+          port.heightIn === c.heightIn;
+        add("join", target, c.index, c.point, p.gapIn, !isAligned(p) || !sameSize);
+        break;
+      }
+      case "element": {
+        // An occupied mouth with a resolved walkable peer is offered only with an explicit fitting
+        // change, never as a join. A cap there is removed for a transition; another occupant needs a tee.
+        if (p.cappedBy != null)
+          add("transition", target, c.index, c.point, p.gapIn, true, p.cappedBy);
+        else if ("polyline" in target || target.connectors.length >= 3)
+          add("tee", target, c.index, c.point, p.gapIn, true);
+        break;
+      }
+      case "unresolved":
+      case "excluded":
+        // Never offer a join, transition, or tee against an unresolved or excluded peer (review-2 L4).
+        break;
     }
   }
   for (const b of near?.bodies ?? []) {

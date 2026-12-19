@@ -21,7 +21,10 @@ const connector = (
   size: '12" round',
   diameterIn: 12,
   areaFt2: Math.PI / 4,
-  connectedTo: elementId === null ? null : { elementId, connector: port },
+  peer:
+    elementId === null
+      ? { kind: "vacant" }
+      : { kind: "element", target: { elementId, connector: port } },
 });
 
 /** Equipment is an attachment, as in native snapshots; the shared junction feeds both supplies. */

@@ -232,7 +232,7 @@ export const timelineDesign = Effect.fn("Shell.timelineDesign")(function* (
     for (const gap of view.value.gaps)
       unreadable(gap.subject, `Work ${gap.subject} is ${gap.reason}`);
     const outcomes = yield* rehearsals.ofRevision({ id, revision });
-    const standing = outcomes.rehearsal ?? outcomes.runs[0];
+    const standing = outcomes.standing;
     if (standing)
       evidence.push({
         kind: "rehearsal",
@@ -466,9 +466,9 @@ export function projectShellTimeline(
         detail: null,
         label:
           event.action === "document-opened"
-            ? "Document entered inventory"
+            ? "First observed open in Revit"
             : event.action === "document-closed"
-              ? "Document left inventory"
+              ? "Revit confirmed document close"
               : "Document moved",
         target: event.next ? { kind: "document", document: event.next } : null,
       });

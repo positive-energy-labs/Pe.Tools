@@ -56,8 +56,6 @@ public enum DuctShape {
 public enum DuctIssueKind {
     /// <summary>A physical connector on a duct, fitting, accessory, terminal or equipment with nothing attached. Caps are not open ends. Carries <see cref="DuctNear" />.</summary>
     [EnumMember(Value = "open-end")] OpenEnd,
-    /// <summary>An open end whose vacant, opposed partner is within the auto-join gap: a joint drawn a hair apart.</summary>
-    [EnumMember(Value = "near-miss")] NearMiss,
     /// <summary>
     ///     A two-port accessory or fitting lying inside one straight duct's body, aligned with its run, neither port connected
     ///     (a damper dropped into a duct). Keyed by the part; carries <see cref="DuctInline" />, the host it sits in.
@@ -115,7 +113,7 @@ public enum DuctSelectorKind {
 ///     leg, never a cut: the roster decides stops later), stopping at an air terminal, an open end, or MaxHops elements
 ///     deep (default 2000). At every open end a box CandidateBoxIn inches on a side (default 36) around the connector is
 ///     searched for MEP elements, which join the output marked `open-end-candidate` so a join can be inferred. Every kind
-///     reports model health (Issues) under CandidateBoxIn and AutoJoinGapIn (<see cref="DuctHealthTolerances" />). Kind
+///     reports model health (Issues) under CandidateBoxIn (<see cref="DuctHealthTolerances" />). Kind
 ///     `systems` reads SystemIds (MechanicalSystem ids): each system's DuctNetwork, Elements and base equipment, grown
 ///     along connectors to whole groups (a group is a connected component, so one the systems touch is never cut), and
 ///     answers in the `document` shape with Systems holding only the named systems.
@@ -127,8 +125,7 @@ public sealed record DuctSnapshotSelector(
     int? PortIndex = null,
     int? MaxHops = null,
     double? CandidateBoxIn = null,
-    IReadOnlyList<long>? SystemIds = null,
-    double? AutoJoinGapIn = null);
+    IReadOnlyList<long>? SystemIds = null);
 
 /// <summary>Reason a node or segment is in a `from` snapshot: reached by the connector walk, or found in an open end's candidate box.</summary>
 public static class DuctWalkReason {
@@ -136,11 +133,24 @@ public static class DuctWalkReason {
     public const string OpenEndCandidate = "open-end-candidate";
 }
 
+[JsonConverter(typeof(StringEnumConverter))]
+public enum DuctUncoveredPeerReason {
+    /// <summary>Revit threw while reading this connector's peers or a system seed (connector -1).</summary>
+    [EnumMember(Value = "read-failed")] ReadFailed,
+    /// <summary>Revit reported IsConnected == true, but no different-owner End/Curve peer survived filtering.</summary>
+    [EnumMember(Value = "unresolved")] Unresolved,
+    /// <summary>Revit resolved an End/Curve peer on another element outside the walkable duct categories.</summary>
+    [EnumMember(Value = "excluded")] Excluded
+}
+
+/// <summary>One connector (or system seed when Connector == -1) whose physical peer could not be walked into coverage.</summary>
+public sealed record DuctUncoveredPeer(DuctRef Ref, DuctUncoveredPeerReason Reason);
+
 /// <summary>
 ///     The `from` walk's summary. Hops is the deepest element depth reached from the start; ElementsReached counts walked
 ///     elements (the start included, candidates excluded); Truncated is true when MaxHops cut the walk or an open end's
 ///     box held more than the candidate cap and was counted, not listed, or a peer read failed.
-///     UnreadPeers names the element and connector whose physical peers could not be read, never an open end.
+///     UncoveredPeers names every connector whose physical peer could not be walked (read-failed, unresolved, or excluded), never an open end.
 /// </summary>
 public sealed record DuctWalk(
     long StartId,
@@ -150,11 +160,11 @@ public sealed record DuctWalk(
     IReadOnlyList<DuctOpenEnd> Candidates,
     bool Truncated,
     long ElapsedMs,
-    IReadOnlyList<DuctRef> UnreadPeers);
+    IReadOnlyList<DuctUncoveredPeer> UncoveredPeers);
 
-/// <summary>Completeness of physical growth for a systems selector; failed peer reads are not open ends.</summary>
-public sealed record DuctReach(IReadOnlyList<DuctRef> UnreadPeers) {
-    public bool Complete => this.UnreadPeers.Count == 0;
+/// <summary>Completeness of physical growth for a systems selector; failed, unresolved, or excluded peers are not open ends.</summary>
+public sealed record DuctReach(IReadOnlyList<DuctUncoveredPeer> UncoveredPeers) {
+    public bool Complete => this.UncoveredPeers.Count == 0;
 }
 
 [JsonConverter(typeof(StringEnumConverter))]
@@ -257,12 +267,11 @@ public sealed record DuctSnapshotData(
 }
 
 /// <summary>
-///     The near-miss tolerances Issues were measured under, the one home for both (ducts LEDGER 2026-10-29).
+///     The spatial search bounds Issues were measured under, the one home for open-end neighbourhoods.
 ///     CandidateBoxIn: an open end's neighbourhood, inches either way of its connector (a duct body counts when its
-///     centerline comes within it plus half its largest side). AutoJoinGapIn: a vacant, opposed partner this close is a
-///     near miss the sheet may join without a ruling.
+///     centerline comes within it plus half its largest side). Engineering join thresholds live in TypeScript.
 /// </summary>
-public sealed record DuctHealthTolerances(double CandidateBoxIn, double AutoJoinGapIn);
+public sealed record DuctHealthTolerances(double CandidateBoxIn);
 
 /// <summary>
 ///     One parameter a terminal's design airflow could be read from (pressure-drop ledger, 2026-10-20: the airflow read
@@ -382,6 +391,47 @@ public sealed record DuctGroup(
 /// <summary>What a connector touches: an element id and that element's connector index.</summary>
 public sealed record DuctRef(long ElementId, int Connector);
 
+[JsonConverter(typeof(StringEnumConverter))]
+public enum DuctPeerKind {
+    /// <summary>Revit reports IsConnected == false: positively vacant.</summary>
+    [EnumMember(Value = "vacant")] Vacant,
+    /// <summary>Connected to a walkable HVAC End/Curve peer; Target names that element and connector.</summary>
+    [EnumMember(Value = "element")] Element,
+    /// <summary>Connected in Revit, but no different-owner End/Curve peer survived filtering.</summary>
+    [EnumMember(Value = "unresolved")] Unresolved,
+    /// <summary>Connected to an End/Curve peer on another element outside the walkable duct categories; Target names that peer.</summary>
+    [EnumMember(Value = "excluded")] Excluded
+}
+
+/// <summary>
+///     Single typed physical connection state for a connector. Only Kind == Vacant qualifies as an open end
+///     or auto-join partner. Target is required for Element and Excluded, and forbidden for Vacant and Unresolved.
+/// </summary>
+public sealed record DuctPeer {
+    public DuctPeerKind Kind { get; }
+    public DuctRef? Target { get; }
+
+    [JsonConstructor]
+    public DuctPeer(DuctPeerKind kind, DuctRef? target = null) {
+        var needsTarget = kind is DuctPeerKind.Element or DuctPeerKind.Excluded;
+        if (needsTarget && target is null)
+            throw new ArgumentException($"DuctPeer kind '{kind}' requires a non-null Target.", nameof(target));
+        if (!needsTarget && target is not null)
+            throw new ArgumentException($"DuctPeer kind '{kind}' must not carry a Target.", nameof(target));
+        Kind = kind;
+        Target = target;
+    }
+
+    public static readonly DuctPeer Vacant = new(DuctPeerKind.Vacant);
+    public static readonly DuctPeer Unresolved = new(DuctPeerKind.Unresolved);
+    public static DuctPeer Element(long elementId, int connector) => new(DuctPeerKind.Element, new DuctRef(elementId, connector));
+    public static DuctPeer Element(DuctRef target) => new(DuctPeerKind.Element, target);
+    public static DuctPeer Excluded(long elementId, int connector) => new(DuctPeerKind.Excluded, new DuctRef(elementId, connector));
+    public static DuctPeer Excluded(DuctRef target) => new(DuctPeerKind.Excluded, target);
+    public static DuctRef? ElementTargetOf(DuctConnector c) => c.Peer.Kind == DuctPeerKind.Element ? c.Peer.Target : null;
+    public static bool IsVacant(DuctConnector c) => c.Peer.Kind == DuctPeerKind.Vacant;
+}
+
 /// <summary>
 ///     One physical HVAC connector. Kind is "end" or "curve" (a tap on a duct's side). Direction is Revit's
 ///     (in, out, bidirectional); flow direction for the solver comes from the root, never from this.
@@ -392,6 +442,7 @@ public sealed record DuctRef(long ElementId, int Connector);
 ///     gives no frame and in snapshots taken before they were read.
 ///     IsPrimary and IsSecondary are a duct fitting's MEPConnectorInfo flags (by family convention a tee's run legs);
 ///     null on any other element and in snapshots taken before they were read.
+///     Peer is the single typed physical connection state: vacant, element(target), unresolved, or excluded(target).
 /// </summary>
 public sealed record DuctConnector(
     int Index,
@@ -405,7 +456,7 @@ public sealed record DuctConnector(
     double? FlowCfm,
     string Direction,
     string? Classification,
-    DuctRef? ConnectedTo,
+    DuctPeer Peer,
     double? AreaFt2 = null,
     double[]? Facing = null,
     double[]? WidthAxis = null,
@@ -497,7 +548,7 @@ public sealed record DuctFlow(long SegmentId, double Cfm, DuctProvenance Provena
 /// <summary>
 ///     One model-health finding. Id is "kind:elementId" plus ":connector" when Connector is set; an assumption verdict
 ///     keys on it. Near is set on an open end: what lies within the candidate box of it. A `roster` or `ids` read does not
-///     measure it (null there) and so reports no near miss.
+///     measure it (null there). LoopMembers is set on a canonical `loop:<min member>` issue with sorted member ids.
 /// </summary>
 public sealed record DuctIssue(
     string Id,
@@ -507,7 +558,8 @@ public sealed record DuctIssue(
     double[]? Point,
     string Note,
     DuctNear? Near = null,
-    DuctInline? Inline = null);
+    DuctInline? Inline = null,
+    IReadOnlyList<long>? LoopMembers = null);
 
 /// <summary>
 ///     Where an inline part sits: SegmentId the straight duct whose body holds both its open ports, AtFt along that duct
@@ -528,19 +580,31 @@ public sealed record DuctNear(
     IReadOnlyList<DuctNearBody> Bodies);
 
 /// <summary>
-///     Another connector near an open end. GapIn: centre to centre. FacingDot: cosine of the two outward axes (null
-///     when either is unknown). Opposed: the cosine is at most -0.9. Aligned: opposed, ahead of the end and within
-///     0.5 in of its axis. AutoJoin: vacant, opposed and within AutoJoinGapIn: the near-miss partner. CappedBy: the end
-///     cap occupying this connector (a fact of the model); a heal there replaces the cap with a transition.
+///     Another connector near an open end, measured physically without engineering-rule decisions.
+///     GapIn: centre to centre, in. FacingDot: cosine of the two outward axes (null when either is unknown).
+///     AxialIn: signed distance along this open end's outward axis, in (positive ahead, negative behind/overlapping;
+///     null when this end's outward axis is unknown). LateralIn: nonnegative perpendicular distance off this open
+///     end's outward axis, in (null when this end's outward axis is unknown). PartnerVacant: true only when the partner
+///     connector's Peer.Kind is Vacant; element, unresolved, and excluded ports report false and are excluded from auto-join.
+///     CappedBy: the end cap occupying this connector (a fact of the model); a heal there replaces the cap with a transition.
 /// </summary>
-public sealed record DuctNearPort(long ElementId, int Connector, double GapIn, double? FacingDot, bool Opposed, bool Aligned, bool AutoJoin, long? CappedBy = null);
+public sealed record DuctNearPort(
+    long ElementId,
+    int Connector,
+    double GapIn,
+    double? FacingDot,
+    double? AxialIn,
+    double? LateralIn,
+    bool PartnerVacant,
+    long? CappedBy = null);
 
 /// <summary>
 ///     The end's axis landing on a face within 2 in. Kind "collar": an open connector's mouth (Connector set);
 ///     "tap": a duct side or an end a cap closes (Connector null, AtFt along the duct, Point on its centerline). GapIn
-///     is signed: negative is inside the face. Opposed as on <see cref="DuctNearPort" />.
+///     is signed: negative is inside the face. FacingDot: cosine of the end's outward axis and the face's outward
+///     axis or normal (null when unknown).
 /// </summary>
-public sealed record DuctNearFace(string Kind, long ElementId, int? Connector, double GapIn, double? FacingDot, bool Opposed, double? AtFt, double[]? Point);
+public sealed record DuctNearFace(string Kind, long ElementId, int? Connector, double GapIn, double? FacingDot, double? AtFt, double[]? Point);
 
 /// <summary>One duct side piece near an end: GapIn its closest distance; TapGapIn and TapPoint the surface point a tap would land on.</summary>
 public sealed record DuctNearBody(long SegmentId, double GapIn, double? TapGapIn, double[]? TapPoint);

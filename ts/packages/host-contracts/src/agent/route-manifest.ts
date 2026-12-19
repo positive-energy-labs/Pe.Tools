@@ -70,6 +70,14 @@ export interface RouteManifestEntry {
   readonly runtimeNeed: string;
   /** Reopening the route returns to the document it last held. */
   readonly resume?: "document";
+  /**
+   * The Referrer-Policy its document is served with, for an address that may arrive holding
+   * something private the route removes only once its code runs. `strict-origin` sends the origin
+   * alone and, unlike `no-referrer`, never turns a request's `Origin` into `null`, which is how the
+   * Host names a Page (ADR 0062 rule 7). Both document servers (the Host's static SPA and the
+   * checkout's Vite ingress) read it through `appRouteByPath`.
+   */
+  readonly referrerPolicy?: "strict-origin";
   /** Addresses under the route that are not routes of their own. */
   readonly satellites: readonly { readonly to: string; readonly label: string }[];
   readonly surfaces: Readonly<Record<"web" | "pwa" | "tray", RouteMount>>;
@@ -96,6 +104,37 @@ export const routeDeclarations = {
   // The two Space pictures own their address in their web file route (a pin, a scene digest, two
   // commit digests), so they hold no Place: declared here only so the frame mounts each once, on
   // the tool sheet, and never also in Pea's dock.
+  // The band owns its address in its web file route (a local day, a span of days, a zone), like
+  // Compare, so it holds no Place. Its selection is page state, never part of the address.
+  activity: {
+    fields: {},
+    path: "/activity",
+    title: "Activity",
+    placePolicy: "none",
+    manifest: {
+      kind: "read",
+      needs: "nothing",
+      label: "Activity",
+      icon: "ChartGantt",
+      category: "Inspect changes",
+      blurb: "What this computer recorded over a day, on one time axis.",
+      aliases: ["activity", "time", "yesterday", "today", "band", "chronology"],
+      exposure: "Preview",
+      listed: true,
+      runtimeNeed: "Host on this computer; the local recorder",
+      // A link may still hold a selection (`?mark=`, recorder keys and raw instants) until the
+      // route strips it; until then no module, style or Host read may name it in a Referer.
+      referrerPolicy: "strict-origin",
+      surfaces: fullWindow,
+      panes: {
+        band: {
+          title: "Activity",
+          purpose:
+            "See which app was in front, idle or locked time, unknown time and model events on one axis",
+        },
+      },
+    },
+  },
   "change-picture": {
     fields: {},
     path: "/change-picture",

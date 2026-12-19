@@ -70,6 +70,9 @@ import { assumedFanFlows, type AssumedFlow } from "./assumed-flow.ts";
 import type { FansDocument } from "@pe/ducts-contract/fans/fans";
 import { criteriaCellOf, type DuctsInputs, type Resolved } from "@pe/ducts-contract/duct-inputs";
 import { resolveValue } from "@pe/host-contracts/agent";
+import { captureDigestOf, hashCanonical, requireCapture, type Capture } from "../../capture.ts";
+import { elementSubject } from "../../work-subject.ts";
+import { peerTarget } from "../../kernel/inferred-joins.ts";
 import { coverageOf } from "../../calc/coverage.ts";
 import { observed, PROPOSED_KEY, sourced, terminalCfmOf } from "../../calc/inputs.ts";
 import type {
@@ -95,7 +98,8 @@ export type { CalcSnapshot } from "../../input-snapshot.ts";
 
 export interface PricingInput {
   terminalFlowNote?: string;
-  snapshot: CalcSnapshot;
+  /** Immutable canonical capture produced by `toCapture`; decisions and digest read this same value. */
+  snapshot: Capture<CalcSnapshot>;
   grids: Grids;
   /** Everything the engine prices from, resolved by the host (`resolveInputs`); the engine defaults nothing. */
   inputs: DuctsInputs;
@@ -130,8 +134,9 @@ const fnv = (text: string) => {
 const fanKey = (f: FanPortRef) => `${f.unitId}:${f.portIndex}`;
 /** Set where a leg is created; `Pricer.evidence` replaces it once the leg is priced. */
 const PENDING: LegEvidence = { kind: "unpriced", issueId: "" };
-const basisOf = (snapshot: CalcSnapshot, rest: object) =>
-  `${CALC_ENGINE_VERSION}:${fnv(JSON.stringify([snapshot.document.title, snapshot.document.readAt, CALC_ENGINE_VERSION, rest]))}`;
+
+const basisOf = (captureDigest: string, rest: object) =>
+  `${CALC_ENGINE_VERSION}:${hashCanonical([captureDigest, CALC_ENGINE_VERSION, rest])}`;
 const round = (n: number) => +n.toFixed(6);
 const terminalDropCriterion = criteriaCellOf("terminalDropInWg");
 
@@ -344,8 +349,9 @@ class Pricer {
     const out = k + 2 < chain.length ? w.states[chain[k + 2]!]!.via : e.out;
     const way = at.ways.find((x) => x.out === out);
     if (!way) return null;
+    const outPort = el.connectors.find((c) => c.index === out);
     return {
-      toward: el.connectors.find((c) => c.index === out)?.connectedTo?.elementId ?? el.id,
+      toward: (outPort && peerTarget(outPort)?.elementId) ?? el.id,
       cfm: way.cfm,
     };
   }
@@ -630,7 +636,8 @@ class Pricer {
     const taps = [];
     for (const c of duct.connectors) {
       if (c.kind !== "curve" || c.index === w.states[s]!.in) continue;
-      const tap = c.connectedTo && this.node(c.connectedTo.elementId);
+      const peer = peerTarget(c);
+      const tap = peer && this.node(peer.elementId);
       if (!tap || !isTap(tap)) continue;
       const f = flows.leg.get(legKey(s, c.index));
       if (f && f.cfm == null) return null;
@@ -664,7 +671,7 @@ class Pricer {
       const total = stateFlow(flows, s);
       if (!taps || total == null) return { p: null, ids };
       const upstreamCfm = total - taps.reduce((sum, t) => sum + t.siblingCfm, 0);
-      const leaveBy = outC?.kind === "curve" ? (outC.connectedTo?.elementId ?? null) : null;
+      const leaveBy = outC?.kind === "curve" ? (peerTarget(outC)?.elementId ?? null) : null;
       const split = splitTappedDuct({ duct, upstream: inC, upstreamCfm, taps, leaveBy });
       pieces = split.filter((x) => x.kind === "friction");
       cs = split.flatMap((x) =>
@@ -678,7 +685,7 @@ class Pricer {
                 flows: x.flows,
                 facts: fittingFacts({
                   fitting: x.tap,
-                  inlet: x.tap.connectors.find((c) => c.connectedTo?.elementId === duct.id),
+                  inlet: x.tap.connectors.find((c) => peerTarget(c)?.elementId === duct.id),
                   outlet: undefined,
                   main: duct,
                   converging:
@@ -701,7 +708,7 @@ class Pricer {
           : c.kind === "curve"
             ? tapDistance(
                 duct,
-                { id: c.connectedTo?.elementId ?? -1, point: c.point } as Node,
+                { id: peerTarget(c)?.elementId ?? -1, point: c.point } as Node,
                 first,
               )
             : dist(c.point, duct.polyline[0]!) <= dist(c.point, duct.polyline.at(-1)!)
@@ -770,7 +777,8 @@ class Pricer {
       // receiving stream is not this fan's to invent; its connector flow metadata, else the branch
       // is unpriced.
       const mainPort = tap.connectors.find((c) => c.index !== st.in);
-      const receiving = mainPort?.connectedTo && this.g.byId.get(mainPort.connectedTo.elementId);
+      const mainPeer = mainPort ? peerTarget(mainPort) : null;
+      const receiving = mainPeer && this.g.byId.get(mainPeer.elementId);
       const directions = (this.landingOf(w, flows, s)?.ways ?? []).map((x) => x.cfm ?? 0);
       const modelled = directions.length ? Math.max(...directions) : 0;
       const active = directions.filter((v) => v > 0);
@@ -1104,7 +1112,7 @@ class Pricer {
         flows.leg.has(legKey(landing, c.index))
           ? [
               {
-                toward: c.connectedTo?.elementId ?? el.id,
+                toward: peerTarget(c)?.elementId ?? el.id,
                 cfm: crossing(w, flows, landing, c.index),
               },
             ]
@@ -1134,7 +1142,8 @@ class Pricer {
     const kid = w.states[chain[at]!]!;
     if (h.proposal.kind !== "tap") return kid.el.id;
     const out = at + 1 < chain.length ? w.states[chain[at + 1]!]!.via : e.out;
-    return kid.el.connectors.find((c) => c.index === out)?.connectedTo?.elementId ?? kid.el.id;
+    const outPort = kid.el.connectors.find((c) => c.index === out);
+    return (outPort && peerTarget(outPort)?.elementId) ?? kid.el.id;
   }
 
   /**
@@ -1278,7 +1287,7 @@ class Pricer {
       settle(taken.ids, p);
       return leg;
     }
-    const collar = { ...port, index: 0, connectedTo: undefined };
+    const collar = { ...port, index: 0, peer: { kind: "vacant" as const } };
     const main = {
       shape: landing.shape,
       diameterIn: landing.diameterIn,
@@ -1361,14 +1370,12 @@ class Pricer {
           const at = parse(a);
           const other = parse(b);
           const port = at && this.g.byId.get(at.id)?.connectors.find((c) => c.index === at.c);
-          if (port?.connectedTo && other && this.g.byId.has(other.id))
+          const portPeer = port ? peerTarget(port) : null;
+          if (portPeer && other && this.g.byId.has(other.id))
             return [
               {
                 pair: [pair[0], pair[1]] as [string, string],
-                ends: [a, `${port.connectedTo.elementId}:${port.connectedTo.connector}`] as [
-                  string,
-                  string,
-                ],
+                ends: [a, `${portPeer.elementId}:${portPeer.connector}`] as [string, string],
               },
             ];
         }
@@ -1486,7 +1493,7 @@ function proposedTransition(side: Side, source: Port, landing: Port, gapIn: numb
       : null;
   const [inlet, outlet] = side === "supply" ? [source, landing] : [landing, source];
   const port = (c: Port, index: number, direction: "in" | "out") =>
-    ({ ...c, index, direction, connectedTo: undefined }) as Port;
+    ({ ...c, index, direction, peer: { kind: "vacant" as const } }) as Port;
   const node = {
     id: 0,
     kind: "fitting",
@@ -1643,17 +1650,19 @@ function buildCalcPass(
       : unit.connectors.length === 2
         ? unit.connectors.find((c) => c.index !== input.fan.portIndex)?.index
         : undefined;
+  const autoJoinGapIn = input.inputs.criteria.autoJoinGapIn.value;
   const opts = {
     roster: input.roster,
     rulings: input.inputs.rulings.joins,
     endRulings: input.inputs.rulings.ends,
     assumeHeals,
     owners: foreignOwners(g, input.roster, unit),
+    autoJoinGapIn,
   };
   const a = walkFrom(g, unit, input.fan.portIndex, opts);
   const b = pairedInlet == null ? null : walkFrom(g, unit, pairedInlet, opts);
-  terminateMerges(a);
-  if (b) terminateMerges(b);
+  terminateMerges(a, input.roster);
+  if (b) terminateMerges(b, input.roster);
   const aRule = endDirection(a, g, input.roster),
     bRule = b ? endDirection(b, g, input.roster) : null;
   // Q4 (kaitpw 2026-11-16): the family's connector direction sets the roles; the ends decide only
@@ -1696,6 +1705,7 @@ function buildCalcPass(
           {
             rulings: opts.rulings,
             endRulings: opts.endRulings,
+            autoJoinGapIn,
           },
         )
       : new Map();
@@ -1952,10 +1962,23 @@ function buildCalcPass(
     ...Object.values(pricer.legs)
       .filter((l) => l.lossSource.ref.startsWith("merge boundary"))
       .map((l) => note("merge", `merge ${g.name(l.elementId)} branch loss: ${l.lossSource.ref}`)),
+    // Disclose canonical loop cuts on sides this claim walks: estimate is shown under a named cut,
+    // while CoverageGap{kind:"loop"} keeps required ESP incomplete.
+    ...[
+      ...supply.w.rejoins.map((r) => ["supply" as const, r] as const),
+      ...(ret ? ret.w.rejoins.map((r) => ["return" as const, r] as const) : []),
+    ].map(([side, r]) =>
+      note(
+        "loop",
+        `${side} loop cut at ${r.viaLeg} (cycle members ${r.members.join(", ")}); tree walk estimate only, no physical flow split`,
+        r.viaLeg,
+      ),
+    ),
   ];
   const paths = [...supplyPaths, ...returnPaths];
-  const basis = basisOf(input.snapshot, [input.fan, inlet, input.inputs, input.assumeServedFlow]);
-  const network = basisOf(input.snapshot, [input.inputs, input.roster]);
+  const captureDigest = captureDigestOf(input.snapshot);
+  const basis = basisOf(captureDigest, [input.fan, inlet, input.inputs, input.assumeServedFlow]);
+  const network = basisOf(captureDigest, [input.inputs, input.roster]);
   // ENCOUNTERS: every other fan this fan's air meets; a tie-in's static is the host's own calc (H5).
   const self = fanKey(input.fan);
   const buildHost = (host: FanPortRef): HostCalc => {
@@ -1977,7 +2000,48 @@ function buildCalcPass(
           ? buildHost(host)
           : "absent"));
   const met = encountersOf(input.fan, paths, pricer.legs, input.encounterRulings);
+  for (const m of met) {
+    if (m.encounter.tiedHosts && m.encounter.tiedHosts.length > 1) {
+      notes.push(
+        note(
+          "merge",
+          `equidistant ownership tie at ${g.name(m.encounter.elementId)} among ${m.encounter.tiedHosts.map((h) => tagOf(h.unitId) || g.name(h.unitId)).join(", ")}; explicit roster order selects ${tagOf(m.encounter.host.unitId) || g.name(m.encounter.host.unitId)}`,
+        ),
+      );
+    }
+  }
   const gaps: CoverageGap[] = [];
+  const searchBoundExceeded = a.searchBoundExceeded ?? b?.searchBoundExceeded;
+  if (searchBoundExceeded)
+    gaps.push({
+      kind: "budget",
+      elementId: null,
+      ref: `auto-join gap ${searchBoundExceeded.requestedIn} in exceeds capture search box ${searchBoundExceeded.searchedIn} in`,
+    });
+  for (const [side, r] of [
+    ...supply.w.rejoins.map((x) => ["supply" as const, x] as const),
+    ...(ret ? ret.w.rejoins.map((x) => ["return" as const, x] as const) : []),
+  ]) {
+    gaps.push({
+      kind: "loop",
+      elementId: r.elementId,
+      ref: `${side} loop cut at ${r.viaLeg} (cycle members ${r.members.join(", ")})`,
+    });
+  }
+  const seenUncovered = new Set<string>();
+  for (const u of [...supply.w.uncoveredPeers, ...(ret?.w.uncoveredPeers ?? [])]) {
+    const key = `${u.elementId}:${u.connector}:${u.reason}`;
+    if (seenUncovered.has(key)) continue;
+    seenUncovered.add(key);
+    gaps.push({
+      kind: "native-peer",
+      elementId: u.elementId,
+      ref:
+        u.reason === "excluded" && u.target
+          ? `${u.elementId}:${u.connector} (excluded peer ${u.target.elementId}:${u.target.connector})`
+          : `${u.elementId}:${u.connector} (${u.reason})`,
+    });
+  }
   const deadheads = new Map<string, string>();
   for (const m of met) {
     if (m.policy.static !== "host-calc") continue;
@@ -2141,6 +2205,7 @@ function issueOf(
 
 /** Reuse exactly the same flow/pricing rules for known and continued heal walks. */
 export function buildCalc(input: BuildCalcInput): Calc {
+  requireCapture(input.snapshot);
   // Share known host claims across both passes; cycle checks precede reuse, and caller maps stay read-only.
   const hosts = new Map(input.hosts);
   const known = buildCalcPass(input, false, hosts);
@@ -2174,6 +2239,7 @@ export function buildCalc(input: BuildCalcInput): Calc {
 
 /** One chain between an asserted start and end; priced at the typed flow; no ESP claim. */
 export function buildChain(input: BuildChainInput): Chain {
+  requireCapture(input.snapshot);
   const g = graphOf(input.snapshot);
   const pricer = new Pricer(input, g);
   const start = g.byId.get(input.start.elementId);
@@ -2184,9 +2250,10 @@ export function buildChain(input: BuildChainInput): Chain {
     rulings: input.inputs.rulings.joins,
     endRulings: input.inputs.rulings.ends,
     owners: foreignOwners(g, input.roster, start),
+    autoJoinGapIn: input.inputs.criteria.autoJoinGapIn.value,
   });
   for (const [id, b] of w.blockers) pricer.blockers.set(id, b);
-  terminateMerges(w);
+  terminateMerges(w, input.roster);
   let at = w.ends.findIndex((e) => e.end.elementId === input.end.elementId);
   if (at < 0) {
     const s = w.states.findIndex((st, i) => i > 0 && st.el.id === input.end.elementId);
@@ -2221,12 +2288,33 @@ export function buildChain(input: BuildChainInput): Chain {
     );
     path = pricer.paths(w, flows, input.direction, [w.ends[at]!])[0]!;
   }
+  let searchOmissionId: string | null = null;
+  if (w.searchBoundExceeded) {
+    searchOmissionId = `search-bound:${input.start.elementId}${input.start.connector == null ? "" : `:${input.start.connector}`}`;
+    const startEl = g.byId.get(input.start.elementId);
+    const subject = startEl ? elementSubject(startEl) : undefined;
+    pricer.blockers.set(searchOmissionId, {
+      id: searchOmissionId,
+      kind: "open-end",
+      elementId: input.start.elementId,
+      ...(subject ? { subject } : {}),
+      ...(input.start.connector == null ? {} : { connector: input.start.connector }),
+      effectInWg: null,
+      detail: `auto-join gap ${w.searchBoundExceeded.requestedIn} in exceeds capture search box ${w.searchBoundExceeded.searchedIn} in; partners beyond ${w.searchBoundExceeded.searchedIn} in were not searched`,
+      closer: {
+        kind: "default",
+        note: `re-read with candidateBoxIn >= ${w.searchBoundExceeded.requestedIn} in, or lower autoJoinGapIn to <= ${w.searchBoundExceeded.searchedIn} in`,
+      },
+    });
+  }
+  if (path && searchOmissionId && !path.blockerIds.includes(searchOmissionId))
+    path = { ...path, blockerIds: [...path.blockerIds, searchOmissionId] };
   pricer.evidence();
   const legs: Record<string, Leg> = {};
   for (const id of path?.legIds ?? []) legs[id] = pricer.legs[id]!;
   return {
     engineVersion: CALC_ENGINE_VERSION,
-    basis: basisOf(input.snapshot, [
+    basis: basisOf(captureDigestOf(input.snapshot), [
       input.start,
       input.end,
       input.direction,
@@ -2237,12 +2325,30 @@ export function buildChain(input: BuildChainInput): Chain {
     direction: input.direction,
     path,
     legs,
-    blockers: [...pricer.blockers.values()].filter((b) => !path || path.blockerIds.includes(b.id)),
-    notes: [...pricer.autoJoinNotes].map((text) => ({
-      kind: "auto-join" as const,
-      text,
-      value: null,
-    })),
+    blockers: [...pricer.blockers.values()].filter(
+      (b) => !path || path.blockerIds.includes(b.id) || b.id === searchOmissionId,
+    ),
+    notes: [
+      ...[...pricer.autoJoinNotes].map((text) => ({
+        kind: "auto-join" as const,
+        text,
+        value: null,
+      })),
+      ...(w.searchBoundExceeded
+        ? [
+            {
+              kind: "auto-join" as const,
+              text: `auto-join gap ${w.searchBoundExceeded.requestedIn} in exceeds capture search box ${w.searchBoundExceeded.searchedIn} in; partners beyond ${w.searchBoundExceeded.searchedIn} in were not searched`,
+              value: w.searchBoundExceeded.searchedIn,
+            },
+          ]
+        : []),
+      ...w.rejoins.map((r) => ({
+        kind: "loop" as const,
+        text: `${input.direction} loop cut at ${r.viaLeg} (cycle members ${r.members.join(", ")}); tree walk estimate only, no physical flow split`,
+        value: r.viaLeg,
+      })),
+    ],
     fittings: path ? pricer.fittingsOn([path]) : [...pricer.fittings.values()],
     walkedElementIds: [...w.depth.keys()].sort((a, b) => a - b),
   };

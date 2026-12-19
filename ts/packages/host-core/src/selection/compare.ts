@@ -298,7 +298,7 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
     label: `Alternative ${view.name} r${view.revision}`,
     // The side's Work and spatial answer are the proposals; Revit's rehearsal stands apart.
     origin: "proposed",
-    rehearsalStanding: (outcomes.rehearsal ?? outcomes.runs[0])?.state ?? null,
+    rehearsalStanding: outcomes.standing?.state ?? null,
     document,
     pointId: null,
     alternative: {

@@ -25,13 +25,16 @@ import {
 } from "@pe/host-contracts/node/service-credentials";
 import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
 import { RevitFleet, RevitTransport, type RevitSessionRef, type WireRequest } from "@pe/host-core";
-import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { once } from "node:events";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { ActivityHistory } from "../src/activity.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -43,9 +46,10 @@ import {
 } from "../src/desktop-config.ts";
 import { desktopSpaceRunnerLayer } from "../src/local/index.ts";
 import type { RehearsalWorkerCli } from "../src/local/rehearsal-worker.ts";
-import type { mintContext } from "../src/page-identity.ts";
+import { mintContext } from "../src/page-identity.ts";
 import { settle } from "./settle.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
+import { DOC, FENCE } from "./space-snapshot-fixtures.ts";
 
 const SESSION = "revit-space-session";
 const encoder = new TextEncoder();
@@ -103,6 +107,7 @@ const waitFor = async (check: () => Promise<boolean>, what: string) => {
 
 export async function bootSpaceHost(options: {
   readonly stateRoot: string;
+  readonly recordActivity?: boolean;
   /**
    * A seed for a real host names that host's own state root here, and the host keeps its caches and
    * blobs where a desktop host does, so the real host restarted over the same root opens them.
@@ -286,6 +291,7 @@ export async function bootSpaceHost(options: {
   let port = 0;
   const handle = Deferred.makeUnsafe<ServiceHostHandle>();
   const dbPath = desktopPeDbPath(config);
+  const activity = options.recordActivity ? new ActivityHistory(sharedPeDb(dbPath)) : undefined;
   // One runtime for the read door and the routes that fill it, as `plugin.ts` shares it.
   const readRuntime = {};
   const coreLayer = desktopHostLayer(config, {
@@ -309,6 +315,7 @@ export async function bootSpaceHost(options: {
       config,
       coreLayer,
       readRuntime,
+      activity,
       capabilities: { ...toDesktopCapabilities(config), revit: true },
       lifecycle: { handle },
       webRoot: null,
@@ -367,6 +374,7 @@ export async function bootSpaceHost(options: {
   return {
     stateDir,
     dbPath,
+    activity,
     baseUrl,
     openings,
     wire: {
@@ -488,3 +496,62 @@ export async function bootSpaceHost(options: {
     },
   };
 }
+
+/** Read the host's own pe.db straight from disk, read-only: never through the doors under test. */
+const readPeDb = <T>(host: { readonly dbPath: string }, read: (db: DatabaseSync) => T) => {
+  const db = new DatabaseSync(host.dbPath, { readOnly: true });
+  try {
+    return read(db);
+  } finally {
+    db.close();
+  }
+};
+export const peDbAll = <Row>(
+  host: { readonly dbPath: string },
+  sql: string,
+  ...params: SQLInputValue[]
+) => readPeDb(host, (db) => db.prepare(sql).all(...params) as Row[]);
+export const peDbGet = <Row>(
+  host: { readonly dbPath: string },
+  sql: string,
+  ...params: SQLInputValue[]
+) => readPeDb(host, (db) => db.prepare(sql).get(...params) as Row | undefined);
+
+/** The native rehearsal's wire key: only `dispatchRehearsal` sends it. */
+export const NATIVE_REHEARSAL = "rehearsal.native-run";
+/** What the host asks Revit to rehearse: the run it bound and the alternative at its revision. */
+export type RehearsalAsk = { run: string; alternative: { id: string; revision: number } };
+
+/**
+ * A host over DOC whose Revit answers the native rehearsal with `state.next` and any other key with
+ * `other`; `alternative` forks one from a captured point, `call` goes through `/call`.
+ */
+export const bootRehearsalHost = async (
+  prefix: string,
+  other: (key: string, body: unknown) => unknown = () => null,
+) => {
+  const stateRoot = mkdtempSync(join(tmpdir(), prefix));
+  const state = { next: (_req: RehearsalAsk): unknown => null };
+  const host = await bootSpaceHost({
+    stateRoot,
+    doc: DOC,
+    fence: FENCE,
+    sessions: true,
+    reply: (key, body) =>
+      key === NATIVE_REHEARSAL ? state.next(body as RehearsalAsk) : other(key, body),
+  });
+  const human = mintContext({ kind: "human", via: "local" });
+  const alternative = async (name: string) => {
+    const p0 = (await host.http("/pe/history", { kind: "captured", document: DOC }, human)).json;
+    const alt = await host.http("/pe/alternatives", { document: DOC, point: p0.id, name }, human);
+    if (alt.status !== 200) throw new Error(`fork ${name}: ${alt.status} ${alt.text}`);
+    return { id: alt.json.alternativeId as string, revision: 0 };
+  };
+  const call = (key: string, request: unknown, as: Context_ = human) =>
+    host.http("/call", { key, request }, as, { document: DOC });
+  const close = async () => {
+    await host.close();
+    rmSync(stateRoot, { recursive: true, force: true });
+  };
+  return { host, state, alternative, call, close };
+};

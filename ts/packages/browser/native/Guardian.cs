@@ -77,7 +77,7 @@ public static class PeBrowserJob {
   IntPtr read = IntPtr.Zero, write = IntPtr.Zero;
   if(debuggingPipe) command += PipeArguments(out read,out write);
   try {
-   uint flags=inheritOutput ? 0x08000004u : 4u; // CREATE_NO_WINDOW for probes, CREATE_SUSPENDED for job assignment.
+   uint flags=0x08000004u; // CREATE_NO_WINDOW | CREATE_SUSPENDED: never flash Windows Terminal for console children (e.g. node.exe); GUI browsers ignore CREATE_NO_WINDOW.
    if(!CreateProcess(exe,new StringBuilder(command),IntPtr.Zero,IntPtr.Zero,debuggingPipe||inheritOutput,flags,IntPtr.Zero,null,ref si,out pi))
     throw new Win32Exception();
   } finally {
@@ -115,21 +115,76 @@ public static class PeBrowserJob {
   if(browser!=IntPtr.Zero) { CloseHandle(browser); browser=IntPtr.Zero; }
   Observe("job.handle.closed"); return !graceful || root==0;
  }
+ [DllImport("kernel32", SetLastError=true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags,uint pid);
+ [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool Process32First(IntPtr snapshot,ref PROCESSENTRY32 entry);
+ [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool Process32Next(IntPtr snapshot,ref PROCESSENTRY32 entry);
+ [DllImport("ntdll")] static extern int NtQueryInformationProcess(IntPtr process,int infoClass,IntPtr buffer,uint length,out uint returnLength);
+ [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct PROCESSENTRY32 {
+  public uint dwSize, cntUsage, th32ProcessID;
+  public UIntPtr th32DefaultHeapID;
+  public uint th32ModuleID, cntThreads, th32ParentProcessID;
+  public int pcPriClassBase;
+  public uint dwFlags;
+  [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string szExeFile;
+ }
+ [StructLayout(LayoutKind.Sequential)] struct UNICODE_STRING { public ushort Length, MaximumLength; public IntPtr Buffer; }
+
+ static string ReadProcessCommandLine(uint pid) {
+  IntPtr handle=OpenProcess(0x1000,false,pid); // PROCESS_QUERY_LIMITED_INFORMATION
+  if(handle==IntPtr.Zero) return null;
+  IntPtr buffer=IntPtr.Zero;
+  try {
+   uint size=4096, needed;
+   buffer=Marshal.AllocHGlobal((int)size);
+   int status=NtQueryInformationProcess(handle,60,buffer,size,out needed); // ProcessCommandLineInformation
+   if((status==unchecked((int)0xC0000004) || status==unchecked((int)0xC0000023)) && needed>size) {
+    Marshal.FreeHGlobal(buffer);
+    size=needed;
+    buffer=Marshal.AllocHGlobal((int)size);
+    status=NtQueryInformationProcess(handle,60,buffer,size,out needed);
+   }
+   if(status!=0) return null;
+   var us=(UNICODE_STRING)Marshal.PtrToStructure(buffer,typeof(UNICODE_STRING));
+   if(us.Length==0 || us.Buffer==IntPtr.Zero) return null;
+   return Marshal.PtrToStringUni(us.Buffer,us.Length/2);
+  } finally {
+   if(buffer!=IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+   CloseHandle(handle);
+  }
+ }
+
+ // Native Win32 census works even when WMI/CIM is denied (e.g. Windows Sandbox and hardened desktops).
  public static void ProfileAvailable(string profile) {
   try {
    string normalized=System.IO.Path.GetFullPath(profile).Replace('\\','/').ToLowerInvariant();
-   using(var searcher=new System.Management.ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name='chrome.exe' OR Name='msedge.exe'"))
-   using(var processes=searcher.Get()) foreach(System.Management.ManagementObject process in processes) using(process) {
-    string command=process["CommandLine"] as string;
-    if(command!=null && command.Replace('\\','/').ToLowerInvariant().Contains(normalized)) { Environment.ExitCode=2; return; }
-   }
+   IntPtr snapshot=CreateToolhelp32Snapshot(0x00000002,0); // TH32CS_SNAPPROCESS
+   if(snapshot==new IntPtr(-1)) throw new Win32Exception();
+   try {
+    var entry=new PROCESSENTRY32 { dwSize=(uint)Marshal.SizeOf(typeof(PROCESSENTRY32)) };
+    if(!Process32First(snapshot,ref entry)) {
+     int err=Marshal.GetLastWin32Error();
+     if(err==18) return;
+     throw new Win32Exception(err);
+    }
+    do {
+     string name=entry.szExeFile ?? "";
+     if(!name.Equals("chrome.exe",StringComparison.OrdinalIgnoreCase) && !name.Equals("msedge.exe",StringComparison.OrdinalIgnoreCase)) continue;
+     string command=ReadProcessCommandLine(entry.th32ProcessID);
+     if(command!=null && command.Replace('\\','/').ToLowerInvariant().Contains(normalized)) { Environment.ExitCode=2; return; }
+    } while(Process32Next(snapshot,ref entry));
+    int finalErr=Marshal.GetLastWin32Error();
+    if(finalErr!=18) throw new Win32Exception(finalErr);
+   } finally { CloseHandle(snapshot); }
   } catch(Exception e) { Console.Error.WriteLine(e); Environment.ExitCode=1; }
  }
 
  // A task runner's job (vp run: KILL_ON_JOB_CLOSE, no breakaway) kills every descendant when it exits,
  // and CREATE_BREAKAWAY_FROM_JOB is refused there. WMI creates the process from its own host instead,
- // so the child joins no caller job and inherits no caller handle. It gets the user's default environment.
+ // so the child joins no caller job and inherits no caller handle. When WMI is denied (Windows Sandbox
+ // or hardened hosts), fall back to explicit CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW so callers
+ // whose job permits breakaway (such as pea.exe) still detach cleanly.
  public static void CreateOutsideJob(string cwd,string command) {
+  Exception wmiError=null;
   try {
    using(var startup=new System.Management.ManagementClass("Win32_ProcessStartup"))
    using(var info=startup.CreateInstance())
@@ -139,10 +194,19 @@ public static class PeBrowserJob {
     input["CommandLine"]=command; input["CurrentDirectory"]=cwd; input["ProcessStartupInformation"]=info;
     var result=processes.InvokeMethod("Create",input,null);
     uint code=(uint)result["ReturnValue"];
-    if(code!=0) { Console.Error.WriteLine("Win32_Process.Create returned "+code); Environment.ExitCode=1; return; }
-    Console.WriteLine((uint)result["ProcessId"]);
+    if(code==0) { Console.WriteLine((uint)result["ProcessId"]); return; }
+    wmiError=new InvalidOperationException("Win32_Process.Create returned "+code);
    }
-  } catch(Exception e) { Console.Error.WriteLine(e); Environment.ExitCode=1; }
+  } catch(Exception e) { wmiError=e; }
+  var si=new STARTUPINFO(); si.cb=Marshal.SizeOf(si); PROCESS_INFORMATION pi;
+  const uint breakawayNoWindow=0x01000000u | 0x08000000u; // CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW
+  if(CreateProcess(null,new StringBuilder(command),IntPtr.Zero,IntPtr.Zero,false,breakawayNoWindow,IntPtr.Zero,cwd,ref si,out pi)) {
+   CloseHandle(pi.thread); CloseHandle(pi.process);
+   Console.WriteLine(pi.pid);
+   return;
+  }
+  Console.Error.WriteLine(wmiError ?? (Exception)new Win32Exception());
+  Environment.ExitCode=1;
  }
  [DllImport("kernel32")] static extern IntPtr GetStdHandle(int n);
  [DllImport("kernel32")] static extern bool ReadFile(IntPtr h,byte[] b,uint n,out uint read,IntPtr ov);

@@ -205,6 +205,38 @@ test("identical content after an undo is two occurrences with one ContentId; the
   rmSync(root, { recursive: true, force: true });
 });
 
+test("two locals of one central compare; another model's sync of the same element IDs refuses", async () => {
+  const { root, spoolRoot } = fresh();
+  const at = "2026-12-16T10:00:00.000Z";
+  const first = spool(spoolRoot, { at, after: basis(4), digest: digestOf([wall(0)], 7) });
+  // Local 2 of local 1's central: its own key, the central's Source.
+  const sibling = spool(spoolRoot, {
+    at,
+    after: { ...basis(5, local2), source: local1 },
+    digest: { ...digestOf([wall(0), duct], 8, local2), source: local1 },
+  });
+  // Another model: its own Source, the very same element IDs.
+  const other = documentKeySchema.parse("doc:unrelated");
+  const unrelated = spool(spoolRoot, {
+    at,
+    after: basis(5, other),
+    digest: digestOf([wall(0), duct], 8, other),
+  });
+  await lifetime(root, importSyncSpool(spoolRoot));
+
+  const joined = await lifetime(root, compareSyncOccurrences(first, sibling));
+  if (joined.status !== "compared") throw Error(JSON.stringify(joined));
+  expect(joined.diff.arrived.map((e) => e.uniqueId)).toEqual([duct.uniqueId]);
+  for (const [before, after] of [
+    [unrelated, first],
+    [first, unrelated],
+  ])
+    await expect(lifetime(root, compareSyncOccurrences(before, after))).rejects.toMatchObject({
+      problem: "selection.document-mismatch",
+    });
+  rmSync(root, { recursive: true, force: true });
+});
+
 test("mixed scopes refuse; a missing blob is a dated gap; a capture whose writer died is a recorded failure", async () => {
   const { root, spoolRoot } = fresh();
   const physical = spool(spoolRoot, {

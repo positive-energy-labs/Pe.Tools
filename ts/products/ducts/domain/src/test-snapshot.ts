@@ -44,12 +44,12 @@ export const connOf = (
   shape: "round",
   size: "",
   direction: "bidirectional",
-  connectedTo:
+  peer:
     to == null
-      ? null
+      ? { kind: "vacant" }
       : typeof to === "number"
-        ? { elementId: to, connector: 1 }
-        : { elementId: to[0], connector: to[1] },
+        ? { kind: "element", target: { elementId: to, connector: 1 } }
+        : { kind: "element", target: { elementId: to[0], connector: to[1] } },
   ...over,
 });
 

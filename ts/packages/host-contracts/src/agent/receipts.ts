@@ -68,6 +68,10 @@ const nativeReceiptBody = z.strictObject({
 const outcome = z.enum(["succeeded", "failed", "cancelled", "unknown", "incomplete", "refused"]);
 const receiptUsageEventSchema = z.enum([
   "app_boot",
+  "revit_document_open",
+  "revit_closing",
+  "revit_process_exit",
+  "revit_watch_failed",
   "provider_setup",
   "version_mismatch",
   "host_op",
@@ -99,6 +103,8 @@ const receiptCountersSchema = z.strictObject({
   originClass: z.enum(["human", "pea", "page", "external", "system"]).optional(),
   tsOnly: z.boolean().optional(),
   revitVersion: receiptLabelSchema.optional(),
+  openDocumentCount: count.optional(),
+  revitProcessSessionId: uuid.optional(),
   hostVersion: receiptLabelSchema.optional(),
   commandCode: receiptLabelSchema.optional(),
   palette: receiptLabelSchema.optional(),

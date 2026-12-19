@@ -11,6 +11,9 @@ import type { DuctSnapshot } from "../types.ts";
 import {
   applyConnectorPairRulings,
   candidatesOf,
+  isAligned,
+  isAutoJoinPort,
+  isOpposed,
   nearOf,
   type Element,
   type Near,
@@ -28,7 +31,7 @@ const conn = (index: number, point: number[], classification = "SupplyAir"): Con
   diameterIn: 6,
   direction: "bidirectional",
   classification,
-  connectedTo: null,
+  peer: { kind: "vacant" },
 });
 const duct = (id: number, a: number[], b: number[], classification = "SupplyAir"): Segment => ({
   id,
@@ -47,14 +50,21 @@ const duct = (id: number, a: number[], b: number[], classification = "SupplyAir"
   connectors: [conn(1, a, classification), conn(2, b, classification)],
 });
 const graph = (...es: Element[]) => new Map<number, Element>(es.map((e) => [e.id, e]));
-const port = (elementId: number, connector: number, gapIn: number, autoJoin = false) => ({
+const port = (
+  elementId: number,
+  connector: number,
+  gapIn: number,
+  axialIn = gapIn,
+  lateralIn = 0,
+  partnerVacant = true,
+) => ({
   elementId,
   connector,
   gapIn,
   facingDot: -1,
-  opposed: true,
-  aligned: true,
-  autoJoin,
+  axialIn,
+  lateralIn,
+  partnerVacant,
 });
 const near = (ports: Near["ports"], faces: Near["faces"] = []): Near => ({
   ports,
@@ -64,7 +74,7 @@ const near = (ports: Near["ports"], faces: Near["faces"] = []): Near => ({
 const from = { k: "1:2", id: 1, index: 2, cls: "SupplyAir" };
 
 it("open-end records index the neighbourhood by connector key", () => {
-  const n = near([port(2, 1, 0.4, true)]);
+  const n = near([port(2, 1, 0.4)]);
   const issues = [
     issueOf("open-end:1:2", "open-end", 1, { connector: 2, near: n }),
     issueOf("stub:3", "stub", 3),
@@ -76,10 +86,25 @@ it("open-end records index the neighbourhood by connector key", () => {
 it("a measured vacant port is an end-to-end candidate only in elements the read holds", () => {
   const a = duct(1, [0, 0, 0], [10, 0, 0]);
   const b = duct(2, [10.03, 0, 0], [20, 0, 0]);
-  const n = near([port(2, 1, 0.4, true), port(9, 1, 0.5)]);
-  expect(candidatesOf(from, n, graph(a, b))).toMatchObject([
-    { kind: "end-to-end", toElement: 2, toConnector: 1, pair: ["1:2", "2:1"], autoJoin: true },
+  const n = near([port(2, 1, 0.4), port(9, 1, 0.5)]);
+  const found = candidatesOf(from, n, graph(a, b));
+  expect(found).toMatchObject([
+    {
+      kind: "end-to-end",
+      toElement: 2,
+      toConnector: 1,
+      pair: ["1:2", "2:1"],
+      opposed: true,
+      aligned: true,
+      axialIn: 0.4,
+      lateralIn: 0,
+      partnerVacant: true,
+    },
   ]);
+  expect(isOpposed(found[0]!.facingDot)).toBe(true);
+  expect(isAligned(found[0]!)).toBe(true);
+  expect(isAutoJoinPort(found[0]!, 3)).toBe(true);
+  expect(isAutoJoinPort(found[0]!, 0.3)).toBe(false);
 });
 
 it("a measured tap face lands on the duct body with its station", () => {
@@ -91,7 +116,6 @@ it("a measured tap face lands on the duct body with its station", () => {
     connector: null,
     gapIn: 0.3,
     facingDot: null,
-    opposed: false,
     atFt: 4,
     point: [4, 5, 0],
   };
@@ -103,7 +127,7 @@ it("a measured tap face lands on the duct body with its station", () => {
 it("ends of different classifications are crossing: out without an accept; a reject drops a pair", () => {
   const a = duct(1, [0, 0, 0], [10, 0, 0]);
   const b = duct(2, [10.03, 0, 0], [20, 0, 0], "ReturnAir");
-  const found = candidatesOf(from, near([port(2, 1, 0.4, true)]), graph(a, b));
+  const found = candidatesOf(from, near([port(2, 1, 0.4)]), graph(a, b));
   expect(found).toMatchObject([{ kind: "end-to-end", crossing: true }]);
   expect(applyConnectorPairRulings(found, [])).toEqual([]);
   expect(
@@ -111,7 +135,7 @@ it("ends of different classifications are crossing: out without an accept; a rej
   ).toMatchObject([{ pair: ["1:2", "2:1"], ruled: true }]);
   const same = candidatesOf(
     from,
-    near([port(2, 1, 0.4, true)]),
+    near([port(2, 1, 0.4)]),
     graph(a, duct(2, [10, 0, 0], [20, 0, 0])),
   );
   expect(applyConnectorPairRulings(same, [{ pair: ["1:2", "2:1"], verdict: "reject" }])).toEqual(
@@ -139,4 +163,23 @@ it("candidates rank nearest first and an accepted pair moves to the front", () =
     [3, true],
     [2, false],
   ]);
+});
+
+it("preserves the -1e-6 ft (-12e-6 in) axial alignment tolerance and excludes unresolved connected peers", () => {
+  expect(isAligned({ facingDot: -1, axialIn: -0.000006, lateralIn: 0 })).toBe(true);
+  expect(isAligned({ facingDot: -1, axialIn: -0.000012, lateralIn: 0 })).toBe(true);
+  expect(isAligned({ facingDot: -1, axialIn: -0.00002, lateralIn: 0 })).toBe(false);
+
+  const a = duct(1, [0, 0, 0], [10, 0, 0]);
+  const b = duct(2, [10.03, 0, 0], [20, 0, 0]);
+  b.connectors[0] = { ...b.connectors[0]!, peer: { kind: "unresolved" } };
+  // Unresolved and excluded peers are never vacant and must never enter auto-join candidates.
+  expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, false)]), graph(a, b))).toEqual([]);
+  expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, true)]), graph(a, b))).toEqual([]);
+  b.connectors[0] = {
+    ...b.connectors[0]!,
+    peer: { kind: "excluded", target: { elementId: 999, connector: 0 } },
+  };
+  expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, false)]), graph(a, b))).toEqual([]);
+  expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, true)]), graph(a, b))).toEqual([]);
 });

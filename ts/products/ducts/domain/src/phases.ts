@@ -12,6 +12,8 @@ import { subjectName } from "./words.ts";
 import { workingPhaseOf, type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 
 import { depth, inferJoints, sidesOf, type ProximityFinding } from "./proximity.ts";
+import { requireCapture, toCapture, type Capture } from "./capture.ts";
+import { peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 type Element = DuctSnapshot["nodes"][number] | DuctSnapshot["segments"][number];
@@ -37,9 +39,10 @@ const list = (ids: Set<number>) => [...ids].sort((a, b) => a - b).join(", ");
 
 /** The snapshot as it stands in Work's working phase, and an `out-of-phase` finding per dropped element touching it. */
 export function phased(
-  snapshot: DuctSnapshot,
+  snapshot: Capture<DuctSnapshot>,
   work: DuctsDesign | null,
-): { snapshot: DuctSnapshot; findings: ProximityFinding[] } {
+): { snapshot: Capture<DuctSnapshot>; findings: ProximityFinding[] } {
+  requireCapture(snapshot);
   const phase = workingPhaseOf(work);
   const order = snapshot.phases?.order ?? [];
   const at = phase == null ? -1 : order.indexOf(phase);
@@ -56,7 +59,7 @@ export function phased(
     touch.set(id, { connects: new Set(), meets: new Set(), inside: new Set() }).get(id)!;
   for (const e of all)
     for (const c of e.connectors) {
-      const to = c.connectedTo?.elementId;
+      const to = peerTarget(c)?.elementId;
       if (to == null || out.has(e.id) === out.has(to)) continue;
       if (out.has(e.id)) of(e.id).connects.add(to);
       else of(to).connects.add(e.id);
@@ -110,11 +113,16 @@ export function phased(
       };
     });
 
+  // Preserve occupied peers whose neighbor was filtered out of the working phase as `excluded`
+  // carrying the real target ref — phase filtering must never invent positive vacancy.
   const kept = <T extends Element>(e: T): T => ({
     ...e,
-    connectors: e.connectors.map((c) =>
-      c.connectedTo && out.has(c.connectedTo.elementId) ? { ...c, connectedTo: null } : c,
-    ),
+    connectors: e.connectors.map((c) => {
+      const to = peerTarget(c);
+      return to && out.has(to.elementId)
+        ? { ...c, peer: { kind: "excluded" as const, target: to } }
+        : c;
+    }),
   });
   const issues = snapshot.issues.filter((i) => i.elementId == null || !out.has(i.elementId));
   const issueIds = new Set(issues.map((i) => i.id));
@@ -124,7 +132,7 @@ export function phased(
       dropped.set(e.groupId, (dropped.get(e.groupId) ?? 0) + 1);
   return {
     findings,
-    snapshot: {
+    snapshot: toCapture({
       ...snapshot,
       nodes: snapshot.nodes.filter((n) => !out.has(n.id)).map(kept),
       segments: snapshot.segments.filter((s) => !out.has(s.id)).map(kept),
@@ -138,6 +146,6 @@ export function phased(
           issueIds: g.issueIds.filter((id) => issueIds.has(id)),
         }))
         .filter((g) => g.elementCount > 0),
-    },
+    }),
   };
 }

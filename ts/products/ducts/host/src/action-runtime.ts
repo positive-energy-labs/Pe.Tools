@@ -29,6 +29,7 @@ import {
   stepResult,
 } from "@pe/host-internal/product-command";
 import { Clock, Effect } from "effect";
+import type { Capture } from "@pe/ducts-domain/capture";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { z } from "zod";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
@@ -45,7 +46,7 @@ import { ductWriteExpect } from "@pe/ducts-domain/write-expect";
 
 export type DuctActionDependencies = Pick<HostOffers, "files" | "cache" | "documentMark">;
 type ReadResult<A> = Effect.Effect<A, Refused, FeedDeps | RequestIdentity>;
-export type ReadSnapshot = (selector: Record<string, unknown>) => ReadResult<DuctSnapshot>;
+export type ReadSnapshot = (selector: Record<string, unknown>) => ReadResult<Capture<DuctSnapshot>>;
 type Intent = {
   groups?: string[];
   walk?: { unitId: number; portIndex: number };
@@ -60,7 +61,7 @@ export interface DuctActionPreparation {
   intent: Intent;
   read: ReadSnapshot;
   readNative: ReadNative;
-  snapshot: DuctSnapshot;
+  snapshot: Capture<DuctSnapshot>;
   design: import("@pe/ducts-contract/duct-systems/ducts").DuctsDesign;
   doc: import("@pe/ducts-contract/system-work").DuctsRouteDocument;
   fans: import("@pe/ducts-contract/fans/fans").FansRouteDocument;
@@ -76,7 +77,7 @@ const ductCommands = {
 };
 
 export interface DuctAction {
-  snapshot: (intent: Intent, read: ReadSnapshot) => ReadResult<DuctSnapshot>;
+  snapshot: (intent: Intent, read: ReadSnapshot) => ReadResult<Capture<DuctSnapshot>>;
   derive: (input: DuctActionPreparation) => ReadResult<{
     input: object;
     dependencies: unknown;
@@ -250,7 +251,7 @@ export function ductActionBody(
           // `derive` makes (continuations, shared-type peers). The write carries all of their native evidence (raze MAP
           // R4), so no decision read is dropped, and none is replaced by a later read.
           const decisionReads: DuctSnapshot[] = [];
-          const recorded = (snapshot: DuctSnapshot) => {
+          const recorded = <S extends DuctSnapshot>(snapshot: S): S => {
             decisionReads.push(snapshot);
             return snapshot;
           };
@@ -264,7 +265,6 @@ export function ductActionBody(
               selector.kind === "from"
                 ? {
                     ...selector,
-                    autoJoinGapIn: criteria.autoJoinGapIn.value,
                     candidateBoxIn: criteria.healBoxIn.value,
                   }
                 : selector

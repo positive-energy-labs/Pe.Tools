@@ -8,6 +8,7 @@
  * - Developed length is straight duct only. Fitting equivalent lengths need the loss solver.
  * - The longest developed run stands in for the Manual D critical path until that solver exists.
  */
+import { peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 type Node = DuctSnapshot["nodes"][number];
@@ -157,7 +158,7 @@ function buildTree(
   const attach = (port: RootPort) => ports.set(`${port.equipment}:${port.port}`, port);
   for (const part of parts.values())
     for (const c of connectors(part)) {
-      const to = c.connectedTo;
+      const to = peerTarget(c);
       if (!to || to.elementId === part.id) continue;
       if (parts.has(to.elementId)) {
         const list = adjacent.get(part.id)!;
@@ -166,9 +167,11 @@ function buildTree(
         attach({ equipment: to.elementId, port: to.connector, element: part.id });
     }
   for (const eq of equipment)
-    for (const c of eq.connectors)
-      if (c.connectedTo && parts.has(c.connectedTo.elementId))
-        attach({ equipment: eq.id, port: c.index, element: c.connectedTo.elementId });
+    for (const c of eq.connectors) {
+      const to = peerTarget(c);
+      if (to && parts.has(to.elementId))
+        attach({ equipment: eq.id, port: c.index, element: to.elementId });
+    }
   for (const list of adjacent.values()) list.sort((a, b) => a - b);
   const allPorts = [...ports.values()].sort(
     (a, b) => a.equipment! - b.equipment! || a.port! - b.port!,

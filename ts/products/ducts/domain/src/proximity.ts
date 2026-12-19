@@ -40,6 +40,8 @@ import { elementLabeler } from "./element-label.ts";
 import type { DuctInferenceGrade } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import { cells } from "./geometry.ts";
+import { requireCapture, type Capture } from "./capture.ts";
+import { isVacant, peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 type Node = DuctSnapshot["nodes"][number];
@@ -318,8 +320,9 @@ export function capFacesOf(snapshot: DuctSnapshot): CapFace[] {
   const out: CapFace[] = [];
   for (const cap of snapshot.nodes)
     for (const c of cap.kind === "cap" ? cap.connectors : []) {
-      const s = c.connectedTo ? byId.get(c.connectedTo.elementId) : undefined;
-      const end = s?.connectors.find((p) => p.index === c.connectedTo!.connector);
+      const capPeer = peerTarget(c);
+      const s = capPeer ? byId.get(capPeer.elementId) : undefined;
+      const end = s?.connectors.find((p) => p.index === capPeer!.connector);
       const poly = s?.polyline ?? [];
       if (!s || !end || poly.length < 2) continue;
       const first = dist(end.point, poly[0]!) <= dist(end.point, poly.at(-1)!);
@@ -465,9 +468,10 @@ function components(elements: Element[], equipment: ReadonlySet<number>) {
   const byId = new Map(elements.map((e) => [e.id, e]));
   for (const e of elements)
     for (const c of e.connectors) {
-      const to = c.connectedTo;
+      const to = peerTarget(c);
       const back = to && byId.get(to.elementId)?.connectors.find((p) => p.index === to.connector);
-      if (to && back?.connectedTo?.elementId === e.id && back.connectedTo.connector === c.index)
+      const backPeer = back ? peerTarget(back) : null;
+      if (to && backPeer?.elementId === e.id && backPeer.connector === c.index)
         union(e.id, to.elementId);
     }
   return { find, union };
@@ -495,13 +499,14 @@ export const topologyRulingsKey = (work: DuctsDesign | null) =>
       .sort(([a], [b]) => a!.localeCompare(b!)),
   );
 
-const inferences = new WeakMap<DuctSnapshot, { key: string; value: Inference }>();
+const inferences = new WeakMap<Capture<DuctSnapshot>, { key: string; value: Inference }>();
 
 export function inferJoints(
-  snapshot: DuctSnapshot,
+  snapshot: Capture<DuctSnapshot>,
   tolIn = 1,
   work: DuctsDesign | null = null,
 ): Inference {
+  requireCapture(snapshot);
   const key = `${tolIn}:${topologyRulingsKey(work)}`;
   const hit = inferences.get(snapshot);
   if (hit?.key === key) return hit.value;
@@ -510,13 +515,17 @@ export function inferJoints(
   return value;
 }
 
-function infer(snapshot: DuctSnapshot, tolIn = 1, work: DuctsDesign | null = null): Inference {
+function infer(
+  snapshot: Capture<DuctSnapshot>,
+  tolIn = 1,
+  work: DuctsDesign | null = null,
+): Inference {
   const tol = tolIn / 12;
   const elements: Element[] = [...snapshot.nodes, ...snapshot.segments];
   const equipment = new Set(snapshot.nodes.filter((n) => n.kind === "equipment").map((n) => n.id));
   const open: Port[] = elements.flatMap((e) =>
     e.connectors
-      .filter((c) => !c.connectedTo && c.point.length === 3)
+      .filter((c) => isVacant(c) && c.point.length === 3)
       .map((c) => ({
         k: key(e.id, c.index),
         id: e.id,
@@ -865,10 +874,11 @@ export interface InferredLink {
  * else the lower id). The input is never mutated.
  */
 export function tolerate(
-  snapshot: DuctSnapshot,
+  snapshot: Capture<DuctSnapshot>,
   work: DuctsDesign | null = null,
   tolIn = 1,
 ): Inference & { snapshot: DuctSnapshot; links: InferredLink[] } {
+  requireCapture(snapshot);
   const inference = inferJoints(snapshot, tolIn, work);
   const link = (
     x: { id: string; grade: DuctInferenceGrade },
@@ -945,11 +955,11 @@ export function tolerate(
       // Several ends landing on one connector's face: each later one joins a copy of that port.
       const owner = byId.get(parse(b).elementId)!;
       const index = Math.max(-1, ...owner.connectors.map((c) => c.index)) + 1;
-      owner.connectors.push({ ...port(b), index, connectedTo: null });
+      owner.connectors.push({ ...port(b), index, peer: { kind: "vacant" } });
       b = key(owner.id, index);
     }
-    port(j.a).connectedTo = parse(b);
-    port(b).connectedTo = parse(j.a);
+    port(j.a).peer = { kind: "element", target: parse(b) };
+    port(b).peer = { kind: "element", target: parse(j.a) };
     consumed.add(j.a).add(b);
     bridge(parse(j.a).elementId, parse(b).elementId);
   }
@@ -965,9 +975,9 @@ export function tolerate(
       index,
       kind: "curve",
       point,
-      connectedTo: { elementId: id, connector: 0 },
+      peer: { kind: "element", target: { elementId: id, connector: 0 } },
     });
-    p.connectedTo = { elementId: id, connector: 1 };
+    p.peer = { kind: "element", target: { elementId: id, connector: 1 } };
     const tap: Node = {
       id,
       kind: "fitting",
@@ -986,13 +996,16 @@ export function tolerate(
           index: 0,
           kind: "end",
           point,
-          connectedTo: { elementId: main.id, connector: index },
+          peer: { kind: "element", target: { elementId: main.id, connector: index } },
         },
         {
           ...p,
           index: 1,
           kind: "end",
-          connectedTo: { elementId: branch.elementId, connector: branch.connector },
+          peer: {
+            kind: "element",
+            target: { elementId: branch.elementId, connector: branch.connector },
+          },
         },
       ],
       facts: [],
@@ -1027,7 +1040,7 @@ export function tolerate(
       index,
       kind: "end",
       point,
-      connectedTo: parse(k),
+      peer: { kind: "element" as const, target: parse(k) },
     });
     const rest: Segment = {
       ...main,
@@ -1040,17 +1053,19 @@ export function tolerate(
       connectors: [...far, end(add(a, u, resume), x.ports[1])],
     };
     for (const e of byId.values())
-      for (const c of e.connectors)
-        if (c.connectedTo?.elementId === main.id && moved.has(c.connectedTo.connector))
-          c.connectedTo = { elementId: id, connector: c.connectedTo.connector };
+      for (const c of e.connectors) {
+        const peer = peerTarget(c);
+        if (peer?.elementId === main.id && moved.has(peer.connector))
+          c.peer = { kind: "element", target: { elementId: id, connector: peer.connector } };
+      }
     main.polyline = [a, add(a, u, cut)];
     main.lengthFt = (main.lengthFt * cut) / len;
     main.connectors = [
       ...main.connectors.filter((c) => !moved.has(c.index)),
       end(add(a, u, cut), x.ports[0]),
     ];
-    first!.connectedTo = { elementId: main.id, connector: index };
-    second!.connectedTo = { elementId: id, connector: index };
+    first!.peer = { kind: "element", target: { elementId: main.id, connector: index } };
+    second!.peer = { kind: "element", target: { elementId: id, connector: index } };
     segments.push(rest);
     byId.set(id, rest);
     const flow = flows.find((f) => f.segmentId === main.id);
@@ -1061,9 +1076,9 @@ export function tolerate(
   });
   const regroup = <T extends { groupId?: string | null }>(e: T): T =>
     e.groupId == null ? e : { ...e, groupId: canon(e.groupId) };
-  // A joint drawn here answers the open end (and its near-miss) on each port it consumed.
+  // A joint drawn here answers the open end on each port it consumed.
   const answered = (issue: DuctSnapshot["issues"][number]) =>
-    (issue.kind === "open-end" || issue.kind === "near-miss") &&
+    issue.kind === "open-end" &&
     issue.connector != null &&
     consumed.has(key(issue.elementId, issue.connector));
   const issues = snapshot.issues.filter((i) => !answered(i));

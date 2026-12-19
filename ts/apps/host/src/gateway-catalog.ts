@@ -8,7 +8,7 @@ import {
   type Principal,
 } from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { hostOwnedNativeMessage, isHostOwnedNative } from "@pe/host-contracts/operation-types";
+import { isHostOwnedNative } from "@pe/host-contracts/operation-types";
 import { Effect, Schema } from "effect";
 import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
 
@@ -141,7 +141,6 @@ export async function operationDefinition(
 ) {
   const local = tsOnlyOperationCatalog.find((row) => row.key === key);
   if (local) return local;
-  if (isHostOwnedNative(key)) throw refuse("native.host-owned", 404, hostOwnedNativeMessage(key));
   const generated = generatedByKey.get(key);
   if (!generated) throw refuse("read.contract", 404, `Generated metadata unavailable for '${key}'`);
   if (!revitRead || !sessionId) return generated;

@@ -40,7 +40,7 @@ import {
   type RehearsalOutcome,
   type SavedFileIdentity,
 } from "./outcome.ts";
-import { RehearsalOutcomes } from "./store.ts";
+import { RehearsalOutcomes, type RehearsedPlacement } from "./store.ts";
 import { spelledOutcome } from "./trial.ts";
 
 const refused = (problem: string, status: number, message: string) =>
@@ -112,6 +112,8 @@ export interface AdmittedRehearsal {
    * computes the canonical digest from the recipe payload on a fresh run.
    */
   readonly recipeSha256: string | null;
+  /** Only a placement-commit request can supply the input for a later build. */
+  readonly placement?: RehearsedPlacement | null;
   readonly execution: RehearsalExecution;
   /**
    * Materialized Work inputs of `alternative` resolved at admission time. When omitted by a direct
@@ -326,6 +328,7 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
         placementDraft: answer.placementDraft,
       },
       created,
+      admitted.placement,
     )
     .pipe(Effect.tapError(() => discardRegion(outcome.region)));
   // A worker's copy keyed as another document read another document's region: its run and system

@@ -14,6 +14,7 @@
  *   model is missing that connection, so the air has no path through to the fan on that side.
  * Revit is untouched: the model's groups stay as they are; this is the route's reading.
  */
+import { peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 
 import { markOf } from "./terminal-flows.ts";
@@ -60,13 +61,18 @@ export function passThrough(snapshot: DuctSnapshot, passive: ReadonlySet<number>
     const groups: string[] = [];
     const roots: number[] = [];
     for (const c of unit.connectors) {
-      const to = c.connectedTo?.elementId;
+      const to = peerTarget(c)?.elementId;
       if (to == null) {
         findings.push({
           id: `open-end:passive:${id}:${c.index}`,
           kind: "open-end",
           elementIds: [id],
-          note: `passive ${markOf(unit) ?? unit.type ?? unit.family ?? "unit"}: a port connects to nothing: no path through it to a fan on that side; connect it in Revit`,
+          note:
+            c.peer.kind === "unresolved"
+              ? `passive ${markOf(unit) ?? unit.type ?? unit.family ?? "unit"}: a port connects to an unresolved peer: inspect it in Revit`
+              : c.peer.kind === "excluded"
+                ? `passive ${markOf(unit) ?? unit.type ?? unit.family ?? "unit"}: a port connects to an excluded element outside walkable duct categories`
+                : `passive ${markOf(unit) ?? unit.type ?? unit.family ?? "unit"}: a port connects to nothing: no path through it to a fan on that side; connect it in Revit`,
           assumed: null,
           clearer: "person",
         });

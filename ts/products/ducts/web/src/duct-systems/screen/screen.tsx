@@ -196,6 +196,7 @@ function useNetworkData(pane: DuctsPaneProps) {
     snapshotRead: networkRead,
     pricingRead: pricing,
     priced: calcView,
+    autoJoinGapIn: priced?.criteria.autoJoinGapIn.value,
     analysis: priced?.analysis ?? null,
     subject: subjectIds ? { ids: subjectIds, work: workDoc } : null,
     work: {
@@ -498,7 +499,15 @@ function ScopedInbox({
 }) {
   const { snapshot, priced, systems, work, edit, selected, select } = data;
   const projection = useTreeProjection(snapshot, priced, work.doc, systems);
-  const { inbox } = useInboxProjection(snapshot, priced, work.doc, projection, edit, data.analysis);
+  const { inbox } = useInboxProjection(
+    snapshot,
+    priced,
+    work.doc,
+    projection,
+    edit,
+    data.analysis,
+    data.autoJoinGapIn,
+  );
   const inboxWork = useMemo(
     () => ({ ...work, store: snapshot.store ?? null }),
     [work.doc, work.revision, work.write, snapshot],
@@ -573,6 +582,7 @@ function ScopedNetworkPicture({
     projection,
     edit,
     data.analysis,
+    data.autoJoinGapIn,
   );
   const drawGroups = drawGroupsOf(snapshot, scope, systems);
   const { displayMembers, neighbours } = useNeighbours(snapshot, scope, systems);
@@ -696,6 +706,7 @@ function useInboxProjection(
   projection: ReturnType<typeof useTreeProjection>,
   edit: number,
   analysis: NetworkData["analysis"],
+  autoJoinGapIn?: number,
 ) {
   return useMemo(() => {
     const { scope, nameOf, groupLabel } = projection;
@@ -748,6 +759,7 @@ function useInboxProjection(
       airflow: airflowOptions(surveyed.snapshot, scope),
       unitAirflow: airflowOptions(surveyed.snapshot, scope, "unit"),
       roles: surveyed.roles,
+      ...(autoJoinGapIn != null ? { autoJoinGapIn } : {}),
       write: { edit, esp: 0 },
     });
     return {
@@ -758,7 +770,7 @@ function useInboxProjection(
         diagnostics: [...base.diagnostics, ...noRuns],
       },
     };
-  }, [snapshot, priced, doc, projection, edit, analysis]);
+  }, [snapshot, priced, doc, projection, edit, analysis, autoJoinGapIn]);
 }
 export function RulesBody({ pane, wide = false }: { pane: DuctsPaneProps; wide?: boolean }) {
   const data = useNetworkData(pane);

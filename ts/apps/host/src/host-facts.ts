@@ -169,6 +169,12 @@ export const hostEventSchema = z.discriminatedUnion("kind", [
     next: Agent.documentKeySchema.nullable(),
     lifetime: z.string(),
   }),
+  z.strictObject({
+    kind: z.literal("document-saved"),
+    document: Agent.documentKeySchema,
+    fence: Agent.openFenceSchema,
+    saveAs: z.boolean(),
+  }),
   /** One committed Work revision: `key` is the Work's address (`workKey`). */
   z.strictObject({
     kind: z.literal("work"),
@@ -293,7 +299,10 @@ const lastSeq = (db: PeDbConnection) =>
     .limit(1)
     .get()?.last ?? 0;
 
-type AuthoredEvent = Extract<HostEvent, { kind: "document-lifecycle" | "reading" }>;
+type AuthoredEvent = Extract<
+  HostEvent,
+  { kind: "document-lifecycle" | "document-saved" | "reading" }
+>;
 
 /** Committed receipts, Work and host-owned events share one publication order. */
 export class HostFacts {
@@ -337,6 +346,25 @@ export class HostFacts {
     return lastSeq(this.handle.db);
   }
 
+  /** Reconnects and restarts can replay the same opening. A retained close is final for
+   * that lifetime (null). An opening beyond retention has no known key (undefined). */
+  lastDocumentKey(lifetime: string) {
+    const row = this.handle.db
+      .select()
+      .from(hostFact)
+      .where(
+        and(
+          eq(hostFact.kind, "document-lifecycle"),
+          sql`json_extract(${hostFact.payloadJson}, '$.lifetime') = ${lifetime}`,
+        ),
+      )
+      .orderBy(desc(hostFact.seq))
+      .limit(1)
+      .get();
+    const event = row && decode(row)?.event;
+    return event?.kind === "document-lifecycle" ? event.next : undefined;
+  }
+
   get floor(): number {
     const { db } = this.handle;
     const oldest = db
@@ -358,7 +386,7 @@ export class HostFacts {
   }
 
   /** A census lands together. Calls from synchronous subscriptions queue behind earlier writers. */
-  appendAll(events: readonly AuthoredEvent[]): Promise<void> {
+  appendAll(events: readonly AuthoredEvent[], observedMs = this.now()): Promise<void> {
     if (!events.length) return Promise.resolve();
     const written = this.appended.then(async () => {
       const committed = this.handle.transaction("host-fact.append", (tx) => {
@@ -369,7 +397,7 @@ export class HostFacts {
             .values({
               kind: event.kind,
               payloadJson: JSON.stringify(event),
-              createdMs: this.now(),
+              createdMs: observedMs,
             })
             .returning({ seq: hostFact.seq })
             .get();

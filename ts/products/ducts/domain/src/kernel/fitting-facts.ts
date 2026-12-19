@@ -2,6 +2,7 @@
 import { transitionGeometry } from "../geometry.ts";
 import { sectionOf } from "../loss-physics.ts";
 import type { FittingFacts, Flows, Leg, Port } from "../loss-rules.ts";
+import { peerTarget } from "./inferred-joins.ts";
 import type { DuctSnapshot } from "../types.ts";
 
 export type Node = DuctSnapshot["nodes"][number];
@@ -178,7 +179,7 @@ export function tapDistance(duct: Segment, tap: Node, upstream: Connector | unde
   const legs = poly.slice(1).map((p, i) => dist(p, poly[i]!));
   const total = legs.reduce((a, b) => a + b, 0);
   if (total <= 0) return 0;
-  const curve = duct.connectors.find((c) => c.connectedTo?.elementId === tap.id);
+  const curve = duct.connectors.find((c) => peerTarget(c)?.elementId === tap.id);
   const at = curve?.point ?? tap.point;
   if (!at) throw Error(`Tap ${tap.id} has no position in this snapshot`);
   let best = { d: Infinity, s: 0 };

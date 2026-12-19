@@ -1,5 +1,6 @@
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import type { DuctsFirm } from "@pe/ducts-contract/duct-inputs";
+import { requireCapture, type Capture } from "../../capture.ts";
 import type { DuctSnapshot } from "../../types.ts";
 import type { Grids } from "../../loss-grid.ts";
 import type { Catalogs } from "../../catalog.ts";
@@ -10,13 +11,14 @@ import { resolveInputs } from "../../calc/inputs.ts";
 import { encounterRulings } from "../../calc/inputs.ts";
 import { buildCalc } from "./build.ts";
 export function networkCalcs(
-  snapshot: DuctSnapshot,
+  snapshot: Capture<DuctSnapshot>,
   grids: Grids,
   catalogs: Catalogs,
   design: DuctsDesign,
   firm: DuctsFirm,
   revision: number,
 ) {
+  requireCapture(snapshot);
   const work = workLayer(design);
   const inputs = resolveInputs({
     snapshot,

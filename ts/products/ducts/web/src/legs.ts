@@ -4,6 +4,8 @@ import { subjectName } from "@pe/ducts-domain/words";
 import { snapshotById } from "@pe/ducts-domain/readiness";
 import { verdictOf } from "@pe/ducts-domain/proximity";
 import { tolerated } from "@pe/ducts-domain/survey";
+import { toCapture } from "@pe/ducts-domain/capture";
+import { peerTarget } from "@pe/ducts-domain/kernel/inferred-joins";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
 const BRIDGES = new Set(["joined-by-proximity", "tap-by-proximity", "inline-by-inference"]);
@@ -58,8 +60,8 @@ const PLACE_KINDS = new Set<Node["kind"]>(["equipment", "accessory", "terminal",
 const isNode = (element: Element): element is Node => "category" in element;
 
 const reaches = (a: Element, b: Element) =>
-  a.connectors.some((c) => c.connectedTo?.elementId === b.id) ||
-  b.connectors.some((c) => c.connectedTo?.elementId === a.id);
+  a.connectors.some((c) => peerTarget(c)?.elementId === b.id) ||
+  b.connectors.some((c) => peerTarget(c)?.elementId === a.id);
 
 function neighboursOf(snapshot: DuctSnapshot): Map<number, Set<number>> {
   const out = new Map<number, Set<number>>();
@@ -69,7 +71,7 @@ function neighboursOf(snapshot: DuctSnapshot): Map<number, Set<number>> {
   };
   for (const element of [...snapshot.nodes, ...snapshot.segments])
     for (const connector of element.connectors) {
-      const to = connector.connectedTo?.elementId;
+      const to = peerTarget(connector)?.elementId;
       if (to == null || to === element.id) continue;
       link(element.id, to);
       link(to, element.id);
@@ -178,7 +180,7 @@ export function legsOf(
   const side = (id: number) => new Set([id, ...(neighbours!.get(id) ?? [])]);
   const bridgeOf = (after: number, before: number) => {
     const [a, b] = [side(after), side(before)];
-    return tolerated(snapshot, work).findings.find(
+    return tolerated(toCapture(snapshot), work).findings.find(
       ({ kind, elementIds: [x, y] }) =>
         BRIDGES.has(kind) && ((a.has(x!) && b.has(y!)) || (a.has(y!) && b.has(x!))),
     );

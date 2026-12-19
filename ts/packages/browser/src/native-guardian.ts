@@ -53,7 +53,16 @@ export async function windowsGuardianExecutable(sourceDirectory: string): Promis
   // Source checkout execution has no prepare step. the installed app uses its shipped helper,
   // never a compiler fallback or an environment-selected executable.
   const app = installedNodeApp();
-  if (!app) return buildWindowsGuardian(sourceDirectory);
+  if (!app) {
+    const existing = join(sourceDirectory, guardianFileName);
+    try {
+      await access(existing);
+      await access(existing + ".config");
+      return existing;
+    } catch {
+      return buildWindowsGuardian(sourceDirectory);
+    }
+  }
   const executable = join(app.directory, guardianFileName);
   for (const asset of [executable, executable + ".config"]) {
     try {
@@ -87,8 +96,11 @@ export const prepareWindowsProcessGuardian = Effect.fn("NativeGuardian.preparePr
   },
 );
 
-export async function assertPackagedProfileAvailable(profile: string): Promise<void> {
-  const executable = await windowsGuardianExecutable("");
+export async function assertPackagedProfileAvailable(
+  profile: string,
+  sourceDirectory: string,
+): Promise<void> {
+  const executable = await windowsGuardianExecutable(sourceDirectory);
   await new Promise<void>((accept, reject) => {
     const child = spawn(executable, ["--profile-available", profile], {
       windowsHide: true,

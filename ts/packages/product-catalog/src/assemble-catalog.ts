@@ -7,7 +7,12 @@ import {
 } from "@pe/host-contracts/agent";
 import { type CatalogAxes, type CatalogLink, nativeAxes } from "@pe/host-contracts/agent/catalog";
 import { commandCatalogAxes } from "@pe/host-contracts/agent/command-axes";
-import { type HttpRead, type PeRouteId, httpRoutes } from "@pe/host-contracts/agent/pe-api";
+import {
+  type HttpRead,
+  type PeRouteId,
+  builtInReads,
+  httpRoutes,
+} from "@pe/host-contracts/agent/pe-api";
 import type { LocalCatalog } from "@pe/host-contracts/agent/semantic-actions";
 import { statelessReadRequest } from "@pe/host-contracts/agent/value";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
@@ -59,7 +64,13 @@ export function createPeCatalog<const Extra extends HttpReads>(
   const transport = definePeRouteApi(routes);
   const opEntry = (op: HostOperationDefinition) =>
     nativeEntry(op, productPolicies[op.key] ?? callPolicies[op.key]);
-  const valueReadInput = namedReadInput(reads.inputs);
+  const inputs: Record<string, z.ZodType> = {};
+  for (const read of builtInReads) {
+    if (Object.hasOwn(reads.inputs, read.key))
+      throw Error(`Product cannot declare built-in read '${read.key}'`);
+    inputs[read.key] = read.input;
+  }
+  const valueReadInput = namedReadInput({ ...inputs, ...reads.inputs });
   const routeAxes = hostRouteAxes(
     [
       ...hostOpCatalog.filter((op) => !local.some((local) => local.key === op.key)).map(opEntry),
@@ -84,10 +95,18 @@ export function createPeCatalog<const Extra extends HttpReads>(
                     discovery: {
                       key: `route:${key}`,
                       title: key,
-                      description:
-                        discovery.namedReads && reads.help
-                          ? discovery.description + " " + reads.help
-                          : discovery.description,
+                      ...(discovery.namedReads
+                        ? { finds: ["shell.activity", "time entries", "timesheet"] }
+                        : {}),
+                      description: discovery.namedReads
+                        ? [
+                            discovery.description,
+                            ...builtInReads.map((read) => read.help),
+                            reads.help,
+                          ]
+                            .filter(Boolean)
+                            .join(" ")
+                        : discovery.description,
                       needs: "nothing",
                       effect: "query",
                       principal: ["human", "pea"],

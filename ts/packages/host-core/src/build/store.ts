@@ -1,13 +1,6 @@
-import {
-  buildReceiptSchema,
-  documentKeySchema,
-  placementIntentJsonSchema,
-  type BuildReceipt,
-  type DocumentKey,
-} from "@pe/host-contracts/agent";
+import { buildReceiptSchema, type BuildReceipt, type DocumentKey } from "@pe/host-contracts/agent";
 import { and, desc, eq, gt, lt } from "drizzle-orm";
 import { Clock, Context, Effect, Layer, Option } from "effect";
-import { z } from "zod";
 import { padSeq } from "../history/answer-timeline.ts";
 import { historyKv } from "../history/schema.ts";
 import { sameJson } from "../journal/json.ts";
@@ -18,24 +11,9 @@ import { readKv } from "../space/observations.ts";
 import { judgeBuild, type BuildAttempt } from "./receipt.ts";
 
 const RECORD = "build_receipt";
-const RECIPE = "build_rehearsed_recipe";
 const INDEX = "build_receipt_doc";
 const SEQUENCE = "build_receipt_seq";
 type Alternative = NonNullable<BuildReceipt["alternative"]>;
-
-/** The placement recipe a rehearsal ran, as the host sent it. Rehearsal rows keep only Revit's
- * digest of it; a build that cites the run builds exactly this. */
-export const rehearsedRecipeSchema = z.strictObject({
-  run: z.uuid(),
-  document: documentKeySchema,
-  recipeSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  placement: z.strictObject({
-    level: z.string().trim().min(1),
-    intentJson: placementIntentJsonSchema.nullable(),
-    convertDraft: z.boolean(),
-  }),
-});
-export type RehearsedRecipe = z.infer<typeof rehearsedRecipeSchema>;
 
 export class BuildReceipts extends Context.Service<
   BuildReceipts,
@@ -45,9 +23,6 @@ export class BuildReceipts extends Context.Service<
     readonly get: (id: string) => Effect.Effect<Option.Option<BuildReceipt>, Refused>;
     readonly list: (document: DocumentKey) => Effect.Effect<BuildReceipt[], Refused>;
     readonly ofAlternative: (alternative: Alternative) => Effect.Effect<BuildReceipt[], Refused>;
-    /** Keep the recipe a rehearsal ran; immutable per run. */
-    readonly rememberRecipe: (recipe: RehearsedRecipe) => Effect.Effect<void, Refused>;
-    readonly recipe: (run: string) => Effect.Effect<Option.Option<RehearsedRecipe>, Refused>;
   }
 >()("pe/BuildReceipts") {}
 
@@ -149,38 +124,7 @@ export const buildReceiptsLayer = Layer.effect(
             }),
         )
         .pipe(Effect.mapError(unavailable));
-    const rememberRecipe = Effect.fn("BuildReceipts.rememberRecipe")(function* (
-      recipe: RehearsedRecipe,
-    ) {
-      const row = rehearsedRecipeSchema.parse(recipe);
-      const kept = yield* db
-        .tx("build.recipe", (tx) => {
-          const prior = readKv(tx, RECIPE, row.run);
-          if (prior !== undefined) return sameJson(JSON.parse(prior), row);
-          tx.insert(historyKv)
-            .values({ ns: RECIPE, key: row.run, value: JSON.stringify(row) })
-            .returning({ key: historyKv.key })
-            .all();
-          return true;
-        })
-        .pipe(Effect.mapError(unavailable));
-      if (!kept)
-        return yield* new Refused({
-          problem: "build.conflict",
-          status: 409,
-          message: `Rehearsal ${row.run} already ran another placement recipe.`,
-        });
-    });
     return BuildReceipts.of({
-      rememberRecipe,
-      recipe: (run) =>
-        db
-          .read((tx) =>
-            Option.fromUndefinedOr(readKv(tx, RECIPE, run)).pipe(
-              Option.map((value) => rehearsedRecipeSchema.parse(JSON.parse(value))),
-            ),
-          )
-          .pipe(Effect.mapError(unavailable)),
       record,
       get: (id) =>
         db.read((tx) => Option.fromUndefinedOr(load(tx, id))).pipe(Effect.mapError(unavailable)),

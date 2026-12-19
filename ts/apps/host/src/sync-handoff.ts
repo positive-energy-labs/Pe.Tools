@@ -459,7 +459,7 @@ const commitOccurrence = Effect.fn("SyncHandoff.commit")(function* (
         .values({
           kind: "document-sync",
           payloadJson: JSON.stringify({ kind: "document-sync", id, document: record.document }),
-          createdMs: now,
+          createdMs: Date.parse(record.at),
         })
         .returning({ seq: hostFact.seq })
         .all();

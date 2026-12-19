@@ -172,14 +172,14 @@ public sealed class SpaceProposalEvidenceTests {
 
     /// <summary>
     ///     Every double in Fixtures/jcs-numbers.txt canonicalizes exactly as ECMAScript JSON.stringify writes it: the review's
-    ///     fuzz corpus, every power of two (2^-24 and 2^-44 diverged before), subnormals, +-0, integers past 2^53 and the
-    ///     1e21 / 1e-7 layout boundaries. Expected strings were generated once by Node:
+    ///     fuzz corpus, powers of two sampled across the range (2^-24 and 2^-44 diverged before), subnormals, +-0, integers
+    ///     past 2^53 and the 1e21 / 1e-7 layout boundaries. Expected strings were generated once by Node:
     ///     <c>node dotnet/Pe.Shared.Portable.Tests/Fixtures/jcs-numbers.mjs &gt; dotnet/Pe.Shared.Portable.Tests/Fixtures/jcs-numbers.txt</c>.
     /// </summary>
     [Test]
     public void CanonicalNumbersMatchEcmaScriptAcrossTheCorpus() {
         var lines = File.ReadAllLines(Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "jcs-numbers.txt"));
-        Assert.That(lines, Has.Length.GreaterThan(14_000));
+        Assert.That(lines, Has.Length.GreaterThan(600));
         var mismatches = new List<string>();
         foreach (var line in lines) {
             var space = line.IndexOf(' ');

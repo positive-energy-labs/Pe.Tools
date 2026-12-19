@@ -178,10 +178,12 @@ public sealed record DuctReading(string? Text, string? Withheld = null, string? 
 }
 
 /// <summary>
-///     One port as the scope needs it. Peers are the physical connectors it touches (null when they could not be read);
-///     an empty list is an open end. System is its MEPSystem.
+///     One port as the scope needs it. Peers are the walkable elements it touches (null when they could not be read).
+///     Vacant is Revit's positive "not connected" (the snapshot's one peer classifier, `MepConnectors.Classify`): only a
+///     vacant port is an open end whose neighbourhood is searched. A port joined to nothing walkable (an unresolved or
+///     excluded peer) is neither followed nor searched; its reading still binds what it touches. System is its MEPSystem.
 /// </summary>
-public sealed record DuctEvidencePort(int Index, DuctReading Reading, DuctReading Flow, IReadOnlyList<long>? Peers, long? System);
+public sealed record DuctEvidencePort(int Index, DuctReading Reading, DuctReading Flow, IReadOnlyList<long>? Peers, long? System, bool Vacant);
 
 /// <summary>
 ///     One element as the scope needs it: PassesThrough is the walk's own expansion rule; TypeId its family or curve
@@ -309,7 +311,7 @@ public static class DuctEvidenceScope {
                 // Each open end is searched once; each element's connections are followed once, when the rule or its
                 // being an origin lets them through.
                 foreach (var p in e.Ports)
-                    if (p.Peers is { Count: 0 } && searched.Add(new DuctEnd(id, p.Index))) openEnds.Add(new DuctEnd(id, p.Index));
+                    if (p.Vacant && searched.Add(new DuctEnd(id, p.Index))) openEnds.Add(new DuctEnd(id, p.Index));
                 if (!(expand || e.PassesThrough) || !expanded.Add(id)) continue;
                 foreach (var peer in e.Ports.SelectMany(p => p.Peers ?? []))
                     if (!walked.Contains(peer)) queue.Enqueue((peer, false));

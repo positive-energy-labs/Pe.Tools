@@ -9,6 +9,7 @@ import { toGrids } from "@pe/ducts-domain/loss-grid";
 import { suggestRoster } from "@pe/ducts-domain/roster";
 import { rosterInputs } from "@pe/ducts-domain/roster-inputs";
 import { designLayers, rosterInputsFor, firmLayer, workLayer } from "../index.ts";
+import { toCapture } from "@pe/ducts-domain/capture";
 import { networkCalcs } from "@pe/ducts-domain/fans/calc/network-calcs";
 import { resolveInputs } from "@pe/ducts-domain/fans/calc/index";
 import { canonicalRouteInput } from "@pe/host-contracts/agent";
@@ -71,7 +72,7 @@ export const networkCalcsBody = defineRead(acquisition.networkCalcs, (args) =>
   Effect.sync(() =>
     acquisition.networkCalcs.data.parse(
       networkCalcs(
-        args.snapshot,
+        toCapture(args.snapshot),
         toGrids(args.tables),
         args.catalogs,
         args.design,

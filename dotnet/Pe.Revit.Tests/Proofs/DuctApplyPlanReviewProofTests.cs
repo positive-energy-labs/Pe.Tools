@@ -44,12 +44,12 @@ public sealed class DuctApplyPlanReviewProofTests {
             var selector = new DuctSnapshotSelector(DuctSelectorKind.Systems, SystemIds: [duct.MEPSystem!.Id.Value()]);
             var control = DuctSnapshots.SnapshotWithPeers(doc, selector, _ => []);
             var damaged = DuctSnapshots.SnapshotWithPeers(doc, selector, _ => throw new InvalidOperationException("forced peer read failure"));
-            var expected = DuctSnapshots.HvacConnectors(duct).Select(c => new DuctRef(duct.Id.Value(), c.Id)).ToList();
+            var expected = DuctSnapshots.HvacConnectors(duct).Select(c => new DuctUncoveredPeer(new DuctRef(duct.Id.Value(), c.Id), DuctUncoveredPeerReason.ReadFailed)).ToList();
             Assert.Multiple(() => {
                 Assert.That(control.Reach!.Complete, Is.True);
-                Assert.That(control.Reach.UnreadPeers, Is.Empty);
+                Assert.That(control.Reach.UncoveredPeers, Is.Empty);
                 Assert.That(damaged.Reach!.Complete, Is.False);
-                Assert.That(damaged.Reach.UnreadPeers, Is.EquivalentTo(expected));
+                Assert.That(damaged.Reach.UncoveredPeers, Is.EquivalentTo(expected));
                 Assert.That(damaged.Walk, Is.Null, "systems growth carries its own completeness, not a fabricated from walk");
             });
             foreach (var seed in new[] { "DuctNetwork", "Elements", "BaseEquipment" }) {
@@ -58,7 +58,7 @@ public sealed class DuctApplyPlanReviewProofTests {
                 });
                 Assert.Multiple(() => {
                     Assert.That(failedSeed.Reach!.Complete, Is.False, seed);
-                    Assert.That(failedSeed.Reach.UnreadPeers, Is.EqualTo(new[] { new DuctRef(duct.MEPSystem!.Id.Value(), -1) }), seed);
+                    Assert.That(failedSeed.Reach.UncoveredPeers, Is.EqualTo(new[] { new DuctUncoveredPeer(new DuctRef(duct.MEPSystem!.Id.Value(), -1), DuctUncoveredPeerReason.ReadFailed) }), seed);
                 });
             }
         } finally { doc.Close(false); }

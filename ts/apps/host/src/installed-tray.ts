@@ -3,6 +3,12 @@ import type { ServiceFile } from "@pe/host-contracts/node/service-credentials";
 import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
+import { Effect, Stream } from "effect";
+import type { RevitFleet } from "@pe/host-core";
+import type { ReceiptExporter } from "./receipt-export.ts";
+import type { ActivityHistory } from "./activity.ts";
 import { trayOwnerArguments } from "./desktop-config.ts";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
@@ -53,9 +59,78 @@ function installedTrayArguments(
   ];
 }
 
+type Observation = {
+  activity?: ActivityHistory;
+  fleet: RevitFleet["Service"];
+  telemetry: ReceiptExporter;
+  run: <A, E>(effect: Effect.Effect<A, E>, options?: Effect.RunOptions) => Promise<A>;
+};
+
+// Losing a bridge connection says nothing about the process. Keep the Windows wait alive
+// across roster changes, keyed by both PID and creation time to exclude PID reuse.
+export function observeRevitExits(
+  commands: Writable,
+  replies: Readable,
+  service: string,
+  { fleet, telemetry, run, activity }: Observation,
+) {
+  const watched = new Map<string, number>();
+  const finished = new Set<string>();
+  const stop = new AbortController();
+  const lines = createInterface({ input: replies });
+  lines.once("close", () => {
+    activity?.disconnect();
+    stop.abort();
+  });
+  lines.on("error", () => lines.close());
+  lines.on("line", (line) => {
+    if (line.startsWith("activity ")) return activity?.line(line.slice("activity ".length));
+    const result = /^revit (\d+) (\d+) (unobserved|-?\d+)$/.exec(line);
+    if (!result) return;
+    const key = `${result[1]}:${result[2]}`;
+    const year = watched.get(key);
+    if (!year) return;
+    watched.delete(key);
+    finished.add(key);
+    const code = result[3] === "unobserved" ? undefined : Number(result[3]);
+    telemetry.track(
+      run(
+        Effect.gen(function* () {
+          const revitProcessSessionId = yield* telemetry.opaqueId("process", key);
+          yield* telemetry.recordEffect({
+            kind: "usage",
+            event: code === undefined ? "revit_watch_failed" : "revit_process_exit",
+            counters: { revitVersion: String(year), revitProcessSessionId, exitCode: code },
+          });
+        }),
+      ),
+    );
+  });
+  const watch = Stream.runForEach(fleet.events, (event) =>
+    Effect.sync(() => {
+      if (event.type !== "roster" || !commands.writable) return;
+      const present = new Set<string>();
+      for (const { process, year, selector } of event.roster.sessions) {
+        if (selector.lane !== "installed" || selector.serviceName !== service) continue;
+        const key = `${process.id}:${process.startUtcUnixMs}`;
+        present.add(key);
+        if (watched.has(key) || finished.has(key)) continue;
+        watched.set(key, year);
+        commands.write(`revit ${process.id} ${process.startUtcUnixMs}\n`);
+      }
+      if (event.roster.complete)
+        for (const key of finished) if (!present.has(key)) finished.delete(key);
+    }),
+  );
+  void run(watch, { signal: stop.signal }).catch((error) => {
+    if (!stop.signal.aborted) console.warn("Revit process observation stopped", error);
+  });
+}
+
 /** Claim-owned child: EOF asks the shim to dispose, and the finalizer awaits its actual exit. */
 export async function startInstalledTray(
   handle: ServiceHostHandle,
+  observation: Observation,
   show = false,
   recoveryRequestId?: string,
   shutdownRequestId: () => string | null = () => null,
@@ -88,7 +163,7 @@ export async function startInstalledTray(
       "Tray",
       trayExecutable(config),
       installedTrayArguments(handle.serviceFile, showOnStart, recoveryRequestId, config),
-      { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] },
+      { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] },
     );
     const exited = new Promise<void>((resolve) => {
       child.once("close", (code, signal) => {
@@ -103,6 +178,8 @@ export async function startInstalledTray(
       child.once("error", reject);
       child.once("close", () => reject(Error("Tray exited before startup")));
     });
+    if (child.stdin && child.stdout)
+      observeRevitExits(child.stdin, child.stdout, config.serviceName, observation);
   };
   try {
     await launch(show);

@@ -12,7 +12,7 @@ import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { mintContext } from "../src/page-identity.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
 import { RUNNER_BINARY, encodeSolidBoxChunk, type Aabb } from "./space-fixtures.ts";
 import { bootSpaceHost } from "./space-host.ts";
 import { DOC, FENCE, hostSource, snapshotOf, stage } from "./space-snapshot-fixtures.ts";
@@ -137,6 +137,73 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
     }
   });
 
+  test("a large cold picture gets one finite initial budget even when replay replans the focus", async () => {
+    const stateRoot = join(tmpdir(), `pe-s3-replan-${randomUUID()}`);
+    const human = mintContext({ kind: "human", via: "local" });
+    const focus = Array.from({ length: 801 }, (_, i) => focusSubject(`missing-${i}`));
+    const requests: unknown[] = [];
+    const host = await bootSpaceHost({
+      stateRoot,
+      doc: DOC,
+      fence: FENCE,
+      sessions: true,
+      reply: (key, body) => {
+        if (key !== "revit.detail.space-scene") return null;
+        requests.push(body);
+        // A partial observation leaves one subject unknown. The real runner requests
+        // it in a fresh acquisition round, without a slice-budget continuation.
+        const observed = requests.length === 1 ? focus.slice(0, -1) : focus.slice(-1);
+        const staged = stage(host.stateDir, {
+          snapshot: {
+            ...snapshotOf({
+              token: randomUUID(),
+              revision: 9,
+              observedAt: "2026-12-17T10:00:00Z",
+              reach: REACH_WIDE,
+              sources: [hostSource(9)],
+              placed: [],
+              chunks: [],
+            }),
+            searches: [],
+            focusReadings: observed.map((subject) => ({ subject, status: "confirmed-absent" })),
+          },
+        });
+        return { evidence: { documentKey: DOC, staging: staged.receipt } };
+      },
+    });
+    try {
+      const answer = await host.http(
+        "/call",
+        {
+          key: "space.query",
+          request: {
+            documentKey: DOC,
+            question: {
+              kind: "scene",
+              scene: { focus, contextPaddingFt: 5, contextRepresentation: "overview" },
+            },
+          },
+        },
+        human,
+        { document: DOC },
+      );
+      expect(answer.status, answer.text).toBe(200);
+      expect(requests).toMatchObject([
+        {
+          uniqueIds: expect.arrayContaining(["missing-0", "missing-800"]),
+          sliceMaxElements: 800,
+          sliceMaxMilliseconds: 60_000,
+        },
+        { uniqueIds: ["missing-800"], sliceMaxElements: 64, sliceMaxMilliseconds: 4_000 },
+      ]);
+      expect(answer.json.gap.kind).toBe("omitted");
+    } finally {
+      await host.close();
+      retireContext(human);
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  }, 30000);
+
   test("host fulfills NeededFocus with bounded slice continuation, stages no unused PSC1, and upgrades overview -> meshes", async () => {
     expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
     const stateRoot = join(tmpdir(), `pe-s3-focus-slice-${randomUUID()}`);
@@ -161,8 +228,6 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
         if (key !== "revit.detail.space-scene") return null;
         const req = body as Record<string, unknown>;
         requests.push(req);
-        expect(req.sliceMaxElements).toBeGreaterThan(0);
-        expect(req.sliceMaxMilliseconds).toBeGreaterThan(0);
 
         if (req.contextRepresentation === "overview") {
           const ov = stage(host.stateDir, {
@@ -335,6 +400,18 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
       expect(requests).toHaveLength(4);
       expect(requests[1]!.uniqueIds).toEqual(["duct-focus"]);
       expect(requests[1]!.contextRepresentation).toBe("meshes");
+      // Both pictures start with one time-bounded read. Only a deferred capture pays
+      // for short continuations, each replaying the same focus and reach.
+      for (const first of requests.slice(0, 2)) {
+        expect(first.sliceMaxElements).toBe(800);
+        expect(first.sliceMaxMilliseconds).toBe(60_000);
+      }
+      for (const continuation of requests.slice(2))
+        expect(continuation).toEqual({
+          ...requests[1],
+          sliceMaxElements: 64,
+          sliceMaxMilliseconds: 4_000,
+        });
 
       // 3. Third ask: repeat meshes -> zero new Revit calls!
       const repeat = await call("space.query", {

@@ -19,10 +19,14 @@ const DuctGroup = (v: DuctsSnapshotWalk.Res.DuctGroup) => ({
   rootIds: set(v.rootIds),
   classifications: set(v.classifications),
   systemNames: set(v.systemNames),
-  issueIds: set(v.issueIds),
+  issueIds: set(v.issueIds.filter((id) => !id.startsWith("loop:"))),
 });
 const DuctRef = (v: DuctsSnapshotWalk.Res.DuctRef) => ({
   ...pick(v, "elementId", "connector"),
+});
+const DuctPeer = (v: DuctsSnapshotWalk.Res.DuctPeer) => ({
+  kind: v.kind,
+  target: v.target == null ? v.target : DuctRef(v.target),
 });
 const DuctConnector = (v: DuctsSnapshotWalk.Res.DuctConnector) => ({
   ...pick(
@@ -44,7 +48,7 @@ const DuctConnector = (v: DuctsSnapshotWalk.Res.DuctConnector) => ({
     "isPrimary",
     "isSecondary",
   ),
-  connectedTo: v.connectedTo == null ? v.connectedTo : DuctRef(v.connectedTo),
+  peer: DuctPeer(v.peer),
 });
 const DuctFact = (v: DuctsSnapshotWalk.Res.DuctFact) => ({
   ...pick(v, "key", "value", "text", "unit", "provenance"),
@@ -134,14 +138,14 @@ const DuctNearPort = (v: DuctsSnapshotWalk.Res.DuctNearPort) => ({
     "connector",
     "gapIn",
     "facingDot",
-    "opposed",
-    "aligned",
-    "autoJoin",
+    "axialIn",
+    "lateralIn",
+    "partnerVacant",
     "cappedBy",
   ),
 });
 const DuctNearFace = (v: DuctsSnapshotWalk.Res.DuctNearFace) => ({
-  ...pick(v, "kind", "elementId", "connector", "gapIn", "facingDot", "opposed", "atFt", "point"),
+  ...pick(v, "kind", "elementId", "connector", "gapIn", "facingDot", "atFt", "point"),
 });
 const DuctNearBody = (v: DuctsSnapshotWalk.Res.DuctNearBody) => ({
   ...pick(v, "segmentId", "gapIn", "tapGapIn"),
@@ -234,7 +238,7 @@ const DuctWalk = (v: DuctsSnapshotWalk.Res.DuctWalk) => ({
   ...pick(v, "startId", "truncated"),
 });
 const DuctHealthTolerances = (v: DuctsSnapshotWalk.Res.DuctHealthTolerances) => ({
-  ...pick(v, "candidateBoxIn", "autoJoinGapIn"),
+  ...pick(v, "candidateBoxIn"),
 });
 const Response = (v: DuctsSnapshotWalk.Res.Response) => ({
   ...pick(v, "coordinateEncoding", "storeError", "storeReplacement"),

@@ -254,9 +254,11 @@ $manifest = @{
   claude = @($baselineManifest.claude | ForEach-Object { New-Location $_ })
   claudeConfigFiles = @(New-Location $managed)
 }
+Put (Join-Path $product 'product.payloads.json') '{"product":"Pe.Tools","version":"0.7.41"}'
 Put $manifestPath ($manifest | ConvertTo-Json -Depth 8)
 $engineLogs = Join-Path $state 'PeaServer\userdata\logs'
-Put (Join-Path $engineLogs 'event-loop-stalls.ndjson') '{"stallMs":5315}'
+Put (Join-Path $product 'logs\tray.log.txt') 'WebView2 startup failed at runtime discovery'
+Put (Join-Path $engineLogs 'event-loop-stalls.ndjson') '{"delayMaxMs":5315}'
 Put (Join-Path $engineLogs 'relay-client.ndjson.1') '{"message":"synthetic transport warning"}'
 Put (Join-Path $engineLogs 'review-transcript.jsonl') ('unexpected synthetic transcript ' + $probes['explicit-engine'])
 Put (Join-Path $engineLogs 'server.trace.ndjson') 'unexpected synthetic trace'
@@ -347,6 +349,24 @@ Put ($update + '.legs\nested\0000000005.json') 'unrelated nested JSON'
 Put ($update + '.msi.log') (('fixture log row' + [Environment]::NewLine) * 1000 + "safe final log line $providerKey")
 Put (Join-Path $state 'service\host.json.123.revit.json') '{"pid":123,"connections":{"restored":"2026-12-02T01:02:03Z"}}'
 Put (Join-Path $state "service\host.json.$request.renderer.json") '{"status":"ready","timestamp":"1234567"}'
+$journalPath = 'local\Autodesk\Revit\Autodesk Revit 2025\Journals'
+$journal = @"
+'C 17-Dec-2026 13:45:02.704;  started recording journal file
+' Release: 2025.5.1
+' 0:< API_ERROR { Starting External Application: Pe.App, Class: private-journal-name }
+' 0:< API_SUCCESS { Starting External Application: Pe.Revit.Sdk.Bootstrap, Class: private-journal-name }
+' 17.357114    2:<<FormOrAbandon::openFromModelPath [C:\private-journal-name.rvt]
+' 0:< API_ERROR { System.InvalidOperationException exception(private-journal-name) }
+'    at Pe.Revit.Bridge.private-journal-name()
+' 0:< Schema Conflict with private-journal-name
+' 0:< ExceptionCode=0xe0434352 ExceptionFlags=0x1
+' 0:< ExceptionCode=0xc0000005 ExceptionFlags=0x1
+' 0:< unhandledExceptionFilter is executed
+  Jrn.Command "Internal", "private-journal-name"
+https://private-journal-name.example/ $serviceToken $providerKey
+'C 17-Dec-2026 13:50:51.910;  Journal Exit
+"@
+Put (Join-Path $Root "$journalPath\journal.0123.txt") $journal
 $previousUserName = $env:USERNAME
 try {
   $env:USERNAME = $probes.username
@@ -355,7 +375,21 @@ try {
 if (!($export -match '^DONE:')) { throw 'Fixture export did not publish.' }
 $archive = Get-ChildItem -LiteralPath $destination -Filter '*.zip'
 $expanded = Join-Path $Root 'expanded'
-Expand-Archive -LiteralPath $archive.FullName -DestinationPath $expanded
+[IO.Compression.ZipFile]::ExtractToDirectory($archive.FullName, $expanded)
+function Assert-JournalSummary([string]$text) {
+  $evidence = ConvertFrom-Json -InputObject $text
+  if ($text -match 'private-journal-name|Jrn.Command|https?://|synthetic' -or $evidence.headTailOnly -or
+      $evidence.release -ne '2025.5.1' -or $evidence.firstMarkerLocal -ne '17-Dec-2026 13:45:02.704' -or
+      $evidence.lastMarkerLocal -ne '17-Dec-2026 13:50:51.910' -or !$evidence.journalExitMarker -or
+      !$evidence.schemaConflictMarker -or !$evidence.unhandledMarker -or
+      ($evidence.lastExceptionCodes -join ',') -ne '0xe0434352,0xc0000005' -or
+      $evidence.exceptionTypes -notcontains 'InvalidOperationException' -or $evidence.stackNamespaces -notcontains 'Pe.Revit.Bridge' -or
+      $evidence.peStartup -notcontains 'Pe.App ERROR' -or
+      $evidence.peStartup -notcontains 'Pe.Revit.Sdk.Bootstrap SUCCESS' -or $evidence.last20ModelOpenSeconds[0] -ne 17.357114) {
+    throw 'Journal projection leaked text or lost diagnostic markers.'
+  }
+}
+Assert-JournalSummary ([IO.File]::ReadAllText((Join-Path $expanded 'revit\2025\journal.0123.summary.json')))
 foreach ($path in $secretPaths) {
   if (Test-Path -LiteralPath (Join-Path $expanded "state\$path")) { throw 'A named credential appeared in the archive.' }
 }
@@ -389,7 +423,8 @@ foreach ($test in @(
   @{ path = 'state\service\host.json.123.revit.json'; text = '2026-12-02T01:02:03Z' },
   @{ path = "state\service\host.json.$request.renderer.json"; text = '"status":"ready"' },
   @{ path = 'state\browser\fixture-session\worker-error.txt'; text = 'safe worker detail' },
-  @{ path = 'state\t3\logs\event-loop-stalls.ndjson'; text = '5315' },
+  @{ path = 'state\PeaServer\userdata\logs\event-loop-stalls.ndjson'; text = '5315' },
+  @{ path = 'product\logs\tray.log.txt'; text = 'WebView2 startup failed at runtime discovery' },
   @{ path = 'state\browser\fixture-session\lifecycle-timeline.jsonl'; text = 'ready' }
 )) {
   if (!([IO.File]::ReadAllText((Join-Path $expanded $test.path)).Contains($test.text))) {
@@ -444,7 +479,9 @@ try {
     '^(?:update-receipts/dir/[a-f0-9.-]+\.started\.json\.(?:legs\.jsonl|timings\.json)|installer/update/[a-f0-9.-]+\.started\.json\.msi\.log\.tail)$',
     '^update-receipts/dir/[a-f0-9.-]+\.started\.json\.legs/000000000[12]\.json$',
     '^state/service/host\.json\.(?:123\.revit|[a-f0-9-]{36}\.renderer)\.json$',
-    '^state/t3/logs/event-loop-stalls\.ndjson$',
+    '^state/PeaServer/userdata/logs/event-loop-stalls\.ndjson$',
+    '^product/logs/tray\.log\.txt$',
+    '^revit/2025/journal\.0123\.summary\.json$',
     '^config/\d{3}-(?:settings\.json|managed-settings\.json|config\.toml|pea-mcp\.json)\.summary\.json$'
   ) -join '|'
   foreach ($entry in $publishedZip.Entries) {
@@ -580,23 +617,90 @@ foreach ($invalidPath in 'C:\', 'C:\test\..', '\\example.invalid\export') {
 }
 
 # A new install has no manifest, even if the host has already written logs.
-foreach ($scenario in 'clean','retired') {
+foreach ($scenario in 'clean','retired','upgraded') {
   $cleanRoot = Join-Path $Root $scenario
+  $cleanProduct = Join-Path $cleanRoot 'local\Positive Energy\Pe.Tools'
   if ($scenario -eq 'retired') {
+    Put (Join-Path $cleanProduct 'product.payloads.json') '{"product":"Pe.Tools","version":"0.7.41"}'
     Put (Join-Path $cleanRoot 'local\Positive Energy\Pe.Tools\state\diagnostics-homes.json') '{"schemaVersion":1}'
+  } elseif ($scenario -eq 'upgraded') {
+    Put (Join-Path $cleanProduct 'product.payloads.json') '{"product":"Pe.Tools","version":"0.7.42"}'
+    # These old paths still exist but are outside this installation. Never consult them.
+    Put (Join-Path $cleanProduct 'state\diagnostics-homes.json') ($manifest | ConvertTo-Json -Depth 8)
+    $journals = Join-Path $cleanRoot $journalPath
+    Put (Join-Path $cleanProduct 'state\service\host.json') (@{ token = $serviceToken } | ConvertTo-Json)
+    foreach ($leaf in 'journal.0123.txt','journal.0124.txt','journal.0125.txt','journal.0126.txt','journal.private.txt',
+        'journal.0123.dmp','nested\journal.0130.txt') {
+      Put (Join-Path $journals $leaf) $journal
+    }
+    (Get-Item -LiteralPath (Join-Path $journals 'journal.0126.txt')).LastWriteTime = (Get-Date).AddHours(-1)
+    $old = Join-Path $cleanRoot ($journalPath.Replace('2025','2024') + '\journal.0122.txt')
+    Put $old $journal
+    (Get-Item -LiteralPath $old).LastWriteTime = (Get-Date).AddDays(-8)
+    $large = Join-Path $cleanRoot ($journalPath.Replace('2025','2026') + '\journal.0022.txt')
+    Put $large ($journal + (' ' * 4096))
+    $sparse = [IO.File]::OpenWrite($large)
+    try { $sparse.SetLength(25MB) } finally { $sparse.Dispose() }
+    [IO.File]::AppendAllText($large, [Environment]::NewLine + "'C 17-Dec-2026 13:55:12.955;  Journal Exit")
   }
+  Put (Join-Path $cleanProduct "state\service\host.json.$request.renderer.json") '{"status":"failed","detail":"do-not-copy"}'
   $cleanDestination = Join-Path $cleanRoot 'published'
   Put (Join-Path $cleanRoot 'local\Positive Energy\Pe.Tools\logs\host.log') 'uncatalogued provider text'
+  Put (Join-Path $cleanRoot 'local\Positive Energy\Pe.Tools\state\PeaServer\userdata\logs\event-loop-stalls.ndjson') (@(
+    '{"delayMaxMs":1234,"detail":"do-not-copy"}', '{"delayMaxMs":12.5}', '{"delayMaxMs":"do-not-copy"}', 'partial'
+  ) -join [Environment]::NewLine)
   $cleanOutput = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $exporter -FixtureRoot $cleanRoot -Destination $cleanDestination
   if ($LASTEXITCODE -ne 0 -or !($cleanOutput -match '^DONE:')) { throw "Limited export failed for $scenario." }
+  $summary = Get-Content (Join-Path $cleanDestination '*.SUMMARY.md') -Raw
+  if ($summary -notmatch 'Valid samples 2. Peak delay in ms 1234' -or $summary -match 'do-not-copy' -or
+      $summary -notmatch 'Tray startup observations. Ready 0. Failed 1.') {
+    throw "Limited export lost the PeaServer timing summary or copied raw text for $scenario."
+  }
   $cleanArchive = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem -LiteralPath $cleanDestination -Filter '*.zip').FullName)
   try {
     $names = @($cleanArchive.Entries.FullName -replace '\\','/')
-    if ($names -match 'host\.log' -or !($names -match 'product/logs/withheld-') -or $names -notcontains 'SUMMARY.md') {
+    if ($scenario -eq 'upgraded') {
+      $journalNames = @($names -match '^revit/')
+      if ($journalNames.Count -ne 4 -or $journalNames -notmatch '^revit/(?:2025/journal\.012[345]|2026/journal\.0022)\.summary\.json$') {
+        throw 'The limited export exceeded the recent journal allowlist.'
+      }
+      foreach ($entry in $cleanArchive.Entries) {
+        $reader = [IO.StreamReader]::new($entry.Open())
+        try { $body = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        if ($body -match 'private-journal-name|Jrn.Command') { throw 'The limited export leaked journal text.' }
+        if ($entry.Name -eq 'journal.0123.summary.json') { Assert-JournalSummary $body }
+        if ($entry.Name -eq 'journal.0022.summary.json') {
+          $evidence = ConvertFrom-Json -InputObject $body
+          if (!$evidence.headTailOnly -or $evidence.release -ne '2025.5.1' -or $evidence.lastMarkerLocal -ne '17-Dec-2026 13:55:12.955') {
+            throw 'The oversized journal summary missed head or tail evidence.'
+          }
+        }
+      }
+    }
+    if ($names -match 'host\.log|event-loop-stalls' -or !($names -match 'product/logs/withheld-') -or $names -notcontains 'SUMMARY.md') {
       throw 'Clean export failed to withhold unverified logs or publish its summary.'
     }
   } finally { $cleanArchive.Dispose() }
 }
+
+$journalCaller = Join-Path $Root 'journal-caller.ps1'
+Put $journalCaller "& '$exporter' -FixtureRoot '$cleanRoot' -IncludeRevitJournals -Destination '$Root\forbidden'`nexit `$LASTEXITCODE"
+Invoke-FailureFixture $journalCaller 'Omit -Destination' 'journal-destination'
+if (Test-Path -LiteralPath (Join-Path $Root 'forbidden')) { throw 'Journal text was sent to a supplied destination.' }
+$reviewOutput = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $exporter -FixtureRoot $cleanRoot -IncludeRevitJournals
+if ($LASTEXITCODE -ne 0 -or !($reviewOutput -match 'LOCAL REVIEW ONLY')) { throw 'The local review export failed or omitted its warning.' }
+$review = Join-Path $cleanRoot 'local\Pe.Diagnostics-Review'
+$reviewArchive = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem -LiteralPath $review -Filter '*.zip').FullName)
+try {
+  $reviewNames = @($reviewArchive.Entries.FullName -replace '\\','/')
+  if ($reviewNames -match 'host\.log|event-loop-stalls|journal\.0126|journal\.private|journal\.0022\.txt|\.dmp' -or
+      $reviewNames -notcontains 'revit/2025/journal.0123.txt') { throw 'Journal review widened the collection boundary.' }
+  $entry = $reviewArchive.Entries | Where-Object Name -EQ 'journal.0123.txt'
+  $reader = [IO.StreamReader]::new($entry.Open())
+  try { $body = $reader.ReadToEnd() } finally { $reader.Dispose() }
+  if (!$body.Contains('FormOrAbandon::openFromModelPath') -or !$body.Contains('<redacted>') -or
+      $body.Contains($serviceToken) -or $body.Contains($providerKey)) { throw 'The journal review copy lost its content or exposed a credential.' }
+} finally { $reviewArchive.Dispose() }
 
 $stale = $manifest.Clone()
 $stale.codex = @(New-Location (Join-Path $Root 'missing-codex'))
@@ -617,7 +721,7 @@ $staleArchive = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem -LiteralPath $
 try {
   Assert-ArchiveWindows $staleArchive $windows
   $names = @($staleArchive.Entries | ForEach-Object { $_.FullName -replace '\\','/' })
-  foreach ($pattern in 'product/logs/withheld-', 'state/t3/logs/withheld-', 'state/browser/fixture-session/withheld-',
+  foreach ($pattern in 'product/logs/withheld-', 'state/PeaServer/userdata/logs/withheld-', 'state/browser/fixture-session/withheld-',
       'installer/update/withheld-', 'state/install.json', 'state/captures/blobs/', 'config/') {
     if (!($names -match [regex]::Escape($pattern))) { throw "Expected stale-manifest evidence was missing for $pattern." }
   }
@@ -647,7 +751,7 @@ if ($BaselineExporter) {
     }
   }
   $expandedBaseline = Join-Path $Root 'baseline-expanded'
-  Expand-Archive -LiteralPath $zipFile.FullName -DestinationPath $expandedBaseline
+  [IO.Compression.ZipFile]::ExtractToDirectory($zipFile.FullName, $expandedBaseline)
   if (!(Test-Path -LiteralPath (Join-Path $expandedBaseline 'state\t3\logs\relay-client.ndjson.1'))) {
     throw 'The baseline did not include the planted relay log.'
   }
@@ -686,4 +790,4 @@ Put $miss 'unrecognized pattern only: sk-proj-UnknownSynthetic1234567890'
 $unknown = Join-Path $Root 'audit-pattern-only.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($probe, $unknown, 'Optimal', $false)
 Assert-CleanArchive $unknown
-Write-Output "Published ZIP and console passed credential inventory, folded encodings, cutoff, names, junction, error, thumbnail, and must-survive fixtures. Evidence: $Root"
+Write-Output "Published ZIP and console passed credential inventory, journal summaries and local review, folded encodings, cutoff, names, junction, error, thumbnail, and must-survive fixtures. Evidence: $Root"

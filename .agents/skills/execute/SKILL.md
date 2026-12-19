@@ -24,6 +24,7 @@ Pe.Tools has custom Revit, host, browser, and memory-admission tooling. Always v
 | Host and web | VitePlus (`vp`) or `ts/package.json` scripts |
 | Pea and host ops | `pea` (verify checkout and host URL first) |
 | Browser proof | `pea browser` (`@pe/browser`); harness preview only to show the user a page |
+| Windows Sandbox MSI | `python tools/release-sandbox/sandbox.py` (`start`, `exec`, `run`, `drive-ui`, `stop`, `status`) |
 
 **Subagents:** Always through T3 `delegate_task` if available (`mode: "async"` default; `mode: "wait"` only when blocking the current turn). Rely on completion wakes—never poll (`delegate` owns model and effort routing). Work that needs a capability this host lacks leaves as a `NEEDS` request (see "Capabilities and placement" below).
 
@@ -83,6 +84,7 @@ HTTP responses, source reads, screenshots, logs, and hot-reload verdicts are evi
 
 - Browser proof uses `pea browser` (`pea browser guide` is the manual). Synthetic `element.click()`, store calls, or direct endpoints never stand in for real UI interaction.
 - T3 preview tools are only for showing the user a page (they stall when hidden); drive automated lanes with headless `pea browser`. Computer Use is banned on this machine.
+- Inside Windows Sandbox, use `python tools/release-sandbox/sandbox.py` (never bare `wsb start --config` expecting `<LogonCommand>`, and never ask the user to manually click UI in Sandbox when `sandbox.py drive-ui` or `pea browser` over `wsb exec -r ExistingLogin` can drive it hands-free). `sandbox.py` verifies and installs the pinned VC++ runtime, enforces zero host console popups (`CREATE_NO_WINDOW`), and guarantees clean `wsb stop` + zero `WindowsSandboxRemoteSession.exe` stragglers.
 - Repeatable journeys live under `ts/tests/e2e/` (`f1-fans.ts` is the pattern), run from `ts` via `node --import jiti/register tests/e2e/<journey>.ts --seed <n>` (or `--walk <n>`). Inspect console, network, and visible state.
 
 ## Worktrees

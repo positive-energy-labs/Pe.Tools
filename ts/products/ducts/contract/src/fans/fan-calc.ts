@@ -52,6 +52,8 @@ export interface PathEnd {
   connector?: number;
   /** The other fan, for roster-fan-port, joins-other-fan and sibling-fan. */
   fan?: FanPortRef | null;
+  /** Disclosed when multiple foreign fans tied at the minimum hop distance (in roster order). */
+  tiedFans?: FanPortRef[];
   /** Which port of that fan the walk arrived at; `ENCOUNTERS` reads it. Absent when neither. */
   reached?: "inlet" | "discharge";
 }

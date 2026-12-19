@@ -70,6 +70,9 @@ def run_command(*args, cwd=ROOT, env=None):
         return 127
 
 
+QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def probe(*args, timeout=15, cwd=ROOT, env=None):
     try:
         # Never let a read-only doctor probe silently download tools through a mise shim.
@@ -82,6 +85,7 @@ def probe(*args, timeout=15, cwd=ROOT, env=None):
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            creationflags=QUIET,
         )
     except (OSError, subprocess.TimeoutExpired):
         return subprocess.CompletedProcess(args, 127, "", "")
@@ -770,7 +774,7 @@ def setup():
                     "-p:Configuration=Debug.R25",
                     env=env,
                 )
-                # The full check's r24 stage (ts/scripts/verify.ts) builds this; restore it while the feed is reachable.
+                # Restore the configurations that workspace verification and Host tests build after setup.
                 failed |= run(
                     "dotnet",
                     "restore",
@@ -778,6 +782,15 @@ def setup():
                     "--configfile",
                     str(config),
                     "-p:Configuration=Debug.R24",
+                    env=env,
+                )
+                failed |= run(
+                    "dotnet",
+                    "restore",
+                    "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj",
+                    "--configfile",
+                    str(config),
+                    "-p:Configuration=Release",
                     env=env,
                 )
 

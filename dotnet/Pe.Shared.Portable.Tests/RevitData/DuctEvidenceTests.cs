@@ -409,7 +409,7 @@ public sealed class DuctEvidenceTests {
                         p.Broken ? DuctReading.Failed("Revit could not say which system a partner connector is in")
                             : DuctReading.Value($"{p.At}/{string.Join("|", p.Peers)}/{p.System}/partners={p.Partners}"),
                         p.Flow is null ? DuctReading.Withhold("network-based calculations") : DuctReading.Value(p.Flow),
-                        p.Peers, p.System)).ToList(),
+                        p.Peers, p.System, Vacant: p.Peers.Length == 0)).ToList(),
                     this.slots.Select(slot => new DuctEvidenceDestination(slot, this.Destination(id, slot)!)).ToList());
 
         public DuctReading? Destination(long id, string slot) =>

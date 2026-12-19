@@ -29,8 +29,8 @@ public static class DuctHealer {
     public const double CoincidentIn = 1.0 / 16;
 
     /// <summary>
-    ///     The widest gap a union or an extend heals: the spike PROVED a 3 in union and a 2.8 in extend and FALSIFIED a
-    ///     13.7 in extend. A physical repair limit owned here, never widened by an engineering setting (raze MAP R1/R4).
+    ///     The widest gap a union or an extend heals: fixed 3 in physical repair limit, independent of any
+    ///     TypeScript design criterion (spike PROVED 3 in union and 2.8 in extend; FALSIFIED 13.7 in extend).
     ///     Mirrors HEAL_JOIN_GAP_IN (ducts-domain heal.ts).
     /// </summary>
     public const double JoinGapIn = 3.0;
@@ -444,10 +444,19 @@ public static class DuctHealer {
     private static IEnumerable<Element> Neighbours(Element e) =>
         DuctSnapshots.HvacConnectors(e).Where(c => c.IsConnected).Select(Partner).OfType<Connector>().Select(c => c.Owner);
 
+    /// <summary>
+    ///     The one parse of an `elementId:connector` heal key, shared with the write guard (DuctWritePreflight.EndKey), so
+    ///     the connector a cap is placed on is the connector whose flow the guard measured.
+    /// </summary>
+    internal static DuctEnd? ParseEnd(string? key) {
+        var parts = (key ?? "").Split(':');
+        return parts.Length == 2 && long.TryParse(parts[0], out var id) && int.TryParse(parts[1], out var index)
+            ? new DuctEnd(id, index)
+            : null;
+    }
+
     private static Connector Find(Document doc, string key) {
-        var parts = key.Split(':');
-        if (parts.Length != 2 || !long.TryParse(parts[0], out var id) || !int.TryParse(parts[1], out var index))
-            throw new Refused($"'{key}' is not an elementId:connector key");
+        var (id, index) = ParseEnd(key) is { } end ? (end.Element, end.Connector) : throw new Refused($"'{key}' is not an elementId:connector key");
         var e = doc.GetElement(id.ToElementId()) ?? throw new Refused($"element {id} is not in the document");
         return DuctSnapshots.HvacConnectors(e).FirstOrDefault(c => c.Id == index) ?? throw new Refused($"element {id} has no duct connector {index}");
     }

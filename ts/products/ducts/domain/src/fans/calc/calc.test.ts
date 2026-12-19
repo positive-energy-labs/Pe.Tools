@@ -22,9 +22,21 @@ import {
   type Segment,
 } from "../../test-snapshot.ts";
 import type { DuctSnapshot } from "../../types.ts";
+import { toCapture } from "../../capture.ts";
 import { withHealth } from "../../health.fixture.ts";
-import { buildChain, buildCalc, type CalcSnapshot } from "./index.ts";
+import {
+  buildChain as rawBuildChain,
+  buildCalc as rawBuildCalc,
+  type CalcSnapshot,
+} from "./index.ts";
 import { grids } from "../../tables.fixture.ts";
+
+const buildCalc = (
+  input: Omit<Parameters<typeof rawBuildCalc>[0], "snapshot"> & { snapshot: CalcSnapshot },
+) => rawBuildCalc({ ...input, snapshot: toCapture(input.snapshot) });
+const buildChain = (
+  input: Omit<Parameters<typeof rawBuildChain>[0], "snapshot"> & { snapshot: CalcSnapshot },
+) => rawBuildChain({ ...input, snapshot: toCapture(input.snapshot) });
 
 // `conn`, `node` and `duct` keep their casts: `withHealth` keys the recorded C# health by a hash of
 // the exact node and segment JSON (field order included), so these shapes stay byte-for-byte until
@@ -49,10 +61,12 @@ const conn = (
     kind,
     point,
     direction: "out",
-    connectedTo: to ? { elementId: to[0], connector: to[1] } : null,
+    peer: to
+      ? { kind: "element", target: { elementId: to[0], connector: to[1] } }
+      : { kind: "vacant" },
     ...(classification ? { classification } : {}),
     ...size,
-  }) as Conn;
+  }) as unknown as Conn;
 const node = (id: number, kind: string, extra: object): Node =>
   ({
     uniqueId: uniqueIdOf(id),
@@ -1232,7 +1246,10 @@ it("an inline damper C# finds inside a walked duct is priced in series; without 
   expect(path(after).knownInWg).toBeCloseTo(path(before).knownInWg! + 0.05, 9);
   expect(after.blockers).toEqual(before.blockers);
   // The input snapshot is never rewired.
-  expect(host.connectors[1]!.connectedTo).toEqual({ elementId: 73, connector: 0 });
+  expect(host.connectors[1]!.peer).toEqual({
+    kind: "element",
+    target: { elementId: 73, connector: 0 },
+  });
 });
 
 it("R-SHARE: a louver shared with a sibling's inlet carries both consumers; this fan's own legs carry its flow; the louver's stated flow is a cross-check", () => {
@@ -1443,7 +1460,7 @@ it("R-SHARE + C3: a proposed transition in front of a shared plenum carries this
   // the tee's capped mouth 2.6 in away, opposed and aligned, as DuctHealth reports 14106988:1.
   const snap: CalcSnapshot = {
     ...snapshot([muas, erv, tap42, tee, cap, louver, grille20], [d11, d13, d14, d21]),
-    tolerances: { candidateBoxIn: 36, autoJoinGapIn: 1 },
+    tolerances: { candidateBoxIn: 36 },
     issues: [
       {
         id: "open-end:11:1",
@@ -1459,9 +1476,9 @@ it("R-SHARE + C3: a proposed transition in front of a shared plenum carries this
               connector: 0,
               gapIn: 2.6,
               facingDot: -1,
-              opposed: true,
-              aligned: true,
-              autoJoin: false,
+              axialIn: 2.6,
+              lateralIn: 0,
+              partnerVacant: false,
               cappedBy: 900,
             },
           ],
@@ -1642,13 +1659,19 @@ it("lost native coverage never reads complete, and typed evidence reproduces eac
     candidates: [],
     truncated: false,
     elapsedMs: 0,
-    unreadPeers: [],
+    uncoveredPeers: [],
   };
   const whole = buildCalc({ ...input, snapshot: { ...network, walk } });
   expect(whole.claim.kind).toBe("complete");
   const unread = buildCalc({
     ...input,
-    snapshot: { ...network, walk: { ...walk, unreadPeers: [{ elementId: 3, connector: 1 }] } },
+    snapshot: {
+      ...network,
+      walk: {
+        ...walk,
+        uncoveredPeers: [{ ref: { elementId: 3, connector: 1 }, reason: "read-failed" as const }],
+      },
+    },
   });
   expect(unread.claim).toMatchObject({
     kind: "incomplete",
@@ -1659,8 +1682,10 @@ it("lost native coverage never reads complete, and typed evidence reproduces eac
     buildCalc({ ...input, snapshot: { ...network, walk: { ...walk, truncated: true } } }).claim,
   ).toMatchObject({ kind: "incomplete", coverage: [{ kind: "budget" }] });
   expect(
-    buildCalc({ ...input, snapshot: { ...network, reach: { unreadPeers: [], complete: false } } })
-      .claim,
+    buildCalc({
+      ...input,
+      snapshot: { ...network, reach: { uncoveredPeers: [], complete: false } },
+    }).claim,
   ).toMatchObject({ kind: "incomplete", coverage: [{ kind: "native-peer", elementId: null }] });
   // P-035: this fan's own system seed read failed (`DuctRef(systemId, -1)`): never complete.
   expect(
@@ -1669,7 +1694,12 @@ it("lost native coverage never reads complete, and typed evidence reproduces eac
       snapshot: {
         ...network,
         walk,
-        reach: { unreadPeers: [{ elementId: 555, connector: -1 }], complete: false },
+        reach: {
+          uncoveredPeers: [
+            { ref: { elementId: 555, connector: -1 }, reason: "read-failed" as const },
+          ],
+          complete: false,
+        },
       },
     }).claim,
   ).toMatchObject({

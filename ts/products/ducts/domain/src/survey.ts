@@ -26,6 +26,7 @@ import {
 } from "./terminal-flows.ts";
 import { withStoredRulings } from "./rulings.ts";
 import { passiveOf, unitRoles, type UnitRole } from "./unit-roles.ts";
+import { requireCapture, type Capture } from "./capture.ts";
 import type { DuctSnapshot } from "./types.ts";
 import { elementLabeler } from "./element-label.ts";
 
@@ -43,7 +44,7 @@ export interface Survey {
   inferred: InferredLink[];
 }
 
-const PERSON = new Set(["open-end", "near-miss", "no-terminal-flow"]);
+const PERSON = new Set(["open-end", "no-terminal-flow"]);
 
 /**
  * A group with no air mover (no root, or every root a passive unit) has no duct path to a
@@ -100,12 +101,13 @@ const verdictKey = (work: DuctsDesign | null) =>
     .concat(`phase=${workingPhaseOf(work) ?? ""}`)
     .join("|");
 
-const cache = new WeakMap<DuctSnapshot, Map<string, ReturnType<typeof tolerate>>>();
+const cache = new WeakMap<Capture<DuctSnapshot>, Map<string, ReturnType<typeof tolerate>>>();
 /**
  * `tolerate` over the snapshot in Work's working phase, under Work's edit proximity verdicts,
  * the `out-of-phase` findings first; cached per snapshot, verdict set and phase.
  */
-export function tolerated(snapshot: DuctSnapshot, work: DuctsDesign | null) {
+export function tolerated(snapshot: Capture<DuctSnapshot>, work: DuctsDesign | null) {
+  requireCapture(snapshot);
   const byVerdicts = cache.get(snapshot) ?? cache.set(snapshot, new Map()).get(snapshot)!;
   const key = verdictKey(work);
   const hit = byVerdicts.get(key);
@@ -119,13 +121,14 @@ export function tolerated(snapshot: DuctSnapshot, work: DuctsDesign | null) {
   return result;
 }
 const inline = new WeakMap<DuctSnapshot, Map<string, ReturnType<typeof passThrough>>>();
-const last = new WeakMap<DuctSnapshot, { work: DuctsDesign | null; survey: Survey }>();
+const last = new WeakMap<Capture<DuctSnapshot>, { work: DuctsDesign | null; survey: Survey }>();
 
 export function survey(
-  snapshot: DuctSnapshot,
+  snapshot: Capture<DuctSnapshot>,
   work: DuctsDesign | null,
   roomFlows?: RoomFlows,
 ): Survey {
+  requireCapture(snapshot);
   // The model's stored rulings are the base under Work's pending ones (`rulings.ts`).
   work = withStoredRulings(work, snapshot.store, snapshot);
   const hit = last.get(snapshot);

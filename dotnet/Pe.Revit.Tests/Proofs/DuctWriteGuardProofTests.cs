@@ -192,7 +192,7 @@ public sealed class DuctWriteGuardProofTests {
             var after = Read(doc, new DuctSnapshotSelector(DuctSelectorKind.Systems, SystemIds: [system.Id.Value()]));
             var supply = Port(f.One, DuctSystemType.SupplyAir);
             Edit(doc, "disconnect the unit's supply port by hand", () => {
-                foreach (var peer in DuctSnapshots.Peers(supply).ToList()) supply.DisconnectFrom(peer);
+                foreach (var peer in MepConnectors.Peers(supply, Domain.DomainHvac).ToList()) supply.DisconnectFrom(peer);
             });
             var before = State(doc);
             foreach (var preview in new[] { true, false }) {
@@ -261,7 +261,7 @@ public sealed class DuctWriteGuardProofTests {
             Assert.That(planned.Connector, Is.EqualTo(port.Id));
 
             string Members(MechanicalSystem m) => string.Join(",", m.Elements.Cast<Element>().Select(e => e.Id.Value()).OrderBy(i => i));
-            string Peers() => string.Join(",", DuctSnapshots.HvacConnectors(unit).SelectMany(c => DuctSnapshots.Peers(c)).Select(c => c.Owner.Id.Value()).OrderBy(i => i));
+            string Peers() => string.Join(",", DuctSnapshots.HvacConnectors(unit).SelectMany(c => MepConnectors.Peers(c, Domain.DomainHvac)).Select(c => c.Owner.Id.Value()).OrderBy(i => i));
             var (members, peers) = (Members(system), Peers());
             Edit(doc, "swap which partner connector is in the system", () => {
                 var (joined, ahead) = (Facing(partner, -1), Facing(partner, 1));
