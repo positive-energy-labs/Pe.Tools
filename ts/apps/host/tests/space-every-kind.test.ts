@@ -7,7 +7,7 @@
  *    returns a box-less `outside-reach` gap with zero Revit calls; the first live ask on a
  *    never-captured opening consults the engine with zero evidence, acquires the engine's
  *    `neededBox` once, and answers; repeating that ask makes zero Revit calls.
- * 2. A focus-element request (`revit.detail.space-scene`) leaves reusable evidence in host blobs.
+ * 2. A focus-element request (`revit.detail.space-scene`) leaves reusable evidence in the host store.
  * 3. Live asks inside that capture answer with zero Revit calls and are kept as saved answers.
  * 4. Live asks outside it: the engine answers `outside-reach` naming `neededBox`, and the host
  *    captures exactly that box, once, then answers from the new capture.
@@ -25,6 +25,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import { reveal } from "@pe/host-contracts/credential-read";
+import { findOpenSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { eq } from "drizzle-orm";
 import { mintContext, mintPageLoad, PAGE_LOAD_HEADER } from "../src/page-identity.ts";
 import { bootSpaceHost } from "./space-host.ts";
 import { RUNNER_BINARY, type Aabb } from "./space-fixtures.ts";
@@ -96,8 +98,6 @@ const record = (name: string, value: unknown) => {
   mkdirSync(evidenceDir, { recursive: true });
   writeFileSync(join(evidenceDir, `${name}.json`), `${JSON.stringify(value, null, 2)}\n`);
 };
-const blobNames = (root: string) =>
-  existsSync(root) ? (readdirSync(root, { recursive: true }) as string[]) : [];
 
 describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answers, History", () => {
   test("census, slice, probe, sweep and route from Pea and a Pod with Revit closed", async () => {
@@ -220,12 +220,19 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
         expect(focus.status, focus.text).toBe(200);
         occupiedId = focus.json.evidence.observationId;
         expect(occupiedId).toMatch(/^[0-9a-f]{64}$/);
-        const blobs = blobNames(join(live.stateDir, "blobs"));
-        for (const digest of [beam.ref.sha256, sha(scenePsc1)])
-          expect(
-            blobs.some((name) => name.endsWith(digest)),
-            digest,
-          ).toBe(true);
+        // Geometry chunks live in the authority database; the scene stays a file blob.
+        const chunks = peDbSchema.geometryChunk;
+        const held = findOpenSharedPeDb(live.dbPath)
+          ?.db.select()
+          .from(chunks)
+          .where(eq(chunks.sha, beam.ref.sha256))
+          .get();
+        expect(held && sha(held.bytes), beam.ref.sha256).toBe(beam.ref.sha256);
+        const blobs = readdirSync(join(live.stateDir, "blobs"), { recursive: true }) as string[];
+        expect(
+          blobs.some((name) => name.endsWith(sha(scenePsc1))),
+          sha(scenePsc1),
+        ).toBe(true);
 
         // 3. Covered asks: answered from that capture, zero Revit calls, kept as saved answers.
         const wireAfterFocus = live.wire.count();
