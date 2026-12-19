@@ -716,22 +716,11 @@ try {
       ),
     );
     await shot(after, "13-restarted-recovered.png", "[data-time-deliveries]");
-    const ledger = await read(
-      after,
-      async (body: string) => {
-        const r = await fetch("/pe/time/day", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body,
-        });
-        return (await r.json()) as { deliveries: unknown[] };
-      },
-      JSON.stringify({ day, zone }),
-    );
+    const ledger = await dayState();
     verdict.deliveries = ledger.deliveries;
     verdict.recovered = {
       key: keys[1],
-      proposalId: (ledger.deliveries[1] as { proposalId: string }).proposalId,
+      proposalId: ledger.deliveries.find((row) => row.key === keys[1])?.proposalId,
     };
     log("deliveries", verdict.deliveries);
   }
