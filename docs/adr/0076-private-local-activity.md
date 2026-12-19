@@ -20,6 +20,10 @@ Five minutes is the delay before confirming idle. The idle span reaches back to 
 
 Revit supplies active document and view changes as private instants. The admitted process ID and creation time must both match the recent foreground sample. These instants cannot establish human input or extend an interval. Saving, changing a document key, synchronizing and closing are independent document facts and continue during a pause or while another application is in front. The Host records when it first sees an opening. Only a tracker close confirms closure. Synchronization retains the [occurrence UUID](0074-model-knowledge.md) and Revit time across delayed import.
 
+Activity reads inherit [ADR 0017, rule 1](0017-caller-identity-and-the-head-grant.md). The Host trusts the local OS account. It checks direct loopback on every request and requires either its terminal context without another verified principal or its local browser session. Only direct navigation can issue that browser cookie. An owner role, a CLI caller label or a provider turn alone grants no access.
+
 ## Consequences
 
 An overloaded pipe, unavailable Host or abrupt exit can lose observations. Missing evidence stays missing. Agent requests, document presence and process exit cannot establish human work. The row cap gives no fixed number of days. Local titles can contain sensitive text, so access to the user's database also grants access to that text. Pilot verification needs a designer's actual day, including gaps and a restart while paused.
+
+Terminal and browser access establish locality only. Neither proves a person initiated the request. The CLI skips terminal adoption in an agent shell, but that convention cannot isolate arbitrary code running under the same OS account. Provider turns remain ineligible for private activity.

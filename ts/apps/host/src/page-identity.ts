@@ -75,12 +75,15 @@ export type PageLoad = {
 };
 
 const pageLoads = new Map<Secret, PageLoad>();
-const contexts = new Map<Secret, Caller>();
+type CallerContext =
+  | { readonly caller: Caller; readonly localOwner?: never }
+  | { readonly caller: { readonly kind: "human"; readonly via: "cli" }; readonly localOwner: true };
+const contexts = new Map<Secret, CallerContext>();
 
-/** Mint an opaque host caller context token (CLI terminal or Page door). */
+/** A caller alone carries no evidence of local access. */
 export function mintContext(caller: Caller): Secret {
   const token = mintHostCredential("context");
-  contexts.set(token, caller);
+  contexts.set(token, { caller });
   return token;
 }
 
@@ -90,7 +93,7 @@ export function retireContext(token: Secret): void {
 }
 
 /** Resolve a host-minted caller context token presented on `x-pe-context`. */
-export function contextCallerOf(rawHeader: string | undefined): Caller | undefined {
+export function contextOf(rawHeader: string | undefined): CallerContext | undefined {
   const token = credentialRegistry.find(rawHeader);
   return token ? contexts.get(token) : undefined;
 }
@@ -99,7 +102,8 @@ export function contextCallerOf(rawHeader: string | undefined): Caller | undefin
 export function writeTerminalContext(rootPath: string, serviceName: string) {
   // The host never calls itself under a context it inherited from the shell that started it.
   delete process.env[HOST_CONTEXT_VARIABLE];
-  const token = mintContext({ kind: "human", via: "cli" });
+  const token = mintHostCredential("context");
+  contexts.set(token, { caller: { kind: "human", via: "cli" }, localOwner: true });
   const path = hostContextTokenPath(rootPath, serviceName);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, reveal(token), { mode: 0o600 });
@@ -161,7 +165,7 @@ export function mintPageDoor(page: string, initiator?: Extract<Caller, { kind: "
     ...(initiator && { initiator }),
   };
   const token = mintHostCredential("page-request");
-  contexts.set(token, caller);
+  contexts.set(token, { caller });
   return {
     token,
     caller,
