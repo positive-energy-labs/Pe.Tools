@@ -2,7 +2,6 @@ import { SpaceRunner, SpaceRunnerError } from "@pe/host-core";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -937,14 +936,11 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
     expect(isProcessAlive(pids[1]!)).toBe(false);
 
     // Bounded restart limit: a crashing executable stops respawning after maxConsecutiveCrashes.
-    const crashDir = mkdtempSync(join(tmpdir(), "pe-space-crash-bin-"));
-    try {
-      const crashBin = join(crashDir, "crash-runner.sh");
-      writeFileSync(crashBin, "#!/bin/sh\nexit 1\n");
-      chmodSync(crashBin, 0o755);
+    // Node exiting at once is a crashing runner on every OS; a shell script cannot be spawned on Windows.
+    {
       let crashSpawns = 0;
       const cappedLayer = desktopSpaceRunnerLayer({
-        command: { executable: crashBin },
+        command: { executable: process.execPath, args: ["-e", "process.exit(1)"] },
         maxConsecutiveCrashes: 2,
         onSpawn: () => {
           crashSpawns++;
@@ -966,8 +962,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         expect(err).toBeInstanceOf(SpaceRunnerError);
         expect(err.message).toContain("bounded restart limit");
       }
-    } finally {
-      rmSync(crashDir, { recursive: true, force: true });
     }
   });
 
