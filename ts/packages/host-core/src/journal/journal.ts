@@ -49,6 +49,8 @@ import { productPathNames } from "@pe/host-contracts/contracts";
 import { command, opAttempt } from "../../../host-internal/src/sqlite/schema-journal.ts";
 import { hostFact } from "../../../host-internal/src/sqlite/schema-facts.ts";
 import { kv } from "../../../host-internal/src/sqlite/schema-meta.ts";
+import { adoptionHead, recordAdoption } from "../history/alternative-rows.ts";
+import { insertReadingFacts } from "../reads/reading-facts.ts";
 import { homeWrite } from "../homes/schema.ts";
 import { notReality } from "../rehearsal/trial.ts";
 import {
@@ -81,6 +83,7 @@ import {
   type RetirementCellSpec,
   type StepRecovery,
   type StepRunner,
+  type WorkAdoption,
   type WorkPut,
   type WriteEvidence,
 } from "../services.ts";
@@ -2115,16 +2118,46 @@ export const makeJournal = () =>
       label: string,
       puts: ReadonlyArray<{ readonly key: WorkKey; readonly update: WorkPut }>,
       by: Writer,
+      adoption?: WorkAdoption,
     ) =>
       guarded(label, by, (tx, caller, at) => {
+        // Fence the chosen revision under the same lock as the live Work revisions.
+        const head = adoption && adoptionHead(tx, adoption.alternative);
+        if (head === null)
+          return refuse("alternative.stale", "The chosen alternative moved. Read it again.");
+        if (
+          head &&
+          puts.some(({ key }) => key.binding !== "document" || key.target !== head.document)
+        )
+          return refuse(
+            "alternative.wrong-document",
+            "Work does not belong to this alternative's document.",
+          );
+        const batch =
+          head && adoption
+            ? puts.map(({ key, update }) => ({
+                key,
+                update: {
+                  ...update,
+                  label: `Adopt ${head.name}`,
+                  meta: { adoptedFrom: adoption.alternative },
+                },
+              }))
+            : puts;
         const before = puts.map(({ key }) => readWork(tx, key, workRoutes).revision);
-        const stored = putWorks(tx, puts, caller, workRoutes, at);
+        const stored = putWorks(tx, batch, caller, workRoutes, at);
         if (stored instanceof Refused) return stored;
-        return stored.map((entry, i) => {
+        const written = stored.map((entry, i) => {
           const key = puts[i]!.key;
           if (entry.revision !== before[i]) published(tx, key, entry.revision, at);
           return { key, doc: entry.doc, revision: entry.revision };
         });
+        if (head && adoption) {
+          recordAdoption(tx, adoption, written, at);
+          for (const { dep, seq } of insertReadingFacts(tx, [feedDep.document(head.document)], at))
+            onFact([dep], seq);
+        }
+        return written;
       });
 
     const workWrite = WorkWrite.of({
@@ -2132,7 +2165,7 @@ export const makeJournal = () =>
         publish("work.put", [{ key, update }], by).pipe(
           Effect.map(([written]) => ({ doc: written!.doc, revision: written!.revision })),
         ),
-      putAll: (puts, by) => publish("work.put-all", puts, by),
+      putAll: (puts, by, adoption) => publish("work.put-all", puts, by, adoption),
       undo: (key, by, options) =>
         guarded("work.undo", by, (tx, caller, at) => {
           const stored = restoreWork(tx, key, options ?? {}, caller, workRoutes, at);

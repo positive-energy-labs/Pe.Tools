@@ -487,14 +487,10 @@ export const makeDesignAlternatives = Effect.gen(function* () {
     const writes = yield* workWrite.putAll(
       merge.puts.map(({ key, doc, expectedRevision }) => ({
         key,
-        update: {
-          doc,
-          expectedRevision,
-          label: `Adopt ${head.name}`,
-          meta: { adoptedFrom: alternative },
-        },
+        update: { doc, expectedRevision },
       })),
       by,
+      { alternative, skipped },
     );
     const [first, ...others] = writes.map(({ key, revision }) => ({ key, revision }));
     if (!first) return yield* Effect.die(new Error("Work publication returned no revisions"));
@@ -542,25 +538,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
         ),
       );
       if (!outcome) continue;
-      const result: AdoptResult = outcome.value;
-      if (result.kind === "adopted" || result.kind === "adopted-with-skips") {
-        const atMs = yield* Clock.currentTimeMillis;
-        // Provenance only: the publication above already committed and stands either way.
-        yield* authority
-          .tx("alternative.adopted", (tx) => {
-            const seq = between(tx, NS_ADOPT, id).length;
-            insert(tx, NS_ADOPT, revKey(id, seq), {
-              revision: chosen.revision,
-              atMs,
-              kind: result.kind,
-              published: result.published,
-              skipped: result.skipped,
-            });
-            moved(tx, head.document, atMs);
-          })
-          .pipe(Effect.ignore);
-      }
-      return result;
+      return outcome.value;
     }
   });
 
