@@ -88,14 +88,13 @@ const span = z.tuple([ms, ms]).refine(([from, to]) => from < to, "A span ends af
  * sent claimed its own, inside the window actually observed; `ms` is the foreground measured in
  * them. `marks` name the band intervals that overlap them, the first 200 of `intervals`, chosen
  * after allocation. A save can never set or change it; a send keeps it unchanged. */
-export const timeMeasuredSchema = z.strictObject({
+const timeMeasuredSchema = z.strictObject({
   app: z.string().min(1).max(128),
   ms,
   spans: z.array(span).min(1).max(64),
   intervals: z.int().nonnegative(),
   marks: z.array(markId).max(200),
 });
-export type TimeMeasured = z.output<typeof timeMeasuredSchema>;
 
 /** What the person edits. `notes` cite staged notes the person has included; nothing else. */
 const editable = {
@@ -108,14 +107,14 @@ const editable = {
   unbilledReason: timeUnbilledSchema.nullable(),
   notes: z.array(z.uuid()).max(40),
 };
-export const timeDraftEntryInputSchema = z.strictObject(editable);
-export const timeDraftEntrySchema = z.strictObject({
+const timeDraftEntryInputSchema = z.strictObject(editable);
+const timeDraftEntrySchema = z.strictObject({
   ...editable,
   measured: timeMeasuredSchema.nullable(),
 });
 
 /** The activity read a draft was built from. Durations come only from its attention partition. */
-export const timeEvidenceSchema = z.strictObject({
+const timeEvidenceSchema = z.strictObject({
   fromMs: ms,
   toMs: ms,
   asOfMs: ms,
@@ -153,7 +152,7 @@ export const timeEvidenceSchema = z.strictObject({
 /** The verified private processor, exactly as p3's trusted plugin seam names it
  * (wave/T1/p3/private-contract.md). The approval id is a version of that binding, never a
  * credential: any change to provider, model, origin, certificate or verification changes it. */
-export const timeAssistDestinationSchema = z.strictObject({
+const timeAssistDestinationSchema = z.strictObject({
   approvalId: digest,
   provider: z.literal("aperture-claude"),
   model: z.string().regex(/^claude-[a-zA-Z0-9._-]{1,120}$/),
@@ -169,7 +168,7 @@ export const timeAssistDestinationSchema = z.strictObject({
 
 /** What the person approved for one provider-assisted draft, kept only in this private store.
  * The draft keeps it through edits; a local rebuild clears it. */
-export const timeDraftAssistSchema = z.strictObject({
+const timeDraftAssistSchema = z.strictObject({
   ...timeAssistDestinationSchema.shape,
   promptVersion: z.string().min(1).max(64),
   /** sha256 of the exact prompt sent. */
@@ -196,14 +195,7 @@ export const timeDraftSchema = z.strictObject({
   assist: timeDraftAssistSchema.nullable(),
 });
 
-export const timeContextSourceSchema = z.enum([
-  "mail",
-  "calendar",
-  "meeting",
-  "chat",
-  "drive",
-  "note",
-]);
+const timeContextSourceSchema = z.enum(["mail", "calendar", "meeting", "chat", "drive", "note"]);
 const contextItemInput = {
   source: timeContextSourceSchema,
   at: ms.optional(),
@@ -238,7 +230,7 @@ export const timeAcceptanceSchema = z
       )
       .min(1)
       .max(64),
-    /** Digest of the ordered keys and arguments (`timeAcceptedDigestInput`). */
+    /** Digest of the ordered keys and arguments, nothing else (the Host's `payloadDigestOf`). */
     payloadDigest: digest,
     acceptedAt: ms,
     corrections: z.strictObject({
@@ -252,18 +244,15 @@ export const timeAcceptanceSchema = z
     ({ entries }) => new Set(entries.map((entry) => entry.key)).size === entries.length,
     "One distinct entry key per accepted entry",
   );
-/** What an acceptance's digest covers: the ordered keys and The Current's arguments. */
-export const timeAcceptedDigestInput = (entries: readonly { key: string; args: unknown }[]) =>
-  entries.map(({ key, args }) => ({ key, args }));
 
 /** Where The Current would put a proposal, as the delivery adapter read it live. */
-export const timeDestinationSchema = z.strictObject({
+const timeDestinationSchema = z.strictObject({
   person: z.string().min(1).max(256),
   label: z.string().min(1).max(256),
   week: z.string().min(1).max(16),
 });
 /** A proposal is not a posted entry: The Current posts only after the person's own yes there. */
-export const timeOutcomeSchema = z.discriminatedUnion("state", [
+const timeOutcomeSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("proposed"), proposalId: z.string().min(1).max(256) }),
   z.strictObject({ state: z.literal("ambiguous") }),
   z.strictObject({ state: z.literal("refused") }),
@@ -271,7 +260,7 @@ export const timeOutcomeSchema = z.discriminatedUnion("state", [
 /** A read-only lookup by the reservation's own key. Proposed means The Current holds the
  * proposal; its decision lives there. Ambiguous means not found or not checkable, which never
  * proves a lost request did not arrive. */
-export const timeReceiptSchema = z.discriminatedUnion("state", [
+const timeReceiptSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("proposed"), proposalId: z.string().min(1).max(256) }),
   z.strictObject({ state: z.literal("ambiguous") }),
 ]);
@@ -396,13 +385,9 @@ export function activityMarkId(row: ActivityRow): string {
 export type TimeLogEntry = z.output<typeof timeLogEntrySchema>;
 export type TimeDraftEntry = z.output<typeof timeDraftEntrySchema>;
 export type TimeDraft = z.output<typeof timeDraftSchema>;
-export type TimeEvidence = z.output<typeof timeEvidenceSchema>;
 export type TimeContextItem = z.output<typeof timeContextItemSchema>;
 export type TimeAcceptance = z.output<typeof timeAcceptanceSchema>;
 export type TimeDayState = z.output<typeof timeDayStateSchema>;
 export type TimeDestination = z.output<typeof timeDestinationSchema>;
-export type TimeOutcome = z.output<typeof timeOutcomeSchema>;
 export type TimeDelivery = z.output<typeof timeDeliverySchema>;
-export type TimeReceipt = z.output<typeof timeReceiptSchema>;
 export type TimeAssistDestination = z.output<typeof timeAssistDestinationSchema>;
-export type TimeDraftAssist = z.output<typeof timeDraftAssistSchema>;

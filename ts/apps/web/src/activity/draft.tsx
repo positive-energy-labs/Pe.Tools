@@ -840,7 +840,7 @@ function EntryRow(p: {
       data-time-locked={off ? "" : undefined}
       className="border-t border-line-2 align-top"
     >
-      <td className="w-[6rem] py-1 pr-2">
+      <td className="w-24 py-1 pr-2">
         <Input
           aria-label={`Hours, entry ${n}`}
           inputMode="decimal"
@@ -873,7 +873,7 @@ function EntryRow(p: {
               </option>
             ))}
           </select>
-          <span className="w-[9rem]">
+          <span className="w-36">
             <Input
               aria-label={`Line, entry ${n}`}
               placeholder="Line id"
@@ -909,7 +909,6 @@ function EntryRow(p: {
             aria-label={`Unbilled reason, entry ${n}`}
             value={entry.unbilledReason ?? ""}
             disabled={off || (entry.category !== null && entry.unbilledReason === null)}
-            title={entry.category !== null ? "A category is never billed" : undefined}
             {...staged("unbilledReason")}
             onChange={(e) =>
               p.update({
@@ -917,7 +916,10 @@ function EntryRow(p: {
               })
             }
           >
-            <option value="">No unbilled reason</option>
+            {/* Said in the control itself, not in a hover hint: a category is never billed. */}
+            <option value="">
+              {entry.category !== null ? "Category: never billed" : "No unbilled reason"}
+            </option>
             {timeUnbilledSchema.options.map((value) => (
               <option key={value} value={value}>
                 Unbilled: {unbilledWords[value]}

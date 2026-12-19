@@ -1,16 +1,15 @@
 import {
   canonicalRouteInput,
-  timeAcceptedDigestInput,
   timeAcceptanceSchema,
   timeContextItemSchema,
   timeDraftSchema,
   timeDeliverySchema,
+  type timeProposeResultSchema,
   type TimeAcceptance,
   type TimeContextItem,
   type TimeDestination,
   type TimeDelivery,
   type TimeDraft,
-  type TimeOutcome,
 } from "@pe/host-contracts/agent";
 import { sha256Hex } from "@pe/host-core/sha256";
 import type { CoreDb } from "@pe/host-core";
@@ -162,8 +161,12 @@ export function currentAcceptance(db: CoreDb, acceptanceId: string) {
     : undefined;
 }
 
-export const payloadDigestOf = (entries: TimeAcceptance["entries"]) =>
-  sha256Hex(canonicalRouteInput(timeAcceptedDigestInput(entries)));
+type TimeOutcome = z.output<typeof timeProposeResultSchema>["outcome"];
+
+/** An acceptance's digest covers the ordered keys and The Current's arguments, nothing else:
+ * measured evidence and editable citations stay outside it. One owner for save and propose. */
+export const payloadDigestOf = (entries: readonly { key: string; args: unknown }[]) =>
+  sha256Hex(canonicalRouteInput(entries.map(({ key, args }) => ({ key, args }))));
 
 /** Rows that block another send of one entry. Matched on the raw JSON so a row that no longer
  * decodes still blocks: an unreadable send is not permission to send again. Only an explicit
