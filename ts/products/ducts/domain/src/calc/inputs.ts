@@ -1,5 +1,10 @@
 import { elementSubject } from "../work-subject.ts";
-import { criteriaCellOf, type DuctsCriteriaCell } from "@pe/ducts-contract/duct-inputs";
+import {
+  collectCriteria,
+  ductsInputsSchema,
+  criteriaCellOf,
+  type DuctsCriteriaCell,
+} from "@pe/ducts-contract/duct-inputs";
 import {
   resolveValue,
   type Immutable,
@@ -12,11 +17,9 @@ import type { FanWriteCell } from "@pe/ducts-contract/product/fans";
 import type { DuctUnitKind } from "@pe/host-contracts/generated";
 import type {
   DuctsCriteriaLayer,
-  DuctsCriteriaValues,
   DuctsFirm,
   DuctsInputs,
   Resolved,
-  Stated,
 } from "@pe/ducts-contract/duct-inputs";
 import type { Author } from "@pe/host-contracts/agent";
 import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
@@ -244,61 +247,36 @@ const placeholderOf = (placeholders: ReturnType<typeof familyPlaceholders>, n: N
     ? placeholders.get(n.family)
     : undefined;
 
-/** The design criteria alone (no snapshot needed): what the C# read is asked to measure under. */
+/** Each criterion and side resolves independently, without a model read. */
 export function resolveCriteria(
   work: WorkLayer | null | undefined,
   firm: DuctsFirm,
   run?: WorkLayer | null,
   versions?: InputLayers["versions"],
 ): DuctsInputs["criteria"] {
-  type Scalar = Exclude<keyof DuctsCriteriaValues, Sided>;
-  type Sided = "velocityLimitFpm" | "allowanceInWg";
-  const layered = <T>(
-    typed: T | undefined,
-    base: T,
-    units: string | null,
-    immediate: T | undefined,
-    cell: DuctsCriteriaCell,
-  ): Stated<T> => {
+  return collectCriteria(ductsInputsSchema.shape.criteria, (cell, { layer: [key, side], unit }) => {
+    const read = (layer?: DuctsCriteriaLayer) => {
+      const value = layer?.[key];
+      return typeof value === "object" ? value[side!] : value;
+    };
     // The base is labelled by the tier that served this cell (ADR 0037 rule 8), never "firm" by default of thought.
     const tier = firm.served?.[cell] ?? "firm";
     const result = resolveValue(
       {
-        run: authored(run, cell, immediate),
-        Work: authored(work, cell, typed),
-        [tier]: observed(tier, cell, base, tier === "firm" ? firm.version : undefined),
+        run: authored(run, cell, read(run?.criteria)),
+        Work: authored(work, cell, read(work?.criteria)),
+        [tier]: observed(
+          tier,
+          cell,
+          read(firm.criteria),
+          tier === "firm" ? firm.version : undefined,
+        ),
       },
-      units,
+      unit ?? null,
     );
     if (result.status !== "valid") throw new Error(`Invalid ducts criterion from ${result.source}`);
     return { ...result, version: result.version ?? versions?.[result.source] ?? null };
-  };
-  const criterion = <K extends Scalar>(key: K): Stated<DuctsCriteriaValues[K]> =>
-    layered(
-      work?.criteria?.[key] as DuctsCriteriaValues[K] | undefined,
-      firm.criteria[key],
-      key === "splitPolicy" ? null : key === "terminalDropInWg" ? "in-wg" : "in",
-      run?.criteria?.[key] as DuctsCriteriaValues[K] | undefined,
-      criteriaCellOf(key)!,
-    );
-  // Each side resolves on its own: typing return keeps supply's source (ducts LEDGER, sided criteria).
-  const side = (key: Sided, at: "supply" | "return") =>
-    layered(
-      work?.criteria?.[key]?.[at],
-      firm.criteria[key][at],
-      key === "velocityLimitFpm" ? "fpm" : "in-wg",
-      run?.criteria?.[key]?.[at],
-      criteriaCellOf(key, at)!,
-    );
-  const sided = (key: Sided) => ({ supply: side(key, "supply"), return: side(key, "return") });
-  return {
-    velocityLimitFpm: sided("velocityLimitFpm"),
-    terminalDropInWg: criterion("terminalDropInWg"),
-    autoJoinGapIn: criterion("autoJoinGapIn"),
-    healBoxIn: criterion("healBoxIn"),
-    splitPolicy: criterion("splitPolicy"),
-    allowanceInWg: sided("allowanceInWg"),
-  };
+  });
 }
 
 export function resolveInputs(layers: InputLayers): DuctsInputs {

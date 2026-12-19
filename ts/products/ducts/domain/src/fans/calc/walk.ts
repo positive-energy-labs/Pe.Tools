@@ -8,7 +8,7 @@
  * through the landing duct in both directions. An open end's neighbourhood is C#'s model health
  * (`snapshot.issues`, ducts LEDGER 2026-10-29): the walk reads it and decides, never measures.
  */
-import { DUCTS_DEFAULT_CRITERIA } from "@pe/ducts-contract/duct-inputs";
+import type { DuctsCriteriaLayer } from "@pe/ducts-contract/duct-inputs";
 import { requireCapture, type Capture } from "../../capture.ts";
 import type { CalcSnapshot } from "../../input-snapshot.ts";
 import { isTap } from "../../kernel/fitting-facts.ts";
@@ -19,7 +19,7 @@ import {
   candidatesOf,
   classOf,
   connectorKey,
-  isAutoJoinPort,
+  autoJoinRule,
   isVacant,
   nearOf,
   peerTarget,
@@ -155,7 +155,7 @@ interface State {
 }
 
 /** One cycle cut where a branch arrived at an already-entered element (or a join taken from the other end). */
-export interface LoopRejoin {
+interface LoopRejoin {
   state: number;
   elementId: number;
   viaLeg: string;
@@ -163,7 +163,7 @@ export interface LoopRejoin {
 }
 
 /** One connector encountered during the walk whose physical peer was unresolved or excluded. */
-export interface WalkUncoveredPeer {
+interface WalkUncoveredPeer {
   state: number;
   elementId: number;
   connector: number;
@@ -209,8 +209,8 @@ export interface Walk {
   heals: { proposal: HealProposal; state: number; out: number; cause?: string }[];
   /** Open ends a person ruled capped (R-CAP): neither ends nor blockers. */
   capped: { elementId: number; connector: number }[];
-  /** Set when the resolved `autoJoinGapIn` criterion exceeds C#'s captured `candidateBoxIn` search bound. */
-  searchBoundExceeded?: { requestedIn: number; searchedIn: number };
+  /** Set when the requested join distance exceeds C#'s captured `candidateBoxIn` search bound. */
+  searchBoundExceeded?: ReturnType<typeof autoJoinRule>["searchBoundExceeded"];
 }
 
 export interface WalkOptions {
@@ -220,8 +220,7 @@ export interface WalkOptions {
   assumeHeals?: boolean;
   /** Elements on another roster fan's network (`foreignOwners`); a tee or tap may not land on one (R-A). */
   owners?: ReadonlyMap<number, ForeignOwner>;
-  /** Resolved auto-join gap threshold, in (owned by TypeScript criteria, never baked into C# capture). */
-  autoJoinGapIn?: number;
+  criteria?: DuctsCriteriaLayer;
 }
 
 const floodCache = new WeakMap<Capture<CalcSnapshot>, Map<number, Map<number, number>>>();
@@ -381,11 +380,8 @@ export function walkFrom(
   const rosterUnits = new Set(opts.roster.map((p) => p.unitId));
   // The read's candidate box (C# search bound); a read without health measured no neighbourhood.
   const searchIn = g.candidateBoxIn ?? 0;
-  const autoJoinGapIn = opts.autoJoinGapIn ?? DUCTS_DEFAULT_CRITERIA.autoJoinGapIn;
-  const searchBoundExceeded =
-    g.candidateBoxIn != null && autoJoinGapIn > g.candidateBoxIn
-      ? { requestedIn: autoJoinGapIn, searchedIn: g.candidateBoxIn }
-      : undefined;
+  const join = autoJoinRule(opts.criteria, g.candidateBoxIn);
+  const { searchBoundExceeded } = join;
   const autoJoins: Walk["autoJoins"] = [];
   const heals: Walk["heals"] = [];
   const capped: Walk["capped"] = [];
@@ -665,7 +661,7 @@ export function walkFrom(
     const auto = rawCandidates.find(
       (k) =>
         k.kind === "end-to-end" &&
-        isAutoJoinPort(k, autoJoinGapIn) &&
+        join.accepts(k) &&
         k.toConnector != null &&
         !k.crossing &&
         !rejected(k.pair),
@@ -702,7 +698,7 @@ export function walkFrom(
     // 18 in walk candidate half-box) cannot be entered; if it is closer than any in-graph auto-join,
     // do not silently skip over it — report it as unavailable and preserve the hold below.
     const externalEligible = (measured?.ports ?? [])
-      .filter((p) => !g.byId.has(p.elementId) && isAutoJoinPort(p, autoJoinGapIn))
+      .filter((p) => !g.byId.has(p.elementId) && join.accepts(p))
       .sort(
         (x, y) => x.gapIn - y.gapIn || x.elementId - y.elementId || x.connector - y.connector,
       )[0];
@@ -720,7 +716,7 @@ export function walkFrom(
         .connectors.find((p) => p.index === follow.toConnector)!;
       const gapIn = Math.hypot(...targetPort.point.map((v, i) => v - c.point[i]!)) * 12;
       if (auto === follow) {
-        const note = `auto-joined ${g.name(st.el.id)} to ${g.name(follow.toElement)} across ${gapIn.toFixed(3)} in${offsetSummary(follow)}, default \u2264${autoJoinGapIn} in`;
+        const note = `auto-joined ${g.name(st.el.id)} to ${g.name(follow.toElement)} across ${gapIn.toFixed(3)} in${offsetSummary(follow)}, ${join.note}`;
         autoJoins.push({
           from: [st.el.id, c.index],
           to: [follow.toElement, follow.toConnector!],
@@ -834,7 +830,7 @@ export function walkFrom(
             ? `this end faces ${g.name(best.toElement)}, already capped: face gap ${best.gapIn.toFixed(3)} in, connector gap ${gapNative!.toFixed(3)} in`
             : best.toConnector == null
               ? `this end lands on ${g.name(best.toElement)} (its body) at face gap ${best.gapIn.toFixed(3)} in, occupied surface (no vacant port)`
-              : `this end's nearest candidate is ${g.name(best.toElement)} at ${gapNative!.toFixed(3)} in${offsetSummary(best)}, ${port && !isVacant(port) ? "occupied" : "vacant"}, ${best.opposed ? "opposed" : "sideways or facing unknown"}; default auto-join requires vacant opposed ports within ${autoJoinGapIn} in`,
+              : `this end's nearest candidate is ${g.name(best.toElement)} at ${gapNative!.toFixed(3)} in${offsetSummary(best)}, ${port && !isVacant(port) ? "occupied" : "vacant"}, ${best.opposed ? "opposed" : "sideways or facing unknown"}; ${join.requirement}`,
           ...(proposal ? { proposal } : {}),
           closer: {
             kind: "heal",

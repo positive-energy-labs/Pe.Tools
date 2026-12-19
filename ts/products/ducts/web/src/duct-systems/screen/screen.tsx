@@ -196,7 +196,7 @@ function useNetworkData(pane: DuctsPaneProps) {
     snapshotRead: networkRead,
     pricingRead: pricing,
     priced: calcView,
-    autoJoinGapIn: priced?.criteria.autoJoinGapIn.value,
+    criteria: priced?.criteria,
     analysis: priced?.analysis ?? null,
     subject: subjectIds ? { ids: subjectIds, work: workDoc } : null,
     work: {
@@ -506,7 +506,7 @@ function ScopedInbox({
     projection,
     edit,
     data.analysis,
-    data.autoJoinGapIn,
+    data.criteria,
   );
   const inboxWork = useMemo(
     () => ({ ...work, store: snapshot.store ?? null }),
@@ -582,7 +582,7 @@ function ScopedNetworkPicture({
     projection,
     edit,
     data.analysis,
-    data.autoJoinGapIn,
+    data.criteria,
   );
   const drawGroups = drawGroupsOf(snapshot, scope, systems);
   const { displayMembers, neighbours } = useNeighbours(snapshot, scope, systems);
@@ -706,7 +706,7 @@ function useInboxProjection(
   projection: ReturnType<typeof useTreeProjection>,
   edit: number,
   analysis: NetworkData["analysis"],
-  autoJoinGapIn?: number,
+  criteria: NetworkData["criteria"],
 ) {
   return useMemo(() => {
     const { scope, nameOf, groupLabel } = projection;
@@ -759,7 +759,7 @@ function useInboxProjection(
       airflow: airflowOptions(surveyed.snapshot, scope),
       unitAirflow: airflowOptions(surveyed.snapshot, scope, "unit"),
       roles: surveyed.roles,
-      ...(autoJoinGapIn != null ? { autoJoinGapIn } : {}),
+      criteria,
       write: { edit, esp: 0 },
     });
     return {
@@ -770,7 +770,7 @@ function useInboxProjection(
         diagnostics: [...base.diagnostics, ...noRuns],
       },
     };
-  }, [snapshot, priced, doc, projection, edit, analysis, autoJoinGapIn]);
+  }, [snapshot, priced, doc, projection, edit, analysis, criteria]);
 }
 export function RulesBody({ pane, wide = false }: { pane: DuctsPaneProps; wide?: boolean }) {
   const data = useNetworkData(pane);

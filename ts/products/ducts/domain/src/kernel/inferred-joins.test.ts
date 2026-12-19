@@ -12,7 +12,7 @@ import {
   applyConnectorPairRulings,
   candidatesOf,
   isAligned,
-  isAutoJoinPort,
+  autoJoinRule,
   isOpposed,
   nearOf,
   type Element,
@@ -103,8 +103,8 @@ it("a measured vacant port is an end-to-end candidate only in elements the read 
   ]);
   expect(isOpposed(found[0]!.facingDot)).toBe(true);
   expect(isAligned(found[0]!)).toBe(true);
-  expect(isAutoJoinPort(found[0]!, 3)).toBe(true);
-  expect(isAutoJoinPort(found[0]!, 0.3)).toBe(false);
+  expect(autoJoinRule({ autoJoinGapIn: 3 }).accepts(found[0]!)).toBe(true);
+  expect(autoJoinRule({ autoJoinGapIn: 0.3 }).accepts(found[0]!)).toBe(false);
 });
 
 it("a measured tap face lands on the duct body with its station", () => {

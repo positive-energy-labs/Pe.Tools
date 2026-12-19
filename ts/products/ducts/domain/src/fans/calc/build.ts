@@ -68,7 +68,12 @@ import {
 } from "./walk.ts";
 import { assumedFanFlows, type AssumedFlow } from "./assumed-flow.ts";
 import type { FansDocument } from "@pe/ducts-contract/fans/fans";
-import { criteriaCellOf, type DuctsInputs, type Resolved } from "@pe/ducts-contract/duct-inputs";
+import {
+  criteriaCellOf,
+  criteriaValues,
+  type DuctsInputs,
+  type Resolved,
+} from "@pe/ducts-contract/duct-inputs";
 import { resolveValue } from "@pe/host-contracts/agent";
 import { captureDigestOf, hashCanonical, requireCapture, type Capture } from "../../capture.ts";
 import { elementSubject } from "../../work-subject.ts";
@@ -1650,14 +1655,13 @@ function buildCalcPass(
       : unit.connectors.length === 2
         ? unit.connectors.find((c) => c.index !== input.fan.portIndex)?.index
         : undefined;
-  const autoJoinGapIn = input.inputs.criteria.autoJoinGapIn.value;
   const opts = {
     roster: input.roster,
     rulings: input.inputs.rulings.joins,
     endRulings: input.inputs.rulings.ends,
     assumeHeals,
     owners: foreignOwners(g, input.roster, unit),
-    autoJoinGapIn,
+    criteria: criteriaValues(input.inputs.criteria),
   };
   const a = walkFrom(g, unit, input.fan.portIndex, opts);
   const b = pairedInlet == null ? null : walkFrom(g, unit, pairedInlet, opts);
@@ -1705,7 +1709,7 @@ function buildCalcPass(
           {
             rulings: opts.rulings,
             endRulings: opts.endRulings,
-            autoJoinGapIn,
+            criteria: opts.criteria,
           },
         )
       : new Map();
@@ -2016,7 +2020,7 @@ function buildCalcPass(
     gaps.push({
       kind: "budget",
       elementId: null,
-      ref: `auto-join gap ${searchBoundExceeded.requestedIn} in exceeds capture search box ${searchBoundExceeded.searchedIn} in`,
+      ref: searchBoundExceeded.ref,
     });
   for (const [side, r] of [
     ...supply.w.rejoins.map((x) => ["supply" as const, x] as const),
@@ -2250,7 +2254,7 @@ export function buildChain(input: BuildChainInput): Chain {
     rulings: input.inputs.rulings.joins,
     endRulings: input.inputs.rulings.ends,
     owners: foreignOwners(g, input.roster, start),
-    autoJoinGapIn: input.inputs.criteria.autoJoinGapIn.value,
+    criteria: criteriaValues(input.inputs.criteria),
   });
   for (const [id, b] of w.blockers) pricer.blockers.set(id, b);
   terminateMerges(w, input.roster);
@@ -2300,10 +2304,10 @@ export function buildChain(input: BuildChainInput): Chain {
       ...(subject ? { subject } : {}),
       ...(input.start.connector == null ? {} : { connector: input.start.connector }),
       effectInWg: null,
-      detail: `auto-join gap ${w.searchBoundExceeded.requestedIn} in exceeds capture search box ${w.searchBoundExceeded.searchedIn} in; partners beyond ${w.searchBoundExceeded.searchedIn} in were not searched`,
+      detail: w.searchBoundExceeded.detail,
       closer: {
         kind: "default",
-        note: `re-read with candidateBoxIn >= ${w.searchBoundExceeded.requestedIn} in, or lower autoJoinGapIn to <= ${w.searchBoundExceeded.searchedIn} in`,
+        note: w.searchBoundExceeded.note,
       },
     });
   }
@@ -2338,7 +2342,7 @@ export function buildChain(input: BuildChainInput): Chain {
         ? [
             {
               kind: "auto-join" as const,
-              text: `auto-join gap ${w.searchBoundExceeded.requestedIn} in exceeds capture search box ${w.searchBoundExceeded.searchedIn} in; partners beyond ${w.searchBoundExceeded.searchedIn} in were not searched`,
+              text: w.searchBoundExceeded.detail,
               value: w.searchBoundExceeded.searchedIn,
             },
           ]

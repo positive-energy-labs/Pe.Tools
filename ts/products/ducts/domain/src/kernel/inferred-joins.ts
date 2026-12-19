@@ -3,8 +3,9 @@
  * 2026-10-29: C# owns raw physical measurement; TypeScript owns every engineering threshold).
  * The C# producer (`DuctHealth.cs`) measures each open end's neighbourhood within `candidateBoxIn`
  * once, emitting signed axial/lateral offsets and partner vacancy; this module derives geometric
- * predicates (`isOpposed`, `isAligned`, `isAutoJoinPort`) and applies a person's rulings and air class.
+ * predicates (`isOpposed`, `isAligned`, `autoJoinRule`) and applies a person's rulings and air class.
  */
+import { DUCTS_DEFAULT_CRITERIA, type DuctsCriteriaLayer } from "@pe/ducts-contract/duct-inputs";
 import type { DuctSnapshot } from "../types.ts";
 
 type Node = DuctSnapshot["nodes"][number];
@@ -47,15 +48,27 @@ export const isAligned = (port: {
   port.lateralIn != null &&
   port.lateralIn <= ALIGNED_LATERAL_IN;
 
-/** Auto-join predicate owned in TypeScript against the resolved `autoJoinGapIn` criterion. */
-export const isAutoJoinPort = (
-  port: {
-    partnerVacant: boolean;
-    facingDot?: number | null;
-    gapIn: number;
-  },
-  autoJoinGapIn: number,
-): boolean => port.partnerVacant && isOpposed(port.facingDot) && port.gapIn <= autoJoinGapIn;
+/** The walk, its explanations and the inbox all evaluate the same measured ports. */
+export function autoJoinRule(criteria: DuctsCriteriaLayer = {}, searchedIn?: number | null) {
+  const { autoJoinGapIn: gap = DUCTS_DEFAULT_CRITERIA.autoJoinGapIn } = criteria;
+  const ref = `auto-join gap ${gap} in exceeds capture search box ${searchedIn} in`;
+  return {
+    accepts: (port: Near["ports"][number] | JoinCandidate) =>
+      port.partnerVacant && isOpposed(port.facingDot) && port.gapIn <= gap,
+    note: `default ≤${gap} in`,
+    requirement: `default auto-join requires vacant opposed ports within ${gap} in`,
+    searchBoundExceeded:
+      searchedIn != null && gap > searchedIn
+        ? {
+            requestedIn: gap,
+            searchedIn,
+            ref,
+            detail: `${ref}; partners beyond ${searchedIn} in were not searched`,
+            note: `re-read with candidateBoxIn >= ${gap} in, or lower autoJoinGapIn to <= ${searchedIn} in`,
+          }
+        : undefined,
+  };
+}
 
 export const connectorKey = (id: number, index: number) => `${id}:${index}`;
 /** An air classification as connectors spell it (`SupplyAir`); null when none or undefined. */

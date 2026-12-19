@@ -1,12 +1,12 @@
 import { readIndex, type ReadIndex } from "../read-index.ts";
 /** Derived inbox in loop order. Off-system findings stay in Diagnostics and never hold the ESP. */
-import { DUCTS_DEFAULT_CRITERIA } from "@pe/ducts-contract/duct-inputs";
+import { criteriaLayer, criteriaValues, type DuctsInputs } from "@pe/ducts-contract/duct-inputs";
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import { bin } from "../bins.ts";
 import { fanCandidates, type FanAssignment } from "../fan-assignment.ts";
 import { healFindings, type HealGroup, type HealItem, type HealPlan } from "../heal.ts";
-import { isAutoJoinPort } from "../kernel/inferred-joins.ts";
+import { autoJoinRule } from "../kernel/inferred-joins.ts";
 import { findingLabel, healSystems, subjectName } from "../words.ts";
 import { ruleByKey } from "../loss-rules.ts";
 import type { SystemScope } from "../system-scope.ts";
@@ -122,7 +122,7 @@ export interface TriageInput {
   airflow?: { current: string; options: readonly AirflowOption[] };
   unitAirflow?: { current: string; options: readonly AirflowOption[] };
   roles?: ReadIndex<number, { role: "fan" | "passive"; why: string; reason: string }>;
-  autoJoinGapIn?: number;
+  criteria?: DuctsInputs["criteria"];
 }
 
 export function fanVerbs(
@@ -210,6 +210,9 @@ const proximityIds = (key: string) =>
 
 export function triage(input: TriageInput) {
   const { snapshot, scope, findings, flows, equipmentFlows, doc } = input;
+  const join = autoJoinRule(
+    input.criteria ? criteriaValues(input.criteria) : criteriaLayer(doc ?? {}),
+  );
   const name = (id: number) => subjectName("unnamed element", input.nameOf?.(id));
   const label = input.groupLabel ?? ((id: string) => id);
   const nodes = new Map(snapshot.nodes.map((n) => [n.id, n]));
@@ -491,14 +494,8 @@ export function triage(input: TriageInput) {
         break;
       }
       case "open-end": {
-        const stagedGap = doc?.autoJoinGapIn?.edit?.value;
-        const autoJoinGapIn =
-          input.autoJoinGapIn ??
-          (typeof stagedGap === "number" ? stagedGap : DUCTS_DEFAULT_CRITERIA.autoJoinGapIn);
         const autoJoin = snapshot.issues?.some(
-          (issue) =>
-            issue.id === f.id &&
-            issue.near?.ports.some((port) => isAutoJoinPort(port, autoJoinGapIn)),
+          (issue) => issue.id === f.id && issue.near?.ports.some(join.accepts),
         );
         const ruled = verdictOf(doc, f.id);
         const answered = ruled === "capped" || ruled === "ignore";
