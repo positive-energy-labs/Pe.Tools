@@ -82,14 +82,14 @@ it("auto-joins exactly 3 inches, records sheet input and leg provenance, and obe
   expect(chain.path!.blockerIds).toEqual([]);
   expect(
     chain.notes.some(
-      (i) => i.text.startsWith("auto-joined") && i.text.endsWith("across 3.000 in, default ≤3 in"),
+      (i) => i.text.startsWith("auto-joined") && i.text.includes("across 3.000 in, default ≤3 in"),
     ),
   ).toBe(true);
   expect(chain.legs["2:0>1"]!.lossSource.ref).toContain("auto-joined");
   // The auto-join gap is a TypeScript design criterion: the same capture decides differently at 2 in.
   const smaller = walkFrom(graphOf(calcSnapshot1), snapshot.nodes[0]!, 0, {
     roster: [],
-    autoJoinGapIn: 2,
+    criteria: { autoJoinGapIn: 2 },
   });
   expect([...smaller.blockers.values()].some((b) => b.kind === "inferred-join")).toBe(true);
   expect(smaller.autoJoins).toEqual([]);

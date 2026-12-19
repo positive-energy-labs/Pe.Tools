@@ -2,6 +2,7 @@
 import { elementSubject } from "./work-subject.ts";
 import {
   DUCTS_CRITERIA_CELLS,
+  DUCTS_DEFAULT_CRITERIA,
   type DuctsCriteriaCell,
   type DuctsFirm,
   type DuctsInputs,
@@ -79,14 +80,7 @@ export const TEST_SLOTS: DuctSnapshot["slots"] = {
 
 export const TEST_FIRM: DuctsFirm = {
   version: "test",
-  criteria: {
-    velocityLimitFpm: { supply: 900, return: 700 },
-    terminalDropInWg: 0.03,
-    autoJoinGapIn: 3,
-    healBoxIn: 36,
-    splitPolicy: "even",
-    allowanceInWg: { supply: 0, return: 0 },
-  },
+  criteria: structuredClone(DUCTS_DEFAULT_CRITERIA),
 };
 
 export interface InputsShorthand {

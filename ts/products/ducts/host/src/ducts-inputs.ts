@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { Effect } from "effect";
 import { acquireDuctWalk } from "./walk-owner.ts";
 import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
@@ -9,8 +10,8 @@ import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts"
  * below and is labelled `default`, so a sheet never prices on an unnamed constant.
  */
 import {
-  DUCTS_CRITERIA_CELLS,
-  type DuctsCriteriaCell,
+  collectCriteria,
+  ductsCriteriaValuesSchema,
   type DuctsFirm,
   type DuctsFirmFile,
 } from "@pe/ducts-contract/duct-inputs";
@@ -88,24 +89,20 @@ export type FirmReading = FirmValue<DuctsFirmFile>;
  */
 export function firmLayer(reading: FirmReading, settings: readonly SettingTierRead[]): DuctsFirm {
   const firmFile = "refused" in reading || !reading.present ? null : reading.firm;
-  const criteria: Record<string, unknown> = structuredClone(FIRM_SEED.criteria);
-  const served: Record<string, "project" | "firm" | "default"> = {};
-  for (const [cell, declared] of Object.entries(DUCTS_CRITERIA_CELLS)) {
-    const [key, side] = declared.layer;
-    const { value, tier } = serveSetting<number | string>(
+  const served: NonNullable<DuctsFirm["served"]> = {};
+  const criteria = collectCriteria(ductsCriteriaValuesSchema, (cell, declared) => {
+    const { value, tier } = serveSetting<z.output<typeof declared.value>>(
       settings,
       ["project", "firm"],
       ["criteria", ...declared.layer],
       declared.value,
     );
-    served[cell as DuctsCriteriaCell] = tier as "project" | "firm" | "default";
-    if (value == null) continue;
-    if (side) (criteria[key] as Record<string, unknown>)[side] = value;
-    else criteria[key] = value;
-  }
+    served[cell] = tier as "project" | "firm" | "default";
+    return value ?? declared.initial;
+  });
   return {
     version: firmFile?.version ?? (firmFile ? "firm" : FIRM_SEED.version),
-    criteria: criteria as DuctsFirm["criteria"],
+    criteria,
     served,
   };
 }

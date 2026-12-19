@@ -21,7 +21,7 @@
  */
 import { decode, subjectOf, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
 import { isRecord } from "@pe/host-contracts/agent";
-import { cell, workSchema } from "@pe/host-contracts/agent/product";
+import { cell, workSchema, type Cell } from "@pe/host-contracts/agent/product";
 import { serveSetting, type SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import { z } from "zod";
 import {
@@ -31,7 +31,7 @@ import {
   DUCTS_CRITERIA_CELLS,
   type DuctsCriteriaCell,
 } from "./duct-inputs.ts";
-import { criterionLabel } from "./criterion-words.neutral.ts";
+import { criterionLayerLabel } from "./criterion-words.neutral.ts";
 
 export const DUCT_SYSTEMS_ROUTE = "duct-systems";
 
@@ -72,24 +72,14 @@ const nonempty = z.string().min(1);
 const named = <S extends z.ZodType>(value: S) => z.record(nonempty, value);
 const value = <S extends z.ZodType, const K extends "route" | "name">(shape: S, per: K) =>
   cell({ kind: "value", shape }, per);
-const criterion = <K extends DuctsCriteriaCell>(key: K) => {
-  const {
-    domain,
-    layer: [name, side],
-  } = DUCTS_CRITERIA_CELLS[key];
-  return cell(domain, "route", {
-    label: side ? criterionLabel(name) + " " + side : criterionLabel(name),
-  });
-};
+const criteria = Object.fromEntries(
+  Object.entries(DUCTS_CRITERIA_CELLS).map(([name, { domain, layer }]) => [
+    name,
+    cell(domain, "route", { label: criterionLayerLabel(layer) }),
+  ]),
+) as { [K in DuctsCriteriaCell]: Cell<(typeof DUCTS_CRITERIA_CELLS)[K]["domain"], "route"> };
 export const ductSystemCells = {
-  velocitySupplyFpm: criterion("velocitySupplyFpm"),
-  velocityReturnFpm: criterion("velocityReturnFpm"),
-  terminalDropInWg: criterion("terminalDropInWg"),
-  autoJoinGapIn: criterion("autoJoinGapIn"),
-  healBoxIn: criterion("healBoxIn"),
-  splitPolicy: criterion("splitPolicy"),
-  allowanceSupplyInWg: criterion("allowanceSupplyInWg"),
-  allowanceReturnInWg: criterion("allowanceReturnInWg"),
+  ...criteria,
   writeIntent: value(
     z.strictObject({
       /** Network groups as SubjectRef `group:<id>` codes (ADR 0035 rule 2), decoded at this door. */

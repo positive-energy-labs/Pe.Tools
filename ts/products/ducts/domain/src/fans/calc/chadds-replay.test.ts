@@ -1111,11 +1111,11 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
   // Outside-read eligible partner report preserved at both 4 in and 3 in.
   const g = graphOf(fc4Only);
   const unit = g.byId.get(6034271)!;
-  const walkAt4 = walkFrom(g, unit, 3, { roster: [], autoJoinGapIn: 4 });
+  const walkAt4 = walkFrom(g, unit, 3, { roster: [], criteria: { autoJoinGapIn: 4 } });
   expect(walkAt4.autoJoins).toEqual([]);
   expect([...walkAt4.blockers.values()][0]!.detail).toContain("6404729:4");
   expect([...walkAt4.blockers.values()][0]!.detail).toContain("unavailable outside this read");
-  const walkAt3 = walkFrom(g, unit, 3, { roster: [], autoJoinGapIn: 3 });
+  const walkAt3 = walkFrom(g, unit, 3, { roster: [], criteria: { autoJoinGapIn: 3 } });
   expect([...walkAt3.blockers.values()][0]!.detail).toContain("6404729:4");
   expect([...walkAt3.blockers.values()][0]!.detail).toContain("outside this read");
 
@@ -1273,7 +1273,7 @@ it("review-3 L2: historical pre-DuctPeer captures preserve unresolved peers and 
   const g = graphOf(rawFc4);
   const w = walkFrom(g, g.byId.get(6034271)!, 3, {
     roster: [],
-    autoJoinGapIn: 4,
+    criteria: { autoJoinGapIn: 4 },
     assumeHeals: true,
   });
   expect(w.autoJoins).toEqual([]);
