@@ -5,7 +5,7 @@
 import { documentKeySchema, spaceElementKey } from "@pe/host-contracts/agent";
 import { Effect, Layer } from "effect";
 import { heavyReadCacheLayer } from "../src/cache/index.ts";
-import { SpaceRunner, SpaceStagingInbox } from "../src/contributions.ts";
+import { SpaceRunner, SpaceStagingInbox, type SpaceStagingReceipt } from "../src/contributions.ts";
 import { checkpointHistoryLayer } from "../src/history/index.ts";
 import { FactClock, sha256Hex } from "../src/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
@@ -180,7 +180,10 @@ export const pinBody = (
 });
 
 /** A schema-valid C# `SceneArtifact` for `bytes`, with a private staging receipt. */
-const sceneArtifact = (bytes: Uint8Array, staging: unknown) => {
+const sceneArtifact = (
+  bytes: Uint8Array,
+  staging: Pick<SpaceStagingReceipt, "token" | "chunks" | "scene">,
+) => {
   const id = sha256Hex(bytes);
   const url = `/pe/space/scenes/${id}/artifact`;
   const zero = (...keys: string[]) => Object.fromEntries(keys.map((k) => [k, 0]));
@@ -264,6 +267,7 @@ const sceneArtifact = (bytes: Uint8Array, staging: unknown) => {
       artifact: { id, url, bytes: bytes.byteLength },
       staging,
     },
+    stagedChunkBytes: staging.chunks.reduce((total, chunk) => total + chunk.byteLength, 0),
     id,
     url,
     bytes: bytes.byteLength,
