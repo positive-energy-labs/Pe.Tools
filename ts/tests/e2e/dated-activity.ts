@@ -1,5 +1,5 @@
 // From ts/apps/host with T3CODE_PE_DIR pointing to a built p3 checkout:
-// node --import tsx ../../tests/e2e/dated-activity.ts
+// pnpm run test:activity
 // The app imports come after isolation. No provider, designer data, Revit or desktop Tray.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -70,7 +70,16 @@ assert(dbFile.startsWith(root + sep));
 assert.equal(cfg.revit, false);
 process.env.PE_TOOLS_HOST_SERVICE_NAME = cfg.serviceName;
 const title = "private-" + randomUUID();
-const check = (text: string) => assert(!text.includes(title), "title disclosure");
+const marker = "局所-" + randomUUID();
+const check = (text: string) => {
+  assert(!text.includes(title), "title disclosure");
+  assert(!text.includes(marker), "private response or diagnostic escaped");
+};
+const spills = () =>
+  readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.parentPath.endsWith(sep + "tool-output"))
+    .map((entry) => join(entry.parentPath, entry.name))
+    .sort();
 const fromMs = Date.UTC(2026, 1, 1, 10);
 const args = { fromMs, toMs: fromMs + 60000 };
 const ps = { pid: 17, processStartMs: fromMs - 30000 };
@@ -126,6 +135,14 @@ try {
       event: { kind: "view", viewId: String(1 + i) },
       ...ps,
     });
+  // Fits the 16k row budget but the enclosing MCP text must escape its quotes again.
+  recorder.observe({
+    source: "revit",
+    at: at + 1,
+    target: { key: local1, fence: { ...basis(1).fence, openId: marker + '"'.repeat(7000) } },
+    event: { kind: "active" },
+    ...ps,
+  });
 } finally {
   await facts.close();
   db.close();
@@ -179,6 +196,7 @@ function inspect() {
           `SELECT COUNT(*) AS n FROM ${q(name)} WHERE ${scope}(${expression})`,
         );
         assert.equal(match.get({ needle: title })?.n, 0);
+        assert.equal(match.get({ needle: marker })?.n, 0);
         assert.equal(match.get({ needle: observedVersion })?.n, 0);
         domains++;
       }
@@ -351,16 +369,19 @@ try {
   try {
     const transport = new StreamableHTTPClientTransport(new URL(base + "/pe/mcp"));
     await external.connect(transport);
-    const refused = await external.callTool({
-      name: "pe_read",
-      arguments: { key: match.key, input },
-    });
-    const text = JSON.stringify(refused);
-    check(text);
-    assert(!text.includes(local1));
-    assert(!text.includes("foregroundMs"));
-    assert(/refus|grant|unknown capability|human-only/i.test(text));
-    console.log("external denied", true);
+    for (const name of ["pe_read", "pe_do"]) {
+      const refused = await external.callTool({
+        name,
+        arguments: { key: match.key, input },
+      });
+      const text = JSON.stringify(refused);
+      check(text);
+      assert(refused.isError);
+      assert(!text.includes(local1));
+      assert(!text.includes("foregroundMs"));
+      assert(/refus|grant|unknown capability|human-only/i.test(text));
+      console.log("external denied", name);
+    }
     await transport.terminateSession();
   } finally {
     await external.close();
@@ -400,6 +421,7 @@ try {
     assert.equal(row.key, match.key);
     assert.equal(row.needs, "nothing");
     const arm = activityArm(row.input);
+    const beforeReads = spills();
     const read = await tool("pe_read", {
       key: row.key,
       input: { read: arm, args },
@@ -445,6 +467,39 @@ try {
       Array.from({ length: 600 }, (_, i) => String(i + 1)),
     );
     console.log("600 equal-time views in retained order through MCP, zero time attributed");
+
+    const oversize = { read: arm, args: { fromMs: dense.toMs, toMs: dense.toMs + 1 } };
+    const malformed = { read: arm, args: { ...args, [marker + "x".repeat(22000)]: true } };
+    // Both would exceed the inline limit. Confirm this independently at the HTTP door.
+    for (const body of [oversize, malformed]) {
+      const direct = await fetch(base + "/pe/reads/value", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...browser },
+        body: JSON.stringify(body),
+      });
+      assert.equal(direct.status, body === oversize ? 200 : 400);
+      const directText = await direct.text();
+      assert(directText.includes(marker) && !directText.includes(title));
+      assert(Buffer.byteLength(JSON.stringify(directText)) > 20000);
+    }
+    for (const name of ["pe_read", "pe_do"]) {
+      for (const body of [oversize, malformed]) {
+        for (const input of [body, JSON.stringify(body)]) {
+          const response = await pea.callTool({ name, arguments: { key: row.key, input } });
+          const wire = JSON.stringify(response);
+          check(wire);
+          assert(response.isError && wire.length < 300);
+          assert(!/spilled|tool-output|foregroundMs|\bhead\b/.test(wire));
+          // pe_do currently directs queries to pe_read before evaluation.
+          if (name === "pe_read")
+            assert.match(wire, body === oversize ? /activity.size/ : /Invalid activity/);
+        }
+      }
+    }
+    assert.deepEqual(spills(), beforeReads);
+    console.log(
+      "escaped envelope and oversized diagnostic refused without files or excerpts, both tool and input forms",
+    );
   } finally {
     await pea.close();
   }
