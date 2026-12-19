@@ -335,7 +335,6 @@ export const coreRequestIdentityMiddleware = (
           const ctxId: RequestIdentityValue = {
             requestId: randomUUID(),
             caller: context.caller,
-            ...(verified.kind === "absent" && context.localOwner ? { localOwner: true } : {}),
             readOnly: false,
           };
           return yield* Effect.provideService(handler, RequestIdentity, ctxId);
@@ -496,7 +495,6 @@ export const coreRequestIdentityMiddleware = (
             const browserHuman: RequestIdentityValue = {
               requestId: randomUUID(),
               caller: { kind: "human", via: "local" },
-              localOwner: true,
               readOnly: false,
             };
             return yield* Effect.provideService(handler, RequestIdentity, browserHuman);

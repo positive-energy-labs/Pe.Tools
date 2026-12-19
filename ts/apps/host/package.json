@@ -19,7 +19,6 @@
     "pretest": "pnpm run build:plugin",
     "test": "vp test && node --test ../../../examples/pods/snowdon-circuits/tests",
     "test:browser": "vp test run --mode browser --maxWorkers=1",
-    "test:activity": "node --import tsx ../../tests/e2e/dated-activity.ts",
     "check": "vp check"
   },
   "dependencies": {

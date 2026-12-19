@@ -42,10 +42,7 @@ type Span = z.infer<typeof span>;
 // even after both Revit sessions have left the fleet.
 const focus = revitFocusSchema.extend(foreground.pick({ pid: true, processStartMs: true }).shape);
 type RevitFocus = z.infer<typeof focus>;
-const visibleSpan = span.extend({
-  event: z.discriminatedUnion("kind", [foreground.omit({ title: true }), ...exclusions]),
-});
-const visible = z.discriminatedUnion("source", [visibleSpan, focus]);
+const visible = z.discriminatedUnion("source", [span, focus]);
 export type ActivityRecord = { id: string } & z.infer<typeof visible>;
 
 type Observation = z.infer<typeof sample> | RevitFocus;
@@ -125,7 +122,7 @@ export class ActivityHistory {
     return current.stored?.row.through ?? current.idleFloor;
   }
 
-  /** The sole title-bearing boundary. Never propagate a parser error, statement or payload to logs. */
+  /** The Tray pipe boundary. Never propagate a parser error, statement or payload to logs. */
   line(text: string) {
     try {
       if (text.length > 8192) return this.disconnect();
@@ -208,11 +205,11 @@ export function activityEvicted(db: CoreDb) {
   return first !== undefined && first.key > keyOf(1);
 }
 
-/** Strip titles inside SQLite, then validate the title-free projection. Only overlapping rows
- * cross into the reader. Idle and locked rows are exclusion evidence. */
+/** Validate stored rows, titles included. Only overlapping rows cross into the reader.
+ * Idle and locked rows are exclusion evidence. */
 export function readActivity(db: CoreDb, fromMs: number, toMs: number) {
   const rows = db
-    .select({ key: kv.key, value: sql<string>`json_remove(${kv.value}, '$.event.title')` })
+    .select({ key: kv.key, value: kv.value })
     .from(kv)
     .where(
       and(
