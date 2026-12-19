@@ -1,8 +1,8 @@
 """Prepare a CI runner's checkout for the private SDK feed.
 
     python tools/ci_setup.py sdk-feed   point nuget.config's SDK source at the GitHub Packages feed
-    python tools/ci_setup.py setup      sdk-feed, then restore the SDK tool, the solution and the R24
-                                        add-in packages, and build the native op catalog
+    python tools/ci_setup.py setup      sdk-feed, then restore the SDK tool, the solution, the R24
+                                        add-in and Release Space runner, and build the native op catalog
                                         (run after `pnpm --dir ts install`)
 
 NuGet reads the feed credential from the environment in the restore step; this script never sees it.
@@ -38,8 +38,9 @@ def setup(root):
     configure_sdk_feed(root)
     subprocess.run(["dotnet", "tool", "restore"], check=True, cwd=root)
     subprocess.run(["dotnet", "restore", "Pe.Tools.slnx", "-p:Configuration=Debug.R25"], check=True, cwd=root)
-    # The full check's r24 stage (ts/scripts/verify.ts) builds this; restore it while the feed credential is set.
+    # pnpm verify --no-restore builds these configurations after the feed credential is gone.
     subprocess.run(["dotnet", "restore", "dotnet/Pe.App/Pe.App.csproj", "-p:Configuration=Debug.R24"], check=True, cwd=root)
+    subprocess.run(["dotnet", "restore", "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-p:Configuration=Release"], check=True, cwd=root)
     # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
     subprocess.run(["node", "ts/packages/host-contracts/scripts/ops-catalog-hash.ts"], check=True, cwd=root)
 
