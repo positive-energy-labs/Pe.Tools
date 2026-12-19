@@ -680,11 +680,54 @@ try {
     await one.press("[data-time-assist-approve]");
     await one.press({ role: "button", name: "Draft with the private processor" });
     await until("held request", async () => seen.length === 4);
+    // While the processor works, the person tries to edit: every editing control refuses, and
+    // Cancel stays live.
+    const g = gestures(page as never);
+    const mailDetail = field(mailEntry.key, "Detail");
+    const typed = await g.type(mailDetail, " typed while waiting");
+    assert.notEqual(typed.outcome, "done", `typing while waiting: ${JSON.stringify(typed)}`);
+    // Add and Rebuild are otherwise open here, so their refusal is the lock itself.
+    for (const name of ["Add an entry", "Rebuild from activity"]) {
+      const pressed = await g.click({ role: "button", name });
+      assert.equal(pressed.outcome, "blocked", `${name} while waiting: ${JSON.stringify(pressed)}`);
+    }
+    // Every mutating button names the wait as its reason.
+    const reasons = await read(page, () =>
+      ["Add an entry", "Save edits", "Discard edits", "Rebuild from activity", "Accept "].map(
+        (label) => {
+          const button = document.querySelector(`[aria-label^="${label}"]`);
+          const hint = button && document.getElementById(button.getAttribute("interestfor") ?? "");
+          return [label, button?.getAttribute("aria-disabled"), hint?.textContent];
+        },
+      ),
+    );
+    for (const [label, disabled, reason] of reasons) {
+      assert.equal(disabled, "true", `${label} disabled while waiting`);
+      assert.equal(reason, "Wait for the private processor, or cancel it", `${label} reason`);
+    }
+    const tick = await g.click(`[data-time-context-item="${tickedId}"] input[type=checkbox]`);
+    assert.equal(tick.outcome, "blocked", `note while waiting: ${JSON.stringify(tick)}`);
+    const lockedWhileWaiting = (await page.evaluate(
+      (selector: string) => ({
+        rows: document.querySelectorAll("[data-time-locked]").length,
+        detail: (document.querySelector(selector) as HTMLInputElement).value,
+      }),
+      mailDetail,
+    )) as { rows: number; detail: string };
+    assert.equal(lockedWhileWaiting.rows, 2);
+    assert.equal(lockedWhileWaiting.detail, "Coordination with structure");
+    await shot(page, "6a-waiting.png", "[data-time-entries]");
+    verdict.whileWaiting = { typed, lockedRows: lockedWhileWaiting.rows };
     await one.press({ role: "button", name: "Cancel" });
     assert.equal(await until("cancelled", () => assistRefusal(page)), "time.assist-cancelled");
     await until("receiver saw the close", async () => seen[3].closed);
     release?.();
     assert.equal((await dayState()).draft!.revision, 4);
+    // The editor takes edits again, and nothing typed earlier was lost or stored.
+    await until("editor unlocked", () =>
+      read(page, () => (document.querySelector("[data-time-locked]") ? null : true)),
+    );
+    assert.equal((await dayState()).draft!.entries[1]!.detail, "Coordination with structure");
     await shot(page, "6-cancelled.png", "[data-time-assist]");
 
     // A save that lands while the processor works wins; the late answer is discarded. The save is
@@ -717,6 +760,28 @@ try {
     const kept = (await dayState()).draft!;
     assert.equal(kept.revision, 5);
     assert.equal(kept.entries[0].detail, "Saved meanwhile");
+    // Recovery: the stale view offers a reload and holds Draft until the person takes it.
+    const reloadOffer = await until("reload offered", () =>
+      read(page, () => (document.querySelector("[data-time-outdated]") ? true : null)),
+    );
+    assert(reloadOffer);
+    assert.equal(await drafting(page), "true", "no fill against a stale revision");
+    await shot(page, "6b-stale.png", "[data-time-outdated]");
+    await one.press({ role: "button", name: "Load the current draft" });
+    await until("current revision loaded", async () => (await revisionOf(page)) === 5);
+    assert.equal(
+      await read(
+        page,
+        () =>
+          (document.querySelector('[data-time-entry] [aria-label^="Detail"]') as HTMLInputElement)
+            .value,
+      ),
+      "Saved meanwhile",
+    );
+    assert(await read(page, () => !document.querySelector("[data-time-outdated]")));
+    await one.press("[data-time-assist-approve]");
+    assert.equal(await drafting(page), null, "Draft is available again on the current revision");
+    await one.press("[data-time-assist-approve]");
 
     // A draft built in another zone is never a basis here: the panel holds, and the Host refuses.
     const elsewhere = await open("America/New_York");
@@ -741,7 +806,17 @@ try {
     await until("withdrawal seen", async () => (await offered(page)) === null && "ok");
     await one.press({ role: "button", name: "Draft with the private processor" });
     assert.equal(
-      await until("withdrawn refused", () => assistRefusal(page)),
+      await until("withdrawn refused", () =>
+        read(
+          page,
+          () =>
+            document
+              .querySelector(
+                "[data-time-assist] [data-time-refusal], [data-time-assist-gone] [data-time-refusal]",
+              )
+              ?.getAttribute("data-time-refusal") ?? null,
+        ),
+      ),
       "time.assist-unavailable",
     );
     await page.send("Page.reload");

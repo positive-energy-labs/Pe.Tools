@@ -5,7 +5,7 @@
  * releases entries locally, and proposing to The Current is a second, per-entry act. Every send
  * stays listed with its exact fields, recipient and key, whatever the draft says later.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { z } from "zod";
 import {
   activityMarkId,
@@ -233,6 +233,9 @@ function DayDraft(props: {
   // Once the Host says the stored draft moved on, nothing here may be saved or accepted until the
   // person loads the current one. Typed edits stay on screen until then.
   const [outdated, setOutdated] = useState(false);
+  /** A private-processor fill is under way: the editor takes no edits until it answers or the
+   * person cancels, so its answer can never land on top of unsaved work. */
+  const [assisting, setAssisting] = useState(false);
 
   const adopt = (next: TimeDayState) => {
     setOutdated(false);
@@ -290,6 +293,25 @@ function DayDraft(props: {
     !!draft &&
     (JSON.stringify(edits) !== JSON.stringify(saved) ||
       JSON.stringify(included) !== JSON.stringify(draft.contextIds));
+  // Read when a fill answers, after renders this closure never saw.
+  const dirtyNow = useRef(dirty);
+  dirtyNow.current = dirty;
+  /** A fill's answer replaces the editor only when nothing unsaved is on screen; otherwise the
+   * edits stay and the person loads the new revision when ready. */
+  const assisted = (next: TimeDayState) => {
+    if (dirtyNow.current) {
+      setOutdated(true);
+      setProblem({
+        status: 409,
+        code: "time.draft-changed",
+        message:
+          "The private processor stored a new revision. Your edits are kept here; load the current draft to review it.",
+      });
+    } else adopt(next);
+  };
+  const assistRefused = (code: string | null) => {
+    if (outdatedCodes.has(code ?? "")) setOutdated(true);
+  };
 
   const build = (replace?: string) =>
     act(
@@ -340,6 +362,7 @@ function DayDraft(props: {
 
   // A draft built for another zone covers other instants: shown, never edited or sent here.
   const elsewhere = draft !== null && draft.zone !== zone;
+  const wait = assisting ? "Wait for the private processor, or cancel it" : null;
   const band =
     draft && !elsewhere && props.reading && props.reading.window.zone === zone
       ? props.reading
@@ -397,7 +420,7 @@ function DayDraft(props: {
             zone={zone}
             band={band}
             busy={busy === "draft"}
-            dirty={dirty || outdated}
+            refusal={wait ?? (dirty || outdated ? "Save or discard your edits first" : null)}
             rebuild={() => void build(draft.digest)}
           />
           <ProviderDraft
@@ -415,7 +438,10 @@ function DayDraft(props: {
                       ? "Wait for the current action"
                       : null
             }
-            adopt={adopt}
+            running={assisting}
+            setRunning={setAssisting}
+            adopt={assisted}
+            refused={assistRefused}
           />
           {elsewhere && (
             <p data-tone="caution" data-time-elsewhere={draft.zone}>
@@ -448,11 +474,13 @@ function DayDraft(props: {
                   locked={
                     elsewhere
                       ? "Built for another time zone"
-                      : sending === entry.key
-                        ? "Being proposed to The Current now."
-                        : held.has(entry.key)
-                          ? "Sent to The Current. Change it there."
-                          : null
+                      : wait
+                        ? wait
+                        : sending === entry.key
+                          ? "Being proposed to The Current now."
+                          : held.has(entry.key)
+                            ? "Sent to The Current. Change it there."
+                            : null
                   }
                   select={props.select}
                   update={(change) => update(entry.key, change)}
@@ -468,7 +496,7 @@ function DayDraft(props: {
             <Button
               kind="quiet"
               label="Add an entry"
-              refusal={elsewhere ? "Built for another time zone" : null}
+              refusal={elsewhere ? "Built for another time zone" : wait}
               onPress={() =>
                 setEdits((list) => [
                   ...(list ?? []),
@@ -491,27 +519,29 @@ function DayDraft(props: {
               label="Save edits"
               busy={busy === "save"}
               refusal={
-                outdated
-                  ? "Load the current draft first"
-                  : elsewhere
-                    ? "Built for another time zone"
-                    : dirty
-                      ? null
-                      : "Nothing to save"
+                wait
+                  ? wait
+                  : outdated
+                    ? "Load the current draft first"
+                    : elsewhere
+                      ? "Built for another time zone"
+                      : dirty
+                        ? null
+                        : "Nothing to save"
               }
               onPress={save}
             />
             <Button
               kind="quiet"
               label="Discard edits"
-              refusal={dirty ? null : "Nothing to discard"}
+              refusal={wait ?? (dirty ? null : "Nothing to discard")}
               onPress={() => adopt(state)}
             />
           </div>
           <Context
             items={state.context}
             included={included ?? []}
-            locked={elsewhere}
+            locked={elsewhere || assisting}
             toggle={(id, on) => {
               setIncluded((list) =>
                 on ? [...(list ?? []), id] : (list ?? []).filter((x) => x !== id),
@@ -540,19 +570,21 @@ function DayDraft(props: {
                 label={`Accept ${edits?.length ?? 0} entries · ${totalHours.toFixed(2)} h`}
                 busy={busy === "accept"}
                 refusal={
-                  outdated
-                    ? "Load the current draft first"
-                    : elsewhere
-                      ? "Built for another time zone"
-                      : dirty
-                        ? "Save your edits first"
-                        : !edits?.length
-                          ? "Add at least one entry"
-                          : incomplete
-                            ? "Every entry needs an activity and a line or a category, as The Current files it"
-                            : current
-                              ? "This revision is already accepted"
-                              : null
+                  wait
+                    ? wait
+                    : outdated
+                      ? "Load the current draft first"
+                      : elsewhere
+                        ? "Built for another time zone"
+                        : dirty
+                          ? "Save your edits first"
+                          : !edits?.length
+                            ? "Add at least one entry"
+                            : incomplete
+                              ? "Every entry needs an activity and a line or a category, as The Current files it"
+                              : current
+                                ? "This revision is already accepted"
+                                : null
                 }
                 onPress={() => void accept()}
               />
@@ -627,7 +659,8 @@ function Evidence(p: {
   zone: string;
   band: Ready | null;
   busy: boolean;
-  dirty: boolean;
+  /** Why rebuilding is not possible now, or null. */
+  refusal: string | null;
   rebuild: () => void;
 }) {
   const { evidence } = p.draft;
@@ -739,7 +772,7 @@ function Evidence(p: {
           label="Rebuild from activity"
           hint="Read the recorder again and replace this draft. Unsent edits are discarded; entries already sent and the context selection are kept."
           busy={p.busy}
-          refusal={p.dirty ? "Save or discard your edits first" : null}
+          refusal={p.refusal}
           onPress={p.rebuild}
         />
       </span>

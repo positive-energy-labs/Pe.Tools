@@ -30,11 +30,17 @@ export function ProviderDraft(p: {
   draft: TimeDraft;
   /** Why the stored revision cannot be replaced right now, or null. */
   blocked: string | null;
+  /** Owned by the draft, which locks its editor while a fill runs. */
+  running: boolean;
+  setRunning: (running: boolean) => void;
+  /** A stored revision from the processor's fill. */
   adopt: (state: TimeDayState) => void;
+  /** A refusal's code, so the draft can offer a reload when its revision or window moved on. */
+  refused: (code: string | null) => void;
 }) {
   const [destination, setDestination] = useState<TimeAssistDestination | null>(null);
   const [approved, setApproved] = useState(false);
-  const [running, setRunning] = useState(false);
+  const { running, setRunning } = p;
   const [problem, setProblem] = useState<TimeProblem | null>(null);
   const [checks, setChecks] = useState(0);
 
@@ -57,7 +63,14 @@ export function ProviderDraft(p: {
       included notes. Hours and recorded time are the Host's measurement.
     </p>
   );
-  if (!destination) return provenance || null;
+  // Withdrawn mid-attempt: the panel goes, but the person still sees why nothing was drafted.
+  if (!destination)
+    return provenance || problem ? (
+      <div className="grid gap-1" data-time-assist-gone="">
+        {provenance}
+        {problem && <Refusal problem={problem} />}
+      </div>
+    ) : null;
 
   const draftOnce = async () => {
     setRunning(true);
@@ -71,7 +84,10 @@ export function ProviderDraft(p: {
         timeDayStateSchema,
       );
       if (answer.ok) p.adopt(answer.value);
-      else setProblem(answer.problem);
+      else {
+        setProblem(answer.problem);
+        p.refused(answer.problem.code);
+      }
     } catch {
       setProblem({ status: 0, code: null, message: "The Host did not answer." });
     } finally {
