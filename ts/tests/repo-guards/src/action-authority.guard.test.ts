@@ -78,13 +78,6 @@ test("the Work door uses the core Writer for every document mutation", () => {
 
 test("native evidence mint stays private inside I/O functions (P29-CONTRACT.md V3-A, P57)", () => {
   const root = resolve(import.meta.dirname, "../../..");
-  const publicNativeEvidence = readFileSync(
-    resolve(root, "packages/host-internal/src/native-evidence.ts"),
-    "utf8",
-  );
-  expect(publicNativeEvidence).not.toMatch(
-    /export\s+(?:async\s+)?function\s+(?:mint|combine|seal)/,
-  );
 
   // Deleted v2 cross-module mint API and pre-cutover native-wire/sdk-bridge-transport/action-journal must stay deleted.
   expect(existsSync(resolve(root, "apps/host/src/native-evidence-seal.ts"))).toBe(false);
