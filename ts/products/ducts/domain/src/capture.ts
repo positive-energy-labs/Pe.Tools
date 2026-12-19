@@ -625,6 +625,11 @@ export function toCapture<T extends CalcSnapshot>(snapshot: T): Capture<T> {
   };
 
   const digest = hashCanonical(canonical, true);
+  // The read's native write evidence (raze MAP R4) rides on the capture, frozen with it, so the write can send it back
+  // unchanged. It stays outside the digest: it names the opening it was read in (open fence, revision), so two reads of
+  // one unchanged model in different openings would otherwise get different identities.
+  const evidence = (snapshot as { evidence?: unknown }).evidence;
+  if (evidence !== undefined) canonical["evidence"] = cloneValue(evidence);
   // Non-enumerable digest so JSON serialization and strict response decoders see pure snapshot fields;
   // authoritative identity lives in the module-private `issuedDigests` ledger.
   Object.defineProperty(canonical, "digest", {
