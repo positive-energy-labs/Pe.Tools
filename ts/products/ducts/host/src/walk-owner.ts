@@ -1,4 +1,5 @@
 import { DUCTS_DEFAULT_CRITERIA } from "@pe/ducts-contract/duct-inputs";
+import { toCapture, type Capture } from "@pe/ducts-domain/capture";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import {
   canonicalRouteInput,
@@ -44,15 +45,15 @@ export const snapshotProvenance = z.object({
     .optional(),
 });
 
-export type WalkReading = NativeValue<"ducts.snapshot.walk"> &
+export type WalkReading = Omit<NativeValue<"ducts.snapshot.walk">, "body"> &
   z.infer<typeof snapshotProvenance> & {
+    readonly body: Capture<DuctSnapshot>;
     readonly walkOwnerKey: string;
     readonly basis?: DocumentBasisRef;
     readonly counters: WalkAcquisitionCounters;
   };
 
 const CHECK_OP = "revit.context.document-changes";
-const DEFAULT_AUTO_JOIN_GAP_IN = DUCTS_DEFAULT_CRITERIA.autoJoinGapIn;
 const DEFAULT_CANDIDATE_BOX_IN = DUCTS_DEFAULT_CRITERIA.healBoxIn;
 
 /** Health issues describe the model. Incomplete acquisition describes the reading itself. */
@@ -61,8 +62,8 @@ function isCompleteReading(body: DuctSnapshot, selector: Selector): boolean {
   if (
     body.storeError != null ||
     body.parameterCohorts?.some((group) => !group.complete) ||
-    (reach && (!reach.complete || reach.unreadPeers.length)) ||
-    (walk && (walk.truncated || walk.unreadPeers.length))
+    (reach && (!reach.complete || reach.uncoveredPeers.length)) ||
+    (walk && (walk.truncated || walk.uncoveredPeers.length))
   )
     return false;
   switch (selector.kind) {
@@ -103,13 +104,13 @@ function normalizeSelector(selector: Selector): Record<string, unknown> {
         unitId: selector.unitId,
         portIndex: selector.portIndex ?? null,
         maxHops: selector.maxHops ?? null,
-        autoJoinGapIn: selector.autoJoinGapIn ?? DEFAULT_AUTO_JOIN_GAP_IN,
         candidateBoxIn: selector.candidateBoxIn ?? DEFAULT_CANDIDATE_BOX_IN,
       };
     case "systems":
       return {
         kind: "systems",
         systemIds: [...new Set(selector.systemIds ?? [])].sort((a, b) => a - b),
+        candidateBoxIn: selector.candidateBoxIn ?? DEFAULT_CANDIDATE_BOX_IN,
       };
     case "ids":
       return {
@@ -123,8 +124,8 @@ function normalizeSelector(selector: Selector): Record<string, unknown> {
 
 /**
  * Canonical walk identity shared across Fans, Duct Systems, and core Ducts reads.
- * Normalizes default tolerances, empty/null slots, and sorted id sets so equivalent walks
- * from different product surfaces resolve to one cache slot.
+ * Normalizes default search bounds, empty/null slots, and sorted id sets so equivalent walks
+ * across engineering criteria and product surfaces resolve to one cache slot.
  */
 export function walkOwnerKey(request: WalkRequest): string {
   const op = request.selector.kind === "roster" ? "ducts.snapshot.roster" : "ducts.snapshot.walk";
@@ -155,14 +156,15 @@ export const acquireFreshDuctWalk = Effect.fn("Ducts.acquireFreshWalk")(function
   request: WalkRequest,
   role: WalkExtractionRole = "acquire",
 ): Effect.fn.Return<
-  NativeValue<"ducts.snapshot.walk">,
+  Omit<NativeValue<"ducts.snapshot.walk">, "body"> & { readonly body: Capture<DuctSnapshot> },
   Refused,
   RevitRead | FeedDeps | RequestIdentity
 > {
   const revit = yield* RevitRead;
   const op = request.selector.kind === "roster" ? "ducts.snapshot.roster" : "ducts.snapshot.walk";
   const parsed = nativeRequestSchema(op).parse(request);
-  return yield* revit.native(op, { via: null, role, target, request: parsed });
+  const fresh = yield* revit.native(op, { via: null, role, target, request: parsed });
+  return { ...fresh, body: toCapture(fresh.body) };
 });
 
 /**
@@ -207,6 +209,7 @@ export const acquireDuctWalk = Effect.fn("Ducts.acquireWalk")(function* (
     const fresh = yield* extract();
     return {
       ...fresh,
+      body: toCapture(fresh.body),
       walkOwnerKey: ownerKey,
       counters: { validations, extractions },
     };
@@ -264,6 +267,7 @@ export const acquireDuctWalk = Effect.fn("Ducts.acquireWalk")(function* (
     if (validated) {
       return {
         ...held.reading,
+        body: toCapture(held.reading.body),
         walkOwnerKey: ownerKey,
         basis: validated.after,
         reuse: {
@@ -300,6 +304,7 @@ export const acquireDuctWalk = Effect.fn("Ducts.acquireWalk")(function* (
   }
   return {
     ...fresh,
+    body: toCapture(fresh.body),
     walkOwnerKey: ownerKey,
     basis: currentBasis,
     counters: { validations, extractions },

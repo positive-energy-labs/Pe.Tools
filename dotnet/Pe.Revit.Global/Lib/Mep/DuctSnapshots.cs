@@ -30,7 +30,7 @@ public static class DuctSnapshots {
     // exclusion list (ducts MAP 2026-10-27): centreline helpers (Lines, Generic Models), separate DuctInsulation elements
     // (the duct's own RBS_REFERENCE_INSULATION_THICKNESS is read instead), imports. Connectors never cross into a link and
     // the box collects the host document only, so link elements, loaded or not, never appear.
-    private static readonly List<BuiltInCategory> WalkCategories = [
+    internal static readonly List<BuiltInCategory> WalkCategories = [
         BuiltInCategory.OST_DuctCurves, BuiltInCategory.OST_FlexDuctCurves, BuiltInCategory.OST_DuctFitting,
         BuiltInCategory.OST_DuctAccessory, BuiltInCategory.OST_DuctTerminal, BuiltInCategory.OST_MechanicalEquipment
     ];
@@ -49,12 +49,12 @@ public static class DuctSnapshots {
         IReadOnlyDictionary<long, string> PhaseNames);
 
     public static DuctSnapshotData Snapshot(Document doc, DuctParameterSlotOverrides? overrides = null, string? labelParameter = null, DuctSnapshotSelector? selector = null, bool metadataOnly = false) =>
-        SnapshotCore(doc, overrides, labelParameter, selector, metadataOnly, Peers);
+        SnapshotCore(doc, overrides, labelParameter, selector, metadataOnly, null);
 
     internal static DuctSnapshotData SnapshotWithPeers(Document doc, DuctSnapshotSelector selector, Func<Connector, IEnumerable<Connector>> peers, Action<MechanicalSystem, string>? beforeSeedRead = null) =>
         SnapshotCore(doc, null, null, selector, false, peers, beforeSeedRead);
 
-    private static DuctSnapshotData SnapshotCore(Document doc, DuctParameterSlotOverrides? overrides, string? labelParameter, DuctSnapshotSelector? selector, bool metadataOnly, Func<Connector, IEnumerable<Connector>> peers, Action<MechanicalSystem, string>? beforeSeedRead = null) {
+    private static DuctSnapshotData SnapshotCore(Document doc, DuctParameterSlotOverrides? overrides, string? labelParameter, DuctSnapshotSelector? selector, bool metadataOnly, Func<Connector, IEnumerable<Connector>>? peers, Action<MechanicalSystem, string>? beforeSeedRead = null) {
         // Request slot overrides win over C# defaults; stored slots are write receipts only.
         var (_, read, replacement) = DuctApplier.ReadStoreState(doc);
         var (store, storeError) = read;
@@ -71,13 +71,7 @@ public static class DuctSnapshots {
 
         // FOOTGUN (pdrop-w3, 2026-10-04): under network-based calculations Revit 2025's Connector.Flow getter can raise an
         // AccessViolationException on Project A (uncatchable in .NET 8; it killed Revit mid-snapshot). Read it only on the legacy engine.
-#if REVIT2023
-        // Duct network-based calculations were introduced in Revit 2024.
-        // https://help.autodesk.com/cloudhelp/2024/ENU/Revit-WhatsNew/files/GUID-DB2E2193-D0FE-46EC-B721-2CE6910DBE96.htm
-        const bool network = false;
-#else
-        var network = DuctSettings.GetDuctSettings(doc).NetworkBasedCalculations;
-#endif
+        var network = NetworkCalculations(doc);
         var phases = doc.Phases.Cast<Phase>().ToList();
         var phaseNames = phases.ToDictionary(ph => ph.Id.Value(), ph => ph.Name);
         var schemas = LossSchemas();
@@ -96,6 +90,8 @@ public static class DuctSnapshots {
                 // A damper dropped inside a walked duct touches nothing, so the connector walk never reaches it; it is on
                 // the path all the same (its drop is priced in series), so it joins the read as walked.
                 rawNodes.AddRange(InlineParts(reader, rawNodes, rawSegments, DuctWalkReason.Walked));
+                rawNodes.Sort((a, b) => a.Id.CompareTo(b.Id));
+                rawSegments.Sort((a, b) => a.Id.CompareTo(b.Id));
             }
             else if (selector.Kind == DuctSelectorKind.Roster) {
                 // The whole-document read exceeded the 16 MiB bridge frame on Chadds (2026-10-28); the roster needs units, base
@@ -131,7 +127,8 @@ public static class DuctSnapshots {
                 AirflowCandidates(RawOf(DuctNodeKind.Equipment), ungrouped),
                 Walk: walk,
                 Tolerances: tolerances,
-                ParameterCohorts: Cohorts(doc, RawOf(DuctNodeKind.Equipment), slots, readAt), StoreReplacement: replacement);
+                ParameterCohorts: Cohorts(doc, RawOf(DuctNodeKind.Equipment), slots, readAt), StoreReplacement: replacement,
+                Evidence: Evidence(doc, selector, slots, tolerances, walk?.Truncated == true ? ["the read's walk is truncated"] : []));
         }
 
         List<DuctSegment> segments;
@@ -192,7 +189,33 @@ public static class DuctSnapshots {
             AirflowCandidates(equipment, rootedBy),
             Tolerances: tolerances,
             Reach: reach,
-            ParameterCohorts: Cohorts(doc, equipment, slots, readAt), StoreReplacement: replacement);
+            ParameterCohorts: Cohorts(doc, equipment, slots, readAt), StoreReplacement: replacement,
+            // Only a failed peer read is an omission. An unresolved or excluded peer is a classified fact (R1's one peer
+            // classifier), which the evidence measures in the port's own reading, so it changes a fact, not the coverage.
+            Evidence: Evidence(doc, selector, slots, tolerances, (reach?.UncoveredPeers ?? []).Where(p => p.Reason == DuctUncoveredPeerReason.ReadFailed)
+                    .Select(p => $"the read could not read element {p.Ref.ElementId} port {p.Ref.Connector}"),
+                nodes.Select(n => n.Id).Concat(segments.Select(x => x.Id))));
+    }
+
+    /// <summary>
+    ///     The read's native evidence (<see cref="DuctWritePreflight.Read" />), measured from what the read itself starts
+    ///     from: a `from` read's unit (every port, with every possible continuation), a `systems` read's systems and members,
+    ///     an `ids` read's elements; a roster or document read carries its opening and store only. A read whose candidate box
+    ///     is wider than the evidence envelope could find a join the guard never measures, so it is an omission. The read's
+    ///     resolved slots are measured too, so a write resolving other slots meets destinations this read never measured.
+    /// </summary>
+    private static DuctEvidence Evidence(Document doc, DuctSnapshotSelector? selector, DuctParameterSlots slots, DuctHealthTolerances tolerances, IEnumerable<string> omissions,
+        IEnumerable<long>? members = null) {
+        var wide = tolerances.CandidateBoxIn > DuctEvidence.Authoritative.EnvelopeIn
+            ? [$"the read searched {tolerances.CandidateBoxIn} in around open ends, past the {DuctEvidence.Authoritative.EnvelopeIn} in evidence envelope"]
+            : Array.Empty<string>();
+        var roots = selector?.Kind switch {
+            DuctSelectorKind.From => new DuctEvidenceRoots([selector.UnitId ?? 0], [], [], [], Walk: true, Continue: true),
+            DuctSelectorKind.Systems => new DuctEvidenceRoots([], (members ?? []).ToList(), selector.SystemIds ?? [], [], Walk: true, Continue: false),
+            DuctSelectorKind.Ids => new DuctEvidenceRoots([], selector.Ids ?? [], [], [], Walk: false, Continue: false),
+            _ => DuctEvidenceRoots.None
+        };
+        return DuctWritePreflight.Read(doc, roots, omissions.Concat(roots.Walk ? wide : []), slots);
     }
 
     /// <summary>
@@ -214,11 +237,11 @@ public static class DuctSnapshots {
             .Concat(segments.SelectMany(s => s.Connectors)).ToList();
         var boxes = new List<ElementFilter>();
         foreach (var c in ends) {
-            if (c.ConnectedTo is { } to) {
+            if (DuctPeer.ElementTargetOf(c) is { } to) {
                 if (!have.Contains(to.ElementId)) Reach(r.Doc.GetElement(to.ElementId.ToElementId()));
                 continue;
             }
-            if (c.Point.Length != 3) continue;
+            if (!DuctPeer.IsVacant(c) || c.Point.Length != 3) continue;
             var origin = new XYZ(c.Point[0], c.Point[1], c.Point[2]);
             boxes.Add(new BoundingBoxIntersectsFilter(new Outline(origin - box, origin + box)));
         }
@@ -242,16 +265,34 @@ public static class DuctSnapshots {
     /// </summary>
     private static List<DuctNode> InlineParts(Reader r, IReadOnlyList<DuctNode> nodes, IReadOnlyList<DuctSegment> segments, string? reason) {
         var have = nodes.Select(n => n.Id).ToHashSet();
+        return DuctHealth.Inline(FloatingParts(r, reason).Where(n => !have.Contains(n.Id)).ToList(), segments).Select(x => x.Part).ToList();
+    }
+
+    private static List<DuctNode> FloatingParts(Reader r, string? reason) {
         var floating = new List<DuctNode>();
         foreach (var e in new FilteredElementCollector(r.Doc)
                      .WherePasses(new ElementMulticategoryFilter([BuiltInCategory.OST_DuctAccessory, BuiltInCategory.OST_DuctFitting]))
                      .WhereElementIsNotElementType()) {
-            if (have.Contains(e.Id.Value())) continue;
             var ports = HvacConnectors(e).ToList();
             if (ports.Count != 2 || ports.Any(c => Try(() => (bool?)c.IsConnected) != false)) continue;
             Build(r, e, reason, floating, []);
         }
-        return DuctHealth.Inline(floating, segments).Select(x => x.Part).ToList();
+        return floating;
+    }
+
+    /// <summary>
+    ///     The floating inline parts (<see cref="InlineParts" />) inside the walked ducts, by id, for the duct evidence scope.
+    ///     <paramref name="floating" /> caches the document's floating parts across one scope's rounds.
+    /// </summary>
+    internal static IReadOnlyList<long> FloatingInlineIds(Document doc, IReadOnlyCollection<long> walked, ref List<DuctNode>? floating) {
+        var network = NetworkCalculations(doc);
+        floating ??= FloatingParts(new Reader(doc, new DuctParameterSlotOverrides().Resolve(), LossSchemas(), network, null,
+            doc.Phases.Cast<Phase>().ToDictionary(ph => ph.Id.Value(), ph => ph.Name)), null);
+        var have = new HashSet<long>(walked);
+        var segments = walked.Select(id => doc.GetElement(id.ToElementId())).OfType<MEPCurve>()
+            .Where(c => CategoryOf(c) is BuiltInCategory.OST_DuctCurves or BuiltInCategory.OST_FlexDuctCurves)
+            .Select(c => Segment(doc, c, network)).ToList();
+        return segments.Count == 0 ? [] : DuctHealth.Inline(floating.Where(n => !have.Contains(n.Id)).ToList(), segments).Select(x => x.Part.Id).ToList();
     }
 
     /// <summary>Every supply, return and exhaust MechanicalSystem, by name.</summary>
@@ -266,7 +307,7 @@ public static class DuctSnapshots {
     ///     terminals and stops at equipment (reached, never expanded): DuctNetwork.Analyze cuts equipment out, so the
     ///     result holds every group the systems touch whole, with its roots, exactly as the document read holds it.
     /// </summary>
-    private static (List<MechanicalSystem> Systems, List<Element> Members, DuctReach Reach) SystemMembers(Document doc, DuctSnapshotSelector selector, Func<Connector, IEnumerable<Connector>> readPeers, Action<MechanicalSystem, string>? beforeSeedRead) {
+    private static (List<MechanicalSystem> Systems, List<Element> Members, DuctReach Reach) SystemMembers(Document doc, DuctSnapshotSelector selector, Func<Connector, IEnumerable<Connector>>? readPeers, Action<MechanicalSystem, string>? beforeSeedRead) {
         var ids = selector.SystemIds ?? throw new ArgumentException("selector.systemIds is required for kind systems");
         if (ids.Count == 0) throw new ArgumentException("selector.systemIds names no system.");
         var systems = ids.Distinct().Select(id =>
@@ -275,7 +316,7 @@ public static class DuctSnapshots {
             .OrderBy(m => m.Name, StringComparer.Ordinal).ToList();
         var members = new Dictionary<long, Element>();
         var queue = new Queue<Element>();
-        var unreadPeers = new List<DuctRef>();
+        var uncoveredPeers = new List<DuctUncoveredPeer>();
         void Reach(Element? e) {
             // Equipment with no HVAC port is not in the document read either.
             if (e is null || !Walkable(e) || members.ContainsKey(e.Id.Value())) return;
@@ -288,7 +329,7 @@ public static class DuctSnapshots {
             try { beforeSeedRead?.Invoke(system, member); read(); }
             catch (Exception ex) when (IsRevitFailure(ex)) {
                 // A seed has no port: connector -1 identifies lost system-level coverage, never an open end.
-                unreadPeers.Add(new DuctRef(system.Id.Value(), -1));
+                uncoveredPeers.Add(new(new DuctRef(system.Id.Value(), -1), DuctUncoveredPeerReason.ReadFailed));
             }
         }
         foreach (var m in systems) {
@@ -299,16 +340,29 @@ public static class DuctSnapshots {
         while (queue.Count > 0) {
             var element = queue.Dequeue();
             foreach (var port in HvacConnectors(element)) {
-                List<Connector> connected;
-                try { connected = readPeers(port).ToList(); }
+                MepConnectors.PeerClassification classified;
+                try { classified = MepConnectors.Classify(port, Domain.DomainHvac, Walkable, readPeers); }
                 catch (Exception ex) when (IsRevitFailure(ex)) {
-                    unreadPeers.Add(new DuctRef(element.Id.Value(), port.Id));
+                    uncoveredPeers.Add(new(new DuctRef(element.Id.Value(), port.Id), DuctUncoveredPeerReason.ReadFailed));
                     continue;
                 }
-                foreach (var peer in connected) Reach(peer.Owner);
+                switch (classified.Peer.Kind) {
+                    case DuctPeerKind.Vacant:
+                        break;
+                    case DuctPeerKind.Unresolved:
+                        uncoveredPeers.Add(new(new DuctRef(element.Id.Value(), port.Id), DuctUncoveredPeerReason.Unresolved));
+                        break;
+                    case DuctPeerKind.Excluded:
+                        uncoveredPeers.Add(new(new DuctRef(element.Id.Value(), port.Id), DuctUncoveredPeerReason.Excluded));
+                        break;
+                    case DuctPeerKind.Element:
+                        foreach (var peer in classified.WalkablePeers) Reach(peer.Owner);
+                        break;
+                }
             }
         }
-        return (systems, members.Values.OrderBy(e => e.Id.Value()).ToList(), new DuctReach(unreadPeers));
+        uncoveredPeers.Sort(CompareUncoveredPeer);
+        return (systems, members.Values.OrderBy(e => e.Id.Value()).ToList(), new DuctReach(uncoveredPeers));
     }
 
     private static IReadOnlyList<DuctFanParameterCohort> Cohorts(Document doc, IEnumerable<Element> equipment, DuctParameterSlots slots, DateTimeOffset readAt) =>
@@ -335,7 +389,7 @@ public static class DuctSnapshots {
     ///     CandidateBoxIn around its origin is counted and, under the cap, listed, the unreached hits joining the output as
     ///     `open-end-candidate`. MaxHops caps depth and sets Truncated. Nothing here reads Connector.Flow.
     /// </summary>
-    private static (List<DuctNode> Nodes, List<DuctSegment> Segments, DuctWalk Walk) Walk(Reader r, DuctSnapshotSelector s, Func<Connector, IEnumerable<Connector>> readPeers) {
+    private static (List<DuctNode> Nodes, List<DuctSegment> Segments, DuctWalk Walk) Walk(Reader r, DuctSnapshotSelector s, Func<Connector, IEnumerable<Connector>>? readPeers) {
         var clock = Stopwatch.StartNew();
         var startId = s.UnitId ?? throw new ArgumentException("selector.unitId is required for kind from");
         var start = r.Doc.GetElement(startId.ToElementId()) ?? throw new ArgumentException($"Element {startId} does not exist in this document.");
@@ -348,7 +402,7 @@ public static class DuctSnapshots {
         var reached = new Dictionary<long, Element> { [startId] = start };
         var candidates = new Dictionary<long, Element>();
         var openEnds = new List<DuctOpenEnd>();
-        var unreadPeers = new List<DuctRef>();
+        var uncoveredPeers = new List<DuctUncoveredPeer>();
         var queue = new Queue<(Element Element, IReadOnlyList<Connector> Ports, int Hop)>();
         queue.Enqueue((start, startPorts, 0));
         var hops = 0;
@@ -357,52 +411,81 @@ public static class DuctSnapshots {
             var (e, ports, hop) = queue.Dequeue();
             hops = Math.Max(hops, hop);
             foreach (var port in ports) {
-                var peers = Try(() => readPeers(port).ToList());
-                if (peers is null) {
+                var classified = Try(() => (MepConnectors.PeerClassification?)MepConnectors.Classify(port, Domain.DomainHvac, Walkable, readPeers));
+                if (classified is null) {
                     truncated = true;
-                    unreadPeers.Add(new DuctRef(e.Id.Value(), port.Id));
+                    uncoveredPeers.Add(new(new DuctRef(e.Id.Value(), port.Id), DuctUncoveredPeerReason.ReadFailed));
                     continue;
                 }
-                if (peers.Count == 0) {
-                    openEnds.Add(OpenEnd(r, port, boxFt, reached, candidates, ref truncated));
-                    continue;
+                switch (classified.Value.Peer.Kind) {
+                    case DuctPeerKind.Vacant:
+                        openEnds.Add(OpenEnd(r, port, boxFt, candidates, ref truncated));
+                        continue;
+                    case DuctPeerKind.Unresolved:
+                        uncoveredPeers.Add(new(new DuctRef(e.Id.Value(), port.Id), DuctUncoveredPeerReason.Unresolved));
+                        continue;
+                    case DuctPeerKind.Excluded:
+                        uncoveredPeers.Add(new(new DuctRef(e.Id.Value(), port.Id), DuctUncoveredPeerReason.Excluded));
+                        continue;
                 }
-                foreach (var peer in peers) {
+                foreach (var peer in classified.Value.WalkablePeers) {
                     var owner = peer.Owner;
                     var id = owner.Id.Value();
-                    if (reached.ContainsKey(id) || !Walkable(owner)) continue;
+                    if (reached.ContainsKey(id)) continue;
                     if (hop + 1 > maxHops) {
                         truncated = true;
                         continue;
                     }
                     reached[id] = owner;
                     hops = Math.Max(hops, hop + 1);
-                    // Stop at an air terminal: it is an end, whatever else its ports touch.
-                    if (CategoryOf(owner) == BuiltInCategory.OST_DuctTerminal) continue;
                     var ownerPorts = HvacConnectors(owner).ToList();
-                    // Stop at multiport equipment: its air-stream pairing is unknown, and passing through all-to-all
-                    // leaked MUAS-1's walk into most of Chadds (W0-A, 1470 elements). Two-port inline gear passes.
-                    if (CategoryOf(owner) == BuiltInCategory.OST_MechanicalEquipment && ownerPorts.Count > 2) continue;
-                    queue.Enqueue((owner, ownerPorts, hop + 1));
+                    if (PassesThrough(owner, ownerPorts)) queue.Enqueue((owner, ownerPorts, hop + 1));
                 }
             }
         }
 
         var nodes = new List<DuctNode>();
         var segments = new List<DuctSegment>();
-        foreach (var e in reached.Values) Build(r, e, DuctWalkReason.Walked, nodes, segments);
-        foreach (var e in candidates.Values.Where(c => !reached.ContainsKey(c.Id.Value()))) Build(r, e, DuctWalkReason.OpenEndCandidate, nodes, segments);
-        return (nodes, segments, new DuctWalk(startId, hops, reached.Count, openEnds.Count, openEnds, truncated, clock.ElapsedMilliseconds, unreadPeers));
+        foreach (var e in reached.Values.OrderBy(e => e.Id.Value())) Build(r, e, DuctWalkReason.Walked, nodes, segments);
+        foreach (var e in candidates.Values.Where(c => !reached.ContainsKey(c.Id.Value())).OrderBy(e => e.Id.Value())) Build(r, e, DuctWalkReason.OpenEndCandidate, nodes, segments);
+        nodes.Sort((a, b) => a.Id.CompareTo(b.Id));
+        segments.Sort((a, b) => a.Id.CompareTo(b.Id));
+        openEnds.Sort((a, b) => a.ElementId != b.ElementId ? a.ElementId.CompareTo(b.ElementId) : a.Connector.CompareTo(b.Connector));
+        uncoveredPeers.Sort(CompareUncoveredPeer);
+        return (nodes, segments, new DuctWalk(startId, hops, reached.Count, openEnds.Count, openEnds, truncated, clock.ElapsedMilliseconds, uncoveredPeers));
     }
 
-    /// <summary>The physical connectors this one touches on other elements (never the system's logical connector).</summary>
-    private static IEnumerable<Connector> Peers(Connector c) {
-        foreach (Connector other in c.AllRefs)
-            if (other.Owner.Id != c.Owner.Id && other.ConnectorType is ConnectorType.End or ConnectorType.Curve)
-                yield return other;
+    /// <summary>
+    ///     The `from` walk's one expansion rule, shared with the duct evidence scope (<see cref="DuctEvidenceModel" />) so a
+    ///     read and a write door can never walk differently. An air terminal is an end, whatever else its ports touch.
+    ///     Multiport equipment is reached, not expanded: its air-stream pairing is unknown, and passing through all-to-all
+    ///     leaked MUAS-1's walk into most of Chadds (W0-A, 1470 elements). Two-port inline gear passes.
+    /// </summary>
+    internal static bool PassesThrough(Element owner, IReadOnlyCollection<Connector> ports) =>
+        CategoryOf(owner) switch {
+            BuiltInCategory.OST_DuctTerminal => false,
+            BuiltInCategory.OST_MechanicalEquipment => ports.Count <= 2,
+            _ => true
+        };
+
+    internal static bool NetworkCalculations(Document doc) {
+#if REVIT2023
+        // Duct network-based calculations were introduced in Revit 2024.
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Revit-WhatsNew/files/GUID-DB2E2193-D0FE-46EC-B721-2CE6910DBE96.htm
+        return false;
+#else
+        return DuctSettings.GetDuctSettings(doc).NetworkBasedCalculations;
+#endif
     }
 
-    private static DuctOpenEnd OpenEnd(Reader r, Connector port, double boxFt, IReadOnlyDictionary<long, Element> reached, Dictionary<long, Element> candidates, ref bool truncated) {
+    private static int CompareUncoveredPeer(DuctUncoveredPeer a, DuctUncoveredPeer b) {
+        var cmp = a.Ref.ElementId.CompareTo(b.Ref.ElementId);
+        if (cmp != 0) return cmp;
+        cmp = a.Ref.Connector.CompareTo(b.Ref.Connector);
+        return cmp != 0 ? cmp : a.Reason.CompareTo(b.Reason);
+    }
+
+    private static DuctOpenEnd OpenEnd(Reader r, Connector port, double boxFt, Dictionary<long, Element> candidates, ref bool truncated) {
         var origin = port.Origin;
         var half = new XYZ(boxFt / 2, boxFt / 2, boxFt / 2);
         FilteredElementCollector Box() => new FilteredElementCollector(r.Doc)
@@ -419,7 +502,7 @@ public static class DuctSnapshots {
         } else if (count > 0) {
             foreach (var hit in Box().ToElements()) {
                 var id = hit.Id.Value();
-                if (id == ownerId || reached.ContainsKey(id)) continue;
+                if (id == ownerId) continue;
                 ids.Add(id);
                 candidates.TryAdd(id, hit);
             }
@@ -428,11 +511,11 @@ public static class DuctSnapshots {
         return new DuctOpenEnd(ownerId, port.Id, P(origin), count, ids);
     }
 
-    private static BuiltInCategory? CategoryOf(Element e) =>
+    internal static BuiltInCategory? CategoryOf(Element e) =>
         e.Category is { } category ? Try(() => (BuiltInCategory?)category.ToBuiltInCategory()) : null;
 
     /// <summary>In a walk category and not view-specific (an import or detail item is never a leg).</summary>
-    private static bool Walkable(Element e) =>
+    internal static bool Walkable(Element e) =>
         !e.ViewSpecific && CategoryOf(e) is { } category && WalkCategories.Contains(category);
 
     /// <summary>One element as the document read would emit it, stamped with the reason it is in the output.</summary>
@@ -561,7 +644,7 @@ public static class DuctSnapshots {
             sections);
     }
 
-    private static Dictionary<Guid, Schema?> LossSchemas() {
+    internal static Dictionary<Guid, Schema?> LossSchemas() {
         var service = ExternalServiceRegistry.GetService(ExternalServices.BuiltInExternalServices.DuctFittingAndAccessoryPressureDropService);
         return LossServers.Keys.ToDictionary(id => id,
             id => Try(() => (service?.GetServer(id) as IDuctFittingAndAccessoryPressureDropServer)?.GetDataSchema()));
@@ -736,7 +819,7 @@ public static class DuctSnapshots {
         return [
             new("topology", "Topology from connector walks",
                 "FilteredElementCollector(doc).OfCategory(OST_DuctCurves | OST_FlexDuctCurves | OST_DuctFitting | OST_DuctAccessory | OST_DuctTerminal | OST_MechanicalEquipment).WhereElementIsNotElementType(); each ConnectorManager.Connectors where Domain == DomainHvac and ConnectorType is End or Curve; Connector.AllRefs names the connected owner. Equipment is cut out: its ports become group roots.",
-                new(ports.Count(c => c.ConnectedTo is not null), ports.Count), DuctProvenance.Geometry),
+                new(ports.Count(c => !DuctPeer.IsVacant(c)), ports.Count), DuctProvenance.Geometry),
             new("sizes", "Sizes and lengths",
                 "Duct and FlexDuct: RBS_CALCULATED_SIZE, RBS_CURVE_DIAMETER_PARAM, RBS_CURVE_WIDTH_PARAM, RBS_CURVE_HEIGHT_PARAM, CURVE_ELEM_LENGTH; LocationCurve end points, FlexDuct.Points",
                 new(segs.Count(s => s.DiameterIn is not null || s.WidthIn is not null), segs.Count), DuctProvenance.Geometry),
@@ -781,7 +864,7 @@ public static class DuctSnapshots {
                 "FilteredElementCollector(doc).OfClass(MechanicalSystem) where SystemType is SupplyAir, ReturnAir or ExhaustAir: IsWellConnected, BaseEquipment, BaseEquipmentConnector, PressureLossOfCriticalPath, GetCriticalPathSectionNumbers(), GetSectionByNumber(k) Flow, TotalPressureLoss, GetElementIds(); DuctSettings.NetworkBasedCalculations",
                 new(systems.Count(s => s.CriticalPath.Count > 0), systems.Count), DuctProvenance.RevitReported),
             new("issues", "Model health",
-                "DuctHealth.Assess per element and connector: open ends (caps excluded) with their neighbourhood (not on `roster` or `ids` reads), near misses, inline parts (an unconnected two-port part inside a straight duct, joined to the bounded reads), loops, stubs under 3 in, air-type changes at a joint, implausible sizes, default flex roughness, missing terminal flow and component drops, and Revit velocity of 2000 fpm or more",
+                "DuctHealth.Assess per element and connector: open ends (caps excluded) with their neighbourhood (not on `roster` or `ids` reads), inline parts (an unconnected two-port part inside a straight duct, joined to the bounded reads), loops, stubs under 3 in, air-type changes at a joint, implausible sizes, default flex roughness, missing terminal flow and component drops, and Revit velocity of 2000 fpm or more",
                 new(groups.Count(g => g.IssueIds.Count == 0), groups.Count), DuctProvenance.Derived)
         ];
     }
@@ -818,7 +901,7 @@ public static class DuctSnapshots {
                 _ => "bidirectional"
             }) ?? "n/a",
             Try(() => c.DuctSystemType.ToString()),
-            ConnectedTo(c),
+            MepConnectors.Classify(c, Domain.DomainHvac, Walkable).Peer,
             DuctNetwork.Area(shape, diameter, width, height) is { } area ? R(area, 5) : null,
             frame is null ? null : V(frame.BasisZ),
             frame is not null && shape is DuctShape.Rectangular or DuctShape.Oval ? V(frame.BasisX) : null,
@@ -831,14 +914,6 @@ public static class DuctSnapshots {
         var rounded = R(cfm);
         // Heal needs a measured zero. A tiny nonzero flow keeps its sign and magnitude.
         return rounded == 0 ? cfm : rounded;
-    }
-
-    private static DuctRef? ConnectedTo(Connector c) {
-        if (!c.IsConnected) return null;
-        foreach (Connector other in c.AllRefs)
-            if (other.Owner.Id != c.Owner.Id && other.ConnectorType is ConnectorType.End or ConnectorType.Curve)
-                return new DuctRef(other.Owner.Id.Value(), other.Id);
-        return null;
     }
 
     private static string? Space(FamilyInstance? fi) =>

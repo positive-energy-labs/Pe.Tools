@@ -319,6 +319,10 @@ export const projectingEngine = (picture: () => { bytes: Uint8Array; omissions: 
             staged.delete(receipt.token);
             return { snapshot: null, chunks: [], scene };
           }),
+        discardToken: (token) =>
+          Effect.sync(() => {
+            staged.delete(token);
+          }),
       }),
     ),
   );

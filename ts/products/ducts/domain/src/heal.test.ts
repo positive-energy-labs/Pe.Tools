@@ -2,7 +2,13 @@
 import { designOf } from "./test-design.ts";
 import { expect, it } from "vite-plus/test";
 
-import { HEAL_JOIN_GAP_IN, healPlan, healRequestGroup, proximityId } from "./heal.ts";
+import { toCapture } from "./capture.ts";
+import {
+  HEAL_JOIN_GAP_IN,
+  healPlan as rawHealPlan,
+  healRequestGroup,
+  proximityId,
+} from "./heal.ts";
 import { groupOf, snapshotOf, systemOf } from "./test-snapshot.ts";
 import type { DuctSnapshot } from "./types.ts";
 import { TEST_SLOTS } from "./test-inputs.ts";
@@ -22,7 +28,7 @@ const conn = (index: number, point: number[], facing?: number[], d = 6): Connect
   direction: "bidirectional",
   classification: "SupplyAir",
   flowCfm: 0,
-  connectedTo: null,
+  peer: { kind: "vacant" },
   ...(facing ? { facing } : {}),
 });
 const duct = (
@@ -71,7 +77,7 @@ const snap = (segments: Segment[], nodes: Node[] = []): DuctSnapshot => {
   const elements = [...segments, ...nodes];
   const issues = elements.flatMap((e) =>
     e.connectors
-      .filter((c) => !c.connectedTo)
+      .filter((c) => c.peer.kind === "vacant")
       .map((c) => ({
         id: `open-end:${e.id}:${c.index}`,
         kind: "open-end" as const,
@@ -104,6 +110,8 @@ const snap = (segments: Segment[], nodes: Node[] = []): DuctSnapshot => {
     slots: { ...TEST_SLOTS },
   });
 };
+const healPlan = (s: DuctSnapshot, work?: Parameters<typeof rawHealPlan>[1]) =>
+  rawHealPlan(toCapture(s), work);
 const items = (s: DuctSnapshot) => healPlan(s).groups.flatMap((g) => g.items);
 
 it("caps a dangling duct end, and only that end", () => {
@@ -150,8 +158,8 @@ it("never pairs two ends Revit already connects through a bend; each is a cap", 
     duct(20, [0, 0, 0], [0, 0, IN], g),
     duct(21, [0, 0, 0.5], [0, 0, 0.5 + 29 * IN], g),
   ]);
-  s.segments[0]!.connectors[1]!.connectedTo = { elementId: 30, connectorIndex: 1 } as never;
-  s.segments[1]!.connectors[0]!.connectedTo = { elementId: 30, connectorIndex: 2 } as never;
+  s.segments[0]!.connectors[1]!.peer = { kind: "element", target: { elementId: 30, connector: 1 } };
+  s.segments[1]!.connectors[0]!.peer = { kind: "element", target: { elementId: 30, connector: 2 } };
   const plan = items(s);
   expect(plan.filter((i) => i.kind === "join")).toEqual([]);
   expect(
@@ -170,16 +178,15 @@ it("connects coincident same-size ends, covering the inferred join and both open
   // Groups are the page's: the inferred join already bridged g11 into g10.
   expect(healPlan(s).groups.map((g) => g.group)).toEqual(["g10"]);
   // Ends past the route's bridging tolerance stay in their own groups; a join between them is listed under both.
-  const apart = snap([
-    duct(10, [0, 0, 0], [10, 0, 0]),
-    duct(11, [10 + 2.5 * IN, 0, 0], [20, 0, 0]),
+  const apart = toCapture(
+    snap([duct(10, [0, 0, 0], [10, 0, 0]), duct(11, [10 + 2.5 * IN, 0, 0], [20, 0, 0])]),
+  );
+  const apartPlan = rawHealPlan(apart);
+  const union = apartPlan.groups.flatMap((g) => g.items).find((i) => i.kind === "join")!;
+  expect(apartPlan.groups.filter((g) => g.items.includes(union)).map((g) => g.group)).toEqual([
+    "g10",
+    "g11",
   ]);
-  const union = items(apart).find((i) => i.kind === "join")!;
-  expect(
-    healPlan(apart)
-      .groups.filter((g) => g.items.includes(union))
-      .map((g) => g.group),
-  ).toEqual(["g10", "g11"]);
 });
 
 it("bridges a 2 in collinear gap between two ducts with a union, and from a duct to a fitting by extending the duct", () => {
@@ -187,7 +194,10 @@ it("bridges a 2 in collinear gap between two ducts with a union, and from a duct
   expect(items(s).find((i) => i.kind === "join")).toMatchObject({ how: "union" });
   const elbow = node(30, "fitting", [
     conn(0, [10 + 2 * IN, 0, 0], [-1, 0, 0]),
-    { ...conn(1, [11, 1, 0], [0, 1, 0]), connectedTo: { elementId: 99, connector: 0 } },
+    {
+      ...conn(1, [11, 1, 0], [0, 1, 0]),
+      peer: { kind: "element", target: { elementId: 99, connector: 0 } },
+    },
   ]);
   const t = snap([duct(10, [0, 0, 0], [10, 0, 0])], [elbow]);
   expect(items(t).find((i) => i.kind === "join")).toMatchObject({
@@ -261,7 +271,7 @@ it("never caps an end Revit gives a flow: the air leaves there (Chadds EX 1 1162
   );
 });
 
-it("never caps an end C# marks auto-join toward a port outside the read (Chadds RA 37, live 2026-10-30)", () => {
+it("never caps an end facing a vacant opposed port within the 3 in heal limit outside the read (Chadds RA 37, live 2026-10-30)", () => {
   // 14517389:0 faced 14548688:1 at 0.012 in; 14663504:0 and 14663546:0 faced 14663834:1 and
   // 14663850:1 at 2.25 in. The partners sat outside the per-system read, so only C#'s `near` knew.
   const s = snap([duct(10, [0, 0, 0], [10, 0, 0]), duct(11, [20, 0, 0], [30, 0, 0])]);
@@ -272,9 +282,9 @@ it("never caps an end C# marks auto-join toward a port outside the read (Chadds 
         connector: 1,
         gapIn,
         facingDot: -1,
-        opposed: true,
-        aligned: gapIn < 1,
-        autoJoin: true,
+        axialIn: gapIn,
+        lateralIn: 0,
+        partnerVacant: true,
       },
     ],
   });

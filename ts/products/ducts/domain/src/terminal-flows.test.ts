@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { bin } from "./bins.ts";
+import { toCapture } from "./capture.ts";
 
 import { survey } from "./survey.ts";
 import { terminalFlows } from "./terminal-flows.ts";
@@ -160,7 +161,7 @@ describe("a group with no air mover", () => {
       systemOf(2, { name: "SA 2", baseEquipmentId: 2 }),
     ];
     const work = designOf({});
-    const found = survey(s, work).findings.filter((f) => f.kind === "no-fan");
+    const found = survey(toCapture(s), work).findings.filter((f) => f.kind === "no-fan");
     expect(found.map((f) => f.groupId)).toEqual(["g40"]);
     expect(found[0]!.elementIds).toEqual([40, 41]);
     expect(bin(found[0]!)).toBe("blocking");
@@ -172,7 +173,7 @@ describe("a group with no air mover", () => {
         },
       },
     });
-    const again = survey(s, passive).findings.filter((f) => f.kind === "no-fan");
+    const again = survey(toCapture(s), passive).findings.filter((f) => f.kind === "no-fan");
     expect(again.map((f) => f.groupId)).toEqual(["g10", "g40"]);
   });
 });

@@ -23,18 +23,14 @@ import {
   DUCT_PARAMETER_KEYS,
   ductParameterNameSchema,
   DUCTS_CRITERIA_CELLS,
-  DUCTS_DEFAULT_CRITERIA,
   type DuctsCriteriaCell,
 } from "./duct-inputs.ts";
-import { criterionLabel } from "./criterion-words.neutral.ts";
+import { criterionLayerLabel } from "./criterion-words.neutral.ts";
 
 export const ENGINE_DEFAULT_NO_SHARED_ROOT =
   "Engine default: no firm home, so the /ducts firm file (Settings/ducts.json) is not read";
-const layerLabel = ([key, side]: (typeof DUCTS_CRITERIA_CELLS)[DuctsCriteriaCell]["layer"]) => {
-  return side ? `${criterionLabel(key)} ${side}` : criterionLabel(key);
-};
 export const criterionCellLabel = (cell: DuctsCriteriaCell) =>
-  layerLabel(DUCTS_CRITERIA_CELLS[cell].layer);
+  criterionLayerLabel(DUCTS_CRITERIA_CELLS[cell].layer);
 const entry = (
   name: string,
   path: readonly string[],
@@ -48,17 +44,9 @@ const entry = (
   ] as const;
 
 const settings = Object.fromEntries([
-  ...Object.entries(DUCTS_CRITERIA_CELLS).map(([name, { layer, domain }]) => {
-    const [key, side] = layer;
-    const base = DUCTS_DEFAULT_CRITERIA[key];
-    return entry(
-      name,
-      ["criteria", ...layer],
-      domain,
-      layerLabel(layer),
-      typeof base === "object" ? (side ? base[side] : undefined) : base,
-    );
-  }),
+  ...Object.entries(DUCTS_CRITERIA_CELLS).map(([name, { layer, domain, initial }]) =>
+    entry(name, ["criteria", ...layer], domain, criterionLayerLabel(layer), initial),
+  ),
   ...DUCT_PARAMETER_KEYS.map((key) =>
     entry(
       `parameters.${key}`,

@@ -12,15 +12,6 @@ namespace Pe.Shared.RevitData.Ducts;
 public static class DuctHealth {
     /// <summary>An open end's neighbourhood, in either way of its connector. The sheet's and the `from` walk's default.</summary>
     public const double CandidateBoxIn = 36;
-    /// <summary>
-    ///     A vacant, opposed partner this close is a near miss, and the widest gap `ducts.heal` bridges: its spike PROVED
-    ///     a 3 in union and a 2.8 in extend and FALSIFIED a 13.7 in extend (DuctHealer.JoinGapIn reads this).
-    /// </summary>
-    public const double AutoJoinGapIn = 3.0;
-    /// <summary>Two outward axes with a cosine at or below minus this are opposed.</summary>
-    public const double OpposedCos = 0.9;
-    /// <summary>The most an aligned partner may sit off the end's axis, in.</summary>
-    public const double AlignedLateralIn = 0.5;
     /// <summary>ponytail: tuned by one case (Project A 14122436 short of cap 14107111, 1.6 in of air to the cap face).</summary>
     public const double FaceTolIn = 2;
     /// <summary>ponytail: one measured cap (Project A 14107111's face sits 1.0 in outboard of the duct end); caps carry no size.</summary>
@@ -35,14 +26,17 @@ public static class DuctHealth {
     /// <summary>A duct shorter than this is a stub, ft (3 in).</summary>
     private const double StubFt = 0.25;
 
+    /// <summary>True only when the connector's typed Peer state is positively Vacant.</summary>
+    private static bool IsVacant(DuctConnector c) => DuctPeer.IsVacant(c);
+
     public static DuctHealthTolerances Tolerances(DuctSnapshotSelector? selector) =>
-        new(selector?.CandidateBoxIn ?? CandidateBoxIn, selector?.AutoJoinGapIn ?? AutoJoinGapIn);
+        new(selector?.CandidateBoxIn ?? CandidateBoxIn);
 
     /// <summary>
     ///     Every health finding on <paramref name="nodes" /> and <paramref name="segments" />. Context elements are
-    ///     neighbours and joint partners only. Loops are the read's own cycles: a bounded read cannot see one it cut.
+    ///     neighbours and joint partners only. Loops are the read's own cycle cores: a bounded read cannot see one it cut.
     ///     Without <paramref name="measure" /> (the `roster` and `ids` reads, which need no joint geometry) an open end
-    ///     carries no <see cref="DuctNear" /> and no near miss or inline part is found; every element-level finding is the same.
+    ///     carries no <see cref="DuctNear" /> and no inline part is found; every element-level finding is the same.
     /// </summary>
     public static IReadOnlyList<DuctIssue> Assess(
         IReadOnlyList<DuctNode> nodes,
@@ -52,36 +46,34 @@ public static class DuctHealth {
         IReadOnlyList<DuctSegment>? contextSegments = null,
         bool measure = true
     ) {
-        var own = nodes.Select(El.Of).Concat(segments.Select(El.Of)).ToList();
+        var own = nodes.Select(El.Of).Concat(segments.Select(El.Of)).OrderBy(e => e.Id).ToList();
         var ownIds = new HashSet<long>(own.Select(e => e.Id));
         var all = own.Concat((contextNodes ?? []).Select(El.Of).Concat((contextSegments ?? []).Select(El.Of))
-            .Where(e => !ownIds.Contains(e.Id))).ToList();
+            .Where(e => !ownIds.Contains(e.Id)).OrderBy(e => e.Id)).ToList();
         var byId = new Dictionary<long, El>();
         foreach (var e in all)
             if (!byId.ContainsKey(e.Id)) byId[e.Id] = e;
         var box = tolerances.CandidateBoxIn / 12;
         var grid = new Grid(all, box);
         var issues = new List<DuctIssue>();
-        void Add(DuctIssueKind kind, El e, int? connector, double[]? point, string note, DuctNear? near = null, DuctInline? inline = null) =>
-            issues.Add(new DuctIssue($"{Slug(kind)}:{e.Id}{(connector is { } c ? ":" + c : "")}", kind, e.Id, connector, point, note, near, inline));
+        void Add(DuctIssueKind kind, El e, int? connector, double[]? point, string note, DuctNear? near = null, DuctInline? inline = null, IReadOnlyList<long>? loopMembers = null) =>
+            issues.Add(new DuctIssue($"{Slug(kind)}:{e.Id}{(connector is { } c ? ":" + c : "")}", kind, e.Id, connector, point, note, near, inline, loopMembers));
 
         foreach (var e in own) {
+            var connectors = e.Connectors.OrderBy(c => c.Index).ToList();
             if (!e.IsCap)
-                foreach (var c in e.Connectors.Where(c => c.ConnectedTo is null)) {
+                foreach (var c in connectors.Where(IsVacant)) {
                     if (!measure) {
                         Add(DuctIssueKind.OpenEnd, e, c.Index, c.Point,
                             e.Node?.Kind == DuctNodeKind.Terminal ? "terminal not connected" : "nothing attached");
                         continue;
                     }
-                    var near = Near(e, c, grid.Around(c.Point, box).Select(i => all[i]).ToList(), tolerances);
+                    var near = Near(e, c, grid.Around(c.Point, box).Select(i => all[i]).OrderBy(x => x.Id).ToList(), tolerances);
                     Add(DuctIssueKind.OpenEnd, e, c.Index, c.Point,
                         e.Node?.Kind == DuctNodeKind.Terminal ? "terminal not connected" : "nothing attached", near);
-                    if (near.Ports.FirstOrDefault(p => p.AutoJoin) is { } mate)
-                        Add(DuctIssueKind.NearMiss, e, c.Index, c.Point,
-                            $"vacant opposed {mate.ElementId}:{mate.Connector} is {mate.GapIn:0.###} in away (auto-join gap {tolerances.AutoJoinGapIn} in)");
                 }
-            foreach (var c in e.Connectors) {
-                if (c.ConnectedTo is not { } to || !byId.TryGetValue(to.ElementId, out var peer)) continue;
+            foreach (var c in connectors) {
+                if (DuctPeer.ElementTargetOf(c) is not { } to || !byId.TryGetValue(to.ElementId, out var peer)) continue;
                 var other = peer.Connectors.FirstOrDefault(p => p.Index == to.Connector);
                 if (ClassOf(c.Classification) is { } mine && ClassOf(other?.Classification) is { } theirs && mine != theirs)
                     Add(DuctIssueKind.AirTypeChange, e, c.Index, c.Point, $"{mine} meets {theirs} at {peer.Id}:{to.Connector}");
@@ -103,25 +95,28 @@ public static class DuctHealth {
             foreach (var (part, host) in Inline(nodes, segments))
                 Add(DuctIssueKind.Inline, El.Of(part), null, part.Point,
                     $"{part.Family ?? part.Kind.ToString().ToLowerInvariant()} lies inside duct {host.SegmentId}, {host.AtFt:0.00} ft along it and aligned with it, with neither end connected", inline: host);
-        foreach (var x in LoopClosers(own))
-            Add(DuctIssueKind.Loop, byId[x], null, byId[x].Point, "closes a loop");
+        foreach (var members in LoopCores(own))
+            Add(DuctIssueKind.Loop, byId[members[0]], null, byId[members[0]].Point,
+                $"loop of {members.Count} elements", loopMembers: members);
+        issues.Sort((a, b) => StringComparer.Ordinal.Compare(a.Id, b.Id));
         return issues;
     }
 
     /// <summary>
     ///     Inline parts (ts proximity.ts rule 0, kaitpw 2026-10-19; Project A damper 13568060 inside duct 11275610): a two-port
     ///     accessory or fitting, both ports open and facing opposite ways along the run, both inside one straight duct's
-    ///     body, of no other air class. ponytail: one part per duct, the first in <paramref name="parts" /> order. The
+    ///     body, of no other air class. ponytail: one part per duct, the lowest-id part first. The
     ///     collector also asks this of the document's unconnected parts around a bounded read, so the part joins the read.
     /// </summary>
     public static IReadOnlyList<(DuctNode Part, DuctInline Host)> Inline(IEnumerable<DuctNode> parts, IReadOnlyList<DuctSegment> segments) {
-        var straight = Sides(segments.Where(s => s is { Kind: DuctSegmentKind.Duct, Polyline.Count: 2 }).Select(El.Of));
+        var straight = Sides(segments.Where(s => s is { Kind: DuctSegmentKind.Duct, Polyline.Count: 2 }).OrderBy(s => s.Id).Select(El.Of));
         var hosted = new HashSet<long>();
         var found = new List<(DuctNode, DuctInline)>();
-        foreach (var n in parts) {
+        foreach (var n in parts.OrderBy(p => p.Id)) {
             if (n.Kind is not (DuctNodeKind.Accessory or DuctNodeKind.Fitting) || n.Connectors.Count != 2) continue;
-            var (p, q) = (n.Connectors[0], n.Connectors[1]);
-            if (p.ConnectedTo is not null || q.ConnectedTo is not null || p.Point.Length != 3 || q.Point.Length != 3) continue;
+            var orderedPorts = n.Connectors.OrderBy(c => c.Index).ToList();
+            var (p, q) = (orderedPorts[0], orderedPorts[1]);
+            if (!IsVacant(p) || !IsVacant(q) || p.Point.Length != 3 || q.Point.Length != 3) continue;
             var e = El.Of(n);
             if (AxisOf(e, p) is not { } pa || AxisOf(e, q) is not { } qa || Dot(pa, qa) > -AlongCos) continue;
             var cls = ClassOf(p.Classification) ?? ClassOf(q.Classification);
@@ -172,29 +167,30 @@ public static class DuctHealth {
         var caps = new HashSet<long>(around.Where(e => e.IsCap).Select(e => e.Id));
         var ports = new List<DuctNearPort>();
         foreach (var e in nearby)
-        foreach (var c in e.Connectors) {
+        foreach (var c in e.Connectors.OrderBy(c => c.Index)) {
             if (c.Point.Length != 3 || port.Point.Length != 3) continue;
             var gapIn = Dist(port.Point, c.Point) * 12;
             if (!(gapIn <= tolerances.CandidateBoxIn)) continue;
             var b = AxisOf(e, c);
             double? facing = axis is { } a1 && b is { } b1 ? Dot(a1, b1) : null;
-            var aligned = false;
-            if (axis is { } a && b is not null && facing <= -OpposedCos) {
+            double? axialIn = null;
+            double? lateralIn = null;
+            if (axis is { } a) {
                 var displacement = Sub(c.Point, port.Point);
-                var axial = Dot(displacement, a);
-                var lateral = Norm(Add(displacement, a, -axial));
-                aligned = axial >= -1e-6 && lateral * 12 <= AlignedLateralIn;
+                var axialFt = Dot(displacement, a);
+                axialIn = axialFt * 12;
+                lateralIn = Norm(Add(displacement, a, -axialFt)) * 12;
             }
-            var auto = c.ConnectedTo is null && facing <= -OpposedCos && gapIn <= tolerances.AutoJoinGapIn;
-            var cappedBy = c.ConnectedTo is { } to && caps.Contains(to.ElementId) ? to.ElementId : (long?)null;
-            ports.Add(new DuctNearPort(e.Id, c.Index, gapIn, facing, facing <= -OpposedCos, aligned, auto, cappedBy));
+            var partnerVacant = IsVacant(c);
+            var cappedBy = DuctPeer.ElementTargetOf(c) is { } to && caps.Contains(to.ElementId) ? to.ElementId : (long?)null;
+            ports.Add(new DuctNearPort(e.Id, c.Index, gapIn, facing, axialIn, lateralIn, partnerVacant, cappedBy));
         }
 
         var segments = nearby.Where(e => e.Segment is not null).ToList();
         var sides = Sides(segments);
         var faces = new List<DuctNearFace>();
         if (axis is { } axisOut) {
-            var open = nearby.SelectMany(e => e.Connectors.Where(c => c.ConnectedTo is null && c.Point.Length == 3)
+            var open = nearby.SelectMany(e => e.Connectors.Where(c => IsVacant(c) && c.Point.Length == 3).OrderBy(c => c.Index)
                 .Select(c => new OpenPort(e, c, AxisOf(e, c)))).ToList();
             // An open port within the box is already a port candidate; its mouth is not landed on twice (ts `taken`).
             var taken = new HashSet<(long, int)>(open.Where(o => Dist(port.Point, o.Connector.Point) * 12 <= tolerances.CandidateBoxIn)
@@ -206,11 +202,11 @@ public static class DuctHealth {
                 if (face.Port is { } q) {
                     if (taken.Contains((q.Element.Id, q.Connector.Index))) continue;
                     double? qd = q.Axis is { } qa ? Dot(axisOut, qa) : null;
-                    faces.Add(new DuctNearFace("collar", q.Element.Id, q.Connector.Index, hit.D * 12, qd, qd <= -OpposedCos, null, null));
+                    faces.Add(new DuctNearFace("collar", q.Element.Id, q.Connector.Index, hit.D * 12, qd, null, null));
                     continue;
                 }
                 double? td = face.Side is not null ? null : Dot(axisOut, face.Normal!);
-                faces.Add(new DuctNearFace("tap", hit.Segment!.Id, null, hit.D * 12, td, td <= -OpposedCos, hit.At, hit.Point));
+                faces.Add(new DuctNearFace("tap", hit.Segment!.Id, null, hit.D * 12, td, hit.At, hit.Point));
             }
         }
 
@@ -239,6 +235,23 @@ public static class DuctHealth {
             }
             bodies.Add(new DuctNearBody(seg.Id, Hypot(axialOff, across) * 12, tapGap, tapPoint));
         }
+        ports.Sort((a, b) => a.ElementId != b.ElementId ? a.ElementId.CompareTo(b.ElementId) : a.Connector.CompareTo(b.Connector));
+        faces.Sort((a, b) => {
+            var cmp = StringComparer.Ordinal.Compare(a.Kind, b.Kind);
+            if (cmp != 0) return cmp;
+            cmp = a.ElementId.CompareTo(b.ElementId);
+            if (cmp != 0) return cmp;
+            cmp = (a.Connector ?? int.MinValue).CompareTo(b.Connector ?? int.MinValue);
+            if (cmp != 0) return cmp;
+            cmp = (a.AtFt ?? double.NegativeInfinity).CompareTo(b.AtFt ?? double.NegativeInfinity);
+            return cmp != 0 ? cmp : a.GapIn.CompareTo(b.GapIn);
+        });
+        bodies.Sort((a, b) => {
+            var cmp = a.SegmentId.CompareTo(b.SegmentId);
+            if (cmp != 0) return cmp;
+            cmp = a.GapIn.CompareTo(b.GapIn);
+            return cmp != 0 ? cmp : (a.TapGapIn ?? double.NegativeInfinity).CompareTo(b.TapGapIn ?? double.NegativeInfinity);
+        });
         return new DuctNear(ports, faces, bodies);
     }
 
@@ -335,7 +348,7 @@ public static class DuctHealth {
         var byId = segments.ToDictionary(e => e.Id, e => e.Segment!);
         foreach (var cap in nearby.Where(e => e.IsCap))
         foreach (var c in cap.Connectors) {
-            if (c.ConnectedTo is not { } to || !byId.TryGetValue(to.ElementId, out var s)) continue;
+            if (DuctPeer.ElementTargetOf(c) is not { } to || !byId.TryGetValue(to.ElementId, out var s)) continue;
             var end = s.Connectors.FirstOrDefault(p => p.Index == to.Connector);
             var poly = s.Polyline;
             if (end is null || poly.Count < 2) continue;
@@ -393,38 +406,93 @@ public static class DuctHealth {
         return face.Port is not null ? new Hit(d, null, 0, null) : new Hit(d, face.CapSegment, face.At, face.End);
     }
 
-    /// <summary>Elements closing a cycle in the read's connector graph, equipment cut out (DuctNetwork's grouping walk).</summary>
-    private static IEnumerable<long> LoopClosers(List<El> own) {
+    /// <summary>
+    ///     Canonical cycle cores (edge-biconnected components with at least one cycle edge) in the read's connector
+    ///     graph, equipment cut out (DuctNetwork's grouping walk). Vertex-disjoint and independent of input order;
+    ///     each core is emitted as sorted member element IDs so `loop:&lt;min member&gt;` is unique and deterministic.
+    /// </summary>
+    private static List<IReadOnlyList<long>> LoopCores(List<El> own) {
         var equipment = new HashSet<long>(own.Where(e => e.Node?.Kind == DuctNodeKind.Equipment).Select(e => e.Id));
-        var adj = own.Where(e => !equipment.Contains(e.Id)).ToDictionary(e => e.Id, _ => new HashSet<long>());
-        foreach (var e in own.Where(e => adj.ContainsKey(e.Id)))
-        foreach (var c in e.Connectors)
-            if (c.ConnectedTo is { } to && to.ElementId != e.Id && adj.ContainsKey(to.ElementId)) {
-                adj[e.Id].Add(to.ElementId);
-                adj[to.ElementId].Add(e.Id);
-            }
-        var seen = new HashSet<long>();
-        var closers = new SortedSet<long>();
+        var adjSet = own.Where(e => !equipment.Contains(e.Id)).ToDictionary(e => e.Id, _ => new SortedSet<long>());
+        var edgeMult = new Dictionary<(long, long), int>();
+        // Track unique directed connector pairs so reciprocal connector entries count once, while two distinct
+        // connectors between the same pair of elements count as parallel edges (a 2-cycle).
+        var seenPairs = new HashSet<(long, int, long, int)>();
+        foreach (var e in own.Where(e => adjSet.ContainsKey(e.Id)))
+        foreach (var c in e.Connectors) {
+            if (DuctPeer.ElementTargetOf(c) is not { } to || to.ElementId == e.Id || !adjSet.ContainsKey(to.ElementId)) continue;
+            var pair = e.Id < to.ElementId
+                ? (e.Id, c.Index, to.ElementId, to.Connector)
+                : (to.ElementId, to.Connector, e.Id, c.Index);
+            if (!seenPairs.Add(pair)) continue;
+            adjSet[e.Id].Add(to.ElementId);
+            adjSet[to.ElementId].Add(e.Id);
+            var edge = (Math.Min(e.Id, to.ElementId), Math.Max(e.Id, to.ElementId));
+            edgeMult[edge] = edgeMult.TryGetValue(edge, out var n) ? n + 1 : 1;
+        }
+        var adj = adjSet.ToDictionary(kv => kv.Key, kv => kv.Value.ToList());
+        var tin = new Dictionary<long, int>();
+        var low = new Dictionary<long, int>();
+        var parent = new Dictionary<long, long>();
+        var bridges = new HashSet<(long, long)>();
+        var timer = 0;
+
         foreach (var start in adj.Keys.OrderBy(k => k)) {
-            if (seen.Contains(start)) continue;
-            var parent = new Dictionary<long, long> { [start] = start };
-            var stack = new Stack<long>();
-            stack.Push(start);
-            var seenEdges = new HashSet<(long, long)>();
+            if (tin.ContainsKey(start)) continue;
+            tin[start] = low[start] = ++timer;
+            parent[start] = -1;
+            var stack = new Stack<(long U, int NextIdx)>();
+            stack.Push((start, 0));
             while (stack.Count > 0) {
-                var x = stack.Pop();
-                if (!seen.Add(x)) continue;
-                foreach (var y in adj[x]) {
-                    if (!seenEdges.Add((Math.Min(x, y), Math.Max(x, y)))) continue;
-                    if (seen.Contains(y) || parent.ContainsKey(y)) closers.Add(y);
-                    else {
-                        parent[y] = x;
-                        stack.Push(y);
+                var (u, idx) = stack.Pop();
+                var neighbors = adj[u];
+                if (idx < neighbors.Count) {
+                    stack.Push((u, idx + 1));
+                    var v = neighbors[idx];
+                    if (v == parent[u]) continue;
+                    if (tin.ContainsKey(v)) {
+                        low[u] = Math.Min(low[u], tin[v]);
+                    } else {
+                        parent[v] = u;
+                        tin[v] = low[v] = ++timer;
+                        stack.Push((v, 0));
+                    }
+                } else {
+                    var p = parent[u];
+                    if (p != -1) {
+                        low[p] = Math.Min(low[p], low[u]);
+                        var edge = (Math.Min(p, u), Math.Max(p, u));
+                        if (low[u] > tin[p] && edgeMult[edge] == 1)
+                            bridges.Add(edge);
                     }
                 }
             }
         }
-        return closers;
+
+        // Connected components over non-bridge edges with >= 2 vertices are the canonical cycle cores.
+        var visited = new HashSet<long>();
+        var cores = new List<IReadOnlyList<long>>();
+        foreach (var start in adj.Keys.OrderBy(k => k)) {
+            if (!visited.Add(start)) continue;
+            var members = new List<long> { start };
+            var queue = new Queue<long>();
+            queue.Enqueue(start);
+            while (queue.Count > 0) {
+                var u = queue.Dequeue();
+                foreach (var v in adj[u]) {
+                    var edge = (Math.Min(u, v), Math.Max(u, v));
+                    if (bridges.Contains(edge) || !visited.Add(v)) continue;
+                    members.Add(v);
+                    queue.Enqueue(v);
+                }
+            }
+            if (members.Count >= 2) {
+                members.Sort();
+                cores.Add(members);
+            }
+        }
+        cores.Sort((a, b) => a[0].CompareTo(b[0]));
+        return cores;
     }
 
     /// <summary>A uniform grid of element boxes (connector points and polyline vertices, padded by half the largest side).</summary>

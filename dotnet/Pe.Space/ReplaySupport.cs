@@ -85,6 +85,20 @@ public static partial class SpaceReplay {
         internal List<Acquisition> Acquisitions { get; } = acquisitions;
         internal Stopwatch Clock { get; } = clock;
         internal CancellationToken Cancellation { get; } = cancellation;
+        internal bool IsNativeVerified { get; } =
+            string.Equals(snapshot.RuleVersion, SpaceReplayProtocol.DefaultRuleVersion, StringComparison.Ordinal)
+            && snapshot.Basis.Sources.Count > 0
+            && snapshot.Basis.Sources.All(s => s.Availability != SceneSourceState.Loaded
+                || (s.Revision.Kind == RevisionKind.Observed
+                    && s.Revision.Basis is { Source: var src }
+                    && !string.IsNullOrWhiteSpace(src)
+                    && !SceneCompleteness.HasDirectIfcSourceMarker(s)))
+            && !snapshot.Sources.Any(s => s.Elements.Any(e =>
+                e.SubjectUniqueId.StartsWith(SceneCompleteness.DirectIfcSubjectPrefix, StringComparison.OrdinalIgnoreCase)))
+            && !snapshot.Chunks.Any(c =>
+                c.Key.Representation == RepresentationKind.IfcDirectMesh
+                || c.Key.UniqueId.StartsWith(SceneCompleteness.DirectIfcSubjectPrefix, StringComparison.OrdinalIgnoreCase)
+                || c.Key.VersionGuid.StartsWith("ifc-sha256:", StringComparison.OrdinalIgnoreCase));
 
         /// <summary>The asked filter narrowed by the question's proposal exclusions, applied once per filtered question.</summary>
         internal Filter Scoped(Filter filter) =>
@@ -203,11 +217,24 @@ public static partial class SpaceReplay {
                     askedRules.Layers, askedRules.Exclusions, askedRules.AcquisitionRequested));
             var covered = SpaceCoverage.Cover(this.Basis, this.SearchedBoxes, ask);
             if (!covered.IsCovered) {
+                var gap = covered.Gap!;
+                // When a strict ask hits approximate direct-IFC geometry, emit an acquirable BroaderRules gap
+                // so live host dispatch recaptures strictly native Revit geometry (representation="native").
+                if (!this.IsNativeVerified && gap.Kind == SpaceReplayGapKind.Omitted && gap.NeededBox is null) {
+                    gap = new SpaceReplayGap(
+                        SpaceReplayGapKind.BroaderRules,
+                        "Persisted observation uses approximate direct-IFC geometry; native Revit capture is required for strict queries.",
+                        RegionGap.BroaderRules,
+                        Placement: gap.Placement,
+                        SubjectUniqueId: gap.SubjectUniqueId,
+                        NeededBox: SpaceReplayGap.AcquirableBox(askedReach),
+                        NeededDetail: askedRules.Detail);
+                }
                 return new SpaceReplayResponse(
                     SpaceReplayProtocol.SchemaVersion,
                     SpaceReplayStatus.Gap,
                     this.Provenance,
-                    covered.Gap,
+                    gap,
                     ReplayMs: this.Clock.Elapsed.TotalMilliseconds);
             }
 
@@ -237,6 +264,12 @@ public static partial class SpaceReplay {
                         }
                     }
                     if (!boundedOutside) {
+                        if (!this.IsNativeVerified && cg.Reason == CoverageReason.Approximate) {
+                            return MakeGap(this.Provenance, this.Clock, SpaceReplayGapKind.BroaderRules,
+                                "Persisted observation uses approximate direct-IFC geometry; native Revit capture is required for strict queries.",
+                                RegionGap.BroaderRules, placement: cg.Placement, subjectUniqueId: cg.SubjectUniqueId,
+                                neededBox: SpaceReplayGap.AcquirableBox(askedReach), neededDetail: askedRules.Detail);
+                        }
                         return this.Gap(SpaceReplayGapKind.Omitted,
                             $"Persisted observation records coverage gap ({cg.Reason}, count={cg.Count}) on placement '{FormatPlacement(cg.Placement)}'.",
                             RegionGap.Omitted, placement: cg.Placement, subjectUniqueId: cg.SubjectUniqueId);

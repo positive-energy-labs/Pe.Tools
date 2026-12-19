@@ -1,6 +1,7 @@
 /** Branches in a system's pricing scope that carry no positive-flow fan-to-terminal run. */
 import type { CalcRun } from "../calc-runs.ts";
 import type { SystemScope } from "../system-scope.ts";
+import { isVacant, peerTarget } from "../kernel/inferred-joins.ts";
 import { terminalCfm } from "../topology.ts";
 import type { DuctSnapshot } from "../types.ts";
 import { elementLabeler } from "../element-label.ts";
@@ -48,11 +49,13 @@ export function noRunBranches(
     adjacent.get(a)!.add(b);
   };
   for (const e of elements.values())
-    for (const c of e.connectors)
-      if (c.connectedTo) {
-        attach(e.id, c.connectedTo.elementId);
-        attach(c.connectedTo.elementId, e.id);
+    for (const c of e.connectors) {
+      const to = peerTarget(c);
+      if (to) {
+        attach(e.id, to.elementId);
+        attach(to.elementId, e.id);
       }
+    }
   const out = new Map<number, NoRunBranch>();
   for (const start of remaining) {
     if (out.has(start)) continue;
@@ -92,14 +95,30 @@ export function noRunBranches(
       } else if (e.kind === "cap")
         branch.reasons.push({ kind: "capped", at: id, text: `Ends capped at ${name(id)}` });
       else
-        for (const c of e.connectors)
-          if (!c.connectedTo && c.kind !== "curve")
+        for (const c of e.connectors) {
+          if (c.kind === "curve") continue;
+          if (isVacant(c))
             branch.reasons.push({
               kind: "open",
               at: id,
               text: `Ends open at ${name(id)}`,
               connector: c.index,
             });
+          else if (c.peer.kind === "unresolved")
+            branch.reasons.push({
+              kind: "no-fan-path",
+              at: id,
+              text: `Connected to an unresolved peer at ${name(id)}`,
+            });
+          else if (c.peer.kind === "excluded")
+            branch.reasons.push({
+              kind: "no-fan-path",
+              at: id,
+              text: c.peer.target
+                ? `Connected to excluded element ${c.peer.target.elementId}:${c.peer.target.connector} at ${name(id)}`
+                : `Connected to an excluded element at ${name(id)}`,
+            });
+        }
     }
     if (!branch.reasons.length)
       branch.reasons.push({

@@ -8,6 +8,7 @@
  */
 import { cutLine, enteredLine, type StubCut } from "../../neighbours.ts";
 import type { DuctSnapshot } from "../../types.ts";
+import { peerTarget } from "../../kernel/inferred-joins.ts";
 import type { Calc } from "./types.ts";
 
 /** How far a stub runs from its unit's port, along the duct (kaitpw: "the first 10-15 ft"). */
@@ -75,8 +76,10 @@ export function beyondOf(
     }
   };
   for (const element of elements.values())
-    for (const c of element.connectors)
-      if (c.connectedTo) join(element.id, c.connectedTo.elementId, c.point as number[]);
+    for (const c of element.connectors) {
+      const to = peerTarget(c);
+      if (to) join(element.id, to.elementId, c.point as number[]);
+    }
   const walked = new Set([...sheet.walkedElementIds, sheet.fan.unitId]);
   const claimed = new Set<number>();
   return stoppingUnits(sheet).flatMap(({ unitId, ends }) => {

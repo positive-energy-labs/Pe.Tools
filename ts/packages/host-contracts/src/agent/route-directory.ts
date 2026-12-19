@@ -23,6 +23,7 @@ interface AppRoute {
   satellites?: readonly { to: string; label: string }[];
   directory: boolean;
   resume?: "document";
+  referrerPolicy?: RouteManifestEntry["referrerPolicy"];
 }
 
 export const ROUTE_DIRECTORY: readonly AppRoute[] = routeManifest.map(
@@ -56,6 +57,7 @@ export const ROUTE_DIRECTORY: readonly AppRoute[] = routeManifest.map(
     aliases: aliases.join(" "),
     directory: listed,
     ...("resume" in entry ? { resume: entry.resume } : {}),
+    ...("referrerPolicy" in entry ? { referrerPolicy: entry.referrerPolicy } : {}),
   }),
 );
 

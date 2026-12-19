@@ -31,7 +31,7 @@ public sealed class DuctHealPinnedProofTests {
 
             Pin(doc, right, true);
             var before = State(doc);
-            var refused = DuctHealer.Heal(doc, request, false).Groups.Single();
+            var refused = ObservedDuctWrites.Heal(doc, request, false).Groups.Single();
             Assert.Multiple(() => {
                 Assert.That(refused.Outcome, Is.EqualTo("empty"));
                 Assert.That(refused.Items.Single().Outcome, Is.EqualTo("refused"));
@@ -42,7 +42,7 @@ public sealed class DuctHealPinnedProofTests {
 
             Pin(doc, right, false);
             before = State(doc);
-            var previewed = DuctHealer.Heal(doc, request, true).Groups.Single();
+            var previewed = ObservedDuctWrites.Heal(doc, request, true).Groups.Single();
             Assert.Multiple(() => {
                 Assert.That(previewed.Outcome, Is.EqualTo("planned"), previewed.Reason);
                 Assert.That(previewed.Items.Single().Outcome, Is.EqualTo("planned"), previewed.Items.Single().Reason);
@@ -50,7 +50,7 @@ public sealed class DuctHealPinnedProofTests {
                 Assert.That(State(doc), Is.EqualTo(before), "Stage B rehearsal preview must restore the document");
             });
 
-            var healed = DuctHealer.Heal(doc, request, false).Groups.Single();
+            var healed = ObservedDuctWrites.Heal(doc, request, false).Groups.Single();
             Assert.Multiple(() => {
                 Assert.That(healed.Outcome, Is.EqualTo("healed"), healed.Reason);
                 Assert.That(healed.Items.Single().Outcome, Is.EqualTo("healed"), healed.Items.Single().Reason);

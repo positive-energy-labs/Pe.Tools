@@ -37,6 +37,7 @@ export const stagingReceiptSchema = z.strictObject({
   snapshot: stagedFileSchema.nullish().transform((v) => v ?? null),
   chunks: z.array(stagedFileSchema),
   scene: stagedFileSchema.nullish().transform((v) => v ?? null),
+  ifcDirect: stagedFileSchema.nullish().transform((v) => v ?? null),
 });
 
 /**
@@ -51,7 +52,7 @@ const snapshotSchema = replaySnapshotSchema.safeExtend({
         sourceDocumentKey: documentKeySchema,
         uniqueId: z.string(),
         versionGuid: z.string(),
-        representation: z.enum(["native-mesh", "native-curves"]),
+        representation: z.enum(["native-mesh", "native-curves", "ifc-direct-mesh"]),
       }),
     }),
   ),

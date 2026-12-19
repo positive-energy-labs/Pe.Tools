@@ -128,6 +128,7 @@ public sealed class SpaceStaging : IDisposable {
     private readonly List<SpaceStagedFile> _chunks = [];
     private SpaceStagedFile? _snapshot;
     private SpaceStagedFile? _scene;
+    private SpaceStagedFile? _ifcDirect;
     private bool _completed;
 
     private SpaceStaging(string token, string folder) => (this.Token, this.Folder) = (token, folder);
@@ -163,6 +164,14 @@ public sealed class SpaceStaging : IDisposable {
         return this._scene = this.WriteStreamed("scene.psc1", write);
     }
 
+    /// <summary>Streams private ephemeral direct-IFC reconciliation bindings into <c>ifc-direct.json</c> inside
+    /// the staging folder. The host verifies, reconciles behind <c>Pe.Space.Runner</c>, and deletes the folder;
+    /// zero paths appear in <see cref="SpaceStagingReceipt" /> or <c>snapshot.json</c>.</summary>
+    internal void IfcDirect(IfcDirectStagingManifest manifest) {
+        if (this._ifcDirect is not null) throw new InvalidOperationException("One ifc-direct manifest per staging.");
+        this._ifcDirect = this.WriteStreamed("ifc-direct.json", output => SpaceReplayProtocol.WriteJson(output, manifest));
+    }
+
     /// <summary>A scratch file inside this staging, deleted with it; never named in the receipt.</summary>
     public string Scratch(string name) => Path.Combine(this.Folder, name);
 
@@ -170,7 +179,7 @@ public sealed class SpaceStaging : IDisposable {
     public SpaceStagingReceipt? Complete() {
         if (this._snapshot is null && this._scene is null) return null;
         this._completed = true;
-        return new SpaceStagingReceipt(this.Token, this._snapshot, this._chunks.ToArray(), this._scene);
+        return new SpaceStagingReceipt(this.Token, this._snapshot, this._chunks.ToArray(), this._scene, this._ifcDirect);
     }
 
     public void Dispose() {

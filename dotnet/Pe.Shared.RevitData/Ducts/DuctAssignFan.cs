@@ -8,8 +8,12 @@ namespace Pe.Shared.RevitData.Ducts;
 // has no such check: a unit of another system becomes the base). `ducts.assign-fan.preview` runs the write and its read
 // back and rolls it back.
 
-/// <summary>SystemId is the MechanicalSystem; UnitId the mechanical equipment to make its base equipment.</summary>
-public sealed record DuctAssignFanRequest(long SystemId, long UnitId);
+/// <summary>
+///     SystemId is the MechanicalSystem; UnitId the mechanical equipment to make its base equipment. Expect is the
+///     evidence of the reads the proposal decided from (<see cref="DuctWriteExpect" />): without it, or on any difference
+///     the native guard finds, the write and its preview refuse before any transaction.
+/// </summary>
+public sealed record DuctAssignFanRequest(long SystemId, long UnitId, DuctWriteExpect? Expect = null);
 
 /// <summary>
 ///     Outcome: planned (preview), assigned, refused (Reason says why; nothing changed). Connector is the

@@ -511,10 +511,10 @@ const connectorsOf = (i: number) =>
     size: '12"ø',
     diameterIn: 12,
     direction: "bidirectional",
-    connectedTo:
+    peer:
       to && !(UNJOINED.has(to.id) && UNJOINED.has(ROWS[i]!.id))
-        ? { elementId: to.id, connector: end ? 1 : 2 }
-        : null,
+        ? { kind: "element" as const, target: { elementId: to.id, connector: end ? 1 : 2 } }
+        : { kind: "vacant" as const },
   }));
 
 const snapshot: DuctSnapshot = {

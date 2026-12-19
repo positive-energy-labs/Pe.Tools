@@ -2,6 +2,7 @@
 import { elementSubject } from "./work-subject.ts";
 import {
   DUCTS_CRITERIA_CELLS,
+  DUCTS_DEFAULT_CRITERIA,
   type DuctsCriteriaCell,
   type DuctsFirm,
   type DuctsInputs,
@@ -29,7 +30,7 @@ export const TEST_WALK: NonNullable<DuctSnapshot["walk"]> = {
   candidates: [],
   truncated: false,
   elapsedMs: 0,
-  unreadPeers: [],
+  uncoveredPeers: [],
 };
 
 /** Test-only: coverage of a snapshot whose one source, that walk, read every peer. */
@@ -79,14 +80,7 @@ export const TEST_SLOTS: DuctSnapshot["slots"] = {
 
 export const TEST_FIRM: DuctsFirm = {
   version: "test",
-  criteria: {
-    velocityLimitFpm: { supply: 900, return: 700 },
-    terminalDropInWg: 0.03,
-    autoJoinGapIn: 3,
-    healBoxIn: 36,
-    splitPolicy: "even",
-    allowanceInWg: { supply: 0, return: 0 },
-  },
+  criteria: structuredClone(DUCTS_DEFAULT_CRITERIA),
 };
 
 export interface InputsShorthand {
@@ -186,7 +180,31 @@ export function inputsFor(snapshot: CalcSnapshot, s: InputsShorthand = {}): Duct
  * empty list its numbers were certified under stated on it. Unstated, its coverage is `lost`.
  */
 export const withPeersRead = <S extends CalcSnapshot>(snapshot: S): S =>
-  snapshot.walk ? { ...snapshot, walk: { ...snapshot.walk, unreadPeers: [] } } : snapshot;
+  snapshot.walk ? { ...snapshot, walk: { ...snapshot.walk, uncoveredPeers: [] } } : snapshot;
+
+/**
+ * Test-only deterministic control assumption: historical captures taken before `DuctPeer` existed
+ * (2026-10/11) serialized `connectedTo: null` for both vacant and connected-but-unresolved ports
+ * and recorded no independent `IsConnected` flag. Saved JSON fixtures keep those ports `unresolved`
+ * (unknown vacancy); deterministic geometry replays state their vacancy assumption explicitly here
+ * and pair it with `withHealth(...)` (real C# `DuctHealth.Assess`). Live Revit 2025 classification
+ * remains UNPROVEN until the Windows desk runs.
+ */
+export const withAssumedVacantUnresolved = <S extends CalcSnapshot>(snapshot: S): S => ({
+  ...snapshot,
+  nodes: snapshot.nodes.map((n) => ({
+    ...n,
+    connectors: n.connectors.map((c) =>
+      c.peer.kind === "unresolved" ? { ...c, peer: { kind: "vacant" as const } } : c,
+    ),
+  })),
+  segments: snapshot.segments.map((s) => ({
+    ...s,
+    connectors: s.connectors.map((c) =>
+      c.peer.kind === "unresolved" ? { ...c, peer: { kind: "vacant" as const } } : c,
+    ),
+  })),
+});
 
 /**
  * Test-only: the same capture with one unit's connector directions swapped, the family as the network

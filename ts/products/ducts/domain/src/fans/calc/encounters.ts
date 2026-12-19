@@ -85,6 +85,14 @@ export function encountersOf(
         encounter: {
           fan: { unitId: fan.unitId, portIndex: fan.portIndex },
           host: { unitId: host.unitId, portIndex: host.portIndex },
+          ...(p.end.tiedFans && p.end.tiedFans.length > 1
+            ? {
+                tiedHosts: p.end.tiedFans.map((f) => ({
+                  unitId: f.unitId,
+                  portIndex: f.portIndex,
+                })),
+              }
+            : {}),
           ...at,
           side: p.side,
           verdict: ruled?.verdict ?? policy.verdict,

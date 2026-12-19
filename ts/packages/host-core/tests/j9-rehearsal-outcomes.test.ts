@@ -68,6 +68,10 @@ const makeStaging = () => {
           staged.delete(receipt.token);
           return { snapshot: files?.snapshot ?? null, chunks: [], scene: files?.scene ?? null };
         }),
+      discardToken: (token) =>
+        Effect.sync(() => {
+          staged.delete(token);
+        }),
     }),
   );
   /** A region captured inside the rehearsal group: same opening, a later (opaque) revision. */

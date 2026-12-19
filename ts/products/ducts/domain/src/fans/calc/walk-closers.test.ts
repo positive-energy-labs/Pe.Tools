@@ -1,5 +1,6 @@
 import { inputsFor, TEST_SLOTS } from "../../test-inputs.ts";
 import { expect, it } from "vite-plus/test";
+import { toCapture } from "../../capture.ts";
 import type { DuctSnapshot } from "../../types.ts";
 import { buildChain } from "./build.ts";
 import { withHealth } from "../../health.fixture.ts";
@@ -17,7 +18,9 @@ const port = (index: number, x: number, facing: number[], to: [number, number] |
     direction: "bidirectional",
     shape: "round",
     diameterIn: 8,
-    connectedTo: to ? { elementId: to[0], connector: to[1] } : null,
+    peer: to
+      ? { kind: "element", target: { elementId: to[0], connector: to[1] } }
+      : { kind: "vacant" },
   }) as Connector;
 
 function fixture(gapIn: number) {
@@ -64,7 +67,7 @@ function fixture(gapIn: number) {
 
 it("auto-joins exactly 3 inches, records sheet input and leg provenance, and obeys the settings threshold and rejection", () => {
   const snapshot = fixture(3);
-  const calcSnapshot1 = withHealth(snapshot);
+  const calcSnapshot1 = toCapture(withHealth(snapshot));
   const input = {
     roster: [],
     snapshot: calcSnapshot1,
@@ -79,22 +82,18 @@ it("auto-joins exactly 3 inches, records sheet input and leg provenance, and obe
   expect(chain.path!.blockerIds).toEqual([]);
   expect(
     chain.notes.some(
-      (i) => i.text.startsWith("auto-joined") && i.text.endsWith("across 3.000 in, default ≤3 in"),
+      (i) => i.text.startsWith("auto-joined") && i.text.includes("across 3.000 in, default ≤3 in"),
     ),
   ).toBe(true);
   expect(chain.legs["2:0>1"]!.lossSource.ref).toContain("auto-joined");
-  // The auto-join gap is a read tolerance (C#): the graph is measured under 2 in.
-  const smaller = walkFrom(
-    graphOf(withHealth(snapshot, { autoJoinGapIn: 2 })),
-    snapshot.nodes[0]!,
-    0,
-    {
-      roster: [],
-    },
-  );
+  // The auto-join gap is a TypeScript design criterion: the same capture decides differently at 2 in.
+  const smaller = walkFrom(graphOf(calcSnapshot1), snapshot.nodes[0]!, 0, {
+    roster: [],
+    criteria: { autoJoinGapIn: 2 },
+  });
   expect([...smaller.blockers.values()].some((b) => b.kind === "inferred-join")).toBe(true);
   expect(smaller.autoJoins).toEqual([]);
-  const rejected = walkFrom(graphOf(withHealth(snapshot)), snapshot.nodes[0]!, 0, {
+  const rejected = walkFrom(graphOf(toCapture(withHealth(snapshot))), snapshot.nodes[0]!, 0, {
     roster: [],
     rulings: [{ pair: ["1:1", "2:0"], verdict: "reject" }],
   });
@@ -107,8 +106,11 @@ it("beyond 3 inches and sideways ports remain inferred-join blockers; occupied t
     const snapshot = fixture(scenario === "far" ? 3.01 : 2);
     const target = snapshot.segments[1]!.connectors[0]!;
     if (scenario === "sideways") target.facing = [0, 1, 0];
-    if (scenario === "occupied") target.connectedTo = { elementId: 999, connector: 0 };
-    const walk = walkFrom(graphOf(withHealth(snapshot)), snapshot.nodes[0]!, 0, { roster: [] });
+    if (scenario === "occupied")
+      target.peer = { kind: "element", target: { elementId: 999, connector: 0 } };
+    const walk = walkFrom(graphOf(toCapture(withHealth(snapshot))), snapshot.nodes[0]!, 0, {
+      roster: [],
+    });
     expect(walk.autoJoins).toEqual([]);
     expect(walk.ends[0]!.end.kind).toBe("open-end");
     if (scenario !== "occupied")
@@ -124,8 +126,13 @@ it("beyond 3 inches and sideways ports remain inferred-join blockers; occupied t
 
 it("an open end names the nearest occupied connector or duct body, and says nothing nearby only when true", () => {
   const snapshot = fixture(12);
-  snapshot.segments[1]!.connectors[0]!.connectedTo = { elementId: 999, connector: 0 };
-  const near = walkFrom(graphOf(withHealth(snapshot)), snapshot.nodes[0]!, 0, { roster: [] });
+  snapshot.segments[1]!.connectors[0]!.peer = {
+    kind: "element",
+    target: { elementId: 999, connector: 0 },
+  };
+  const near = walkFrom(graphOf(toCapture(withHealth(snapshot))), snapshot.nodes[0]!, 0, {
+    roster: [],
+  });
   expect([...near.blockers.values()][0]!.detail).toMatch(
     /nearest candidate (.+ )?duct at 12\.000 in, occupied/,
   );
@@ -133,7 +140,10 @@ it("an open end names the nearest occupied connector or duct body, and says noth
   far.segments = [far.segments[0]!];
   far.nodes = [far.nodes[0]!];
   expect(
-    [...walkFrom(graphOf(withHealth(far)), far.nodes[0]!, 0, { roster: [] }).blockers.values()][0]!
-      .detail,
+    [
+      ...walkFrom(graphOf(toCapture(withHealth(far))), far.nodes[0]!, 0, {
+        roster: [],
+      }).blockers.values(),
+    ][0]!.detail,
   ).toContain("nothing within 36 in");
 });

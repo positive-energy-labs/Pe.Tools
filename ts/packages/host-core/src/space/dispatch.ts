@@ -29,6 +29,11 @@ import { FeedDepsNoopLayer } from "../reads/index.ts";
 import { NO_INPUTS, observedLabel } from "../selection/schema.ts";
 import { CheckpointHistory, RevitFleet, RevitRead, type FleetDocument } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
+import {
+  hasPrivateDirectIfcStaging,
+  reconcileStagedDirectIfc,
+  sanitizeDiagnostic,
+} from "./direct-ifc.ts";
 import { activeSet, capturesNow, liveModelState, type LiveModelState } from "./live-state.ts";
 import { SpaceObservations } from "./observations.ts";
 import { evidenceOf, ingestSpaceStaging } from "./staging.ts";
@@ -147,23 +152,28 @@ function captureRequestFromGap(
  * slices never accumulate or poison the completed observation.
  */
 const acquire = Effect.fn("Space.acquire")(function* (
-  open: FleetDocument,
+  state: LiveModelState,
   request: CaptureRequest,
   supersedes: readonly string[],
   pictureRound: number | null,
 ) {
+  const { open } = state;
   const read = yield* RevitRead;
   /** The captures this acquisition committed: the only ones it may vouch for as read now. */
   const acquired: string[] = [];
   let prevDeferred: number | null = null;
   let activeSupersedes = supersedes;
+  let forceNative = pictureRound === null;
   for (let slice = 0; slice < MAX_ACQUISITION_SLICES; slice++) {
-    const answer = yield* read
+    const sliceBudget = pictureRound === 0 && slice === 0 ? FIRST_PICTURE : SHORT_SLICE;
+    const representation = forceNative ? "native" : "prefer-direct";
+    let answer = yield* read
       .native("revit.detail.space-scene", {
         via: null,
         request: {
           ...request,
-          ...(pictureRound === 0 && slice === 0 ? FIRST_PICTURE : SHORT_SLICE),
+          ...sliceBudget,
+          ...(representation === "prefer-direct" ? { representation } : {}),
         },
         target: { kind: "document", ...open.act, session: open.sessionId },
       })
@@ -175,8 +185,62 @@ const acquire = Effect.fn("Space.acquire")(function* (
       yield* Effect.logInfo(
         `space.picture context=${request.contextRepresentation} slice=${slice + 1} totalMs=${work.cumulativeApiHoldMilliseconds} longestMs=${work.longestApiHoldMilliseconds}`,
       );
-    const ingested = yield* ingestSpaceStaging(answer.body as unknown, activeSupersedes);
-    const ingestedId = evidenceOf(ingested)?.observationId ?? null;
+
+    let ingestedId: string | null = null;
+    if (!forceNative && hasPrivateDirectIfcStaging(answer.body)) {
+      const ev = evidenceOf(answer.body);
+      const reconciled = yield* reconcileStagedDirectIfc({
+        rawStaging: ev?.staging,
+        state,
+        supersedes: activeSupersedes,
+      });
+      if (reconciled.kind === "reconciled") {
+        yield* Effect.logInfo(
+          `space.picture.direct-ifc route=${reconciled.route} observationId=${reconciled.observationId}`,
+        );
+        ingestedId = reconciled.observationId;
+      } else if (reconciled.kind === "stale") {
+        yield* Effect.logInfo(`space.picture.ifc-stale reason=${reconciled.reason}`);
+        break;
+      } else {
+        yield* Effect.logInfo(
+          `space.picture.ifc-fallback reason=${reconciled.fallbackReason} detail=${reconciled.reasons[0] ?? "none"}`,
+        );
+        forceNative = true;
+        answer = yield* read
+          .native("revit.detail.space-scene", {
+            via: null,
+            request: {
+              ...request,
+              ...sliceBudget,
+              representation: "native",
+            },
+            target: { kind: "document", ...open.act, session: open.sessionId },
+          })
+          .pipe(Effect.provide(FeedDepsNoopLayer));
+        const nativeWork = answer.body.scene?.work;
+        if (pictureRound !== null && nativeWork)
+          yield* Effect.logInfo(
+            `space.picture context=${request.contextRepresentation} slice=${slice + 1} totalMs=${nativeWork.cumulativeApiHoldMilliseconds} longestMs=${nativeWork.longestApiHoldMilliseconds}`,
+          );
+        const ingested = yield* ingestSpaceStaging(answer.body as unknown, activeSupersedes);
+        ingestedId = (evidenceOf(ingested)?.observationId as string | null) ?? null;
+      }
+    } else {
+      if (representation === "prefer-direct") {
+        const discoveryReasons = (
+          work as { directIfcFallbackReasons?: ReadonlyArray<string> } | undefined
+        )?.directIfcFallbackReasons;
+        if (discoveryReasons && discoveryReasons.length > 0) {
+          yield* Effect.logInfo(
+            `space.picture.ifc-fallback reason=${sanitizeDiagnostic(discoveryReasons.join(","))} detail=native-discovery-fallback`,
+          );
+        }
+      }
+      const ingested = yield* ingestSpaceStaging(answer.body as unknown, activeSupersedes);
+      ingestedId = (evidenceOf(ingested)?.observationId as string | null) ?? null;
+    }
+
     if (typeof ingestedId === "string" && ingestedId.length > 0) acquired.push(ingestedId);
 
     const parsed = sliceCompletenessSchema.safeParse(answer.body);
@@ -339,7 +403,7 @@ const askLive = Effect.fn("Space.askLive")(function* (
     attempted.add(key);
     if (conflict) repaired = true;
     for (const id of yield* acquire(
-      open,
+      state,
       capture,
       conflict ?? [],
       input.question.kind === "scene" ? round : null,

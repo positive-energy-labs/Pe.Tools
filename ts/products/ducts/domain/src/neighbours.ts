@@ -1,3 +1,4 @@
+import { peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 export type Hop = "same-classification" | "all";
@@ -66,11 +67,14 @@ export function neighboursOf(
     if (!boundary) continue;
     const sides = new Set(
       boundary.connectors
-        .filter((c) => c.connectedTo && open.has(c.connectedTo.elementId))
+        .filter((c) => {
+          const to = peerTarget(c);
+          return to != null && open.has(to.elementId);
+        })
         .map((c) => c.classification),
     );
     for (const port of boundary.connectors) {
-      const peer = port.connectedTo;
+      const peer = peerTarget(port);
       if (!peer || open.has(peer.elementId)) continue;
       if (
         boundary.kind === "equipment" &&
@@ -109,9 +113,10 @@ export function neighboursOf(
           continue;
         }
         for (const exit of element.connectors) {
-          if (exit === entry || !exit.connectedTo) continue;
+          const exitPeer = peerTarget(exit);
+          if (exit === entry || !exitPeer) continue;
           const ft = step.ft + (length || distance(entry.point, exit.point));
-          queue.push({ id: exit.connectedTo.elementId, port: exit.connectedTo.connector, ft });
+          queue.push({ id: exitPeer.elementId, port: exitPeer.connector, ft });
         }
       }
       if (!stub.size) continue;

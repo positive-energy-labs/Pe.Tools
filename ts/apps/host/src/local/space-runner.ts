@@ -6,7 +6,8 @@ import {
 } from "@pe/host-core";
 import { execHostFile, spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { Effect, Layer } from "effect";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 
@@ -37,6 +38,8 @@ export interface DesktopSpaceRunnerOptions {
   };
   /** Explicit runner command override for dev/test harnesses (never searched via PATH or cwd). */
   readonly command?: SpaceRunnerCommand;
+  /** Optional explicit separate-process IFC helper command for dev/test harnesses (never resolved via env vars, PATH, or cwd). */
+  readonly ifcHelper?: SpaceRunnerCommand;
   /** Optional private staging directory passed to `Pe.Space.Runner --serve --staging-root`. */
   readonly stagingRoot?: string;
   /** Default per-request execution timeout in milliseconds (bounded; defaults to 30_000). */
@@ -69,9 +72,11 @@ function isExistingFile(filePath: string): boolean {
   }
 }
 
-function resolveInstalledEntryFromManifest(
+function resolveInstalledPayloadEntry(
   root: string,
   manifestPath: string,
+  payloadName: string,
+  subdir: string,
 ): string | SpaceRunnerError {
   let manifest: PayloadsManifest;
   try {
@@ -82,10 +87,10 @@ function resolveInstalledEntryFromManifest(
       `Installed root '${root}' has unreadable product.payloads.json: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  const spacePayload = Array.isArray(manifest.payloads)
-    ? manifest.payloads.find((p) => p?.type === "VersionedApp" && p?.name === "space")
+  const payload = Array.isArray(manifest.payloads)
+    ? manifest.payloads.find((p) => p?.type === "VersionedApp" && p?.name === payloadName)
     : undefined;
-  const entry = typeof spacePayload?.entry === "string" ? spacePayload.entry.trim() : "";
+  const entry = typeof payload?.entry === "string" ? payload.entry.trim() : "";
   if (
     !entry ||
     isAbsolute(entry) ||
@@ -95,15 +100,64 @@ function resolveInstalledEntryFromManifest(
   ) {
     return runnerErr(
       "unavailable",
-      `Installed root '${root}' product.payloads.json is missing a valid VersionedApp:space entry.`,
+      `Installed root '${root}' product.payloads.json is missing a valid VersionedApp:${payloadName} entry.`,
     );
   }
-  const installedExe = resolve(root, "bin", "space", entry);
+  const installedExe = resolve(root, "bin", subdir, entry);
   const rel = relative(root, installedExe);
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
-    return runnerErr("unavailable", `Resolved space runner path escapes installed root '${root}'.`);
+    return runnerErr(
+      "unavailable",
+      `Resolved ${payloadName} path escapes installed root '${root}'.`,
+    );
   }
   return installedExe;
+}
+
+/**
+ * Resolve the optional separate-process IfcOpenShell helper command without EVER reading
+ * environment variables, searching `PATH`, or reading `cwd`.
+ * - Explicit programmatic `ifcHelper`: requires an absolute path to an existing file.
+ * - Installed lane: resolves ONLY `<installedRoot>/product.payloads.json` `VersionedApp:ifc-helper`
+ *   under `<installedRoot>/bin/ifc-helper/<entry>` (and for `.py` scripts requires a co-located
+ *   bundled Python executable inside `<installedRoot>/bin/ifc-helper/`).
+ * - Returns `null` when unavailable so `Pe.Space.Runner` runs C# fast-path + explicit native fallback.
+ */
+export function resolveIfcHelperCommand(
+  options: Pick<DesktopSpaceRunnerOptions, "config" | "ifcHelper">,
+): SpaceRunnerCommand | null {
+  if (options.ifcHelper) {
+    const exe = options.ifcHelper.executable;
+    if (!exe || !isAbsolute(exe) || !isExistingFile(exe)) return null;
+    return { executable: exe, args: options.ifcHelper.args ?? [] };
+  }
+
+  const config = options.config;
+  if (!config || config.lane !== "installed") return null;
+  if (!config.installedRoot || !isAbsolute(config.installedRoot)) return null;
+
+  const root = resolve(config.installedRoot);
+  const manifestPath = join(root, "product.payloads.json");
+  if (!isExistingFile(manifestPath)) return null;
+
+  const entryPath = resolveInstalledPayloadEntry(root, manifestPath, "ifc-helper", "ifc-helper");
+  if (entryPath instanceof SpaceRunnerError || !isExistingFile(entryPath)) return null;
+
+  if (entryPath.toLowerCase().endsWith(".py")) {
+    const helperDir = resolve(root, "bin", "ifc-helper");
+    const bundledPythons =
+      process.platform === "win32"
+        ? [join(helperDir, "python", "python.exe"), join(helperDir, "python.exe")]
+        : [join(helperDir, "python", "bin", "python3"), join(helperDir, "python3")];
+    const runtime = bundledPythons.find((candidate) => {
+      const rel = relative(helperDir, candidate);
+      return !!rel && !rel.startsWith("..") && !isAbsolute(rel) && isExistingFile(candidate);
+    });
+    if (!runtime) return null;
+    return { executable: runtime, args: ["-I", entryPath] };
+  }
+
+  return { executable: entryPath, args: [] };
 }
 
 /**
@@ -155,7 +209,7 @@ export function resolveSpaceRunnerExecutable(
           `Installed root '${root}' is missing product.payloads.json; refusing to search PATH or cwd.`,
         );
       }
-      const resolvedExe = resolveInstalledEntryFromManifest(root, manifestPath);
+      const resolvedExe = resolveInstalledPayloadEntry(root, manifestPath, "space", "space");
       if (resolvedExe instanceof SpaceRunnerError) return resolvedExe;
       if (!isExistingFile(resolvedExe)) {
         return runnerErr("unavailable", `Installed Pe.Space.Runner not found at '${resolvedExe}'.`);
@@ -376,6 +430,7 @@ type FrameOutcome =
   | { readonly ok: false; readonly error: SpaceRunnerError };
 
 interface ServeProcess {
+  readonly ownedHelperScratchDir: string | null;
   readonly isClosed: () => boolean;
   readonly sendRequest: (
     frame: Uint8Array,
@@ -388,13 +443,28 @@ interface ServeProcess {
 function spawnServeProcess(
   command: SpaceRunnerCommand,
   stagingRoot: string | undefined,
+  ifcHelper: SpaceRunnerCommand | null,
   onSpawn?: (pid: number) => void,
 ): ServeProcess {
   const baseArgs = command.args ?? [];
+  const ownedHelperScratchDir =
+    stagingRoot && ifcHelper && !baseArgs.includes("--ifc-helper-scratch-dir")
+      ? join(stagingRoot, ".ifc-helper", `runner-${randomUUID()}`)
+      : null;
+  const helperCliArgs =
+    ifcHelper && !baseArgs.includes("--ifc-helper")
+      ? [
+          "--ifc-helper",
+          ifcHelper.executable,
+          ...(ifcHelper.args ?? []).flatMap((a) => ["--ifc-helper-arg", a]),
+          ...(ownedHelperScratchDir ? ["--ifc-helper-scratch-dir", ownedHelperScratchDir] : []),
+        ]
+      : [];
   const args = [
     ...baseArgs,
     ...(baseArgs.includes("--serve") ? [] : ["--serve"]),
     ...(stagingRoot && !baseArgs.includes("--staging-root") ? ["--staging-root", stagingRoot] : []),
+    ...helperCliArgs,
   ];
 
   let closed = false;
@@ -525,6 +595,7 @@ function spawnServeProcess(
   });
 
   return {
+    ownedHelperScratchDir,
     isClosed: () => closed,
     sendRequest(frame, timeoutMs, signal) {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -650,6 +721,7 @@ function createPersistentSpaceRunnerWorker(options: DesktopSpaceRunnerOptions) {
       }
 
       const command = yield* resolveSpaceRunnerExecutable(options);
+      const ifcHelper = resolveIfcHelperCommand(options);
       const frame = yield* encodeSpaceReplayFrame(request.request, request.chunks);
 
       const outcome = yield* Effect.callback<FrameOutcome>((resume) => {
@@ -687,7 +759,7 @@ function createPersistentSpaceRunnerWorker(options: DesktopSpaceRunnerOptions) {
                 );
                 return;
               }
-              active = spawnServeProcess(command, stagingRoot, options.onSpawn);
+              active = spawnServeProcess(command, stagingRoot, ifcHelper, options.onSpawn);
             }
 
             const proc = active;
@@ -695,6 +767,7 @@ function createPersistentSpaceRunnerWorker(options: DesktopSpaceRunnerOptions) {
             cancelCurrent = async () => {
               if (active === proc) active = null;
               await call.cancel();
+              cleanupOwnedHelperScratch(proc.ownedHelperScratchDir);
             };
             const result = await call.promise;
             if (interrupted) return;
@@ -705,6 +778,7 @@ function createPersistentSpaceRunnerWorker(options: DesktopSpaceRunnerOptions) {
               return;
             }
             if (active === proc) active = null;
+            cleanupOwnedHelperScratch(proc.ownedHelperScratchDir);
             if (result.error.code === "failed" || result.error.code === "invalid") {
               consecutiveCrashes++;
             }
@@ -744,10 +818,24 @@ function createPersistentSpaceRunnerWorker(options: DesktopSpaceRunnerOptions) {
     closed = true;
     const proc = active;
     active = null;
-    if (proc) await proc.closeGracefully();
+    if (proc) {
+      await proc.closeGracefully();
+      cleanupOwnedHelperScratch(proc.ownedHelperScratchDir);
+    }
   };
 
   return { replay, shutdown };
+}
+
+/** Remove ONLY this Runner instance's owned `.ifc-helper/runner-<uuid>` scratch directory once it has exited.
+ *  Never touches sibling runs' scratch folders inside the shared `.ifc-helper` root. */
+function cleanupOwnedHelperScratch(ownedScratchDir: string | null): void {
+  if (!ownedScratchDir) return;
+  try {
+    rmSync(ownedScratchDir, { recursive: true, force: true });
+  } catch {
+    // Best-effort cleanup; host sweeps stale staging folders on next boot.
+  }
 }
 
 /** Desktop `SpaceRunner` Layer backed by one persistent `Pe.Space.Runner --serve` child process with bounded crash recovery. */

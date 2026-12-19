@@ -5,6 +5,7 @@ using NJsonSchema;
 using NJsonSchema.Generation;
 using NJsonSchema.NewtonsoftJson.Generation;
 using Pe.Shared.RevitData;
+using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.StorageRuntime.Capabilities;
 using System.Collections.Concurrent;
 using System.Reflection;
@@ -27,7 +28,7 @@ public static class BridgeOpSchemaGenerator {
         FlattenInheritanceHierarchy = true,
         // Honor C# nullable annotations: string stays non-nullable, string? becomes ["string","null"].
         DefaultReferenceTypeNullHandling = ReferenceTypeNullHandling.NotNull,
-        SchemaProcessors = { new ExplicitNullability() },
+        SchemaProcessors = { new ExplicitNullability(), new DuctPeerDiscriminatedSchema() },
         SerializerSettings = new JsonSerializerSettings {
             NullValueHandling = NullValueHandling.Ignore,
             ContractResolver = new DefaultContractResolver {
@@ -61,6 +62,48 @@ public static class BridgeOpSchemaGenerator {
                 else
                     schema.Type |= JsonObjectType.Null;
             }
+        }
+    }
+
+    // Enforce the DuctPeer discriminated invariant at the wire schema boundary:
+    // vacant/unresolved forbid target (absent or null); element/excluded require a DuctRef target.
+    private sealed class DuctPeerDiscriminatedSchema : ISchemaProcessor {
+        public void Process(SchemaProcessorContext context) {
+            if (context.ContextualType.Type != typeof(DuctPeer))
+                return;
+            var ductRefSchema = context.Generator.Generate(typeof(DuctRef), context.Resolver);
+            var schema = context.Schema;
+            schema.Properties.Clear();
+            schema.RequiredProperties.Clear();
+            schema.Type = JsonObjectType.None;
+            schema.AllowAdditionalProperties = true;
+            schema.OneOf.Clear();
+
+            var targetless = new JsonSchema {
+                Type = JsonObjectType.Object,
+                AllowAdditionalProperties = false
+            };
+            var targetlessKind = new JsonSchemaProperty { Type = JsonObjectType.String };
+            targetlessKind.Enumeration.Add("vacant");
+            targetlessKind.Enumeration.Add("unresolved");
+            targetless.Properties["kind"] = targetlessKind;
+            targetless.Properties["target"] = new JsonSchemaProperty { Type = JsonObjectType.Null };
+            targetless.RequiredProperties.Add("kind");
+
+            var targeted = new JsonSchema {
+                Type = JsonObjectType.Object,
+                AllowAdditionalProperties = false
+            };
+            var targetedKind = new JsonSchemaProperty { Type = JsonObjectType.String };
+            targetedKind.Enumeration.Add("element");
+            targetedKind.Enumeration.Add("excluded");
+            targeted.Properties["kind"] = targetedKind;
+            targeted.Properties["target"] = new JsonSchemaProperty { Reference = ductRefSchema };
+            targeted.RequiredProperties.Add("kind");
+            targeted.RequiredProperties.Add("target");
+
+            schema.OneOf.Add(targetless);
+            schema.OneOf.Add(targeted);
         }
     }
 

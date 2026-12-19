@@ -44,12 +44,12 @@ export const connOf = (
   shape: "round",
   size: "",
   direction: "bidirectional",
-  connectedTo:
+  peer:
     to == null
-      ? null
+      ? { kind: "vacant" }
       : typeof to === "number"
-        ? { elementId: to, connector: 1 }
-        : { elementId: to[0], connector: to[1] },
+        ? { kind: "element", target: { elementId: to, connector: 1 } }
+        : { kind: "element", target: { elementId: to[0], connector: to[1] } },
   ...over,
 });
 
@@ -155,5 +155,28 @@ export const snapshotOf = (over: Partial<DuctSnapshot> = {}): DuctSnapshot => ({
   layers: [],
   systems: [],
   slots,
+  ...over,
+});
+
+export type Evidence = NonNullable<DuctSnapshot["evidence"]>;
+
+/**
+ * A read's native evidence as `DuctWritePreflight.Read` seals it: the authoritative bounds, an opening, and the given
+ * facts. TypeScript never checks the digest; native code does, so a fixture's digest only has to be well formed.
+ */
+export const evidenceOf = (over: Partial<Evidence> = {}): Evidence => ({
+  version: 1,
+  opening: {
+    key: "fixture",
+    source: "fixture",
+    fence: { incarnationId: "fixture", openId: "fixture", keyEpoch: 1 },
+    revision: 1,
+  },
+  store: "absent",
+  bounds: { envelopeIn: 60, maxElements: 5000 },
+  roots: { origins: [], seeds: [], systems: [], cohorts: [], walk: false, continue: false },
+  facts: [],
+  omissions: [],
+  digest: "0".repeat(64),
   ...over,
 });

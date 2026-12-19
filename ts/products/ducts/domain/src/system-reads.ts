@@ -5,6 +5,8 @@
  * before; "read every system" walks the rest of the roster a few systems per read.
  */
 import { fanSystems } from "@pe/ducts-contract/fan-scope.neutral";
+import { toCapture, type Capture } from "./capture.ts";
+import { peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 /**
@@ -21,13 +23,14 @@ export function portWalkSystems(
   const unit = snapshot.nodes.find((node) => node.id === unitId);
   const startPort = unit?.connectors.find((connector) => connector.index === portIndex);
   if (!startPort) return fanSystems(snapshot, roster);
-  if (!startPort.connectedTo) return [];
+  const startPeer = peerTarget(startPort);
+  if (!startPeer) return [];
 
   const nodesById = new Map(snapshot.nodes.map((node) => [node.id, node]));
   const segmentsById = new Map(snapshot.segments.map((segment) => [segment.id, segment]));
   const visited = new Set<number>([unitId]);
   const reachedSegments: DuctSnapshot["segments"][number][] = [];
-  const queue: number[] = [startPort.connectedTo.elementId];
+  const queue: number[] = [startPeer.elementId];
 
   while (queue.length > 0) {
     const id = queue.shift()!;
@@ -37,8 +40,9 @@ export function portWalkSystems(
     if (segment) {
       reachedSegments.push(segment);
       for (const connector of segment.connectors) {
-        if (connector.connectedTo && !visited.has(connector.connectedTo.elementId)) {
-          queue.push(connector.connectedTo.elementId);
+        const peer = peerTarget(connector);
+        if (peer && !visited.has(peer.elementId)) {
+          queue.push(peer.elementId);
         }
       }
       continue;
@@ -46,8 +50,9 @@ export function portWalkSystems(
     const node = nodesById.get(id);
     if (node) {
       for (const connector of node.connectors) {
-        if (connector.connectedTo && !visited.has(connector.connectedTo.elementId)) {
-          queue.push(connector.connectedTo.elementId);
+        const peer = peerTarget(connector);
+        if (peer && !visited.has(peer.elementId)) {
+          queue.push(peer.elementId);
         }
       }
     }
@@ -143,11 +148,16 @@ type Walk = NonNullable<Coverage["walk"]>;
  * element (`connector` -1), so `coverageOf` reads it as lost for every fan; `complete: false` alone
  * was disowned once the reach named another fan's peer.
  */
-export const BLIND_PART = { elementId: -1, connector: -1 };
+export const BLIND_PART = {
+  ref: { elementId: -1, connector: -1 },
+  reason: "read-failed" as const,
+};
 const refKey = (p: { elementId: number; connector: number }) => `${p.elementId}:${p.connector}`;
+const uncoveredKey = (u: { ref: { elementId: number; connector: number }; reason: string }) =>
+  `${u.ref.elementId}:${u.ref.connector}:${u.reason}`;
 /**
  * Coverage over several reads, in the wire shape `coverageOf` (sheet/coverage.ts) reads back as the
- * `read`/`lost` union, so no part's loss can merge away (P-021, P-012, P-033): unread peers union, a
+ * `read`/`lost` union, so no part's loss can merge away (P-021, P-012, P-033): uncovered peers union, a
  * walk is truncated if any part's was and keeps every part's candidates and counts, a reach is
  * complete only if every part's was, and a part carrying neither walk nor reach makes the merged
  * reach incomplete and leaves `BLIND_PART` in it. The last part's walk identity (`startId`) stands.
@@ -168,7 +178,7 @@ export function mergeCoverage(parts: readonly Coverage[]): Coverage {
             candidates: byKey([...a.candidates, ...w.candidates], refKey),
             truncated: a.truncated || w.truncated,
             elapsedMs: a.elapsedMs + w.elapsedMs,
-            unreadPeers: byKey([...a.unreadPeers, ...w.unreadPeers], refKey),
+            uncoveredPeers: byKey([...a.uncoveredPeers, ...w.uncoveredPeers], uncoveredKey),
           }
         : w,
     undefined,
@@ -179,9 +189,9 @@ export function mergeCoverage(parts: readonly Coverage[]): Coverage {
       reaches.length || blind
         ? {
             complete: !blind && reaches.every((r) => r.complete),
-            unreadPeers: byKey(
-              [...reaches.flatMap((r) => r.unreadPeers), ...(blind ? [BLIND_PART] : [])],
-              refKey,
+            uncoveredPeers: byKey(
+              [...reaches.flatMap((r) => r.uncoveredPeers), ...(blind ? [BLIND_PART] : [])],
+              uncoveredKey,
             ),
           }
         : parts.at(-1)?.reach,
@@ -189,12 +199,11 @@ export function mergeCoverage(parts: readonly Coverage[]): Coverage {
 }
 
 /**
- * Several `systems` reads as one snapshot, later parts winning. Elements, groups, flows, issues and
- * systems join by id, so a group two reads share (each answers it whole) counts once.
- * ponytail: layer coverage and an airflow candidate's document-wide have/of are sums, so a group
- * two reads share counts twice there; per-group coverage, which a chosen system reads, is exact.
+ * Merge multiple snapshots into one raw (uncaptured) snapshot, later parts winning.
+ * Callers that need to adjust `document` before canonicalizing (e.g. `mergeFar`) use this so
+ * `toCapture(...)` runs exactly once.
  */
-export function mergeSnapshots(parts: readonly DuctSnapshot[]): DuctSnapshot | null {
+export function mergeSnapshotsRaw(parts: readonly DuctSnapshot[]): DuctSnapshot | null {
   const last = parts.at(-1);
   if (!last) return null;
   if (parts.length === 1) return last;
@@ -252,4 +261,12 @@ export function mergeSnapshots(parts: readonly DuctSnapshot[]): DuctSnapshot | n
     airflowCandidates: mergeCandidates(parts.map((p) => p.airflowCandidates)),
     fanFlowCandidates: mergeCandidates(parts.map((p) => p.fanFlowCandidates)),
   };
+}
+
+/**
+ * Several `systems` reads as one canonical Capture, later parts winning.
+ */
+export function mergeSnapshots(parts: readonly DuctSnapshot[]): Capture<DuctSnapshot> | null {
+  const merged = mergeSnapshotsRaw(parts);
+  return merged ? toCapture(merged) : null;
 }

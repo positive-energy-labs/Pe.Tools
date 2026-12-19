@@ -28,6 +28,7 @@ public static class DuctFanAssigner {
         OperationScope? scope = null,
         CancellationToken cancellationToken = default
     ) {
+        if (DuctWritePreflight.Refusal(doc, request) is { } guard) return RefusedResult(doc, request, preview, guard);
         if (preview) {
             var execution = Rehearse(doc, request, new RehearsalRunSpec(
                 Name: "ducts.assign-fan.preview",
@@ -40,12 +41,8 @@ public static class DuctFanAssigner {
                 throw new OperationCanceledException(execution.Outcome.Reason, cancellationToken);
             if (execution.Outcome.State == RehearsalState.Incident)
                 throw new InvalidOperationException(execution.Outcome.Reason ?? "Fan assignment preview restoration was uncertain.");
-            if (execution.Outcome.State == RehearsalState.Refused) {
-                var sys = doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem;
-                var sysBefore = sys is null ? null : DuctSnapshots.RevitSystem(sys);
-                return new DuctAssignFanResult(true, request.SystemId, request.UnitId, "refused",
-                    execution.Outcome.Reason ?? "Rehearsal refused by legality gate.", null, null, sysBefore, null);
-            }
+            if (execution.Outcome.State == RehearsalState.Refused)
+                return RefusedResult(doc, request, true, execution.Outcome.Reason ?? "Rehearsal refused by legality gate.");
             return execution.Value!;
         }
 
@@ -84,6 +81,12 @@ public static class DuctFanAssigner {
                 var region = captureRegion?.Invoke(ctx, result);
                 return new RehearsalReadings<DuctAssignFanResult>(result, systems, region);
             });
+    }
+
+    internal static DuctAssignFanResult RefusedResult(Document doc, DuctAssignFanRequest request, bool preview, string reason) {
+        var system = doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem;
+        return new DuctAssignFanResult(preview, request.SystemId, request.UnitId, "refused", reason, null, null,
+            system is null ? null : DuctSnapshots.RevitSystem(system), null);
     }
 
     internal static string ComputeRecipeSha(DuctAssignFanRequest request) =>
@@ -157,7 +160,7 @@ public static class DuctFanAssigner {
             throw new Refused($"{Label(unit)} is {unit.Category?.Name ?? "no category"}, not mechanical equipment");
         var ports = DuctSnapshots.HvacConnectors(unit).Where(c => c.ConnectorType == ConnectorType.End).ToList();
         if (ports.Count == 0) throw new Refused($"{Label(unit)} has no duct connector");
-        var sameClass = ports.Where(c => Try(() => (DuctSystemType?)c.DuctSystemType) == system.SystemType).ToList();
+        var sameClass = ports.Where(c => ClassOf(c) == system.SystemType).ToList();
         if (sameClass.Count == 0)
             throw new Refused($"{Label(unit)} has no {Word(system.SystemType)} port (its ports are {string.Join(", ", ports.Select(c => Word(c.DuctSystemType)).Distinct())}); {system.Name} is {Word(system.SystemType)}");
         var members = sameClass.Where(c => SystemOf(c) == system.Id.Value()).ToList();
@@ -196,10 +199,30 @@ public static class DuctFanAssigner {
         return $"{read.Name}: base equipment {Label(read.BaseEquipment!)} (connector {port.Id}), name, type and {Word(kind)} unchanged, {after.CriticalPathLossInWg?.ToString("0.###") ?? "no"} in-wg critical path";
     }
 
-    private static IEnumerable<Connector> Partners(Connector c) =>
+    /// <summary>The connectors joined to <paramref name="c" /> on other elements; the duct evidence binds each one's system (DuctEvidenceModel).</summary>
+    internal static IEnumerable<Connector> Partners(Connector c) =>
         c.IsConnected ? c.AllRefs.Cast<Connector>().Where(r => r.Owner.Id != c.Owner.Id) : [];
 
-    private static long? SystemOf(Connector c) => Try(() => c.MEPSystem?.Id.Value());
+    /// <summary>
+    ///     The system <paramref name="c" /> is in, or null when it is in none. Revit failing to say is not "none": the
+    ///     port could then be neither picked nor proven unrelated, so the assignment refuses (raze MAP R4, decision.md §3).
+    /// </summary>
+    internal static long? SystemOf(Connector c) {
+        try {
+            return c.MEPSystem?.Id.Value();
+        } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) {
+            throw new Refused($"Revit could not say which system connector {c.Owner.Id.Value()}:{c.Id} is in ({ex.Message}), so the port can be neither picked nor proven unrelated; read the model again or pick the base in Revit");
+        }
+    }
+
+    /// <summary>The port's air classification; a classification Revit fails to give refuses, never reads as another class.</summary>
+    private static DuctSystemType ClassOf(Connector c) {
+        try {
+            return c.DuctSystemType;
+        } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) {
+            throw new Refused($"Revit could not give connector {c.Owner.Id.Value()}:{c.Id}'s air classification ({ex.Message}), so it cannot be proven unrelated; read the model again or pick the base in Revit");
+        }
+    }
 
     /// <summary>The firm tag (PE_G___TagInstance), else Mark, else the type name, with the id.</summary>
     private static string Label(Element e) {

@@ -253,6 +253,10 @@ public static partial class SpaceReplay {
 
         var activeSources = ctx.ActiveSources(filter);
         var result = ctx.ClassifyPoints(activeSources, filter, [point]);
+        if (!ctx.IsNativeVerified && result.Verdict == PointContainmentVerdict.Outside) {
+            result = new ContainmentCheckResult(PointContainmentVerdict.Unknown, null, null,
+                "Direct IFC geometry is not native-verified; native Revit containment check is required before certifying OUTSIDE.");
+        }
         var categories = activeSources.SelectMany(s => s.Rows)
             .Where(r => r.Box.Contains(point))
             .Select(r => r.Category)
@@ -397,13 +401,16 @@ public static partial class SpaceReplay {
         static bool SatisfiesFocusDetail(PlacedElementRef el, SceneContextRepresentation mode) => mode switch {
             SceneContextRepresentation.Overview =>
                 el.Run is not null || el.OrientedBox is not null || el.HostBox is not null
-                || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial,
+                || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial
+                || (el.Outcome == AcquisitionOutcome.Approximate && el.ChunkSha256 is { Length: > 0 }),
             SceneContextRepresentation.None =>
                 el.Run is not null || el.OrientedBox is { Frame: SceneBoxFrame.Symbol }
-                || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial,
+                || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial
+                || (el.Outcome == AcquisitionOutcome.Approximate && el.ChunkSha256 is { Length: > 0 }),
             _ =>
                 el.Run is not null
                 || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial
+                || (el.Outcome == AcquisitionOutcome.Approximate && el.ChunkSha256 is { Length: > 0 })
         };
 
         Aabb? linkedReach = null;

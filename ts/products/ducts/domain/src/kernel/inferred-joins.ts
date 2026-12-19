@@ -1,16 +1,74 @@
 /**
  * Join candidates for one open connector, read from the snapshot's model health (ducts LEDGER
- * 2026-10-29: C# owns model health). The C# producer (`DuctHealth.cs`) measures each open end's
- * neighbourhood once, under the read's tolerances (`snapshot.tolerances`: the candidate box and the
- * auto-join gap, one home); this module only reads those measurements and applies a person's
- * rulings and the walk's air class. Nothing here measures geometry.
+ * 2026-10-29: C# owns raw physical measurement; TypeScript owns every engineering threshold).
+ * The C# producer (`DuctHealth.cs`) measures each open end's neighbourhood within `candidateBoxIn`
+ * once, emitting signed axial/lateral offsets and partner vacancy; this module derives geometric
+ * predicates (`isOpposed`, `isAligned`, `autoJoinRule`) and applies a person's rulings and air class.
  */
+import { DUCTS_DEFAULT_CRITERIA, type DuctsCriteriaLayer } from "@pe/ducts-contract/duct-inputs";
 import type { DuctSnapshot } from "../types.ts";
 
 type Node = DuctSnapshot["nodes"][number];
 type Segment = DuctSnapshot["segments"][number];
 export type Element = Node | Segment;
 export type Near = NonNullable<DuctSnapshot["issues"][number]["near"]>;
+
+/** Two outward axes with a cosine at or below minus this are opposed. */
+export const OPPOSED_COS = 0.9;
+/** The most an aligned partner may sit off the open end's axis, in. */
+export const ALIGNED_LATERAL_IN = 0.5;
+/** Small negative axial tolerance for aligned ports, in (mirrors former C# axialFt >= -1e-6 ft). */
+export const ALIGNED_AXIAL_EPS_IN = 12e-6;
+
+export type Peer = DuctSnapshot["nodes"][number]["connectors"][number]["peer"];
+export type PeerRef = NonNullable<Peer["target"]>;
+
+/** Single typed vacancy test: true ONLY when Revit positively confirmed IsConnected == false. */
+export const isVacant = (c: { peer: Peer }): boolean => c.peer.kind === "vacant";
+
+/** Resolved walkable element peer ref, or null for vacant / unresolved / excluded connectors. */
+export const peerTarget = (c: { peer: Peer }): PeerRef | null =>
+  c.peer.kind === "element" ? (c.peer.target ?? null) : null;
+
+/** True when Revit reports the connector connected to an unresolved or excluded (non-walkable) peer. */
+export const isUncoveredPeer = (c: { peer: Peer }): boolean =>
+  c.peer.kind === "unresolved" || c.peer.kind === "excluded";
+
+export const isOpposed = (facingDot: number | null | undefined): boolean =>
+  facingDot != null && facingDot <= -OPPOSED_COS;
+
+export const isAligned = (port: {
+  facingDot?: number | null;
+  axialIn?: number | null;
+  lateralIn?: number | null;
+}): boolean =>
+  isOpposed(port.facingDot) &&
+  port.axialIn != null &&
+  port.axialIn >= -ALIGNED_AXIAL_EPS_IN &&
+  port.lateralIn != null &&
+  port.lateralIn <= ALIGNED_LATERAL_IN;
+
+/** The walk, its explanations and the inbox all evaluate the same measured ports. */
+export function autoJoinRule(criteria: DuctsCriteriaLayer = {}, searchedIn?: number | null) {
+  const { autoJoinGapIn: gap = DUCTS_DEFAULT_CRITERIA.autoJoinGapIn } = criteria;
+  const ref = `auto-join gap ${gap} in exceeds capture search box ${searchedIn} in`;
+  return {
+    accepts: (port: Near["ports"][number] | JoinCandidate) =>
+      port.partnerVacant && isOpposed(port.facingDot) && port.gapIn <= gap,
+    note: `default ≤${gap} in`,
+    requirement: `default auto-join requires vacant opposed ports within ${gap} in`,
+    searchBoundExceeded:
+      searchedIn != null && gap > searchedIn
+        ? {
+            requestedIn: gap,
+            searchedIn,
+            ref,
+            detail: `${ref}; partners beyond ${searchedIn} in were not searched`,
+            note: `re-read with candidateBoxIn >= ${gap} in, or lower autoJoinGapIn to <= ${searchedIn} in`,
+          }
+        : undefined,
+  };
+}
 
 export const connectorKey = (id: number, index: number) => `${id}:${index}`;
 /** An air classification as connectors spell it (`SupplyAir`); null when none or undefined. */
@@ -48,12 +106,18 @@ export interface JoinCandidate {
   gapIn: number;
   /** cos between the two outward axes (end-to-end, collar) or the axis and a capped end's normal (tap); null without an axis. */
   facingDot: number | null;
+  /** Signed axial offset along self's outward axis, in (positive ahead, negative behind/overlapping); null without an axis or on faces. */
+  axialIn: number | null;
+  /** Nonnegative perpendicular offset off self's outward axis, in; null without an axis or on faces. */
+  lateralIn: number | null;
+  /** Physical Revit connector state of the partner port (true when unconnected). */
+  partnerVacant: boolean;
   /** Whether the two sides state different air classifications; such a join needs an accept ruling. */
   crossing: boolean;
-  /** C#'s measure: the outward axes are opposed. */
+  /** Derived in TS from `facingDot <= -OPPOSED_COS`. */
   opposed: boolean;
-  /** C#'s near miss: vacant, opposed and within the read's auto-join gap. */
-  autoJoin: boolean;
+  /** Derived in TS from `isAligned`. */
+  aligned: boolean;
   atFt?: number;
   point?: number[];
   /** Set by `applyConnectorPairRulings`: a person accepted it. */
@@ -78,7 +142,7 @@ export function candidatesOf(
   const out: JoinCandidate[] = [];
   for (const p of near?.ports ?? []) {
     const c = port(g, p.elementId, p.connector);
-    if (!c || c.connectedTo || c.point.length !== 3) continue;
+    if (!c || !isVacant(c) || !p.partnerVacant || c.point.length !== 3) continue;
     const k = connectorKey(p.elementId, p.connector);
     const [a, b] =
       from.id < p.elementId || (from.id === p.elementId && from.index < p.connector)
@@ -92,9 +156,12 @@ export function candidatesOf(
       pair: [a, b],
       gapIn: p.gapIn,
       facingDot: p.facingDot ?? null,
+      axialIn: p.axialIn ?? null,
+      lateralIn: p.lateralIn ?? null,
+      partnerVacant: p.partnerVacant,
       crossing: differ(from.cls, classOf(c.classification)),
-      opposed: p.opposed,
-      autoJoin: p.autoJoin,
+      opposed: isOpposed(p.facingDot),
+      aligned: isAligned(p),
     });
   }
   for (const f of near?.faces ?? []) {
@@ -111,9 +178,12 @@ export function candidatesOf(
         pair: pairOf(from.k, connectorKey(f.elementId, f.connector!)),
         gapIn: f.gapIn,
         facingDot: f.facingDot ?? null,
+        axialIn: null,
+        lateralIn: null,
+        partnerVacant: isVacant(c),
         crossing: differ(from.cls, classOf(c.classification)),
-        opposed: f.opposed,
-        autoJoin: false,
+        opposed: isOpposed(f.facingDot),
+        aligned: false,
       });
       continue;
     }
@@ -126,9 +196,12 @@ export function candidatesOf(
       pair: [from.k, String(f.elementId)],
       gapIn: f.gapIn,
       facingDot: f.facingDot ?? null,
+      axialIn: null,
+      lateralIn: null,
+      partnerVacant: false,
       crossing: differ(from.cls, segmentClass(target)),
-      opposed: f.opposed,
-      autoJoin: false,
+      opposed: isOpposed(f.facingDot),
+      aligned: false,
       atFt: f.atFt ?? undefined,
       point: f.point ?? undefined,
     });

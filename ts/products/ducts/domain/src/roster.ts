@@ -205,7 +205,15 @@ export function applyRulings(
   return result;
 }
 
-/** Base equipment first, explicit port rulings next, family/type heuristics last. */
+const SOURCE_RANK: Record<FanPort["source"], number> = {
+  ruling: 0,
+  "base-equipment": 1,
+  heuristic: 2,
+};
+const compareFanPort = (a: FanPort, b: FanPort) =>
+  SOURCE_RANK[a.source] - SOURCE_RANK[b.source] || a.unitId - b.unitId || a.portIndex - b.portIndex;
+
+/** Base equipment first, explicit port rulings next, family/type heuristics last, in canonical order. */
 export function suggestRoster(
   snapshot: RosterSnapshot,
   rulings: readonly RosterRuling[] = [],
@@ -213,15 +221,21 @@ export function suggestRoster(
 ): Roster {
   const kindOf = (node: Node) => inputs.kinds?.[String(node.id)] ?? suggestKind(node).kind;
   const roleOf = (node: Node) => inputs.roles?.[String(node.id)] ?? suggestRole(node, kindOf(node));
-  const equipment = snapshot.nodes.filter(
-    (node) => node.kind === "equipment" && roleOf(node) !== "passive",
-  );
+  const equipment = snapshot.nodes
+    .filter((node) => node.kind === "equipment" && roleOf(node) !== "passive")
+    .sort((a, b) => a.id - b.id);
   const nodes = new Map(equipment.map((node) => [node.id, node]));
   const candidates = new Map<string, FanPort>();
   const add = (port: FanPort) => {
     if (!candidates.has(key(port))) candidates.set(key(port), port);
   };
-  for (const system of snapshot.systems ?? []) {
+  const systems = [...(snapshot.systems ?? [])].sort(
+    (a, b) =>
+      (a.baseEquipmentId ?? Infinity) - (b.baseEquipmentId ?? Infinity) ||
+      (a.baseEquipmentConnector ?? Infinity) - (b.baseEquipmentConnector ?? Infinity) ||
+      (a.classification ?? "").localeCompare(b.classification ?? ""),
+  );
+  for (const system of systems) {
     const node = system.baseEquipmentId == null ? undefined : nodes.get(system.baseEquipmentId);
     if (!node || kindOf(node) === "dehumidifier") continue;
     if (system.baseEquipmentConnector != null) {
@@ -247,7 +261,10 @@ export function suggestRoster(
     // A fan ruling is the explicit opt-in for a side-stream dehumidifier (`kindFanPorts` is empty for it).
     for (const port of kindFanPorts(node, kind)) add(port);
   }
-  return applyRulings([...candidates.values()], rulings);
+  const applied = applyRulings([...candidates.values()], rulings);
+  applied.fans.sort(compareFanPort);
+  applied.suggestions.sort(compareFanPort);
+  return applied;
 }
 
 /** Counts proposed + confirmed ports, never implies the engineer has confirmed the census. */

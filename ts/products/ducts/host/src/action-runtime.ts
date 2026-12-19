@@ -23,11 +23,13 @@ import {
   openProductDocument,
   productDecode,
   productRefusal,
+  productTry,
   productWorkWrite,
   readProductWork,
   stepResult,
 } from "@pe/host-internal/product-command";
 import { Clock, Effect } from "effect";
+import type { Capture } from "@pe/ducts-domain/capture";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { z } from "zod";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
@@ -40,10 +42,11 @@ import { resolveFirm } from "@pe/host-internal/firm-file";
 import type { DuctsApply } from "@pe/host-contracts/generated";
 import { rulingsRequest } from "@pe/ducts-domain/rulings";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
+import { ductWriteExpect } from "@pe/ducts-domain/write-expect";
 
 export type DuctActionDependencies = Pick<HostOffers, "files" | "cache" | "documentMark">;
 type ReadResult<A> = Effect.Effect<A, Refused, FeedDeps | RequestIdentity>;
-export type ReadSnapshot = (selector: Record<string, unknown>) => ReadResult<DuctSnapshot>;
+export type ReadSnapshot = (selector: Record<string, unknown>) => ReadResult<Capture<DuctSnapshot>>;
 type Intent = {
   groups?: string[];
   walk?: { unitId: number; portIndex: number };
@@ -58,7 +61,7 @@ export interface DuctActionPreparation {
   intent: Intent;
   read: ReadSnapshot;
   readNative: ReadNative;
-  snapshot: DuctSnapshot;
+  snapshot: Capture<DuctSnapshot>;
   design: import("@pe/ducts-contract/duct-systems/ducts").DuctsDesign;
   doc: import("@pe/ducts-contract/system-work").DuctsRouteDocument;
   fans: import("@pe/ducts-contract/fans/fans").FansRouteDocument;
@@ -74,7 +77,7 @@ const ductCommands = {
 };
 
 export interface DuctAction {
-  snapshot: (intent: Intent, read: ReadSnapshot) => ReadResult<DuctSnapshot>;
+  snapshot: (intent: Intent, read: ReadSnapshot) => ReadResult<Capture<DuctSnapshot>>;
   derive: (input: DuctActionPreparation) => ReadResult<{
     input: object;
     dependencies: unknown;
@@ -244,9 +247,17 @@ export function ductActionBody(
                 via: null,
               })
               .pipe(Effect.map((answer) => nativeResponseSchema(key).parse(answer.body)));
+          // Every snapshot this proposal decides from, in order: the slot roster, the action's snapshot and every read
+          // `derive` makes (continuations, shared-type peers). The write carries all of their native evidence (raze MAP
+          // R4), so no decision read is dropped, and none is replaced by a later read.
+          const decisionReads: DuctSnapshot[] = [];
+          const recorded = <S extends DuctSnapshot>(snapshot: S): S => {
+            decisionReads.push(snapshot);
+            return snapshot;
+          };
           const { flow } = yield* acquireSnapshotInputs(settings, (slots) =>
             freshWalk({ slots, selector: { kind: "roster" } }).pipe(
-              Effect.map((answer) => answer.body),
+              Effect.map((answer) => recorded(answer.body)),
             ),
           );
           const read: ReadSnapshot = (selector) => {
@@ -254,7 +265,6 @@ export function ductActionBody(
               selector.kind === "from"
                 ? {
                     ...selector,
-                    autoJoinGapIn: criteria.autoJoinGapIn.value,
                     candidateBoxIn: criteria.healBoxIn.value,
                   }
                 : selector
@@ -262,7 +272,7 @@ export function ductActionBody(
             return freshWalk({
               selector: scopedSelector,
               slots: flow.slots,
-            }).pipe(Effect.map((answer) => answer.body));
+            }).pipe(Effect.map((answer) => recorded(answer.body)));
           };
           const snapshot = yield* action.snapshot(intent, read);
           const p = yield* action.derive({
@@ -279,7 +289,10 @@ export function ductActionBody(
             deps,
             appliedAt,
           });
-          const request = z.record(z.string(), z.unknown()).parse(p.input);
+          // Native code derives on its own what the write depends on, measures it again and refuses before writing
+          // anything missing or different from these reads (DuctWritePreflight).
+          const expect = yield* productTry("ducts.expect", () => ductWriteExpect(decisionReads));
+          const request = z.record(z.string(), z.unknown()).parse({ ...p.input, expect });
           const cells = (p.cells ?? []).map(([field, subject]): [string, string] => [
             field,
             subject,

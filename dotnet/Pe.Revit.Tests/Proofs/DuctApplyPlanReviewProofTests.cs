@@ -44,12 +44,12 @@ public sealed class DuctApplyPlanReviewProofTests {
             var selector = new DuctSnapshotSelector(DuctSelectorKind.Systems, SystemIds: [duct.MEPSystem!.Id.Value()]);
             var control = DuctSnapshots.SnapshotWithPeers(doc, selector, _ => []);
             var damaged = DuctSnapshots.SnapshotWithPeers(doc, selector, _ => throw new InvalidOperationException("forced peer read failure"));
-            var expected = DuctSnapshots.HvacConnectors(duct).Select(c => new DuctRef(duct.Id.Value(), c.Id)).ToList();
+            var expected = DuctSnapshots.HvacConnectors(duct).Select(c => new DuctUncoveredPeer(new DuctRef(duct.Id.Value(), c.Id), DuctUncoveredPeerReason.ReadFailed)).ToList();
             Assert.Multiple(() => {
                 Assert.That(control.Reach!.Complete, Is.True);
-                Assert.That(control.Reach.UnreadPeers, Is.Empty);
+                Assert.That(control.Reach.UncoveredPeers, Is.Empty);
                 Assert.That(damaged.Reach!.Complete, Is.False);
-                Assert.That(damaged.Reach.UnreadPeers, Is.EquivalentTo(expected));
+                Assert.That(damaged.Reach.UncoveredPeers, Is.EquivalentTo(expected));
                 Assert.That(damaged.Walk, Is.Null, "systems growth carries its own completeness, not a fabricated from walk");
             });
             foreach (var seed in new[] { "DuctNetwork", "Elements", "BaseEquipment" }) {
@@ -58,7 +58,7 @@ public sealed class DuctApplyPlanReviewProofTests {
                 });
                 Assert.Multiple(() => {
                     Assert.That(failedSeed.Reach!.Complete, Is.False, seed);
-                    Assert.That(failedSeed.Reach.UnreadPeers, Is.EqualTo(new[] { new DuctRef(duct.MEPSystem!.Id.Value(), -1) }), seed);
+                    Assert.That(failedSeed.Reach.UncoveredPeers, Is.EqualTo(new[] { new DuctUncoveredPeer(new DuctRef(duct.MEPSystem!.Id.Value(), -1), DuctUncoveredPeerReason.ReadFailed) }), seed);
                 });
             }
         } finally { doc.Close(false); }
@@ -141,6 +141,8 @@ public sealed class DuctApplyPlanReviewProofTests {
             });
             var missing = Read(ui, doc, "accessory-missing", Ask(999999999L), State).Writes.Single(w => w.Kind == "component");
             Assert.That(missing.Outcome, Is.EqualTo("refused"));
+            // The native preflight measures the missing id as absent in the evidence and live alike, so the row's own check
+            // answers (raze MAP R4).
             Assert.That(missing.Reason, Does.Contain("not in the document"));
         } finally { RevitFamilyFixtureHarness.CloseDocument(doc); }
     }
@@ -220,6 +222,8 @@ public sealed class DuctApplyPlanReviewProofTests {
     }
 
     private static DuctApplyResult Read(UIApplication ui, Document doc, string name, DuctApplyRequest request, Func<string> state) {
+        // Decided and planned in one turn: the write guard expects what the model holds now (ObservedDuctWrites).
+        var observed = ObservedDuctWrites.Observed(doc, request);
         var method = typeof(RevitDataRequestService).GetMethod("PreviewDuctsCore", BindingFlags.Static | BindingFlags.NonPublic)!;
         DuctApplyResult? result = null;
         Exception? failure = null;
@@ -236,7 +240,7 @@ public sealed class DuctApplyPlanReviewProofTests {
                 before = state();
                 var wrapper = Activator.CreateInstance(method.GetParameters()[1].ParameterType,
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, [doc], null);
-                result = (DuctApplyResult)method.Invoke(null, [request, wrapper])!;
+                result = (DuctApplyResult)method.Invoke(null, [observed, wrapper])!;
                 after = state();
             } catch (Exception ex) { failure = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex; }
         }

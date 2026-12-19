@@ -87,6 +87,8 @@ Revit tests, live drives (`tools/acceptance.py`), WPF, MSI packaging, and signin
 - Assume you may be interrupted. Checkpoint durable state before multi-minute steps; on resume, report progress against a named phase.
 - A user interrupt kills in-flight subagents; after an interruption, check before assuming any subagent is alive.
 - Skip standards-only review subagents. Give changes to public contracts, data-loss paths, or installed surfaces a non-author review before landing. Do not erect per-branch pre-merge review gates outside those three surfaces—let trailing review or `purger` handle routine code.
+- **Review models and limits.** Pe.Tools overrides generic review defaults. Use only Anthropic or Google models for reviews, including self-review. Review count is uncapped. For public contracts, data-loss paths, and installed surfaces, the non-author reviewer must also use a different provider from the author.
+- **Review findings.** Fix a finding or hold a landing only when evidence shows clear steps a user could take in ordinary use and a meaningful impact. Defer theoretical cold paths and prioritize landing.
 
 ### Documentation
 

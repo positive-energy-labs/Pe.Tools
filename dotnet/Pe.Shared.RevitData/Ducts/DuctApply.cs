@@ -8,7 +8,11 @@ namespace Pe.Shared.RevitData.Ducts;
 // into Revit, plus Pe's provenance store. Its Read sibling `ducts.apply.plan` plans every write and
 // opens no transaction; the request carries no preview flag, the op key is the mode.
 
-/// <summary>Host-priced losses, drops in in-wg and design flows in cfm. The plan opens no transaction.</summary>
+/// <summary>
+///     Host-priced losses, drops in in-wg and design flows in cfm. The plan opens no transaction. Expect is the evidence
+///     of the reads the proposal decided from (<see cref="DuctWriteExpect" />): without it, or on any difference the
+///     native guard finds, plan and apply refuse every write and the store.
+/// </summary>
 public sealed record DuctApplyRequest(
     DuctParameterSlotOverrides? Slots,
     IReadOnlyList<DuctFittingWrite> Fittings,
@@ -19,7 +23,8 @@ public sealed record DuctApplyRequest(
     IReadOnlyList<DuctFlowWrite> EquipmentFlows,
     DuctLossStore Store,
     DuctStoreDeletes? StoreDeletes = null,
-    OwnerBlobReplacement? Replacement = null);
+    OwnerBlobReplacement? Replacement = null,
+    DuctWriteExpect? Expect = null);
 
 /// <summary>
 ///     Store keys this write removes. The store is overlaid per key: a key the request omits keeps its stored entry,

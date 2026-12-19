@@ -156,24 +156,30 @@ const readSources = new WeakMap<LiveModelState, string | null>();
  * a capture could not record (a loaded source with no basis, a repeated placement, a placement in
  * another host). An incomplete reading attests nothing: no row is ever dropped to make it match.
  */
-export const sourcesNow = Effect.fn("Space.sourcesNow")(function* (state: LiveModelState) {
-  const read = readSources.get(state);
-  if (read !== undefined) return read;
+/** Uncached live source reading for freshness recheck immediately before committing an external read. */
+export const sourcesNowFresh = Effect.fn("Space.sourcesNowFresh")(function* (
+  state: LiveModelState,
+) {
   const status = statusSchema.safeParse(yield* (yield* LiveSources)(state.open));
   const observed = status.success ? status.data.evidence.sources : null;
   const rows = observed?.map(sourceReadingOf) ?? null;
   const host = rows?.filter((s) => s.placement.linkUniqueId === null) ?? [];
   const placements = new Set(rows?.map((s) => canonicalRouteInput(s.placement)));
-  const now =
-    rows &&
+  return rows &&
     rows.every(completeSource) &&
     placements.size === rows.length &&
     rows.every((s) => s.placement.hostDocumentKey === state.host.key) &&
     host.length === 1 &&
     host[0]!.basis &&
     sameBasis(host[0]!.basis, state.host)
-      ? sourcesKey(observed!)
-      : null;
+    ? sourcesKey(observed!)
+    : null;
+});
+
+export const sourcesNow = Effect.fn("Space.sourcesNow")(function* (state: LiveModelState) {
+  const read = readSources.get(state);
+  if (read !== undefined) return read;
+  const now = yield* sourcesNowFresh(state);
   readSources.set(state, now);
   return now;
 });

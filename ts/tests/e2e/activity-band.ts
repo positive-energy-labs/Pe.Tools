@@ -389,8 +389,14 @@ function readoutFits(s: Seen, what: string) {
   return s.readout.text;
 }
 
-// The checkout Host with its Vite frontend, as a developer runs it.
-const host = spawn(process.execPath, checkoutHostArgs(false), {
+// The checkout Host with its Vite frontend, as a developer runs it; with ACTIVITY_BAND_BUILT=1,
+// the same Host serving the built web app from its static SPA root, as the installed lane does
+// (needs `build:plugin` and `PE_WEB_CHECKOUT_HOST=1` web builds; no p3 checkout on Linux).
+const built = process.env.ACTIVITY_BAND_BUILT === "1";
+const hostArgs = built
+  ? ["scripts/run-t3-pe.ts", "--no-revit", "--no-tray"]
+  : checkoutHostArgs(false);
+const host = spawn(process.execPath, hostArgs, {
   env: process.env,
   stdio: ["ignore", "pipe", "pipe", "ipc"],
 });
@@ -401,7 +407,7 @@ const output = () => tail;
 const origin = await wait(
   async () => {
     if (host.exitCode !== null) throw Error(`Host exited during startup:\n${tail}`);
-    return checkoutBrowserOrigin(tail, false);
+    return checkoutBrowserOrigin(tail, built);
   },
   "host origin",
   180_000,
@@ -414,25 +420,55 @@ async function openPage(home: string) {
   await page.send("Network.enable");
   const errors: string[] = [];
   const referers: string[] = [];
+  // Every request in order, with or without a Referer, and each document's response policy.
+  const requests: {
+    id: string;
+    url: string;
+    type?: string;
+    referer?: string;
+    /** Set when this hop was answered by a redirect: its status and Referrer-Policy. */
+    redirect?: { status: number; policy?: string };
+  }[] = [];
+  const policyOf = (headers: Record<string, string>) =>
+    Object.entries(headers).find(([k]) => k.toLowerCase() === "referrer-policy")?.[1];
+  const policies = new Map<string, string | undefined>();
   page.subscribe(({ method, params }) => {
     if (method === "Runtime.exceptionThrown")
       errors.push(JSON.stringify((params as { exceptionDetails?: unknown }).exceptionDetails));
     if (method === "Network.requestWillBeSent") {
-      const { request } = params as {
+      const { request, requestId, type, redirectResponse } = params as {
         request: { url: string; headers: Record<string, string>; postData?: string };
+        requestId: string;
+        type?: string;
+        redirectResponse?: { status: number; headers: Record<string, string> };
       };
       const referer = request.headers.Referer ?? request.headers.referer;
+      const hop = redirectResponse && requests.findLast((r) => r.id === requestId);
+      if (hop)
+        hop.redirect = {
+          status: redirectResponse.status,
+          policy: policyOf(redirectResponse.headers),
+        };
+      requests.push({ id: requestId, url: request.url, type, referer });
       // Tag the band's own activity reads so the drive can tell them from the shell's.
       const band = request.postData?.includes("shell.activity") ? " [band read]" : "";
       if (referer) referers.push(`${request.url} <- ${referer}${band}`);
     }
+    if (method === "Network.responseReceived") {
+      const { requestId, type, response } = params as {
+        requestId: string;
+        type: string;
+        response: { headers: Record<string, string> };
+      };
+      if (type === "Document") policies.set(requestId, policyOf(response.headers));
+    }
   });
-  return { browser, page, errors, referers };
+  return { browser, page, errors, referers, requests, policies };
 }
 let browser: Awaited<ReturnType<typeof openPage>>["browser"] | undefined;
 let failed = true;
 try {
-  log(`ready ${origin} ${cfg.serviceName}`);
+  log(`ready ${built ? "built" : "dev"} ${origin} ${cfg.serviceName}`);
   const opened = await openPage(join(root, "chromium"));
   browser = opened.browser;
   const page = opened.page;
@@ -838,6 +874,7 @@ try {
     permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
   });
   const before = opened.referers.length;
+  const sent = opened.requests.length;
   seen = await open(
     "day=2026-11-01&mark=sync%3Aprivate-probe&free=other",
     "the incoming link",
@@ -869,21 +906,101 @@ try {
   );
   assert(!/[?&]mark=/.test(copied), `copied ${copied}`);
   assert(/zone=UTC/.test(copied) && /day=2026-11-02/.test(copied), `copied ${copied}`);
-  // Requests the page made before the route replaced the address (the app's own boot, the shell's
-  // first reads) still name the URL that was opened; the band reads nothing until it is clean, and
-  // nothing after the replacement carries it.
+  // The opening navigation is the one request whose own URL holds the parameter: it is the
+  // address. Its document is served with `strict-origin`, so every request the page makes from its
+  // first module on (the app's boot, the shell's first Host reads, before the route replaces the
+  // address) names only the origin, and nothing after the replacement carries it either.
   const carries = (r: string) => /[?&]mark=/.test(r);
-  const boot = opened.referers.slice(before, clean);
+  const visit = opened.requests.slice(sent);
+  const navigation = visit.find((r) => r.type === "Document" && carries(r.url));
+  assert(navigation, "the drive saw the opening navigation");
+  assert(!navigation.referer || !carries(navigation.referer), `navigation ${navigation.referer}`);
+  const policy = opened.policies.get(navigation.id);
+  assert.equal(policy, "strict-origin", "the Activity document carries its Referrer-Policy");
+  const subrequests = visit.slice(visit.indexOf(navigation) + 1);
+  const early = opened.referers.slice(before, clean);
+  // Host doors, by request path (a dev module path under /home/pe/ is not one).
+  const toHost = (r: string) => new URL(r.split(" <- ")[0]!).pathname.startsWith("/pe/");
   const later = opened.referers.slice(clean);
   const bandReads = opened.referers.slice(before).filter((r) => r.endsWith("[band read]"));
+  // A stylesheet's own subrequests (its fonts) name the stylesheet, never the address.
+  const pathful = subrequests.filter(
+    (r) => r.referer && new URL(r.referer).pathname.startsWith("/activity"),
+  );
   log(
-    `incoming link: copied ${copied}; before clean: ${boot.length} requests, ${boot.filter(carries).length} with mark (${boot.filter(carries).filter((r) => r.includes("/pe/")).length} to the Host, band reads ${boot.filter((r) => r.endsWith("[band read]")).length}); after clean: ${later.length} requests, ${later.filter(carries).length} with mark; band reads ${bandReads.length}, ${bandReads.filter(carries).length} with mark`,
+    `incoming link: copied ${copied}; navigation ${navigation.url.replace(origin, "")} (Referer ${navigation.referer ?? "none"}, policy ${policy}); then ${subrequests.length} requests, ${subrequests.filter((r) => r.referer).length} with a Referer, ${subrequests.filter((r) => carries(r.url) || (r.referer && carries(r.referer))).length} with mark, ${pathful.length} naming the address; before clean ${early.length} with a Referer (${early.filter(toHost).length} to the Host), ${early.filter(carries).length} with mark; after clean ${later.length}, ${later.filter(carries).length} with mark; band reads ${bandReads.length}, ${bandReads.filter(carries).length} with mark`,
+  );
+  assert(early.length > 0, "the drive saw early requests before the address was clean");
+  assert.deepEqual(
+    subrequests
+      .filter((r) => carries(r.url) || (r.referer && carries(r.referer)))
+      .map((r) => r.url),
+    [],
+    "no request after the opening navigation carries the parameter",
+  );
+  assert.deepEqual(
+    pathful.map((r) => `${r.url} <- ${r.referer}`),
+    [],
+    "no Referer names the address",
   );
   assert(bandReads.length > 0, "the drive saw band reads after the link");
   assert.deepEqual(bandReads.filter(carries), [], "no band read carries the parameter");
   assert(later.length > 0, "the drive saw requests after the address was clean");
   assert.deepEqual(later.filter(carries), [], "nothing after the replacement carries it");
   await shot(page, "14-incoming-link.png");
+
+  // 13d. Every spelling the servers route to Activity (canonical, trailing slash, encoded) arrives
+  //      under the same document policy, so no request after its navigation names that visit's
+  //      parameter; a redirect hop is reported apart from the document it lands on. Settings, an
+  //      unrelated route, keeps the browser default and its full-address Referers (the control).
+  for (const [n, path] of ["/activity", "/activity/", "/%61ctivity"].entries()) {
+    const probe = `spelling-${n}-${randomUUID().slice(0, 8)}`;
+    const from = opened.requests.length;
+    await page.send("Page.navigate", {
+      url: `${origin}${path}?day=2026-11-01&mark=${probe}&free=other`,
+    });
+    const s = await ready(page, `spelling ${path}`, (x) => {
+      const at = new URL(x.url);
+      return at.pathname === "/activity" && !at.searchParams.has("mark");
+    });
+    assert.equal(new URL(s.url).searchParams.get("free"), "other", `${path}: other keys survive`);
+    const visit = opened.requests.slice(from);
+    // The page's own navigation, hop by hop; the Pea panel's frame loads later as its own document
+    // and counts among the requests after it.
+    const first = visit.find((r) => r.type === "Document");
+    const hops = visit.filter((r) => r.type === "Document" && r.id === first?.id);
+    const landed = hops.at(-1);
+    assert(landed, `${path}: the navigation`);
+    const after = visit.slice(visit.indexOf(landed) + 1);
+    const named = after.filter((r) => r.url.includes(probe) || r.referer?.includes(probe));
+    const policy = opened.policies.get(landed.id);
+    log(
+      `spelling ${path}: ${hops.map((h) => `${new URL(h.url).pathname} ${h.redirect ? `${h.redirect.status} policy ${h.redirect.policy ?? "default"}` : `document policy ${policy ?? "default"}`}`).join(" -> ")}; then ${after.length} requests, ${named.length} naming the parameter`,
+    );
+    assert.equal(policy, "strict-origin", `${path}: the document carries the policy`);
+    assert(after.length > 0, `${path}: the drive saw requests after the navigation`);
+    assert.deepEqual(
+      named.map((r) => `${r.url} <- ${r.referer}`),
+      [],
+      `${path}: none names it`,
+    );
+  }
+  {
+    const probe = `control-${randomUUID().slice(0, 8)}`;
+    const from = opened.requests.length;
+    await page.send("Page.navigate", { url: `${origin}/settings?probe=${probe}` });
+    const named = await until("the Settings control", async () => {
+      const hits = opened.requests.slice(from).filter((r) => r.referer?.includes(probe));
+      return hits.length >= 3 ? hits : false;
+    });
+    const doc = opened.requests.slice(from).find((r) => r.type === "Document");
+    assert(doc, "the Settings navigation");
+    const policy = opened.policies.get(doc.id);
+    log(
+      `control /settings: document policy ${policy ?? "default"}; ${named.length}+ requests name its address`,
+    );
+    assert.equal(policy, undefined, "an unrelated route keeps the browser default");
+  }
 
   // 13c. A calendar day the zone skipped is said, not silently shown as the next day.
   seen = await open("day=2011-12-30&zone=Pacific%2FApia", "the skipped day");

@@ -7,13 +7,14 @@ import { toGrids } from "../../loss-grid.ts";
 import { friction, sectionOf } from "../../loss-physics.ts";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { VOCABULARY } from "../../calc/scoped-snapshot.ts";
+import { toCapture } from "../../capture.ts";
 import { buildCalc } from "./build.ts";
 
 const loadSnapshot = () =>
   nativeResponseSchema("ducts.snapshot.walk").parse({
     ...structuredClone(raw),
     vocabulary: VOCABULARY,
-    walk: { ...raw.walk, unreadPeers: [] },
+    walk: { ...raw.walk, uncoveredPeers: [] },
   });
 
 function replay(unitId: number, mirrored = false, supply = false) {
@@ -26,16 +27,17 @@ function replay(unitId: number, mirrored = false, supply = false) {
     // Exchange the end connections while retaining the physical tap station and polyline.
     const a = duct.connectors.find((c) => c.index === 0)!;
     const b = duct.connectors.find((c) => c.index === 1)!;
-    [a.connectedTo, b.connectedTo] = [b.connectedTo, a.connectedTo];
+    [a.peer, b.peer] = [b.peer, a.peer];
     for (const c of [a, b]) {
-      const peer = snapshot.nodes.find((n) => n.id === c.connectedTo!.elementId)!;
-      peer.connectors.find((p) => p.index === c.connectedTo!.connector)!.connectedTo!.connector =
-        c.index;
+      const target = c.peer.target!;
+      const peer = snapshot.nodes.find((n) => n.id === target.elementId)!;
+      peer.connectors.find((p) => p.index === target.connector)!.peer.target!.connector = c.index;
     }
   }
-  const r = suggestRoster(snapshot);
+  const capture = toCapture(snapshot);
+  const r = suggestRoster(capture);
   const sheet = buildCalc({
-    snapshot,
+    snapshot: capture,
     fan: { unitId, portIndex: supply ? 4 : 2 },
     roster: [...r.fans, ...r.suggestions],
     inputs: inputsFor(snapshot, {}),
@@ -99,7 +101,7 @@ it.each([false, true])(
 );
 
 it("P-106: a sibling-only tap charges straight Cs and names the passed tap on the shared leg", () => {
-  const snapshot = loadSnapshot();
+  const snapshot = toCapture(loadSnapshot());
   const roster = suggestRoster(snapshot);
   // Keep the retained topology but state one-tenth flow so its small tap stays below the velocity refusal.
   const model = inputsFor(snapshot, {});
@@ -135,7 +137,7 @@ it("P-106: a sibling-only tap charges straight Cs and names the passed tap on th
 });
 
 it.each([false, true])("P-107: typed branch drop replaces Cs only when refused=%s", (refused) => {
-  const snapshot = loadSnapshot();
+  const snapshot = toCapture(loadSnapshot());
   const roster = suggestRoster(snapshot);
   const model = inputsFor(snapshot, {});
   const endCfm = Object.fromEntries(

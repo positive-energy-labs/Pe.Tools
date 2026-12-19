@@ -10,6 +10,7 @@
 import * as THREE from "three";
 
 import { edgesOf, outlineOf, overhang, type Edge, type Outline } from "@pe/ducts-domain/faces";
+import { toCapture } from "@pe/ducts-domain/capture";
 import { healPlan, type HealItem } from "@pe/ducts-domain/heal";
 import {
   axisOf,
@@ -91,10 +92,11 @@ export function findingShapes(
   repairs?: readonly Pick<HealItem, "end" | "other" | "how" | "covers">[],
   evidence?: ReturnType<typeof inferJoints>,
 ): FindingShapes {
-  if (!evidence) work = withStoredRulings(work, snapshot.store, snapshot);
+  const capture = toCapture(snapshot);
+  if (!evidence) work = withStoredRulings(work, capture.store, capture);
   let cached = inferences.get(snapshot);
   if (!evidence && (!cached || cached.work !== work)) {
-    cached = { work, value: inferJoints(snapshot, 1, work) };
+    cached = { work, value: inferJoints(capture, 1, work) };
     inferences.set(snapshot, cached);
   }
   const inference = evidence ?? cached!.value;
@@ -202,7 +204,7 @@ export function findingShapes(
   // A capped end of an element a drawn finding names is drawn amber.
   for (const cap of caps) if (named.has(cap.owner)) capOutline(cap, named.get(cap.owner)!);
 
-  for (const item of repairs ?? healPlan(snapshot, work).groups.flatMap((group) => group.items)) {
+  for (const item of repairs ?? healPlan(capture, work).groups.flatMap((group) => group.items)) {
     if (!item.covers.some((id) => shown.has(id))) continue;
     const at = end(item.end);
     const face = at && faceOf(at.e, at.c);

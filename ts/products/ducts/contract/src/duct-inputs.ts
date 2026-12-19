@@ -8,7 +8,7 @@ import {
 } from "@pe/host-contracts/agent/work-value";
 import type { Author } from "@pe/host-contracts/agent/draft";
 import { settingWrittenSchema } from "@pe/host-contracts/agent/tiered-setting";
-import { schemaOf, type Domain } from "@pe/host-contracts/agent/slots/sheet";
+import { schemaOf, type Domain, type DomainValue } from "@pe/host-contracts/agent/slots/sheet";
 import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
 export { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
 export type { DuctUnitKind } from "@pe/host-contracts/generated";
@@ -53,140 +53,161 @@ export type Stated<T> = Extract<Resolved<T>, { status: "valid" }>;
 const num = z.number().finite();
 const nonneg = num.nonnegative();
 const sided = <T extends z.ZodType>(value: T) => z.strictObject({ supply: value, return: value });
-const splitPolicy = z.enum(["even", "proportional"]);
-/** The design criteria a person edits (Work `criteria`) and the firm file carries; the resolver stamps sources. */
-export const ductsCriteriaValuesSchema = z.strictObject({
-  /** A leg above this is "over", the one alarm the sheet paints; Manual D rules of thumb by default. */
-  velocityLimitFpm: sided(num.positive()),
-  /** A terminal with no typed, catalog or Revit drop takes this. */
-  terminalDropInWg: nonneg,
-  /** Facing vacant ports within this gap join without a click (Q5). The C# read measures under it. */
-  autoJoinGapIn: nonneg,
-  /** The widest gap a heal proposal reaches (Q6). The C# read measures under it. */
-  healBoxIn: nonneg,
-  splitPolicy,
-  allowanceInWg: sided(nonneg),
-});
-export type DuctsCriteriaValues = z.infer<typeof ductsCriteriaValuesSchema>;
-/** Engine defaults used when no home states a criterion; shared by pricing and sheet cells. */
-export const DUCTS_DEFAULT_CRITERIA: DuctsCriteriaValues = {
-  velocityLimitFpm: { supply: 900, return: 700 },
-  terminalDropInWg: 0.03,
-  autoJoinGapIn: 3,
-  healBoxIn: 36,
-  splitPolicy: "even",
-  allowanceInWg: { supply: 0, return: 0 },
-};
-
-/**
- * Work `criteria` over the served home tiers: every criterion, and
- * each side of a sided one, optional on its own, so typing return never restates supply. The firm
- * file stays `ductsCriteriaValuesSchema`: it states both sides.
- */
-export const ductsCriteriaLayerSchema = z.strictObject({
-  velocityLimitFpm: sided(num.positive().optional()).optional(),
-  terminalDropInWg: nonneg.optional(),
-  autoJoinGapIn: nonneg.optional(),
-  healBoxIn: nonneg.optional(),
-  splitPolicy: splitPolicy.optional(),
-  allowanceInWg: sided(nonneg.optional()).optional(),
-});
-export type DuctsCriteriaLayer = z.infer<typeof ductsCriteriaLayerSchema>;
-/**
- * Each criterion's Work cell (ADR 0030 rule 8: one staged value per cell; ruling 2026-11-10, the /ducts
- * design sheet draws one row per cell). A sided criterion is a cell per side; `layer` is where the
- * cell's value sits in the criteria layer the engine resolves over the served home tiers.
- */
-const criterion = <
-  const L extends readonly [keyof DuctsCriteriaLayer, ("supply" | "return")?],
-  const D extends Domain,
->(
-  layer: L,
+/** Declare a criterion once. Work, home settings, edits and the priced sheet share its domain. */
+function scalar<const D extends Extract<Domain, { kind: "number" | "enum" }>>(
   domain: D,
-) => ({
-  layer,
-  domain,
-  value: schemaOf(domain),
-  unit: domain.kind === "number" ? domain.unit : undefined,
-});
-/** Criteria cell locators and domains feed the same input table as the fan cells. */
-export const DUCTS_CRITERIA_CELLS = {
-  velocitySupplyFpm: criterion(["velocityLimitFpm", "supply"], {
-    kind: "number",
-    exclusiveMin: 0,
-    unit: "fpm",
-  }),
-  velocityReturnFpm: criterion(["velocityLimitFpm", "return"], {
-    kind: "number",
-    exclusiveMin: 0,
-    unit: "fpm",
-  }),
-  terminalDropInWg: criterion(["terminalDropInWg"], { kind: "number", min: 0, unit: "in-wg" }),
-  autoJoinGapIn: criterion(["autoJoinGapIn"], { kind: "number", min: 0, unit: "in" }),
-  healBoxIn: criterion(["healBoxIn"], { kind: "number", min: 0, unit: "in" }),
-  splitPolicy: criterion(["splitPolicy"], {
-    kind: "enum",
-    shape: splitPolicy,
-    choices: [
-      { value: "even", label: "even" },
-      { value: "proportional", label: "proportional" },
-    ],
-  }),
-  allowanceSupplyInWg: criterion(["allowanceInWg", "supply"], {
-    kind: "number",
-    min: 0,
-    unit: "in-wg",
-  }),
-  allowanceReturnInWg: criterion(["allowanceInWg", "return"], {
-    kind: "number",
-    min: 0,
-    unit: "in-wg",
-  }),
+  initial: DomainValue<D>,
+) {
+  const value = schemaOf(domain);
+  return {
+    domain,
+    initial: value.parse(initial),
+    value,
+    full: value,
+    layer: value.optional(),
+    edit: value.nullable().optional(),
+    resolved: stated(value),
+  };
+}
+type Side = "supply" | "return";
+function perSide<const N extends Record<Side, string>>(
+  domain: Extract<Domain, { kind: "number" }>,
+  names: N,
+  initial: Record<Side, number>,
+) {
+  const value = schemaOf(domain);
+  const full = sided(value);
+  return {
+    domain,
+    names,
+    initial: full.parse(initial),
+    value,
+    full,
+    layer: sided(value.optional()).optional(),
+    edit: sided(value.nullable().optional()).optional(),
+    resolved: sided(stated(value)),
+  };
+}
+const inches = { kind: "number", min: 0, unit: "in" } as const;
+const pressure = { kind: "number", min: 0, unit: "in-wg" } as const;
+const splitPolicy = z.enum(["even", "proportional"]);
+const criteria = {
+  velocityLimitFpm: perSide(
+    { kind: "number", exclusiveMin: 0, unit: "fpm" },
+    { supply: "velocitySupplyFpm", return: "velocityReturnFpm" },
+    { supply: 900, return: 700 },
+  ),
+  terminalDropInWg: scalar(pressure, 0.03),
+  autoJoinGapIn: scalar(inches, 3),
+  healBoxIn: scalar(inches, 36),
+  splitPolicy: scalar(
+    {
+      kind: "enum",
+      shape: splitPolicy,
+      choices: [
+        { value: "even", label: "even" },
+        { value: "proportional", label: "proportional" },
+      ],
+    },
+    "even",
+  ),
+  allowanceInWg: perSide(
+    pressure,
+    { supply: "allowanceSupplyInWg", return: "allowanceReturnInWg" },
+    { supply: 0, return: 0 },
+  ),
 };
+type Criteria = typeof criteria;
+type Key = keyof Criteria;
+const column = <P extends keyof Criteria[Key]>(property: P) =>
+  Object.fromEntries(Object.entries(criteria).map(([key, spec]) => [key, spec[property]])) as {
+    [K in Key]: Criteria[K][P];
+  };
+export const ductsCriteriaValuesSchema = z.strictObject(column("full"));
+export type DuctsCriteriaValues = z.infer<typeof ductsCriteriaValuesSchema>;
+export const DUCTS_DEFAULT_CRITERIA = column("initial");
+export const ductsCriteriaLayerSchema = z.strictObject(column("layer"));
+export type DuctsCriteriaLayer = z.infer<typeof ductsCriteriaLayerSchema>;
+/** A null edit removes just that criterion or side. */
+export const ductsCriteriaEditsSchema = z.strictObject(column("edit"));
+const resolvedCriteria = z.strictObject(column("resolved"));
 
+/** One Work cell per value, retaining each side's independent source (ADR 0030). */
+type CellName<K extends Key> = Criteria[K] extends { names: infer N extends Record<Side, string> }
+  ? N[Side]
+  : K;
+export const DUCTS_CRITERIA_CELLS = Object.fromEntries(
+  Object.entries(criteria).flatMap(([key, spec]) => {
+    const { domain, value } = spec;
+    const unit = domain.kind === "number" ? domain.unit : undefined;
+    const entry = (name: string, initial: number | string, ...layer: string[]) => [
+      name,
+      { domain, value, unit, layer, initial },
+    ];
+    return "names" in spec
+      ? [
+          entry(spec.names.supply, spec.initial.supply, key, "supply"),
+          entry(spec.names.return, spec.initial.return, key, "return"),
+        ]
+      : [entry(key, spec.initial, key)];
+  }),
+) as {
+  [K in Key as CellName<K>]: Pick<Criteria[K], "domain" | "value"> & {
+    initial: z.output<Criteria[K]["value"]>;
+    unit?: string;
+    layer: Criteria[K] extends { names: object } ? readonly [K, Side] : readonly [K];
+  };
+};
 export type DuctsCriteriaCell = keyof typeof DUCTS_CRITERIA_CELLS;
 export const isCriteriaCell = (cell: string): cell is DuctsCriteriaCell =>
-  cell in DUCTS_CRITERIA_CELLS;
-/** The criteria layer the cells' staged values make; an unstaged cell leaves its criterion (or side) out. */
-export function criteriaLayer(
-  cells: Readonly<
-    Partial<Record<DuctsCriteriaCell, { readonly edit?: { readonly value?: unknown } | null }>>
-  >,
-): DuctsCriteriaLayer {
-  const layer: Record<string, unknown> = {};
-  for (const [
-    cell,
-    {
-      layer: [key, side],
-    },
-  ] of Object.entries(DUCTS_CRITERIA_CELLS)) {
-    const value = cells[cell as DuctsCriteriaCell]?.edit?.value;
+  Object.hasOwn(DUCTS_CRITERIA_CELLS, cell);
+const cellNames = Object.keys(DUCTS_CRITERIA_CELLS).filter(isCriteriaCell);
+type CellSpec = (typeof DUCTS_CRITERIA_CELLS)[DuctsCriteriaCell];
+type CellValue = z.output<CellSpec["value"]>;
+type CriteriaSchema =
+  | typeof ductsCriteriaLayerSchema
+  | typeof ductsCriteriaValuesSchema
+  | typeof resolvedCriteria;
+/** Reassemble a typed layer from flat cell names. Omitted sides stay absent. */
+export function collectCriteria<S extends CriteriaSchema>(
+  schema: S,
+  read: (
+    cell: DuctsCriteriaCell,
+    spec: CellSpec,
+  ) => S extends typeof resolvedCriteria ? Stated<CellValue> : CellValue | undefined,
+): z.output<S> {
+  const values: Partial<Record<Key, unknown>> = {};
+  for (const cell of cellNames) {
+    const spec = DUCTS_CRITERIA_CELLS[cell];
+    const value = read(cell, spec);
     if (value === undefined) continue;
-    if (side) layer[key] = { ...(layer[key] as object | undefined), [side]: value };
-    else layer[key] = value;
+    const [key, side] = spec.layer;
+    if (side) values[key] = { ...(values[key] as object | undefined), [side]: value };
+    else values[key] = value;
   }
-  return layer as DuctsCriteriaLayer;
+  return schema.parse(values) as z.output<S>;
 }
-/** Who staged each criterion cell and its ref (contract amendment 2): the host-stamped `by`, and the cited ref or the cell's location. A cell with no `by` has no entry, so its criterion resolves invalid. */
-export function criteriaMeta(
-  cells: Readonly<
-    Partial<
-      Record<
-        DuctsCriteriaCell,
-        {
-          readonly invalid?: string;
-          readonly edit?: { readonly by?: Author; readonly ref?: string } | null;
-        }
-      >
-    >
-  >,
-  work = "duct-systems",
-) {
+type CriteriaWork = Partial<
+  Record<
+    DuctsCriteriaCell,
+    {
+      readonly invalid?: string;
+      readonly edit?: {
+        readonly value?: CellValue;
+        readonly by?: Author;
+        readonly ref?: string;
+      } | null;
+    }
+  >
+>;
+export const criteriaLayer = (cells: CriteriaWork) =>
+  collectCriteria(ductsCriteriaLayerSchema, (cell) => cells[cell]?.edit?.value);
+/** A staged value without a host-stamped author resolves invalid. */
+export function criteriaMeta(cells: CriteriaWork, work = "duct-systems") {
   const meta: Partial<
     Record<DuctsCriteriaCell, { by: Author; ref: string } | { invalid: string; ref: string }>
   > = {};
-  for (const cell of Object.keys(DUCTS_CRITERIA_CELLS)) {
-    if (!isCriteriaCell(cell)) continue;
+  for (const cell of cellNames) {
     // An unreadable stored criterion keeps its marker, so the resolver holds it invalid instead of falling to the firm value (P-040).
     const invalid = cells[cell]?.invalid;
     if (invalid) {
@@ -200,18 +221,10 @@ export function criteriaMeta(
 }
 /** The cell a criterion (and side) is staged in. */
 export const criteriaCellOf = (key: string, side?: string) =>
-  (Object.entries(DUCTS_CRITERIA_CELLS).find(
-    ([, c]) => c.layer[0] === key && c.layer[1] === side,
-  )?.[0] ?? null) as DuctsCriteriaCell | null;
-/** A criteria edit: a value writes that criterion or side, null removes it from the project layer. */
-export const ductsCriteriaEditsSchema = z.strictObject({
-  velocityLimitFpm: sided(num.positive().nullable().optional()).optional(),
-  terminalDropInWg: nonneg.nullable().optional(),
-  autoJoinGapIn: nonneg.nullable().optional(),
-  healBoxIn: nonneg.nullable().optional(),
-  splitPolicy: splitPolicy.nullable().optional(),
-  allowanceInWg: sided(nonneg.nullable().optional()).optional(),
-});
+  cellNames.find((name) => {
+    const [criterion, at] = DUCTS_CRITERIA_CELLS[name].layer;
+    return criterion === key && at === side;
+  }) ?? null;
 export const DUCT_UNIT_ROLES = ["fan", "passive"] as const;
 const unitRole = z.enum(DUCT_UNIT_ROLES);
 export const joinRulingSchema = z.strictObject({
@@ -240,14 +253,7 @@ export const ductsInputsSchema = z.strictObject({
   /** An accessory, inline equipment, or a fitting a person priced by hand; null when nothing states a drop. */
   components: z.record(z.string(), z.strictObject({ drop: resolved(nonneg) })),
   rulings: z.strictObject({ joins: z.array(joinRulingSchema), ends: z.array(endRulingSchema) }),
-  criteria: z.strictObject({
-    velocityLimitFpm: sided(stated(num.positive())),
-    terminalDropInWg: stated(nonneg),
-    autoJoinGapIn: stated(nonneg),
-    healBoxIn: stated(nonneg),
-    splitPolicy: stated(splitPolicy),
-    allowanceInWg: sided(stated(nonneg)),
-  }),
+  criteria: resolvedCriteria,
   /** A loss-rule key's ASHRAE table where a person swapped it (Work `rules`). */
   tables: z.record(z.string(), stated(z.string().min(1))),
   /**
@@ -263,6 +269,12 @@ export const ductsInputsSchema = z.strictObject({
   fittingDrops: z.record(z.string(), stated(nonneg)),
 });
 export type DuctsInputs = z.infer<typeof ductsInputsSchema>;
+/** Plain decision inputs, without source or revision metadata. */
+export const criteriaValues = (criteria: DuctsInputs["criteria"]) =>
+  collectCriteria(ductsCriteriaValuesSchema, (_, { layer: [key, side] }) => {
+    const at = criteria[key];
+    return ("supply" in at ? at[side!] : at).value;
+  });
 /**
  * A home tier's ducts file: `Settings/ducts.json` in the firm home or in a project home (ADR 0037
  * rule 8). It states any subset of the criteria; a criterion it leaves out falls to the next tier,
@@ -338,6 +350,7 @@ export const calcNoteSchema = z.strictObject({
     "assumed-flow",
     "flow-conflict",
     "merge",
+    "loop",
     "demoted",
   ]),
   text: z.string(),

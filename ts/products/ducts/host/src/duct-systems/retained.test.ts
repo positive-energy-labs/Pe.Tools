@@ -32,11 +32,12 @@ import { fence, session } from "../../../../../packages/host-core/tests/journal-
 import { ductsRefresh } from "../action-runtime.ts";
 import { fanRoster, networkCalcsBody } from "../fans/index.ts";
 import { designLayers, ductsCoreReads } from "../index.ts";
+import { walkOwnerKey } from "../walk-owner.ts";
 import { ductSystemsCoreReads } from "./index.ts";
 
 const key = documentKeySchema.parse("ducts-project");
 const basis = { key, source: documentKeySchema.parse("central"), fence, revision: 1 };
-const whole = { ...snapshot, reach: { complete: true, unreadPeers: [] } };
+const whole = { ...snapshot, reach: { complete: true, uncoveredPeers: [] } };
 const identity = RequestIdentity.of({
   requestId: "ducts-read",
   caller: { kind: "human", via: "local" },
@@ -319,7 +320,12 @@ effectTest("a gap during the walk prevents publishing its result for reuse", () 
 for (const [reason, partial] of Object.entries({
   absent: { systems: [] },
   blind: { reach: null },
-  unread: { reach: { complete: false, unreadPeers: [{ elementId: 2, connector: 0 }] } },
+  unread: {
+    reach: {
+      complete: false,
+      uncoveredPeers: [{ ref: { elementId: 2, connector: 0 }, reason: "read-failed" as const }],
+    },
+  },
   error: { storeError: "unreadable" },
   truncated: {
     walk: {
@@ -330,7 +336,7 @@ for (const [reason, partial] of Object.entries({
       candidates: [],
       truncated: true,
       elapsedMs: 1,
-      unreadPeers: [],
+      uncoveredPeers: [],
     },
   },
   partial: {
@@ -398,5 +404,30 @@ effectTest("an unrelated edit validates cleanly and reuses the walk with zero re
         verdict: "Unaffected",
       },
     });
+  }),
+);
+
+effectTest("walkOwnerKey normalizes default search bounds and excludes engineering criteria", () =>
+  Effect.sync(() => {
+    const bare = walkOwnerKey({ selector: { kind: "from", unitId: 6034271 } });
+    const explicit = walkOwnerKey({
+      selector: { kind: "from", unitId: 6034271, candidateBoxIn: 36 },
+    });
+    const wider = walkOwnerKey({
+      selector: { kind: "from", unitId: 6034271, candidateBoxIn: 48 },
+    });
+    expect(bare).toBe(explicit);
+    expect(wider).not.toBe(bare);
+    expect(bare).not.toContain("autoJoinGapIn");
+    // Systems selector also honors candidateBoxIn consistently with C# DuctSnapshots.Health.
+    const sysBare = walkOwnerKey({ selector: { kind: "systems", systemIds: [2, 1] } });
+    const sysExplicit = walkOwnerKey({
+      selector: { kind: "systems", systemIds: [1, 2], candidateBoxIn: 36 },
+    });
+    const sysWider = walkOwnerKey({
+      selector: { kind: "systems", systemIds: [1, 2], candidateBoxIn: 48 },
+    });
+    expect(sysBare).toBe(sysExplicit);
+    expect(sysWider).not.toBe(sysBare);
   }),
 );
