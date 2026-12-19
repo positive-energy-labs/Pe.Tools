@@ -169,7 +169,7 @@ async function linuxProfileInUse(profile: string): Promise<boolean> {
 
 export async function assertProfileAvailable(
   profile: string,
-  guardianDirectory?: string,
+  guardianDirectory: string,
 ): Promise<void> {
   if (process.platform === "win32") {
     // Always use the native Win32 guardian census (no PowerShell spawn and no WMI dependency).

@@ -98,9 +98,9 @@ export const prepareWindowsProcessGuardian = Effect.fn("NativeGuardian.preparePr
 
 export async function assertPackagedProfileAvailable(
   profile: string,
-  sourceDirectory?: string,
+  sourceDirectory: string,
 ): Promise<void> {
-  const executable = await windowsGuardianExecutable(sourceDirectory ?? "");
+  const executable = await windowsGuardianExecutable(sourceDirectory);
   await new Promise<void>((accept, reject) => {
     const child = spawn(executable, ["--profile-available", profile], {
       windowsHide: true,

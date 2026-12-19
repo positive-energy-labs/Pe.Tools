@@ -157,7 +157,7 @@ test.skipIf(process.platform !== "win32")(
       env: { ...process.env, PATH: "" },
     });
     const launch = await config(root);
-    await assertPackagedProfileAvailable(launch.profile);
+    await assertPackagedProfileAvailable(launch.profile, launch.directory);
     const guardian = await launchGuarded(launch);
     guardians.push(guardian);
     await guardian.stop();
@@ -177,7 +177,7 @@ test.skipIf(process.platform !== "win32")(
       outstanding: [],
     });
     await unlink(join(root, guardianFileName + ".config"));
-    await expect(assertPackagedProfileAvailable(launch.profile)).rejects.toThrow(
+    await expect(assertPackagedProfileAvailable(launch.profile, launch.directory)).rejects.toThrow(
       "repair the application payload",
     );
   },
@@ -191,7 +191,7 @@ test.skipIf(process.platform !== "win32")(
     await browserGuardianPlugin(root).closeBundle();
     runtime.directory = root;
     const launch = await config(root);
-    // A real Win32_Process with Chrome's name tests WMI matching without borrowing a user browser.
+    // A process with Chrome's name tests native profile matching without borrowing a user browser.
     launch.executable = join(root, "chrome.exe");
     await copyFile(nodeExecutable, launch.executable);
     launch.args = [
@@ -202,7 +202,9 @@ test.skipIf(process.platform !== "win32")(
     ];
     const guardian = await launchGuarded(launch);
     guardians.push(guardian);
-    await expect(assertPackagedProfileAvailable(launch.profile)).rejects.toMatchObject({
+    await expect(
+      assertPackagedProfileAvailable(launch.profile, launch.directory),
+    ).rejects.toMatchObject({
       code: "ProfileBusy",
       outcome: "not-sent",
     });
