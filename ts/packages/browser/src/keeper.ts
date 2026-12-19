@@ -303,7 +303,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
             throw new Error(
               "Daily Chrome profiles require explicit consented attach, not owned launch",
             );
-          await assertProfileAvailable(profile);
+          await assertProfileAvailable(profile, directory);
           await mkdir(profile, { recursive: true });
           lock = profile + ".pe-browser.lock";
           try {

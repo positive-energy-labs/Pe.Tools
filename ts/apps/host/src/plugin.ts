@@ -3,13 +3,13 @@ import { appRouteByPath, ROUTE_DIRECTORY } from "@pe/host-contracts/agent";
 import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
-import { AuthorityDb } from "@pe/host-core";
+import { AuthorityDb, RevitFleet } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { peaAgentInstructions } from "@pe/mcps";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { writeFatalEvidence } from "@pe/runtime/analytics";
 import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
-import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
+import { Context, Deferred, Effect, Exit, FiberSet, Layer, Scope } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { existsSync } from "node:fs";
 import { maxHeaderSize, type IncomingMessage, type ServerResponse } from "node:http";
@@ -454,6 +454,7 @@ export default async function registerPePlugin(
       config.lane === "installed"
         ? yield* hostUpdateLifecycle(config, telemetry, () => boundPort || null, requestShutdown)
         : undefined;
+    const runTray = yield* FiberSet.makeRuntimePromise();
     const lifecycle: HostLifecycle["Service"] = {
       handle,
       onClaimRefused: async (_reason, claim) => {
@@ -472,6 +473,7 @@ export default async function registerPePlugin(
         ? (claimed) =>
             startInstalledTray(
               claimed,
+              { fleet: Context.get(coreContext, RevitFleet), telemetry, run: runTray },
               process.env.PE_TOOLS_SHOW_TRAY === "1",
               updates.recovering?.requestId,
               updates.requestId,

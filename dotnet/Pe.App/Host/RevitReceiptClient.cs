@@ -4,6 +4,7 @@ using Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 
@@ -12,13 +13,15 @@ namespace Pe.App.Host;
 internal static class RevitReceiptClient {
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false });
 
-    internal static async Task<bool> ForwardAsync(JObject fact, CancellationToken cancellationToken) {
+    internal enum Delivery { Accepted, Invalid, Retry }
+
+    internal static async Task<Delivery> ForwardAsync(JObject fact, CancellationToken cancellationToken) {
         try {
             // SDK discovery probes synchronously. Keep that work off the Revit API thread.
             return await Task.Run(async () => {
                 var runtime = ProductRuntimeLayout.Current;
                 var host = PeServiceDiscovery.TryDiscover(runtime.RootPath, HostEndpoint.RuntimeServiceName);
-                if (host == null || host.Lane != runtime.LaneName) return false;
+                if (host == null || host.Lane != runtime.LaneName) return Delivery.Retry;
                 using var process = Process.GetCurrentProcess();
                 var envelope = new JObject {
                     ["processId"] = process.Id,
@@ -30,11 +33,12 @@ internal static class RevitReceiptClient {
                 using var request = CapabilityCatalogClient.Request(HttpMethod.Post, uri);
                 request.Content = new StringContent(envelope.ToString(Formatting.None), Encoding.UTF8, "application/json");
                 using var response = await Http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-                return response.IsSuccessStatusCode;
+                if (response.StatusCode == HttpStatusCode.BadRequest) return Delivery.Invalid;
+                return response.IsSuccessStatusCode ? Delivery.Accepted : Delivery.Retry;
             }, cancellationToken).ConfigureAwait(false);
         } catch {
             // An unavailable host leaves the bounded buffer intact for retry.
-            return false;
+            return Delivery.Retry;
         }
     }
 }

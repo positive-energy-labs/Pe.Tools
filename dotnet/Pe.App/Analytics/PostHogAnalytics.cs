@@ -1,4 +1,8 @@
+using Autodesk.Revit.DB.Events;
+using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Events;
 using Newtonsoft.Json.Linq;
+using Pe.Revit.Loader.Documents;
 using Pe.App.Host;
 using Pe.Revit.Global.Services.Host;
 using Pe.Revit.ServiceClient;
@@ -41,6 +45,50 @@ internal static class RevitReceipts {
     internal static void Boot(string revitVersion) {
         Log.Information("Native app boot: Version={Version}, RevitVersion={RevitVersion}", AppVersion, revitVersion);
         Submit(ReceiptEventIds.Usage(ReceiptEventIds.AppBoot, new JObject { ["revitVersion"] = revitVersion }));
+    }
+
+    // The tracker owns admitted documents. Only the raw before/after events also cover
+    // opens that fail before admission. Never read the path or a failed event's Document.
+    internal static Action ObserveOpens(UIControlledApplication app, IDocumentTracker documents) {
+        var controlled = app.ControlledApplication;
+        var year = controlled.VersionNumber;
+        var opens = new Stack<(string Id, Stopwatch Timer, int Count)>();
+        void Opening(object? sender, DocumentOpeningEventArgs args) {
+            try {
+                var id = Guid.NewGuid().ToString();
+                var count = documents.Open.Count(doc => !doc.IsLinked);
+                opens.Push((id, Stopwatch.StartNew(), count));
+                Submit(ReceiptEventIds.Usage(ReceiptEventIds.DocumentOpen, new JObject {
+                    ["revitVersion"] = year, ["phase"] = "started", ["openDocumentCount"] = count
+                }), id);
+            } catch (Exception error) { Log.Debug(error, "Could not observe document opening"); }
+        }
+        void Opened(object? sender, DocumentOpenedEventArgs args) {
+            if (opens.Count == 0) return;
+            var open = opens.Pop();
+            try {
+                Submit(ReceiptEventIds.Usage(ReceiptEventIds.DocumentOpen, new JObject {
+                    ["revitVersion"] = year, ["phase"] = "finished", ["openDocumentCount"] = open.Count,
+                    ["durationMs"] = open.Timer.ElapsedMilliseconds,
+                    ["outcome"] = args.Status switch {
+                        RevitAPIEventStatus.Succeeded => "succeeded",
+                        RevitAPIEventStatus.Cancelled => "cancelled",
+                        RevitAPIEventStatus.Failed => "failed",
+                        _ => "unknown"
+                    }
+                }), open.Id);
+            } catch (Exception error) { Log.Debug(error, "Could not observe document opened"); }
+        }
+        void Closing(object? sender, ApplicationClosingEventArgs args) =>
+            Submit(ReceiptEventIds.Usage(ReceiptEventIds.Closing, new JObject { ["revitVersion"] = year }));
+        controlled.DocumentOpening += Opening;
+        controlled.DocumentOpened += Opened;
+        app.ApplicationClosing += Closing;
+        return () => {
+            controlled.DocumentOpening -= Opening;
+            controlled.DocumentOpened -= Opened;
+            app.ApplicationClosing -= Closing;
+        };
     }
 
     internal static void RibbonClick(string id) {
@@ -93,11 +141,22 @@ internal static class RevitReceipts {
         var shutdown = Shutdown;
         var drained = false;
         try {
+            var retries = 0;
             while (!shutdown.IsCancellationRequested && Pending.Peek() is { } fact) {
+                // Boot can precede service discovery and fleet admission. Retry the same receipt
+                // without waiting for another ribbon command or blocking the Revit thread.
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(2));
-                if (!await RevitReceiptClient.ForwardAsync(fact, deadline.Token).ConfigureAwait(false)) return;
-                Pending.Delivered(fact);
+                var delivery = await RevitReceiptClient.ForwardAsync(fact, deadline.Token).ConfigureAwait(false);
+                if (delivery == RevitReceiptClient.Delivery.Retry) {
+                    if (retries == 6) return;
+                    await Task.Delay(TimeSpan.FromSeconds(1 << retries++), shutdown.Token).ConfigureAwait(false);
+                    continue;
+                }
+                retries = 0;
+                Pending.Remove(fact);
+                if (delivery == RevitReceiptClient.Delivery.Invalid)
+                    Log.Warning("The host rejected a malformed native receipt (HTTP 400)");
             }
             drained = true;
         } catch {

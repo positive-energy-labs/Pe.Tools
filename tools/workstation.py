@@ -70,6 +70,9 @@ def run_command(*args, cwd=ROOT, env=None):
         return 127
 
 
+QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def probe(*args, timeout=15, cwd=ROOT, env=None):
     try:
         # Never let a read-only doctor probe silently download tools through a mise shim.
@@ -82,6 +85,7 @@ def probe(*args, timeout=15, cwd=ROOT, env=None):
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            creationflags=QUIET,
         )
     except (OSError, subprocess.TimeoutExpired):
         return subprocess.CompletedProcess(args, 127, "", "")

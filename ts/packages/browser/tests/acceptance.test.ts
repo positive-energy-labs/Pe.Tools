@@ -1037,7 +1037,9 @@ test("A5 retained authenticated HttpOnly cookie survives reopen; concurrent prof
     serverObservedAuth: server.authRequests.slice(authStart),
     googleSignIn: "manual checkpoint, not exercised",
   };
-  await expect(assertProfileAvailable(profile)).rejects.toMatchObject({ code: "ProfileBusy" });
+  await expect(assertProfileAvailable(profile, join(home, "a5-guardian"))).rejects.toMatchObject({
+    code: "ProfileBusy",
+  });
   await expect(openBrowser({ home, profile, timeoutMs: 1000 })).rejects.toMatchObject({
     code: "ProfileBusy",
   });
