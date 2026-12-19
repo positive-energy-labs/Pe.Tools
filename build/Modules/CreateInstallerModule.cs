@@ -84,7 +84,6 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             PublishAppAsync(context, rootDirectory, layout.Artifacts.PublishRoot, ReadPayload(sourceManifestPath, "host"), "Pe.Host.Launcher", signing, cancellationToken),
             PublishAppAsync(context, rootDirectory, layout.Artifacts.PublishRoot, ReadPayload(sourceManifestPath, "pea"), "Pea.Launcher", signing, cancellationToken),
             PublishSpaceRunnerAsync(context, rootDirectory, ReadPayload(sourceManifestPath, "space"), signing, cancellationToken),
-            StageIfcHelperAsync(context, rootDirectory, ReadPayload(sourceManifestPath, "ifc-helper"), cancellationToken),
             StageT3Async(context, rootDirectory, ReadPayload(sourceManifestPath, "t3"), cancellationToken)
         );
         await StageNodeAsync(rootDirectory, ReadPayload(sourceManifestPath, "runtime"), signing, cancellationToken);
@@ -237,10 +236,6 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             cancellationToken
         );
 
-        var notices = Path.Combine(rootDirectory.Path, "THIRD-PARTY-NOTICES.md");
-        System.IO.File.Exists(notices).ShouldBeTrue($"Missing LGPL/third-party notice file: {notices}");
-        System.IO.File.Copy(notices, Path.Combine(output, "THIRD-PARTY-NOTICES.md"), true);
-
         var entry = payload.Required("entry");
         var files = new Folder(output);
         foreach (var required in new[] {
@@ -250,50 +245,13 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             "Pe.Space.Runner.runtimeconfig.json",
             "Pe.Space.dll",
             "Pe.Shared.RevitData.dll",
-            "coreclr.dll",
-            "THIRD-PARTY-NOTICES.md"
+            "coreclr.dll"
         }) {
             files.GetFile(required).Exists.ShouldBeTrue(
                 $"Space runner self-contained publish is missing required file '{required}' in {output}.");
         }
 
         signing.SignAndVerifyFile(Path.Combine(output, entry));
-    }
-
-    private static async Task StageIfcHelperAsync(
-        IModuleContext context,
-        Folder root,
-        Payload payload,
-        CancellationToken cancellationToken
-    ) {
-        var output = Path.Combine(root.Path, payload.Source);
-        await context.Shell.Command.ExecuteCommandLineTool(
-            new GenericCommandLineToolOptions("python") {
-                Arguments = [
-                    "tools/ifc-helper/stage_ifc_helper.py",
-                    "--repo-root", root.Path,
-                    "--output", output,
-                    "--target", "win-x64"
-                ]
-            },
-            new CommandExecutionOptions { WorkingDirectory = root.Path },
-            cancellationToken
-        );
-
-        var entry = payload.Required("entry");
-        var files = new Folder(output);
-        foreach (var required in new[] {
-            entry,
-            "requirements.txt",
-            "runtime-pin.json",
-            "README.md",
-            "THIRD-PARTY-NOTICES.md",
-            "helper-manifest.json",
-            Path.Combine("python", "python.exe")
-        }) {
-            files.GetFile(required).Exists.ShouldBeTrue(
-                $"IFC helper payload staging is missing required file '{required}' in {output}.");
-        }
     }
 
     private static Task StageT3Async(IModuleContext context, Folder root, Payload payload, CancellationToken cancellationToken) =>

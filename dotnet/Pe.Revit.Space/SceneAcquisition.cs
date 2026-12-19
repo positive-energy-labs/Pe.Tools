@@ -5,7 +5,7 @@ namespace Pe.Revit.Space;
 /// <summary>Private state between bridge calls. Only managed data may cross a hold. A native document,
 /// element, transform, collector or callback would outlive the Revit API context that supplied it.</summary>
 internal sealed class SceneAcquisition {
-    internal sealed record Source(string DocumentKey, long? LinkInstanceId, IfcLinkDiscoveryResult Ifc, Partition.SceneData Data);
+    internal sealed record Source(string DocumentKey, long? LinkInstanceId, Partition.SceneData Data);
     internal Dictionary<Placement, Source> Sources { get; } = [];
     internal Dictionary<Placement, SceneSourceRead> Reads { get; } = [];
     internal SceneAcquisitionCursor Cursor { get; set; } = null!;
@@ -51,11 +51,7 @@ internal sealed class SceneAcquisition {
         this.Cursor.RequireSameRead(request, world.EvidenceBasis);
         foreach (var p in world.Partitions) {
             var saved = this.Sources[p.Placement];
-            // The public source reading deliberately excludes private IFC discovery.
-            if (saved.LinkInstanceId != p.LinkInstanceId || saved.Ifc with {
-                    AuthoritativeIfcToLinkTransform = p.DirectIfc.AuthoritativeIfcToLinkTransform
-                } != p.DirectIfc || !(saved.Ifc.AuthoritativeIfcToLinkTransform ?? [])
-                    .SequenceEqual(p.DirectIfc.AuthoritativeIfcToLinkTransform ?? []))
+            if (saved.LinkInstanceId != p.LinkInstanceId)
                 throw new InvalidOperationException("The link binding changed. Start a new capture.");
             p.Data = saved.Data;
         }

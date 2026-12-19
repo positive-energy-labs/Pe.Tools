@@ -62,8 +62,7 @@ public enum SpaceReplayQuestionKind {
     [EnumMember(Value = "slice")] Slice,
     [EnumMember(Value = "probe")] Probe,
     [EnumMember(Value = "sweep")] Sweep,
-    [EnumMember(Value = "scene")] Scene,
-    [EnumMember(Value = "reconcile-ifc-direct")] ReconcileIfcDirect
+    [EnumMember(Value = "scene")] Scene
 }
 
 /// <summary>Top-level replay outcome. <see cref="Gap" /> leaves clearance/containment UNKNOWN and never certifies CLEAR.</summary>
@@ -172,13 +171,7 @@ public sealed record SpaceStagedFile(string Sha256, long ByteLength);
 ///     (<c>snapshot.json</c>, <c>chunks/&lt;sha&gt;.pesg</c>, <c>scene.psc1</c>). The host verifies lengths and digests, ingests via
 ///     SpaceObservations.publish, deletes the folder, strips this receipt and stamps the authority observation id.
 ///     <see cref="Snapshot" /> is null (and <see cref="Chunks" /> empty) when no complete region was searched; a scene still stages its PSC1.</summary>
-public sealed record SpaceStagingReceipt(
-    string Token,
-    SpaceStagedFile? Snapshot,
-    IReadOnlyList<SpaceStagedFile> Chunks,
-    SpaceStagedFile? Scene,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] SpaceStagedFile? IfcDirect = null
-);
+public sealed record SpaceStagingReceipt(string Token, SpaceStagedFile? Snapshot, IReadOnlyList<SpaceStagedFile> Chunks, SpaceStagedFile? Scene);
 
 /// <summary>Either a rectangular profile along a polyline or a proposed round run at zero clearance, in host feet.</summary>
 public sealed record SweepClearanceRequest(
@@ -289,116 +282,6 @@ public sealed record SceneReplayAnswer(
     IReadOnlyList<CoverageGap> Omissions
 );
 
-/// <summary>Requested routing policy for direct-IFC reconciliation behind <c>Pe.Space.Runner</c>.</summary>
-[JsonConverter(typeof(StringEnumConverter))]
-public enum IfcIngestMode {
-    [EnumMember(Value = "hybrid")] Hybrid,
-    [EnumMember(Value = "fast-only")] FastOnly,
-    [EnumMember(Value = "helper-only")] HelperOnly
-}
-
-/// <summary>Which tier satisfied a direct-IFC reconciliation request, or native fallback when direct IFC cannot cover it.</summary>
-[JsonConverter(typeof(StringEnumConverter))]
-public enum IfcIngestRoute {
-    [EnumMember(Value = "csharp-fast")] CSharpFast,
-    [EnumMember(Value = "ifcopenshell-helper")] IfcOpenShellHelper,
-    [EnumMember(Value = "native-fallback")] NativeFallback
-}
-
-/// <summary>Outcome of reconciling Revit's native attested inventory against external IFC geometry.</summary>
-[JsonConverter(typeof(StringEnumConverter))]
-public enum ReconcileIfcDirectStatus {
-    [EnumMember(Value = "reconciled")] Reconciled,
-    [EnumMember(Value = "native-fallback")] NativeFallback
-}
-
-/// <summary>One Revit-discovered IFC link element awaiting source-local mesh reconciliation from its external IFC file.
-/// Lives strictly inside private ephemeral staging (<c>ifc-direct.json</c>); never persisted durably.</summary>
-public sealed record IfcDirectPendingElement(
-    long ElementId,
-    string SubjectUniqueId,
-    string IfcGlobalId,
-    string? Category,
-    long? CategoryId,
-    HeightRole? HeightRole,
-    Aabb LocalBounds,
-    Aabb HostBounds,
-    bool IsFocus
-);
-
-/// <summary>One Revit-attested IFC link placement bound to its exact document opening, revision, rigid transform,
-/// authoritative IFC-to-link import transform, and private local external IFC path. Lives strictly inside private
-/// ephemeral staging (<c>ifc-direct.json</c>); <see cref="PrivateIfcPath" /> must NEVER appear in durable snapshots,
-/// SQLite, PSC1, public receipts, errors, or logs.</summary>
-public sealed record IfcDirectSourceBinding(
-    int SourceIndex,
-    Placement Placement,
-    string LinkDocumentKey,
-    long? LinkInstanceId,
-    string LinkRevitVersion,
-    long LinkChangeRevision,
-    DocumentOpenFence LinkFence,
-    IReadOnlyList<double> ToHost,
-    string PrivateIfcPath,
-    long FileLength,
-    string FileLastWriteUtcTicks,
-    IReadOnlyList<IfcDirectPendingElement> Elements,
-    IReadOnlyList<double>? AuthoritativeIfcToLinkTransform = null,
-    string? ImportTransformAuthority = null
-);
-
-/// <summary>Private ephemeral staging manifest written by Revit beside <c>snapshot.json</c> inside
-/// <c>cache/space-staging/&lt;token&gt;/ifc-direct.json</c>, verified and deleted by Host before reconciling
-/// behind <c>Pe.Space.Runner</c>.</summary>
-public sealed record IfcDirectStagingManifest(
-    int SchemaVersion,
-    string HostDocumentKey,
-    DocumentOpenFence HostFence,
-    long HostRevision,
-    IReadOnlyList<IfcDirectSourceBinding> Sources
-);
-
-/// <summary>Direct-IFC reconciliation request executed behind <c>Pe.Space.Runner</c> against the exact
-/// Revit-attested <see cref="SpaceReplayRequest.Snapshot" /> and its native chunks. One deadline covers Runner and helper.</summary>
-public sealed record ReconcileIfcDirectRequest(
-    IfcDirectStagingManifest PrivateManifest,
-    IfcIngestMode Mode = IfcIngestMode.Hybrid,
-    int Threads = 4,
-    double DeadlineSeconds = 20.0,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] string? OutputStagingToken = null
-);
-
-/// <summary>Sanitized per-source reconciliation receipt. Contains ZERO file paths.</summary>
-public sealed record ReconcileIfcSourceReceipt(
-    Placement Placement,
-    string LinkDocumentKey,
-    IfcIngestRoute Route,
-    string? FileSha256,
-    long FileBytes,
-    string? Schema,
-    string? HelperVersion,
-    int RequestedElements,
-    int ReconciledElements,
-    int UnresolvedElements,
-    string? FallbackReason,
-    double ParseMs,
-    double HelperMs,
-    double EncodeMs,
-    long HelperVmRssBytes
-);
-
-/// <summary>Sanitized reconciliation answer from <c>Pe.Space.Runner</c>. Contains ZERO file paths and NEVER
-/// authorizes native clearance or writes.</summary>
-public sealed record ReconcileIfcDirectAnswer(
-    ReconcileIfcDirectStatus Status,
-    IfcIngestRoute Route,
-    bool CanAuthorizeNativeClearanceOrWrite,
-    string? FallbackReason,
-    IReadOnlyList<string> Reasons,
-    IReadOnlyList<ReconcileIfcSourceReceipt> Sources,
-    SpaceStagingReceipt? Staging = null
-);
-
 /// <summary>Tagged question union executed by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.
 /// <see cref="ProposalExclusions" /> names edits of <see cref="SpaceReplayRequest.Proposals" /> whose proposed geometry the
 /// question must not see (a proposed pipe swept along its own path otherwise clashes with itself). It applies to the filtered
@@ -416,8 +299,7 @@ public sealed record SpaceReplayQuestion(
     ProbeRequest? Probe = null,
     SweepRequest? Sweep = null,
     SceneReplayRequest? Scene = null,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] IReadOnlyList<string>? ProposalExclusions = null,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] ReconcileIfcDirectRequest? ReconcileIfcDirect = null
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] IReadOnlyList<string>? ProposalExclusions = null
 );
 
 /// <summary>Engine-emitted focus acquisition need: subjects the host must capture live, with padding and detail.</summary>
@@ -564,6 +446,5 @@ public sealed record SpaceReplayResponse(
     ProbeAnswer? Probe = null,
     SweepAnswer? Sweep = null,
     SceneReplayAnswer? Scene = null,
-    double ReplayMs = 0,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] ReconcileIfcDirectAnswer? ReconcileIfcDirect = null
+    double ReplayMs = 0
 );

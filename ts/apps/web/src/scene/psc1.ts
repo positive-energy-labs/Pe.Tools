@@ -19,12 +19,10 @@ const RUN_SHAPES = { round: true, rectangular: true, oval: true } satisfies Reco
   RevitDetailSpaceScene.Artifact.SceneRunShape,
   true
 >;
-const COMPLETENESS_CLASSES = {
-  exact: true,
-  approximate: true,
-  "direct-ifc": true,
-  limited: true,
-} satisfies Record<RevitDetailSpaceScene.Artifact.SceneCompletenessClass, true>;
+const COMPLETENESS_CLASSES = { exact: true, approximate: true, limited: true } satisfies Record<
+  RevitDetailSpaceScene.Artifact.SceneCompletenessClass,
+  true
+>;
 
 const MAGIC = 0x31435350; // "PSC1" little-endian
 const MAX_TRIANGLES = 3_000_000;
@@ -148,7 +146,6 @@ export function decodeScene(buffer: ArrayBuffer): { metadata: Psc1Metadata; mesh
     !Number.isSafeInteger(completeness.approximateElements) ||
     completeness.approximateElements < 0 ||
     !Object.hasOwn(COMPLETENESS_CLASSES, completeness.class) ||
-    (completeness.directIfc !== undefined && typeof completeness.directIfc !== "boolean") ||
     (completeness.limitReason !== null && typeof completeness.limitReason !== "string")
   )
     throw Error("Invalid scene completeness metadata");

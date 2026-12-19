@@ -936,10 +936,6 @@ export function Picture<L extends string, F extends string>({
                       : read.completeness?.class === "approximate"
                         ? "Approximate geometry"
                         : "",
-                    read.completeness?.directIfc === true ||
-                    read.completeness?.class === "direct-ifc"
-                      ? "Direct IFC (not native-verified)"
-                      : "",
                     read.omittedElements
                       ? `${read.omittedElements} omitted at the geometry limit`
                       : "",

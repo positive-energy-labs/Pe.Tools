@@ -227,7 +227,6 @@ const sceneArtifact = (
       ),
       completeness: {
         complete: true,
-        directIfc: false,
         acquisitionLimitedElements: 0,
         approximateElements: 0,
         class: "exact",
@@ -323,10 +322,6 @@ export const projectingEngine = (picture: () => { bytes: Uint8Array; omissions: 
             const scene = staged.get(receipt.token) ?? null;
             staged.delete(receipt.token);
             return { snapshot: null, chunks: [], scene };
-          }),
-        discardToken: (token) =>
-          Effect.sync(() => {
-            staged.delete(token);
           }),
       }),
     ),

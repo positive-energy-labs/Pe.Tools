@@ -284,22 +284,10 @@ public static partial class SpaceReplay {
                 .ToArray()
             : null;
 
-        // Drop superseded IfcDirectMesh chunks once no merged element references them (e.g., upgraded to native Acquired).
-        var referencedShas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var src in mergedSources) {
-            foreach (var el in src.Elements) {
-                if (!string.IsNullOrEmpty(el.ChunkSha256))
-                    referencedShas.Add(el.ChunkSha256!);
-            }
-        }
-        var mergedChunks = chunksBySha.Values
-            .Where(c => c.Key.Representation != RepresentationKind.IfcDirectMesh || referencedShas.Contains(c.Sha256))
-            .ToArray();
-
         var composed = new SpaceObservationSnapshot(
             SpaceReplayProtocol.SchemaVersion, obsId, latestObservedAt, baseRuleVersion,
             SpatialEvidence.HostInternalFt, baseBasis, searches, mergedCoverage,
-            mergedSources, mergedChunks, mergedLevels, mergedFocusReadings);
+            mergedSources, chunksBySha.Values.ToArray(), mergedLevels, mergedFocusReadings);
         return new(composed, null);
     }
 

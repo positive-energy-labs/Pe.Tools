@@ -157,10 +157,8 @@ const readSources = new WeakMap<LiveModelState, string | null>();
  * a capture could not record (a loaded source with no basis, a repeated placement, a placement in
  * another host). An incomplete reading attests nothing: no row is ever dropped to make it match.
  */
-/** Uncached live source reading for freshness recheck immediately before committing an external read. */
-export const sourcesNowFresh = Effect.fn("Space.sourcesNowFresh")(function* (
-  state: LiveModelState,
-) {
+/** Uncached live source reading for freshness recheck immediately before committing a capture. */
+const sourcesNowFresh = Effect.fn("Space.sourcesNowFresh")(function* (state: LiveModelState) {
   const status = statusSchema.safeParse(yield* (yield* LiveSources)(state.open));
   const observed = status.success ? status.data.evidence.sources : null;
   const rows = observed?.map(sourceReadingOf) ?? null;
@@ -177,18 +175,11 @@ export const sourcesNowFresh = Effect.fn("Space.sourcesNowFresh")(function* (
     : null;
 });
 
-/** Capture the service, never a roster snapshot. Direct IFC must compare against the original
- * native inventory, since the reconciled snapshot carries the unverified representation marker. */
-export const guardLiveCapture = (
-  fleet: RevitFleet["Service"],
-  state: LiveModelState,
-  nativeSources?: string,
-  signal?: AbortSignal,
-) =>
+/** Capture the service, never a roster snapshot. */
+export const guardLiveCapture = (fleet: RevitFleet["Service"], state: LiveModelState) =>
   Effect.fn("Space.guardLiveCapture")(function* (manifest: SpaceObservationManifest) {
     if (!sameBasis(manifest.host, state.host)) return yield* staleCapture();
-    const expected = nativeSources ?? sourcesKey(manifest.replay.basis.sources);
-    yield* confirmLiveSources(fleet, state, expected, signal);
+    yield* confirmLiveSources(fleet, state, sourcesKey(manifest.replay.basis.sources));
   });
 
 const staleCapture = () =>
@@ -203,24 +194,14 @@ export const confirmLiveSources = Effect.fn("Space.confirmLiveSources")(function
   fleet: RevitFleet["Service"],
   state: LiveModelState,
   expected = readSources.get(state),
-  signal?: AbortSignal,
 ) {
-  const cancelled = () =>
-    new Refused({
-      problem: "space.cancelled",
-      status: 499,
-      message: "Scene acquisition cancelled.",
-    });
-  if (signal?.aborted) return yield* cancelled();
   const prior = readSources.get(state);
   if (!expected || (prior && prior !== expected)) return yield* staleCapture();
   const observed = yield* sourcesNowFresh(state);
-  if (signal?.aborted) return yield* cancelled();
   const current = liveModelState(yield* fleet.roster, state.host.key, {
     bridgeSessionId: state.open.sessionId,
     documentFence: state.host.fence,
   });
-  if (signal?.aborted) return yield* cancelled();
   if (current?.kind !== "open" || !sameBasis(current.host, state.host) || observed !== expected)
     return yield* staleCapture();
   readSources.set(state, observed);

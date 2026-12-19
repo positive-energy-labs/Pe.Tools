@@ -287,7 +287,7 @@ internal sealed class SceneSliceClock(int? sliceMaxElements, double? sliceMaxMil
 }
 
 /// <summary>One ordered context inventory. No native wrappers, session cache lookups or geometry in the cursor.
-/// The caller acquires focus once, then consumes each member once, including failures and IFC deferrals.</summary>
+/// The caller acquires focus once, then consumes each member once, including failures.</summary>
 internal sealed class SceneAcquisitionCursor {
     internal readonly record struct Member(Placement Placement, int Source, long ElementId, string UniqueId, Aabb? Bounds);
 

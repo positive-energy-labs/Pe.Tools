@@ -18,14 +18,13 @@ public static partial class SpaceReplay {
     public static SpaceReplayResponse ExecuteJson(
         string requestJson, IReadOnlyDictionary<string, byte[]> chunks, SpaceReplayCache? cache = null,
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene = null,
-        CancellationToken cancellation = default,
-        Func<SpaceObservationSnapshot, IReadOnlyDictionary<string, byte[]>, ReconcileIfcDirectRequest, CancellationToken, SpaceReplayResponse>? reconcileIfcDirect = null
+        CancellationToken cancellation = default
     ) {
         var clock = Stopwatch.StartNew();
         try {
             var parsed = JsonConvert.DeserializeObject<SpaceReplayRequest>(requestJson, StrictJsonSettings)
                 ?? throw new JsonSerializationException("Deserialized SpaceReplayRequest was null.");
-            return Execute(parsed, chunks, cache, stageScene, cancellation, reconcileIfcDirect);
+            return Execute(parsed, chunks, cache, stageScene, cancellation);
         } catch (JsonException ex) {
             var path = ex switch { JsonSerializationException s => s.Path, JsonReaderException r => r.Path, _ => null };
             var isSnap = path is not null && (path.StartsWith("snapshot", StringComparison.OrdinalIgnoreCase)
@@ -75,10 +74,9 @@ public static partial class SpaceReplay {
         IReadOnlyDictionary<string, byte[]> chunks,
         SpaceReplayCache? cache,
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene,
-        CancellationToken cancellation = default,
-        Func<SpaceObservationSnapshot, IReadOnlyDictionary<string, byte[]>, ReconcileIfcDirectRequest, CancellationToken, SpaceReplayResponse>? reconcileIfcDirect = null
+        CancellationToken cancellation = default
     ) {
-        var response = ExecuteCore(request, chunks, cache, stageScene, cancellation, reconcileIfcDirect);
+        var response = ExecuteCore(request, chunks, cache, stageScene, cancellation);
         if (request.Proposals is not { } proposals) return response;
         string? digest;
         try { digest = proposals.Sha256(); } catch (ArgumentException) { digest = null; } // non-finite numbers: refused below, no canonical form
@@ -92,8 +90,7 @@ public static partial class SpaceReplay {
         IReadOnlyDictionary<string, byte[]> chunks,
         SpaceReplayCache? cache,
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene,
-        CancellationToken cancellation,
-        Func<SpaceObservationSnapshot, IReadOnlyDictionary<string, byte[]>, ReconcileIfcDirectRequest, CancellationToken, SpaceReplayResponse>? reconcileIfcDirect
+        CancellationToken cancellation
     ) {
         var clock = Stopwatch.StartNew();
         if (request is null) throw new ArgumentNullException(nameof(request));
@@ -104,19 +101,6 @@ public static partial class SpaceReplay {
             return MakeGap(BuildProvenance(request.Snapshot, request.ExpectedDocumentKey, request.ExpectedFence, request.ExpectedRevision),
                 clock, SpaceReplayGapKind.InvalidSnapshot,
                 $"Unsupported replay schema version (request={request.SchemaVersion}, supported={SpaceReplayProtocol.SchemaVersion}).");
-
-        if (request.Question?.Kind == SpaceReplayQuestionKind.ReconcileIfcDirect) {
-            if (request.Snapshot is null)
-                return MakeGap(BuildProvenance(null, request.ExpectedDocumentKey, request.ExpectedFence, request.ExpectedRevision),
-                    clock, SpaceReplayGapKind.InvalidSnapshot, "reconcile-ifc-direct requires Revit's attested observation snapshot.");
-            if (request.Question.ReconcileIfcDirect is not { } reconcileReq)
-                return MakeGap(BuildProvenance(request.Snapshot),
-                    clock, SpaceReplayGapKind.UnsupportedQuestion, "reconcile-ifc-direct question requires a reconcileIfcDirect payload.");
-            if (reconcileIfcDirect is null)
-                return MakeGap(BuildProvenance(request.Snapshot),
-                    clock, SpaceReplayGapKind.UnsupportedQuestion, "reconcile-ifc-direct is only available through Pe.Space.Runner.");
-            return reconcileIfcDirect(request.Snapshot, chunks, reconcileReq, cancellation);
-        }
 
         // Malformed proposals are refused before any evidence is read, with or without a snapshot.
         if (request.Proposals is { } requested && ProposalWorld.Validate(requested) is { } malformed)

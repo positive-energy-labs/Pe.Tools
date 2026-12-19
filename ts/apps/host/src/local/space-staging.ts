@@ -50,7 +50,6 @@ const take = async (root: string, receipt: SpaceStagingReceipt): Promise<StagedS
       throw invalid("Staging folder is missing");
     });
     const allowed = new Set(["chunks", "snapshot.json", "scene.psc1"]);
-    if (receipt.ifcDirect) allowed.add("ifc-direct.json");
     const stray = top.find((name) => !allowed.has(name));
     if (stray) throw invalid(`Unexpected staged file ${stray}`);
     return {
@@ -64,9 +63,6 @@ const take = async (root: string, receipt: SpaceStagingReceipt): Promise<StagedS
       ),
       scene: receipt.scene
         ? await readVerified(join(folder, "scene.psc1"), receipt.scene, "scene")
-        : null,
-      ifcDirect: receipt.ifcDirect
-        ? await readVerified(join(folder, "ifc-direct.json"), receipt.ifcDirect, "ifc-direct")
         : null,
     };
   } finally {
@@ -102,12 +98,6 @@ export function desktopSpaceStagingLayer(root: string): Layer.Layer<SpaceStaging
                   ? error
                   : invalid(`Staging could not be read: ${String(error)}`),
             }),
-          discardToken: (token) =>
-            TOKEN.test(token)
-              ? Effect.promise(() =>
-                  rm(join(root, token), { recursive: true, force: true }).catch(() => {}),
-                )
-              : Effect.void,
         }),
       ),
     ),

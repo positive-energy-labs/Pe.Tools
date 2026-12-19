@@ -1,15 +1,8 @@
 export { answerSpace } from "./dispatch.ts";
 export {
-  hasPrivateDirectIfcStaging,
-  reconcileStagedDirectIfc,
-  sanitizeDiagnostic,
-  type ReconcileStagedDirectIfcOutcome,
-} from "./direct-ifc.ts";
-export {
   LiveSources,
   liveModelState,
   liveSourcesLayer,
-  sourcesNowFresh,
   type LiveModelState,
 } from "./live-state.ts";
 export { listSpacePins, pinGaps, readSpacePin, saveSpacePin } from "./pins.ts";
