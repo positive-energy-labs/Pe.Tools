@@ -199,8 +199,8 @@ public static class DuctFanAssigner {
         return $"{read.Name}: base equipment {Label(read.BaseEquipment!)} (connector {port.Id}), name, type and {Word(kind)} unchanged, {after.CriticalPathLossInWg?.ToString("0.###") ?? "no"} in-wg critical path";
     }
 
-    /// <summary>The connectors joined to <paramref name="c" /> on other elements; the duct evidence binds each one's system (DuctEvidenceModel).</summary>
-    internal static IEnumerable<Connector> Partners(Connector c) =>
+    /// <summary>The connectors joined to <paramref name="c" /> on other elements.</summary>
+    private static IEnumerable<Connector> Partners(Connector c) =>
         c.IsConnected ? c.AllRefs.Cast<Connector>().Where(r => r.Owner.Id != c.Owner.Id) : [];
 
     /// <summary>

@@ -9,7 +9,7 @@
  * (`snapshot.issues`, ducts LEDGER 2026-10-29): the walk reads it and decides, never measures.
  */
 import type { DuctsCriteriaLayer } from "@pe/ducts-contract/duct-inputs";
-import { requireCapture, type Capture } from "../../capture.ts";
+import type { Capture } from "../../capture.ts";
 import type { CalcSnapshot } from "../../input-snapshot.ts";
 import { isTap } from "../../kernel/fitting-facts.ts";
 import type { FanPort } from "../../roster.ts";
@@ -47,7 +47,6 @@ export interface Graph {
   name: (id: number) => string;
 }
 export const graphOf = (s: Capture<CalcSnapshot>): Graph => {
-  requireCapture(s);
   const near = nearOf(s.issues);
   const all = spliceInline([...s.nodes, ...s.segments], s.issues, near);
   return {

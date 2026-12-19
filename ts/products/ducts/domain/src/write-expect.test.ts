@@ -8,16 +8,20 @@ import { toCapture } from "./capture.ts";
 import { evidenceOf, snapshotOf } from "./test-snapshot.ts";
 import { ductWriteExpect } from "./write-expect.ts";
 
-const fan = snapshotOf({ evidence: evidenceOf({ digest: "a".repeat(64) }) });
-const far = snapshotOf({ evidence: evidenceOf({ digest: "b".repeat(64) }) });
+const fan = snapshotOf({
+  evidence: evidenceOf({ facts: [{ element: 1, state: "a".repeat(16) }] }),
+});
+const far = snapshotOf({
+  evidence: evidenceOf({ facts: [{ element: 2, state: "b".repeat(16) }] }),
+});
 
-it("forwards every decision read's evidence verbatim, once per digest", () => {
-  expect(ductWriteExpect([fan, far, fan])).toEqual({ reads: [fan.evidence, far.evidence] });
+it("forwards every decision read's evidence verbatim", () => {
+  expect(ductWriteExpect([fan, far])).toEqual({ reads: [fan.evidence, far.evidence] });
 });
 
 it("keeps each read's evidence through the measured capture, outside its identity", () => {
   // Product reads are captures (walk-owner toCapture); the write sends their evidence back unchanged.
-  const captured = toCapture(snapshotOf({ evidence: evidenceOf({ digest: "a".repeat(64) }) }));
+  const captured = toCapture(snapshotOf({ evidence: fan.evidence }));
   expect(ductWriteExpect([captured])).toEqual({ reads: [fan.evidence] });
   expect(captured.digest).toBe(toCapture(snapshotOf({})).digest);
 });

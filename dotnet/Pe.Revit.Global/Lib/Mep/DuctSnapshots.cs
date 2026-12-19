@@ -128,7 +128,7 @@ public static class DuctSnapshots {
                 Walk: walk,
                 Tolerances: tolerances,
                 ParameterCohorts: Cohorts(doc, RawOf(DuctNodeKind.Equipment), slots, readAt), StoreReplacement: replacement,
-                Evidence: Evidence(doc, selector, slots, tolerances, walk?.Truncated == true ? ["the read's walk is truncated"] : []));
+                Evidence: Evidence(doc, selector, rawNodes, rawSegments, [], rawIssues));
         }
 
         List<DuctSegment> segments;
@@ -190,33 +190,22 @@ public static class DuctSnapshots {
             Tolerances: tolerances,
             Reach: reach,
             ParameterCohorts: Cohorts(doc, equipment, slots, readAt), StoreReplacement: replacement,
-            // Only a failed peer read is an omission. An unresolved or excluded peer is a classified fact (R1's one peer
-            // classifier), which the evidence measures in the port's own reading, so it changes a fact, not the coverage.
-            Evidence: Evidence(doc, selector, slots, tolerances, (reach?.UncoveredPeers ?? []).Where(p => p.Reason == DuctUncoveredPeerReason.ReadFailed)
-                    .Select(p => $"the read could not read element {p.Ref.ElementId} port {p.Ref.Connector}"),
-                nodes.Select(n => n.Id).Concat(segments.Select(x => x.Id))));
+            Evidence: Evidence(doc, selector, nodes, segments, systems, issues));
     }
 
     /// <summary>
-    ///     The read's native evidence (<see cref="DuctWritePreflight.Read" />), measured from what the read itself starts
-    ///     from: a `from` read's unit (every port, with every possible continuation), a `systems` read's systems and members,
-    ///     an `ids` read's elements; a roster or document read carries its opening and store only. A read whose candidate box
-    ///     is wider than the evidence envelope could find a join the guard never measures, so it is an omission. The read's
-    ///     resolved slots are measured too, so a write resolving other slots meets destinations this read never measured.
+    ///     The read's native evidence (<see cref="DuctWritePreflight.Read" />): every element and system it returns and
+    ///     every neighbour its issues name, so a write to any of them can show the element unchanged. A roster or
+    ///     document read measures none: a write decides from the bounded read beside it.
     /// </summary>
-    private static DuctEvidence Evidence(Document doc, DuctSnapshotSelector? selector, DuctParameterSlots slots, DuctHealthTolerances tolerances, IEnumerable<string> omissions,
-        IEnumerable<long>? members = null) {
-        var wide = tolerances.CandidateBoxIn > DuctEvidence.Authoritative.EnvelopeIn
-            ? [$"the read searched {tolerances.CandidateBoxIn} in around open ends, past the {DuctEvidence.Authoritative.EnvelopeIn} in evidence envelope"]
-            : Array.Empty<string>();
-        var roots = selector?.Kind switch {
-            DuctSelectorKind.From => new DuctEvidenceRoots([selector.UnitId ?? 0], [], [], [], Walk: true, Continue: true),
-            DuctSelectorKind.Systems => new DuctEvidenceRoots([], (members ?? []).ToList(), selector.SystemIds ?? [], [], Walk: true, Continue: false),
-            DuctSelectorKind.Ids => new DuctEvidenceRoots([], selector.Ids ?? [], [], [], Walk: false, Continue: false),
-            _ => DuctEvidenceRoots.None
-        };
-        return DuctWritePreflight.Read(doc, roots, omissions.Concat(roots.Walk ? wide : []), slots);
-    }
+    private static DuctEvidence Evidence(Document doc, DuctSnapshotSelector? selector, IEnumerable<DuctNode> nodes, IEnumerable<DuctSegment> segments,
+        IEnumerable<DuctSystem> systems, IEnumerable<DuctIssue> issues) =>
+        DuctWritePreflight.Read(doc, selector?.Kind is null or DuctSelectorKind.Document or DuctSelectorKind.Roster
+            ? []
+            : nodes.Select(n => n.Id).Concat(segments.Select(x => x.Id)).Concat(systems.Select(x => x.Id))
+                .Concat(issues.SelectMany(i => i.Near is { } near
+                    ? near.Ports.Select(x => x.ElementId).Concat(near.Faces.Select(x => x.ElementId)).Concat(near.Bodies.Select(x => x.SegmentId))
+                    : [])));
 
     /// <summary>
     ///     Model health over the read (<see cref="DuctHealth" />). A bounded read (`from`, `systems`) also reads, as

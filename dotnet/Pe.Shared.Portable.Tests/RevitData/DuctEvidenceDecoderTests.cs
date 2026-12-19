@@ -31,8 +31,7 @@ public sealed class DuctEvidenceDecoderTests {
 
     /// <summary>A real write request carrying one sealed read at epoch 0 and revision 0, as the product forwards it.</summary>
     private static JObject Wire() {
-        var evidence = DuctEvidence.Seal(Opening, DuctEvidence.Absent, DuctEvidence.Authoritative, DuctEvidenceRoots.None,
-            new Dictionary<string, string> { ["element:1"] = DuctEvidence.StateOf("duct") }, []);
+        var evidence = new DuctEvidence(Opening, [new DuctEvidenceFact(1, DuctEvidence.StateOf("duct"))]);
         var request = new DuctApplyRequest(null, [], [], [], [], [], [], new DuctLossStore { Version = DuctLossStore.CurrentVersion },
             Expect: new DuctWriteExpect([evidence]));
         return JObject.Parse(RevitDataJson.Serialize(request));
@@ -47,8 +46,7 @@ public sealed class DuctEvidenceDecoderTests {
         Assert.That(OpeningOf(wire)["fence"]!["keyEpoch"]?.Value<int>(), Is.EqualTo(0));
         var decoded = (DuctApplyRequest)(await Decoder().ExecuteAsync(wire.ToString(), null, null, CancellationToken.None))!;
         Assert.That(decoded.Expect!.Reads.Single().Opening, Is.EqualTo(Opening));
-        var live = new DuctEvidenceCapture(new Dictionary<string, string> { ["element:1"] = DuctEvidence.StateOf("duct") }, []);
-        Assert.That(DuctEvidenceJudge.Judge(decoded.Expect, Opening, DuctEvidence.Absent, live), Is.Empty);
+        Assert.That(DuctEvidenceJudge.Refusal(decoded.Expect, Opening, new Dictionary<long, string> { [1] = DuctEvidence.StateOf("duct") }), Is.Null);
     }
 
     [Test]
