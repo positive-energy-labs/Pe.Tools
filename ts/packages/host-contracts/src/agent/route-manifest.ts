@@ -96,6 +96,37 @@ export const routeDeclarations = {
   // The two Space pictures own their address in their web file route (a pin, a scene digest, two
   // commit digests), so they hold no Place: declared here only so the frame mounts each once, on
   // the tool sheet, and never also in Pea's dock.
+  // The band owns its address in its web file route (a local day, a span of days, a zone, a mark),
+  // like Compare, so it holds no Place.
+  activity: {
+    fields: {},
+    path: "/activity",
+    title: "Activity",
+    placePolicy: "none",
+    manifest: {
+      kind: "read",
+      needs: "nothing",
+      label: "Activity",
+      icon: "ChartGantt",
+      category: "Inspect changes",
+      blurb: "What this computer observed over a day, on one time axis.",
+      aliases: ["activity", "time", "yesterday", "today", "band", "chronology", "time entries"],
+      exposure: "Preview",
+      listed: true,
+      runtimeNeed: "Host on this computer; the local recorder",
+      surfaces: fullWindow,
+      panes: {
+        band: {
+          title: "Activity",
+          purpose: "See observed foreground, exclusions, unknown time and model events on one axis",
+        },
+        draft: {
+          title: "Draft",
+          purpose: "Draft time entries from the observed day",
+        },
+      },
+    },
+  },
   "change-picture": {
     fields: {},
     path: "/change-picture",
