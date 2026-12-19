@@ -142,10 +142,15 @@ export function Band({ window, answer, selected, select }: BandProps) {
   const [charPx, setCharPx] = useState(7.2);
   const ruler = useRef<HTMLSpanElement>(null);
   const [zoom, setZoom] = useState(1);
-  /** The pointer's time, what it is over, and where it sits in the visible viewport. */
-  const [cursor, setCursor] = useState<{ ms: number; label: string | null; viewX: number } | null>(
-    null,
-  );
+  /** Where the pointer is (`ms`, `viewX`) and what the readout says: over empty space the
+   *  coordinate's time; over a point its recorded time, never the pixel's; over a span a time
+   *  inside the span. */
+  const [cursor, setCursor] = useState<{
+    ms: number;
+    at: number;
+    label: string | null;
+    viewX: number;
+  } | null>(null);
   const pending = useRef<{ ms: number; left: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -369,7 +374,14 @@ export function Band({ window, answer, selected, select }: BandProps) {
             );
             const hit = (e.target as HTMLElement).closest<HTMLElement>("[data-mark-id]");
             const mark = hit ? byId.get(hit.dataset.markId!) : undefined;
-            setCursor({ ms, label: mark?.label ?? null, viewX });
+            const more = Number(hit?.dataset.markCount ?? 1) - 1;
+            const at = !mark
+              ? ms
+              : mark.kind === "span"
+                ? Math.min(Math.max(ms, mark.from), Math.max(mark.from, mark.to - 1))
+                : mark.from;
+            const label = mark ? `${mark.label}${more > 0 ? ` and ${more} more` : ""}` : null;
+            setCursor({ ms, at, label, viewX });
           }}
           onPointerLeave={() => setCursor(null)}
           // The readout is placed in the visible viewport; a scroll moves time under a still pointer.
@@ -491,6 +503,7 @@ export function Band({ window, answer, selected, select }: BandProps) {
           {cursor ? (
             <span
               data-band="readout"
+              data-readout-at={cursor.at}
               className="font-mono"
               style={
                 cursor.viewX > viewPx / 2
@@ -498,8 +511,8 @@ export function Band({ window, answer, selected, select }: BandProps) {
                   : { insetInlineStart: cursor.viewX + 4 }
               }
             >
-              {clockIn(cursor.ms, window.zone, { seconds: true, day })}
-              {repeatedAt(cursor.ms, window.zone) ? ` ${offsetIn(cursor.ms, window.zone)}` : ""}
+              {clockIn(cursor.at, window.zone, { seconds: true, day })}
+              {repeatedAt(cursor.at, window.zone) ? ` ${offsetIn(cursor.at, window.zone)}` : ""}
               {cursor.label ? ` · ${cursor.label}` : ""}
             </span>
           ) : (
@@ -556,6 +569,7 @@ function MarkFace(p: {
       tabIndex={-1}
       data-mark
       data-mark-id={mark.id}
+      data-mark-at={mark.from}
       data-lane={mark.lane}
       data-kind={mark.kind}
       data-source={mark.row.source}

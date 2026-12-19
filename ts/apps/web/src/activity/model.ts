@@ -40,7 +40,9 @@ export const shiftDay = (day: string, by: number) =>
 /**
  * Local midnight of `day` to local midnight `days` later, in `zone`. Calendar days, not 24-hour
  * blocks: a day with a clock change is 23 or 25 hours. `startOfDay` handles zones whose midnight
- * does not exist on a transition day.
+ * does not exist on a transition day. A whole day the zone skipped (Pacific/Apia, 2011-12-30)
+ * starts on the next day that exists: the window's `day` says which, so the caller can tell the
+ * person instead of showing the next day under the date they asked for.
  */
 export function windowOf(day: string, days: number, zone: string): ActivityWindow {
   const start = Temporal.PlainDate.from(day).toZonedDateTime({ timeZone: zone });
@@ -49,7 +51,7 @@ export function windowOf(day: string, days: number, zone: string): ActivityWindo
     fromMs: start.epochMilliseconds,
     toMs: end.epochMilliseconds,
     zone,
-    day,
+    day: start.toPlainDate().toString(),
     days,
   };
 }
@@ -245,7 +247,9 @@ export function markOf(row: ActivityRow, window: ActivityWindow, asOfMs: number)
       return {
         id,
         lane: "person",
-        track: `Tray session ${short(row.session)}`,
+        // The full session id is the track's identity; two sessions sharing a prefix stay apart.
+        // People read the track by when it began (`tracksOf`), never by this id.
+        track: `Tray session ${row.session}`,
         kind: "span",
         at: row.at,
         through: row.through,

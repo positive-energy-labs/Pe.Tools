@@ -96,8 +96,11 @@ const db = openPeDb(dbFile);
 const recorder = new ActivityHistory(db);
 const facts = new HostFacts(() => db, Date.now);
 const revit = new RevitObservations(facts, recorder);
-const sessions = { a: randomUUID(), b: randomUUID(), today: randomUUID() };
-const sequence = { a: 0, b: 0, today: 0 };
+const first = randomUUID();
+// The twin differs from session A only in its last four digits: a shortened id would merge them.
+const twin = `${first.slice(0, -4)}${first.endsWith("0000") ? "ffff" : "0000"}`;
+const sessions = { a: first, twin, b: randomUUID(), today: randomUUID() };
+const sequence = { a: 0, twin: 0, b: 0, today: 0 };
 type Who = keyof typeof sessions;
 function sample(who: Who, at: number, event: Record<string, unknown>) {
   recorder.line(
@@ -158,6 +161,9 @@ try {
   run("a", B + 10 * MIN + 5000, B + 15 * MIN, () => ({ kind: "idle", lastInputMs: B + 10 * MIN }));
   run("a", B + 15 * MIN + 5000, B + 18 * MIN, () => ({ kind: "locked" }));
   run("a", B + 18 * MIN + 5000, B + 25 * MIN, (at) => front("Mail", mail, at));
+  // The twin session: Revit 11:00–11:05, then an explicit stop.
+  run("twin", B + 60 * MIN, B + 65 * MIN, (at) => front("Revit", revitA, at));
+  sample("twin", B + 65 * MIN + 1000, { kind: "stop" });
   // Session B after a reopen: Revit 13:00–13:30, then an explicit stop.
   run("b", B + 180 * MIN, B + 210 * MIN, (at) => front("Revit", revitB, at));
   sample("b", B + 210 * MIN + 1000, { kind: "stop" });
@@ -208,7 +214,7 @@ const peaRun = JSON.parse(
     .split("\n")
     .at(-1)!,
 ) as { thread: string; turn: string };
-log(`seeded sessions=3 dense=${DENSE} syncs=${syncOk},${syncFailed} pea-read=${peaRun.turn}`);
+log(`seeded sessions=4 dense=${DENSE} syncs=${syncOk},${syncFailed} pea-read=${peaRun.turn}`);
 
 // ---- The terminal's own answer, paged -----------------------------------------------------------
 const peaArgs = ["--import", "tsx", "../pea/src/main.ts"];
@@ -275,7 +281,7 @@ type Seen = {
   view: Box | null;
   axis: Box | null;
   foot: Box | null;
-  readout: { text: string; box: Box } | null;
+  readout: { text: string; at: string | null; box: Box } | null;
   faults: string[];
   band: boolean;
   overflowX: number;
@@ -329,7 +335,9 @@ const look = async (page: BrowserPage): Promise<Seen> =>
         view: box(q('[data-band="scroll"]')),
         axis: box(q('[data-band="axis"]')),
         foot: box(q('[data-band="foot"]')),
-        readout: readout ? { text: readout.innerText, box: box(readout) } : null,
+        readout: readout
+          ? { text: readout.innerText, at: readout.dataset.readoutAt ?? null, box: box(readout) }
+          : null,
         faults: all('[data-teach="band"] [role="alert"]').map((e) => e.innerText),
         band: !!q('[data-band="frame"]'),
         overflowX: document.scrollingElement!.scrollWidth - innerWidth,
@@ -410,9 +418,13 @@ async function openPage(home: string) {
     if (method === "Runtime.exceptionThrown")
       errors.push(JSON.stringify((params as { exceptionDetails?: unknown }).exceptionDetails));
     if (method === "Network.requestWillBeSent") {
-      const { request } = params as { request: { url: string; headers: Record<string, string> } };
+      const { request } = params as {
+        request: { url: string; headers: Record<string, string>; postData?: string };
+      };
       const referer = request.headers.Referer ?? request.headers.referer;
-      if (referer) referers.push(`${request.url} <- ${referer}`);
+      // Tag the band's own activity reads so the drive can tell them from the shell's.
+      const band = request.postData?.includes("shell.activity") ? " [band read]" : "";
+      if (referer) referers.push(`${request.url} <- ${referer}${band}`);
     }
   });
   return { browser, page, errors, referers };
@@ -461,6 +473,22 @@ try {
     });
     return { seen: s, text: readoutFits(s, what) };
   };
+  /** Point at the first or last pixel of a mark's hit box: the readout gives the mark's recorded
+   *  instant, never the pixel's. */
+  const pointReadout = async (selector: string, edge: "start" | "end", what: string) => {
+    const box = (await g.locate(selector))!;
+    await move(edge === "start" ? box.x + 0.5 : box.x + box.width - 0.5, box.y + box.height / 2);
+    const s = await until(what, async () => {
+      const r = await read(page);
+      return r.readout?.at && r.readout.text.includes(" · ") ? r : false;
+    });
+    const at = await page.evaluate(
+      (sel: string) => document.querySelector<HTMLElement>(sel)!.dataset.markAt!,
+      selector,
+    );
+    assert.equal(s.readout!.at, at, `${what}: readout instant is the mark's`);
+    return readoutFits(s, what);
+  };
 
   // 1. The seeded day in Tokyo: the band equals the terminal's paged answer.
   const fromMs = Date.UTC(2026, 0, 31, 15);
@@ -499,8 +527,11 @@ try {
     "model/Synchronizes",
   ])
     assert(seen.tracks.includes(track), track);
-  assert.equal(seen.tracks.filter((t) => t.startsWith("person/Tray session")).length, 2);
-  assert.match(seen.html, /Tray from 10:00/, "a Tray session is named by when it began");
+  assert.equal(seen.tracks.filter((t) => t.startsWith("person/Tray session")).length, 3);
+  assert(seen.tracks.includes(`person/Tray session ${first}`), "session A keeps its own track");
+  assert(seen.tracks.includes(`person/Tray session ${twin}`), "its twin keeps another");
+  for (const begun of ["10:00", "11:00", "13:00"])
+    assert.match(seen.html, new RegExp(`Tray from ${begun}`), "named by when it began");
   assert.deepEqual(seen.emptyLanes, ["work", "pea", "machine", "resources"]);
   log(`day ticks ${JSON.stringify(labelsApart(seen, "day"))}`);
   await shot(page, "01-day.png");
@@ -539,13 +570,11 @@ try {
     const s = await read(page);
     return new RegExp(syncOk).test(s.inspectorText) ? s : false;
   });
-  const syncBox = (await g.locate(`[data-mark-id="sync:${syncOk}"]`))!;
-  await move(syncBox.x + syncBox.width / 2, syncBox.y + syncBox.height / 2);
-  seen = await until("the sync readout", async () => {
-    const s = await read(page);
-    return s.readout?.text.includes("Synchronize succeeded") ? s : false;
-  });
-  log(`sync ${syncOk} coincident=${seen.coincident} readout="${readoutFits(seen, "sync")}"`);
+  for (const edge of ["start", "end"] as const) {
+    const text = await pointReadout(`[data-mark-id="sync:${syncOk}"]`, edge, `sync ${edge}`);
+    assert.match(text, /^13:15:00 · Synchronize succeeded/, "a point reads its own time");
+  }
+  log(`sync ${syncOk} coincident=${seen.coincident}`);
   await shot(page, "03-sync.png");
 
   // 5. The dense run of 250 view switches folds into one mark that lists them; → reaches each.
@@ -781,6 +810,12 @@ try {
     return s.inspector?.startsWith("document-read:") ? s : false;
   });
   assert.match(seen.inspectorText, /By\s+Pea/);
+  const peaRead = '[data-track="pea/Document reads"] [data-mark-id]';
+  for (const edge of ["start", "end"] as const) {
+    const text = await pointReadout(peaRead, edge, `Pea read ${edge}`);
+    const at = Number((await read(page)).readout!.at);
+    assert(at <= Number(seen.unobserved), `${text}: not past what was recorded`);
+  }
   const firstHorizon = Number(seen.unobserved);
   await shot(page, "06-today.png");
   await new Promise((r) => setTimeout(r, 1500));
@@ -794,6 +829,70 @@ try {
   log(`referers=${opened.referers.length} with mark=${leaked.length}`);
   assert(opened.referers.length > 0, "the drive saw Referer headers");
   assert.deepEqual(leaked, [], "no Referer carries a selection");
+
+  // 13b. A link that arrives with a selection parameter, as the first address of a fresh page: it
+  //      is replaced without it (other keys kept) before the band reads, and neither a day change,
+  //      a zone change, a copied link nor a later request carries it.
+  await page.send("Browser.grantPermissions", {
+    origin,
+    permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+  });
+  const before = opened.referers.length;
+  seen = await open(
+    "day=2026-11-01&mark=sync%3Aprivate-probe&free=other",
+    "the incoming link",
+    (s) => !new URL(s.url).searchParams.has("mark"),
+  );
+  const clean = opened.referers.length;
+  const entered = new URL(seen.url).searchParams;
+  assert.equal(entered.get("day"), "2026-11-01");
+  assert.equal(entered.get("free"), "other", "other keys survive");
+  assert.equal(seen.inspector, "none", "the parameter selects nothing");
+  await press({ role: "button", name: "Next day" });
+  seen = await ready(page, "next day after the link", (s) => s.url.includes("day=2026-11-02"));
+  await press({ role: "combobox", name: "Time zone" });
+  await key("Ctrl+a");
+  await page.send("Input.insertText", { text: "UTC" });
+  await press({ role: "option", name: "UTC" });
+  seen = await ready(page, "zone after the link", (s) => s.zone === "UTC");
+  assert(!new URL(seen.url).searchParams.has("mark"), `address ${seen.url}`);
+  await press('[data-mark-id^="attention:"]');
+  await until("selected after the link", async () => ((await read(page)).inspector ? true : false));
+  await press({ role: "button", name: "Refresh" });
+  seen = await ready(page, "refreshed after the link");
+  await key("Ctrl+l");
+  const copied = await until("the copied link", async () =>
+    page.evaluate(async (): Promise<string | false> => {
+      const text = await navigator.clipboard.readText().catch(() => "");
+      return text.includes("/activity?") ? text : false;
+    }),
+  );
+  assert(!/[?&]mark=/.test(copied), `copied ${copied}`);
+  assert(/zone=UTC/.test(copied) && /day=2026-11-02/.test(copied), `copied ${copied}`);
+  // Requests the page made before the route replaced the address (the app's own boot, the shell's
+  // first reads) still name the URL that was opened; the band reads nothing until it is clean, and
+  // nothing after the replacement carries it.
+  const carries = (r: string) => /[?&]mark=/.test(r);
+  const boot = opened.referers.slice(before, clean);
+  const later = opened.referers.slice(clean);
+  const bandReads = opened.referers.slice(before).filter((r) => r.endsWith("[band read]"));
+  log(
+    `incoming link: copied ${copied}; before clean: ${boot.length} requests, ${boot.filter(carries).length} with mark (${boot.filter(carries).filter((r) => r.includes("/pe/")).length} to the Host, band reads ${boot.filter((r) => r.endsWith("[band read]")).length}); after clean: ${later.length} requests, ${later.filter(carries).length} with mark; band reads ${bandReads.length}, ${bandReads.filter(carries).length} with mark`,
+  );
+  assert(bandReads.length > 0, "the drive saw band reads after the link");
+  assert.deepEqual(bandReads.filter(carries), [], "no band read carries the parameter");
+  assert(later.length > 0, "the drive saw requests after the address was clean");
+  assert.deepEqual(later.filter(carries), [], "nothing after the replacement carries it");
+  await shot(page, "14-incoming-link.png");
+
+  // 13c. A calendar day the zone skipped is said, not silently shown as the next day.
+  seen = await open("day=2011-12-30&zone=Pacific%2FApia", "the skipped day");
+  assert.match(seen.bounds ?? "", /^2011-12-31 00:00 \(\+14:00\) to 2012-01-01 00:00 \(\+14:00\)/);
+  assert.match(
+    seen.html,
+    /data-skipped-day="2011-12-30"[^>]*>2011-12-30 did not happen in Pacific\/Apia/,
+  );
+  await shot(page, "15-skipped-day.png");
 
   // 14. Dark: the sync selected and pointed at; the week.
   await page.send("Emulation.setEmulatedMedia", {
@@ -817,13 +916,9 @@ try {
   assert(seen.overflowX <= 0, `narrow page overflow ${seen.overflowX}`);
   labelsApart(seen, "narrow day");
   await press(`[data-mark-id="sync:${syncOk}"]`);
-  const narrowSync = (await g.locate(`[data-mark-id="sync:${syncOk}"]`))!;
-  await move(narrowSync.x + narrowSync.width / 2, narrowSync.y + narrowSync.height / 2);
-  seen = await until("narrow readout", async () => {
-    const s = await read(page);
-    return s.readout ? s : false;
-  });
-  log(`narrow readout "${readoutFits(seen, "narrow")}"`);
+  const narrowText = await pointReadout(`[data-mark-id="sync:${syncOk}"]`, "end", "narrow sync");
+  assert.match(narrowText, /^13:15:00 /, "the narrow readout keeps the sync's own time");
+  log(`narrow readout "${narrowText}"`);
   await shot(page, "12-narrow-sync.png");
   seen = await open("day=2026-10-29&days=7", "narrow week");
   assert(seen.overflowX <= 0, `narrow week overflow ${seen.overflowX}`);

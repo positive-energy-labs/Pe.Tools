@@ -96,8 +96,8 @@ export const routeDeclarations = {
   // The two Space pictures own their address in their web file route (a pin, a scene digest, two
   // commit digests), so they hold no Place: declared here only so the frame mounts each once, on
   // the tool sheet, and never also in Pea's dock.
-  // The band owns its address in its web file route (a local day, a span of days, a zone, a mark),
-  // like Compare, so it holds no Place.
+  // The band owns its address in its web file route (a local day, a span of days, a zone), like
+  // Compare, so it holds no Place. Its selection is page state, never part of the address.
   activity: {
     fields: {},
     path: "/activity",

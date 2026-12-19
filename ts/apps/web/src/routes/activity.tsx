@@ -5,8 +5,8 @@
  * ids carry recorder keys and raw instants, and an address travels in Referer headers and copied
  * links. The time entry draft (T2) mounts beside the band with `ActivityDraftProps` when it lands.
  */
-import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
 import { Pane } from "@pe/ui/pane";
@@ -35,7 +35,15 @@ import {
 } from "#/activity/model";
 import { useActivity, type ActivityReading } from "#/work/use-activity";
 import { RouteBand } from "#/navigation/route-controls";
-import { commitAddress, rawQuery, useAddressVisit } from "#/route/url";
+import {
+  addressHref,
+  browserAddress,
+  commitAddress,
+  correctAddress,
+  historyOf,
+  rawQuery,
+  useAddressVisit,
+} from "#/route/url";
 
 const words = routeDeclarations.activity.manifest.panes;
 
@@ -63,7 +71,34 @@ const DAY_CHOICES = [
   { value: "7", label: "7 days" },
 ] as const;
 
+/** The selection never lives in the address. An address arriving with a selection parameter (a
+ *  pasted or bookmarked link) is replaced without it, keeping every other key, before anything
+ *  reads activity: no request made by this route carries it in its Referer, and no later address
+ *  or copied link inherits it. */
+const PRIVATE_KEY = "mark";
+
 function ActivityRoute() {
+  const router = useRouter();
+  useRouterState({ select: (state) => state.location.searchStr });
+  const [, settled] = useState(0);
+  // The gate reads the document's own URL, not the router's: the router's history updates its
+  // location at once but writes the browser URL a microtask later, and a read made in between would
+  // still send the old URL as its Referer.
+  const stray = browserAddress().searchParams.has(PRIVATE_KEY);
+  useLayoutEffect(() => {
+    if (!stray) return;
+    correctAddress(historyOf(router), (at) => {
+      const query = new URLSearchParams(at.search);
+      query.delete(PRIVATE_KEY);
+      return addressHref(at.pathname, query, at.hash);
+    });
+    // Queued after the history's own write, so this render sees the clean URL.
+    queueMicrotask(() => settled((n) => n + 1));
+  }, [stray]);
+  return stray ? null : <ActivityBand />;
+}
+
+function ActivityBand() {
   const search = Route.useSearch();
   const router = useRouter();
   const visit = useAddressVisit();
@@ -81,6 +116,7 @@ function ActivityRoute() {
 
   const address = (change: Record<string, string | null>) => {
     const query = rawQuery(router);
+    query.delete(PRIVATE_KEY);
     for (const [name, value] of Object.entries(change))
       if (value === null) query.delete(name);
       else query.set(name, value);
@@ -145,6 +181,12 @@ function ActivityRoute() {
               onPress={() => setGeneration((g) => g + 1)}
             />
           </div>
+          {window.day !== day && (
+            <p role="note" data-skipped-day={day} data-tone="caution">
+              {day} did not happen in {zone}: the clock skipped that whole day. Showing from{" "}
+              {window.day}.
+            </p>
+          )}
           {answer ? (
             <>
               <Coverage answer={answer} window={window} />
