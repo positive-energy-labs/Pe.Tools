@@ -528,8 +528,10 @@ function DayDraft(props: {
           merge={merge}
         />
       )}
+      {/* Its own key: a sibling with the acceptance section's key would make React reuse one
+          for the other. A new acceptance clears this view's lookup results. */}
       <Sent
-        key={acceptance?.acceptanceId ?? "none"}
+        key={`sent-${acceptance?.acceptanceId ?? "none"}`}
         deliveries={state.deliveries}
         zone={zone}
         merge={merge}
