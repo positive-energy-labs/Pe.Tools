@@ -16,7 +16,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { Button } from "@pe/ui/write";
 import { sendTime, type TimeProblem } from "#/work/time-door";
-import { Refusal } from "./draft";
+import { exact, Refusal } from "./draft";
 
 const providerWords: Record<TimeAssistDestination["provider"], string> = {
   "aperture-claude": "Claude through a separate Aperture gateway",
@@ -57,7 +57,16 @@ export function ProviderDraft(p: {
       selected context items
       {assist.intervalsOmitted > 0 &&
         ` · ${assist.intervalsOmitted} intervals were past the limit and could not be cited`}
-      . Each entry's hours are capped by the measured time it cites.
+      {assist.sentMs > 0 && ` · ${exact(assist.sentMs)} already sent was not offered`}. Each entry's
+      hours are capped by the measured time it cites.
+      {assist.reviewOnly.length > 0 && (
+        <span data-tone="caution" data-time-assist-review={assist.reviewOnly.length}>
+          {" "}
+          An entry already sent no longer matches its recorded time, so none of this was offered and
+          it is yours to review:{" "}
+          {assist.reviewOnly.map(({ app, ms }) => `${app} ${exact(ms)}`).join(", ")}.
+        </span>
+      )}
     </p>
   );
   if (!destination) return provenance || null;

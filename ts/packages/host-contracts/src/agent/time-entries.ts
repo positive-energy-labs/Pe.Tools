@@ -142,6 +142,11 @@ export const timeDraftAssistSchema = z.strictObject({
   contextIds: z.array(z.uuid()).max(40),
   /** Foreground intervals beyond the prompt's bound; their time could not be cited. */
   intervalsOmitted: z.int().nonnegative(),
+  /** Foreground already covered, interval by interval, by entries sent earlier; never offered. */
+  sentMs: ms,
+  /** Applications where an entry sent earlier covers time that no longer matches its recorded
+   * intervals. None of their time was offered: the person reviews it. */
+  reviewOnly: z.array(z.strictObject({ app: z.string().min(1).max(128), ms })).max(512),
 });
 
 export const timeDraftSchema = z.strictObject({

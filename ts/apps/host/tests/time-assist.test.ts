@@ -54,7 +54,7 @@ const inputOf = (
 };
 const built = (...args: Parameters<typeof inputOf>) => {
   const input = inputOf(...args);
-  if (input === "too-large") throw Error("too large");
+  if (typeof input === "string") throw Error(input);
   return input;
 };
 const inputJson = (input: AssistInput) =>
@@ -155,7 +155,7 @@ test("a valid answer becomes draft entries measured from the intervals they cite
         ],
       },
       input,
-      [],
+      0,
     ),
   ).toEqual([
     {
@@ -184,7 +184,7 @@ test("a valid answer becomes draft entries measured from the intervals they cite
 });
 
 test("an answer that breaks any draft rule is refused whole", () => {
-  const refuse = (value: unknown) => expect(checkAssistAnswer(value, input, [])).toBeNull();
+  const refuse = (value: unknown) => expect(checkAssistAnswer(value, input, 0)).toBeNull();
   refuse("not an object");
   refuse({ entries: [entry()], extra: true });
   refuse({ entries: [entry({ basis: ["attention:999"] })] }); // never sent
@@ -200,60 +200,78 @@ test("an answer that breaks any draft rule is refused whole", () => {
   refuse({ entries: [entry({ hours: 0.1 }), entry({ hours: 0.1 })] });
   // One entry measured across two applications.
   refuse({ entries: [entry({ hours: 0.1, basis: ["attention:0", "attention:2400000"] })] });
-  refuse({ entries: Array.from({ length: 65 }, () => entry({ hours: 0.01 })) });
 });
 
-test("entries already sent stay outside the answer and their time is not claimed again", () => {
-  const sent = (hours: number, app: string | null): TimeDraftEntry => ({
+test("only intervals no earlier send provably covers are offered", () => {
+  const rows: ActivityAnswer["rows"] = [
+    { source: "attention", at: 0, through: 30 * minute, event: fg("Revit") },
+    { source: "attention", at: 40 * minute, through: 52 * minute, event: fg("Mail") },
+    { source: "attention", at: 60 * minute, through: 75 * minute, event: fg("Revit") },
+  ];
+  const sent = (basis: string[], measured: TimeDraftEntry["measured"]): TimeDraftEntry => ({
     key: newTimeEntryKey(),
-    hours,
+    hours: 0.25,
     activity: "m-design",
     line: "4410",
     category: null,
     detail: "Sent detail " + randomUUID(),
     unbilledReason: null,
-    basis: [],
-    measured: app ? { ms: hours * 3_600_000, app } : null,
+    basis,
+    measured,
   });
-  const revitSent = sent(0.25, "Revit");
-  const withSent = built(
-    [
-      { source: "attention", at: 0, through: 30 * minute, event: fg("Revit") },
-      { source: "attention", at: 40 * minute, through: 52 * minute, event: fg("Mail") },
-    ],
-    [],
-    [revitSent],
-  );
-  // Only the sent entry's application and hours cross, never its text or key.
-  expect(inputJson(withSent).alreadySent).toEqual([{ app: "Revit", hours: 0.25 }]);
-  expect(withSent.prompt).not.toContain(revitSent.detail);
-  expect(withSent.prompt).not.toContain(revitSent.key);
-  // 0.50 h of Revit less 0.25 h sent leaves 0.25 h.
+  const offered = (carried: TimeDraftEntry[]) => {
+    const input = built(rows, [note], carried);
+    return { input, json: inputJson(input) };
+  };
+  // Exact: the first Revit interval is withheld, the later one is still open.
+  const exactSend = sent(["attention:0", note.id], { ms: 30 * minute, app: "Revit" });
+  const exactly = offered([exactSend]);
+  expect(exactly.json.intervals.map((i: { id: string }) => i.id)).toEqual([
+    "attention:2400000",
+    "attention:3600000",
+  ]);
+  expect([exactly.input.sentMs, exactly.input.reviewOnly]).toEqual([30 * minute, []]);
+  // Neither the sent entry's text, key nor hours cross.
+  for (const text of [exactSend.detail, exactSend.key, "0.25"])
+    expect(exactly.input.prompt).not.toContain(text);
   expect(
-    checkAssistAnswer({ entries: [entry({ hours: 0.25 })] }, withSent, [revitSent]),
-  ).toHaveLength(1);
-  expect(
-    checkAssistAnswer({ entries: [entry({ hours: 0.26 })] }, withSent, [revitSent]),
+    checkAssistAnswer({ entries: [entry({ basis: ["attention:0"] })] }, exactly.input, 1),
   ).toBeNull();
-  // A sent entry with no measured application still counts against the day: 0.70 h measured.
-  const unmeasured = sent(0.5, null);
-  const mail = entry({ activity: "coordination", basis: ["attention:2400000"] });
-  expect(
-    checkAssistAnswer({ entries: [{ ...mail, hours: 0.2 }] }, withSent, [unmeasured]),
-  ).toHaveLength(1);
-  expect(
-    checkAssistAnswer({ entries: [entry({ hours: 0.1 }), { ...mail, hours: 0.2 }] }, withSent, [
-      unmeasured,
-    ]),
-  ).toBeNull();
-  // Sent entries count toward the 64-entry draft.
-  const many = Array.from({ length: 63 }, () => sent(0.01, null));
-  expect(checkAssistAnswer({ entries: [entry({ hours: 0.01 })] }, withSent, many)).toHaveLength(1);
   expect(
     checkAssistAnswer(
-      { entries: [entry({ hours: 0.01 }), { ...mail, hours: 0.01 }] },
-      withSent,
-      many,
+      { entries: [entry({ hours: 0.25, basis: ["attention:3600000"] })] },
+      exactly.input,
+      1,
     ),
-  ).toBeNull();
+  ).toHaveLength(1);
+  // A measurement that no longer matches its intervals (grown, moved, a first-200 basis): none of
+  // that application is offered, and the person reviews it.
+  for (const unknown of [
+    sent(["attention:0"], { ms: 20 * minute, app: "Revit" }),
+    sent(["attention:0", "attention:3600000", "attention:9"], { ms: 50 * minute, app: "Revit" }),
+    sent([], { ms: 30 * minute, app: "Revit" }),
+    sent(["attention:2400000"], { ms: 12 * minute, app: "Revit" }),
+  ]) {
+    const { input, json } = offered([unknown]);
+    expect(json.intervals.map((i: { app: string }) => i.app)).toEqual(["Mail"]);
+    expect(input.reviewOnly).toEqual([{ app: "Revit", ms: 45 * minute }]);
+    expect(json.reviewOnly).toEqual(input.reviewOnly);
+  }
+  // Two sends cannot both cover one interval.
+  const twice = offered([exactSend, sent(["attention:0"], { ms: 30 * minute, app: "Revit" })]);
+  expect(twice.input.reviewOnly).toEqual([{ app: "Revit", ms: 45 * minute }]);
+  // A send with no measurement at all leaves every application unknown.
+  const answer = answerOf(rows);
+  expect(
+    assistInput(answer, compactActivity(answer), {
+      day,
+      zone: "UTC",
+      carried: [sent([], null)],
+      context: [],
+    }),
+  ).toBe("unmeasured");
+  // Sent entries count toward the 64-entry draft.
+  const one = { entries: [entry({ hours: 0.01 })] };
+  expect(checkAssistAnswer(one, input, 63)).toHaveLength(1);
+  expect(checkAssistAnswer(one, input, 64)).toBeNull();
 });

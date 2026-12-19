@@ -105,7 +105,7 @@ const hundredthMs = 36_000;
 const msOfHours = (hours: number) => Math.round(hours * 100) * hundredthMs;
 
 /** A measured length, exactly: hours, minutes, seconds and any milliseconds. */
-function exact(ms: number) {
+export function exact(ms: number) {
   const seconds = Math.floor(ms / 1000);
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);

@@ -147,27 +147,67 @@ Rules:
 - Each entry cites, in "basis", at least one id from "intervals", all of one application. It may also cite ids from "context". Cite only ids that appear in INPUT.
 - Never cite one interval from two entries.
 - An entry's "hours" is a multiple of 0.01, at least 0.01, and never more than the total length of the intervals it cites, rounded down to 0.01 h.
-- "totals" covers the whole day, including time that has no interval listed ("intervalsOmitted"). Time without a listed interval cannot be claimed.
-- "alreadySent" entries are fixed and stay in the day as they are. Their hours count against the same application's time; never draft that time again.
+- "intervals" lists only time still open to draft. "totals" covers the whole day, including time already sent ("sentMs"), applications left for the person's own review ("reviewOnly") and intervals past the list's limit ("intervalsOmitted"). Time without a listed interval cannot be claimed.
 - "activity", "category" and "unbilledReason" come only from "vocabularies", or are null.
 - Set "line" only when a cited context item names that exact line id; otherwise null. Never set both "line" and "category".
 - "detail" is one short sentence a client could read, based only on cited context and application names. Use "" when nothing is known. Never invent a project.
 - Return only the JSON object the schema describes.`;
 
 type Interval = { id: string; app: string; fromMs: number; throughMs: number };
+const length = (interval: Interval) => interval.throughMs - interval.fromMs;
+
+/** Foreground still open to draft. An interval an entry sent earlier provably covers is never
+ * offered. Proof is exact: the sent entry's own recorded intervals, all of its application, still in
+ * this window and summing to the time it measured. When that does not hold (an interval that grew,
+ * moved out of the window, or a first-200-marks basis), which time it covers is unknown, so none of
+ * that application is offered and the person reviews it (T2 review-2 R2-S1). A sent entry with no
+ * measurement at all leaves every application unknown. */
+export function openIntervals(compact: CompactActivity, carried: readonly TimeDraftEntry[]) {
+  const foreground = compact.intervals.flatMap((interval): Interval[] =>
+    interval.kind === "foreground" && interval.app !== undefined
+      ? [{ id: interval.id, app: interval.app, fromMs: interval.at, throughMs: interval.through }]
+      : [],
+  );
+  const byId = new Map(foreground.map((interval) => [interval.id, interval]));
+  const covered = new Set<string>();
+  const unknown = new Set<string>();
+  for (const { measured, basis } of carried) {
+    if (!measured) return "unmeasured" as const;
+    const cited = basis.flatMap((id) => byId.get(id) ?? []);
+    const exact =
+      cited.length > 0 &&
+      cited.every((interval) => interval.app === measured.app && !covered.has(interval.id)) &&
+      cited.reduce((sum, interval) => sum + length(interval), 0) === measured.ms;
+    if (exact) for (const interval of cited) covered.add(interval.id);
+    else unknown.add(measured.app);
+  }
+  const reviewOnly = new Map<string, number>();
+  let sentMs = 0;
+  const open: Interval[] = [];
+  for (const interval of foreground)
+    if (unknown.has(interval.app))
+      reviewOnly.set(interval.app, (reviewOnly.get(interval.app) ?? 0) + length(interval));
+    else if (covered.has(interval.id)) sentMs += length(interval);
+    else open.push(interval);
+  return {
+    open,
+    sentMs,
+    reviewOnly: [...reviewOnly].map(([app, ms]) => ({ app, ms })).sort((a, b) => b.ms - a.ms),
+  };
+}
+
 export interface AssistInput {
   readonly prompt: string;
   readonly intervals: ReadonlyMap<string, Interval>;
   readonly contextIds: ReadonlySet<string>;
   readonly intervalsOmitted: number;
-  /** Measured foreground per application over the whole day, and in total. */
-  readonly appMs: ReadonlyMap<string, number>;
-  readonly foregroundMs: number;
+  readonly sentMs: number;
+  readonly reviewOnly: { app: string; ms: number }[];
 }
 
-/** The whole prompt, from the full read, the entries already sent and the selected context only.
- * Totals come from every interval; only the citable list is bounded. No window title, document,
- * thread id or entry text is copied. */
+/** The whole prompt, from the full read, the time still open after entries already sent, and the
+ * selected context only. Totals come from every interval; only the citable list is bounded. No
+ * window title, document, thread id or entry text is copied. */
 export function assistInput(
   answer: ActivityAnswer,
   compact: CompactActivity,
@@ -182,18 +222,16 @@ export function assistInput(
     carried: readonly TimeDraftEntry[];
     context: readonly TimeContextItem[];
   },
-): AssistInput | "too-large" {
-  const foreground = compact.intervals.flatMap((interval): Interval[] =>
-    interval.kind === "foreground" && interval.app !== undefined
-      ? [{ id: interval.id, app: interval.app, fromMs: interval.at, throughMs: interval.through }]
-      : [],
-  );
+): AssistInput | "too-large" | "unmeasured" {
+  const open = openIntervals(compact, carried);
+  if (open === "unmeasured") return open;
   const appMs = new Map<string, number>();
-  for (const { app, fromMs, throughMs } of foreground)
-    appMs.set(app, (appMs.get(app) ?? 0) + throughMs - fromMs);
+  for (const interval of compact.intervals)
+    if (interval.kind === "foreground" && interval.app !== undefined)
+      appMs.set(interval.app, (appMs.get(interval.app) ?? 0) + interval.through - interval.at);
   const intervals: Interval[] = [];
   let bytes = 2;
-  for (const interval of foreground) {
+  for (const interval of open.open) {
     bytes += Buffer.byteLength(JSON.stringify(interval)) + 1;
     if (bytes > intervalCapBytes) break;
     intervals.push(interval);
@@ -213,8 +251,9 @@ export function assistInput(
       byApplication: [...appMs].map(([app, ms]) => ({ app, ms })).sort((a, b) => b.ms - a.ms),
     },
     intervals,
-    intervalsOmitted: foreground.length - intervals.length,
-    alreadySent: carried.map(({ hours, measured }) => ({ app: measured?.app ?? null, hours })),
+    intervalsOmitted: open.open.length - intervals.length,
+    sentMs: open.sentMs,
+    reviewOnly: open.reviewOnly,
     vocabularies: {
       activity: timeActivitySchema.options,
       category: timeCategorySchema.options,
@@ -235,8 +274,8 @@ export function assistInput(
     intervals: new Map(intervals.map((interval) => [interval.id, interval])),
     contextIds: new Set(context.map((item) => item.id)),
     intervalsOmitted: input.intervalsOmitted,
-    appMs,
-    foregroundMs: foreground.reduce((sum, i) => sum + i.throughMs - i.fromMs, 0),
+    sentMs: open.sentMs,
+    reviewOnly: open.reviewOnly,
   };
 }
 
@@ -246,22 +285,15 @@ const floorHundredths = (ms: number) => Math.floor(ms / hundredthHourMs);
 /** The processor's answer as new draft entries with their own random keys, or null when any entry
  * is malformed, cites evidence that was never sent, cites no measured interval or intervals of two
  * applications, cites an interval another entry cites, or claims more than its intervals measured.
- * With `carried` (entries already sent, which stay), no application and not the day claims more
- * than was measured, and the draft keeps at most 64 entries. */
+ * Only open intervals were sent, so no entry can claim time an earlier send covers. Beside `carried`
+ * (entries already sent) the draft keeps at most 64 entries. */
 export function checkAssistAnswer(
   value: unknown,
   input: AssistInput,
-  carried: readonly TimeDraftEntry[],
+  carried: number,
 ): TimeDraftEntry[] | null {
   const parsed = answerSchema.safeParse(value);
-  if (!parsed.success || carried.length + parsed.data.entries.length > maxEntries) return null;
-  const claimedByApp = new Map<string, number>();
-  let claimed = 0;
-  for (const { hours, measured } of carried) {
-    claimed += hundredths(hours);
-    if (measured)
-      claimedByApp.set(measured.app, (claimedByApp.get(measured.app) ?? 0) + hundredths(hours));
-  }
+  if (!parsed.success || carried + parsed.data.entries.length > maxEntries) return null;
   const citedOnce = new Set<string>();
   const entries: TimeDraftEntry[] = [];
   for (const entry of parsed.data.entries) {
@@ -272,12 +304,8 @@ export function checkAssistAnswer(
     const apps = new Set(cited.map((interval) => interval.app));
     if (apps.size !== 1 || cited.some((interval) => citedOnce.has(interval.id))) return null;
     for (const interval of cited) citedOnce.add(interval.id);
-    const [app] = apps as Set<string>;
-    const ms = cited.reduce((sum, interval) => sum + interval.throughMs - interval.fromMs, 0);
-    const n = hundredths(entry.hours);
-    if (n > floorHundredths(ms)) return null;
-    claimed += n;
-    claimedByApp.set(app, (claimedByApp.get(app) ?? 0) + n);
+    const ms = cited.reduce((sum, interval) => sum + length(interval), 0);
+    if (hundredths(entry.hours) > floorHundredths(ms)) return null;
     entries.push({
       key: newTimeEntryKey(),
       hours: entry.hours,
@@ -287,15 +315,10 @@ export function checkAssistAnswer(
       detail: entry.detail,
       unbilledReason: entry.unbilledReason,
       basis,
-      measured: { ms, app },
+      measured: { ms, app: cited[0]!.app },
     });
   }
-  // Only applications this answer claims are checked: a sent entry stays, whatever its own count.
-  const withinApps = entries.every(
-    ({ measured }) =>
-      claimedByApp.get(measured!.app)! <= floorHundredths(input.appMs.get(measured!.app) ?? 0),
-  );
-  return withinApps && claimed <= floorHundredths(input.foregroundMs) ? entries : null;
+  return entries;
 }
 
 const refused = (problem: string, status: number, message: string) =>
@@ -440,6 +463,12 @@ export function timeAssist({ authority, readActivity, processor }: TimeAssistPor
         const answer = yield* readAll(window);
         const compact = compactActivity(answer);
         const built = assistInput(answer, compact, { day, zone, carried, context });
+        if (built === "unmeasured")
+          return yield* refused(
+            "time.assist-held-unmeasured",
+            409,
+            "An entry already sent has no recorded measurement, so which time it covers is unknown. Draft locally and review it yourself.",
+          );
         if (built === "too-large")
           return yield* refused(
             "time.assist-too-large",
@@ -460,7 +489,7 @@ export function timeAssist({ authority, readActivity, processor }: TimeAssistPor
         return { answer, compact, built, result };
       }).pipe(Effect.ensuring(Effect.sync(() => inFlight.delete(day))));
       if (!result.ok) return yield* failed(result.reason);
-      const fresh = checkAssistAnswer(result.value, built, carried);
+      const fresh = checkAssistAnswer(result.value, built, carried.length);
       if (!fresh) return yield* failed("invalid-output");
       const now = yield* Clock.currentTimeMillis;
       return yield* authority
@@ -472,6 +501,12 @@ export function timeAssist({ authority, readActivity, processor }: TimeAssistPor
           if (still.map((entry) => entry.key).join() !== carried.map((entry) => entry.key).join())
             return changedDraft();
           const entries = [...carried, ...fresh];
+          // Host-owned measurement: the stored first version cites intervals only, so a note the
+          // person later unticks never survives as a recorded mark (T2 review-2 R2-L1).
+          const measuredOnly = fresh.map((entry) => ({
+            ...entry,
+            basis: entry.basis.filter((id) => built.intervals.has(id)),
+          }));
           const body: Omit<TimeDraft, "digest"> = {
             day,
             zone,
@@ -481,13 +516,15 @@ export function timeAssist({ authority, readActivity, processor }: TimeAssistPor
             evidence: evidenceOf(answer, compact, { entries, ...appsOf(compact, entries) }),
             entries,
             contextIds: current.contextIds,
-            initial: entries,
+            initial: [...carried, ...measuredOnly],
             assist: {
               ...shown,
               promptVersion: assistPromptVersion,
               inputDigest: sha256Hex(built.prompt),
               contextIds: current.contextIds,
               intervalsOmitted: built.intervalsOmitted,
+              sentMs: built.sentMs,
+              reviewOnly: built.reviewOnly,
             },
           };
           writeDraft(db, { ...body, digest: digestOf(body) });
