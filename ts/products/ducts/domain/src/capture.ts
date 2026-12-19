@@ -1,76 +1,25 @@
 /**
- * Single canonical, immutable, frozen measured capture shared by traversal, pricing, planning,
- * write evidence, and identity.
+ * The one canonical measured capture shared by traversal, pricing, planning, write evidence and identity.
  *
- * `toCapture(decoded)` sorts every unordered collection by stable identity while preserving all
- * ordered geometry and chronology (`polyline`, `point`, `facing`, `widthAxis`, `inline.ports`,
- * `phases.order`, `criticalPath`, `tapPoint`). It computes `digest` once over the canonical
- * capture minus exactly four volatile timing paths (`document.readAt`, `document.elapsedMs`,
- * `walk.elapsedMs`, `parameterCohorts[*].basis`) while retaining those timing fields on the
- * returned object for provenance and same-instant write checks.
- *
- * Every decision entry point reads the frozen `Capture`, so identity hashes exactly what
- * decisions consume and in-place mutation fails immediately.
+ * `toCapture(decoded)` sorts every unordered collection by stable identity while keeping ordered geometry and
+ * chronology (`polyline`, `point`, `facing`, `widthAxis`, `inline.ports`, `phases.order`, `criticalPath`,
+ * `tapPoint`) in order. It computes `digest` once over the canonical capture minus four timing paths
+ * (`document.readAt`, `document.elapsedMs`, `walk.elapsedMs`, `parameterCohorts[*].basis`), so two reads of one
+ * unchanged model give one identity: the walk cache, a fan's pricing basis and a proposal's staleness compare it.
  */
 import type { CalcSnapshot } from "./input-snapshot.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 declare const CAPTURE_BRAND: unique symbol;
 
-/**
- * Opaque nominal brand so structural object spread (`{ ...capture }`) strips the private brand at
- * compile time, while the module-private `issuedDigests` ledger rejects unissued copies (`spread`,
- * `structuredClone`, spoofed `digest`) at runtime.
- */
+/** Nominal brand: a structural spread (`{ ...capture }`) drops the non-enumerable digest, so it no longer types as one. */
 declare class IssuedCapture {
   private readonly [CAPTURE_BRAND]: true;
   readonly digest: string;
 }
 
-/** Branded, deeply frozen canonical capture carrying its immutable content digest. */
+/** A canonical capture carrying its content digest. */
 export type Capture<T extends CalcSnapshot = DuctSnapshot> = Readonly<T> & IssuedCapture;
-
-// Shared across ESM/CJS dual-instantiation of this module (e.g. jiti `tryNative: true`) while
-// remaining non-enumerable and non-reconfigurable; never satisfied by object spread, structuredClone,
-// or caller-supplied `digest` properties.
-const LEDGER_KEY = Symbol.for("pe.ducts.capture.issuedDigests.v1");
-const issuedDigests: WeakMap<object, string> = (() => {
-  const host = globalThis as Record<PropertyKey, unknown>;
-  const existing = host[LEDGER_KEY];
-  if (existing instanceof WeakMap) return existing as WeakMap<object, string>;
-  const map = new WeakMap<object, string>();
-  Object.defineProperty(host, LEDGER_KEY, {
-    value: map,
-    enumerable: false,
-    writable: false,
-    configurable: false,
-  });
-  return map;
-})();
-
-export const isCapture = <T extends CalcSnapshot>(value: T): value is Capture<T> =>
-  typeof value === "object" && value !== null && issuedDigests.has(value);
-
-/** Verify that `value` is an actual `Capture` instance issued by `toCapture(...)`; reject copies. */
-export function requireCapture<T extends CalcSnapshot>(value: Capture<T>): Capture<T> {
-  if (typeof value !== "object" || value === null || !issuedDigests.has(value)) {
-    throw new TypeError(
-      "expected an issued Capture created via toCapture(...); copies and spreads are rejected",
-    );
-  }
-  return value;
-}
-
-/** Read the authoritative digest from the private issuance ledger, never from a caller property. */
-export function captureDigestOf(value: Capture<CalcSnapshot>): string {
-  const digest = typeof value === "object" && value !== null ? issuedDigests.get(value) : undefined;
-  if (!digest) {
-    throw new TypeError(
-      "expected an issued Capture created via toCapture(...); copies and spreads are rejected",
-    );
-  }
-  return digest;
-}
 
 const cmpStr = (a: string | null | undefined, b: string | null | undefined) => {
   const x = a ?? "";
@@ -87,110 +36,60 @@ const cmpBool = (a: boolean | null | undefined, b: boolean | null | undefined) =
 
 const sortNums = (values: readonly number[]) => [...values].sort((a, b) => a - b);
 const sortStrs = (values: readonly string[]) => [...values].sort(cmpStr);
-
-type UncoveredPeerLike = {
-  ref: { elementId: number; connector: number };
-  reason: string;
+/** Maps a present value; keeps `null` and `undefined` as they are. */
+const opt = <T, R>(value: T | null | undefined, f: (v: T) => R): R | null | undefined =>
+  value == null ? (value as null | undefined) : f(value);
+/** Callers read `"issues" in capture`, so a field the snapshot did not carry stays absent. */
+const present = <T extends object>(o: T): T => {
+  for (const key of Object.keys(o))
+    if ((o as Record<string, unknown>)[key] === undefined)
+      delete (o as Record<string, unknown>)[key];
+  return o;
 };
 
-const sortUncoveredPeers = <T extends UncoveredPeerLike>(values: readonly T[]): T[] =>
-  [...values]
-    .map((u) => ({ ...u, ref: { ...u.ref } }))
+const sortUncoveredPeers = <
+  T extends { ref: { elementId: number; connector: number }; reason: string },
+>(
+  values: readonly T[],
+): T[] =>
+  [...values].sort(
+    (a, b) =>
+      a.ref.elementId - b.ref.elementId ||
+      a.ref.connector - b.ref.connector ||
+      cmpStr(a.reason, b.reason),
+  );
+
+type Candidates = NonNullable<DuctSnapshot["airflowCandidates"]>;
+const sortCandidates = (items: Candidates) =>
+  items
+    .map((item) => ({
+      ...item,
+      groups: [...item.groups].sort((a, b) => cmpStr(a.groupId, b.groupId)),
+    }))
     .sort(
-      (a, b) =>
-        a.ref.elementId - b.ref.elementId ||
-        a.ref.connector - b.ref.connector ||
-        cmpStr(a.reason, b.reason),
+      (a, b) => cmpStr(a.slot, b.slot) || cmpStr(a.where, b.where) || cmpBool(a.shared, b.shared),
     );
 
-function cloneValue<T>(value: T): T {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) {
-    const len = value.length;
-    const out = new Array(len);
-    for (let i = 0; i < len; i++) out[i] = cloneValue(value[i]);
-    return Object.freeze(out) as unknown as T;
-  }
-  const rec = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const k in rec) {
-    const v = rec[k];
-    if (v !== undefined) out[k] = cloneValue(v);
-  }
-  return Object.freeze(out) as T;
-}
+type Near = NonNullable<DuctSnapshot["issues"][number]["near"]>;
+const sortNear = (near: Near) => ({
+  ports: [...(near.ports ?? [])].sort(
+    (a, b) => a.elementId - b.elementId || a.connector - b.connector,
+  ),
+  faces: [...(near.faces ?? [])].sort(
+    (a, b) =>
+      cmpStr(a.kind, b.kind) ||
+      a.elementId - b.elementId ||
+      cmpNum(a.connector, b.connector) ||
+      cmpNum(a.atFt, b.atFt) ||
+      cmpNum(a.gapIn, b.gapIn),
+  ),
+  bodies: [...(near.bodies ?? [])].sort(
+    (a, b) =>
+      a.segmentId - b.segmentId || cmpNum(a.gapIn, b.gapIn) || cmpNum(a.tapGapIn, b.tapGapIn),
+  ),
+});
 
-function cloneFieldsWithout<T extends object>(
-  rec: T,
-  skipA: string,
-  skipB?: string,
-  skipC?: string,
-  skipD?: string,
-): T {
-  const src = rec as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const k in src) {
-    if (k === skipA || k === skipB || k === skipC || k === skipD) continue;
-    const v = src[k];
-    if (v !== undefined) out[k] = cloneValue(v);
-  }
-  return out as T;
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value === null || typeof value !== "object") return value;
-  if (Object.isFrozen(value)) return value;
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) deepFreeze(value[i]);
-  } else {
-    const rec = value as Record<string, unknown>;
-    for (const k of Object.keys(rec)) deepFreeze(rec[k]);
-  }
-  return Object.freeze(value);
-}
-
-function assertValidPeer(peer: unknown): void {
-  if (typeof peer !== "object" || peer === null) {
-    throw new TypeError("invalid DuctPeer: expected an object");
-  }
-  const { kind, target } = peer as { kind?: unknown; target?: unknown };
-  if (kind === "vacant" || kind === "unresolved") {
-    if (target != null) {
-      throw new TypeError(`invalid DuctPeer: kind '${kind}' must not carry a target`);
-    }
-    return;
-  }
-  if (kind === "element" || kind === "excluded") {
-    if (
-      typeof target !== "object" ||
-      target === null ||
-      typeof (target as { elementId?: unknown }).elementId !== "number" ||
-      !Number.isFinite((target as { elementId: number }).elementId) ||
-      typeof (target as { connector?: unknown }).connector !== "number" ||
-      !Number.isFinite((target as { connector: number }).connector)
-    ) {
-      throw new TypeError(
-        `invalid DuctPeer: kind '${kind}' requires a numeric { elementId, connector } target`,
-      );
-    }
-    return;
-  }
-  throw new TypeError(`invalid DuctPeer: unknown kind '${String(kind)}'`);
-}
-
-function sortConnectors<T extends { index: number; peer?: unknown }>(
-  connectors: readonly T[],
-): T[] {
-  const out = new Array<T>(connectors.length);
-  for (let i = 0; i < connectors.length; i++) {
-    const c = connectors[i]!;
-    if ("peer" in c) assertValidPeer(c.peer);
-    out[i] = cloneValue(c);
-  }
-  return out.sort((a, b) => a.index - b.index);
-}
-
-function sortFacts<
+const sortFacts = <
   T extends {
     key: string;
     value?: number | null;
@@ -198,62 +97,20 @@ function sortFacts<
     unit: string;
     provenance: string;
   },
->(facts: readonly T[]): T[] {
-  return facts
-    .map((f) => cloneValue(f))
-    .sort(
-      (a, b) =>
-        cmpStr(a.key, b.key) ||
-        cmpStr(a.text, b.text) ||
-        cmpNum(a.value, b.value) ||
-        cmpStr(a.unit, b.unit) ||
-        cmpStr(a.provenance, b.provenance),
-    );
-}
+>(
+  facts: readonly T[],
+) =>
+  [...facts].sort(
+    (a, b) =>
+      cmpStr(a.key, b.key) ||
+      cmpStr(a.text, b.text) ||
+      cmpNum(a.value, b.value) ||
+      cmpStr(a.unit, b.unit) ||
+      cmpStr(a.provenance, b.provenance),
+  );
 
-function canonicalNear(near: NonNullable<NonNullable<CalcSnapshot["issues"]>[number]["near"]>) {
-  return {
-    ports: (near.ports ?? [])
-      .map((p) => cloneValue(p))
-      .sort((a, b) => a.elementId - b.elementId || a.connector - b.connector),
-    faces: (near.faces ?? [])
-      .map((f) => cloneValue(f))
-      .sort(
-        (a, b) =>
-          cmpStr(a.kind, b.kind) ||
-          a.elementId - b.elementId ||
-          cmpNum(a.connector, b.connector) ||
-          cmpNum(a.atFt, b.atFt) ||
-          cmpNum(a.gapIn, b.gapIn),
-      ),
-    bodies: (near.bodies ?? [])
-      .map((b) => cloneValue(b))
-      .sort(
-        (a, b) =>
-          a.segmentId - b.segmentId || cmpNum(a.gapIn, b.gapIn) || cmpNum(a.tapGapIn, b.tapGapIn),
-      ),
-  };
-}
-
-function canonicalAirflowCandidates<
-  T extends {
-    slot: string;
-    where: string;
-    shared: boolean;
-    have: number;
-    of: number;
-    groups: readonly { groupId: string; have: number; of: number }[];
-  },
->(items: readonly T[]) {
-  return items
-    .map((item) => ({
-      ...cloneValue(item),
-      groups: item.groups.map((g) => ({ ...g })).sort((a, b) => cmpStr(a.groupId, b.groupId)),
-    }))
-    .sort(
-      (a, b) => cmpStr(a.slot, b.slot) || cmpStr(a.where, b.where) || cmpBool(a.shared, b.shared),
-    );
-}
+const sortConnectors = <T extends { index: number }>(connectors: readonly T[]) =>
+  [...connectors].sort((a, b) => a.index - b.index);
 
 const f64Buf = new ArrayBuffer(8);
 const f64View = new Float64Array(f64Buf);
@@ -400,246 +257,95 @@ export function hashCanonical(root: unknown, omitTimingPaths = false): string {
   return `${r1.toString(16).padStart(8, "0")}${r2.toString(16).padStart(8, "0")}`;
 }
 
-/**
- * Canonicalize a decoded snapshot into the single deeply-frozen `Capture` value shared by
- * traversal, pricing, planning, write evidence, and identity.
- *
- * Idempotent in O(1) when passed an already-frozen `Capture`.
- */
+/** Canonicalize a decoded snapshot into its `Capture`; a capture passed again comes back as it is. */
 export function toCapture<T extends CalcSnapshot>(snapshot: T): Capture<T> {
-  if (isCapture(snapshot)) return snapshot;
-
-  const full = snapshot as T & {
-    coordinateEncoding?: unknown;
-    levels?: readonly { id: number }[];
-    groups?: readonly {
-      id: string;
-      rootIds: readonly number[];
-      classifications: readonly string[];
-      systemNames: readonly string[];
-      issueIds: readonly string[];
-    }[];
-    flows?: readonly { segmentId: number }[];
-    layers?: readonly { key: string }[];
-    systems?: readonly {
-      id: number;
-      sections: readonly { number: number; elementIds: readonly number[] }[];
-    }[];
-    storeError?: unknown;
-    storeReplacement?: unknown;
-    phases?: {
-      order: readonly string[];
-      views: readonly { phase?: string | null; filter?: string | null; count: number }[];
-    } | null;
-    airflowCandidates?:
-      | readonly {
-          slot: string;
-          where: string;
-          shared: boolean;
-          have: number;
-          of: number;
-          groups: readonly { groupId: string; have: number; of: number }[];
-        }[]
-      | null;
-    fanFlowCandidates?:
-      | readonly {
-          slot: string;
-          where: string;
-          shared: boolean;
-          have: number;
-          of: number;
-          groups: readonly { groupId: string; have: number; of: number }[];
-        }[]
-      | null;
-    vocabulary?: unknown;
-  };
-
+  if (Object.hasOwn(snapshot, "digest")) return snapshot as Capture<T>;
+  const { evidence, ...s } = snapshot as unknown as DuctSnapshot;
   const canonical: Record<string, unknown> = {
-    ...(full.coordinateEncoding !== undefined
-      ? { coordinateEncoding: cloneValue(full.coordinateEncoding) }
-      : {}),
-    document: cloneValue(snapshot.document),
-    ...(full.levels !== undefined
-      ? { levels: full.levels.map((l) => cloneValue(l)).sort((a, b) => a.id - b.id) }
-      : {}),
-    ...(full.groups !== undefined
-      ? {
-          groups: full.groups
-            .map((g) => ({
-              ...cloneFieldsWithout(g, "rootIds", "classifications", "systemNames", "issueIds"),
-              rootIds: sortNums(g.rootIds),
-              classifications: sortStrs(g.classifications),
-              systemNames: sortStrs(g.systemNames),
-              issueIds: sortStrs(g.issueIds),
-            }))
-            .sort((a, b) => cmpStr(a.id, b.id)),
-        }
-      : {}),
-    nodes: snapshot.nodes
-      .map((n) => ({
-        ...cloneFieldsWithout(n, "connectors", "facts"),
-        connectors: sortConnectors(n.connectors),
-        facts: sortFacts(n.facts),
-      }))
+    ...s,
+    levels: opt(s.levels, (v) => [...v].sort((a, b) => a.id - b.id)),
+    groups: opt(s.groups, (v) =>
+      v
+        .map((g) => ({
+          ...g,
+          rootIds: sortNums(g.rootIds),
+          classifications: sortStrs(g.classifications),
+          systemNames: sortStrs(g.systemNames),
+          issueIds: sortStrs(g.issueIds),
+        }))
+        .sort((a, b) => cmpStr(a.id, b.id)),
+    ),
+    nodes: s.nodes
+      .map((n) => ({ ...n, connectors: sortConnectors(n.connectors), facts: sortFacts(n.facts) }))
       .sort((a, b) => a.id - b.id),
-    segments: snapshot.segments
-      .map((s) => ({
-        ...cloneFieldsWithout(s, "connectors"),
-        // Polyline remains ordered; connectors are unordered by index.
-        connectors: sortConnectors(s.connectors),
-      }))
+    // Polylines stay ordered; connectors are unordered by index.
+    segments: s.segments
+      .map((x) => ({ ...x, connectors: sortConnectors(x.connectors) }))
       .sort((a, b) => a.id - b.id),
-    ...(full.flows !== undefined
-      ? { flows: full.flows.map((f) => cloneValue(f)).sort((a, b) => a.segmentId - b.segmentId) }
-      : {}),
-    ...(snapshot.issues !== undefined
-      ? {
-          issues: snapshot.issues
-            .map((i) => ({
-              ...cloneFieldsWithout(i, "near", "loopMembers"),
-              ...(i.near != null ? { near: canonicalNear(i.near) } : {}),
-              ...("loopMembers" in i && Array.isArray(i.loopMembers)
-                ? { loopMembers: sortNums(i.loopMembers) }
-                : {}),
-            }))
-            .sort((a, b) => cmpStr(a.id, b.id)),
-        }
-      : {}),
-    ...(full.layers !== undefined
-      ? { layers: full.layers.map((l) => cloneValue(l)).sort((a, b) => cmpStr(a.key, b.key)) }
-      : {}),
-    ...(full.systems !== undefined
-      ? {
-          systems: full.systems
-            .map((sys) => ({
-              ...cloneFieldsWithout(sys, "sections"),
-              sections: sys.sections
-                .map((sec) => ({
-                  ...cloneFieldsWithout(sec, "elementIds"),
-                  elementIds: sortNums(sec.elementIds),
-                }))
-                .sort((a, b) => a.number - b.number),
-            }))
-            .sort((a, b) => a.id - b.id),
-        }
-      : {}),
-    ...(snapshot.slots !== undefined ? { slots: cloneValue(snapshot.slots) } : {}),
-    ...(snapshot.store !== undefined ? { store: cloneValue(snapshot.store) } : {}),
-    ...(full.storeError !== undefined ? { storeError: cloneValue(full.storeError) } : {}),
-    ...(full.storeReplacement !== undefined
-      ? { storeReplacement: cloneValue(full.storeReplacement) }
-      : {}),
-    ...(full.phases !== undefined
-      ? {
-          phases:
-            full.phases == null
-              ? full.phases
-              : {
-                  order: [...full.phases.order],
-                  views: full.phases.views
-                    .map((v) => cloneValue(v))
-                    .sort(
-                      (a, b) =>
-                        cmpStr(a.phase, b.phase) || cmpStr(a.filter, b.filter) || a.count - b.count,
-                    ),
-                },
-        }
-      : {}),
-    ...(full.airflowCandidates !== undefined
-      ? {
-          airflowCandidates:
-            full.airflowCandidates == null
-              ? full.airflowCandidates
-              : canonicalAirflowCandidates(full.airflowCandidates),
-        }
-      : {}),
-    ...(full.fanFlowCandidates !== undefined
-      ? {
-          fanFlowCandidates:
-            full.fanFlowCandidates == null
-              ? full.fanFlowCandidates
-              : canonicalAirflowCandidates(full.fanFlowCandidates),
-        }
-      : {}),
-    ...(snapshot.walk !== undefined
-      ? {
-          walk:
-            snapshot.walk == null
-              ? snapshot.walk
-              : (() => {
-                  const { candidates, uncoveredPeers, ...rest } = snapshot.walk;
-                  return {
-                    ...cloneValue(rest),
-                    ...(uncoveredPeers !== undefined
-                      ? { uncoveredPeers: sortUncoveredPeers(uncoveredPeers) }
-                      : {}),
-                    ...(candidates !== undefined
-                      ? {
-                          candidates: candidates
-                            .map((c) => ({
-                              ...cloneValue(c),
-                              candidateIds: sortNums(c.candidateIds),
-                            }))
-                            .sort((a, b) => a.elementId - b.elementId || a.connector - b.connector),
-                        }
-                      : {}),
-                  };
-                })(),
-        }
-      : {}),
-    ...(snapshot.tolerances !== undefined ? { tolerances: cloneValue(snapshot.tolerances) } : {}),
-    ...(snapshot.reach !== undefined
-      ? {
-          reach:
-            snapshot.reach == null
-              ? snapshot.reach
-              : {
-                  ...cloneValue(snapshot.reach),
-                  ...(snapshot.reach.uncoveredPeers !== undefined
-                    ? { uncoveredPeers: sortUncoveredPeers(snapshot.reach.uncoveredPeers) }
-                    : {}),
-                },
-        }
-      : {}),
-    ...(snapshot.parameterCohorts !== undefined
-      ? {
-          parameterCohorts:
-            snapshot.parameterCohorts == null
-              ? snapshot.parameterCohorts
-              : snapshot.parameterCohorts
-                  .map((cohort) => ({
-                    ...cloneValue(cohort),
-                    members: cohort.members
-                      .map((m) => ({ ...m }))
-                      .sort((a, b) => a.elementId - b.elementId || cmpStr(a.uniqueId, b.uniqueId)),
-                  }))
-                  .sort(
-                    (a, b) =>
-                      cmpStr(a.parameter, b.parameter) ||
-                      cmpStr(a.owner.kind, b.owner.kind) ||
-                      a.owner.id - b.owner.id,
-                  ),
-        }
-      : {}),
-    ...(full.vocabulary !== undefined ? { vocabulary: cloneValue(full.vocabulary) } : {}),
+    flows: opt(s.flows, (v) => [...v].sort((a, b) => a.segmentId - b.segmentId)),
+    issues: opt(s.issues, (v) =>
+      v
+        .map((i) =>
+          present({ ...i, near: opt(i.near, sortNear), loopMembers: opt(i.loopMembers, sortNums) }),
+        )
+        .sort((a, b) => cmpStr(a.id, b.id)),
+    ),
+    layers: opt(s.layers, (v) => [...v].sort((a, b) => cmpStr(a.key, b.key))),
+    systems: opt(s.systems, (v) =>
+      v
+        .map((sys) => ({
+          ...sys,
+          sections: sys.sections
+            .map((sec) => ({ ...sec, elementIds: sortNums(sec.elementIds) }))
+            .sort((a, b) => a.number - b.number),
+        }))
+        .sort((a, b) => a.id - b.id),
+    ),
+    phases: opt(s.phases, (p) => ({
+      ...p,
+      views: [...p.views].sort(
+        (a, b) => cmpStr(a.phase, b.phase) || cmpStr(a.filter, b.filter) || a.count - b.count,
+      ),
+    })),
+    airflowCandidates: opt(s.airflowCandidates, sortCandidates),
+    fanFlowCandidates: opt(s.fanFlowCandidates, sortCandidates),
+    walk: opt(s.walk, (w) =>
+      present({
+        ...w,
+        uncoveredPeers: opt(w.uncoveredPeers, sortUncoveredPeers),
+        candidates: opt(w.candidates, (v) =>
+          v
+            .map((c) => ({ ...c, candidateIds: sortNums(c.candidateIds) }))
+            .sort((a, b) => a.elementId - b.elementId || a.connector - b.connector),
+        ),
+      }),
+    ),
+    reach: opt(s.reach, (r) =>
+      present({ ...r, uncoveredPeers: opt(r.uncoveredPeers, sortUncoveredPeers) }),
+    ),
+    parameterCohorts: opt(s.parameterCohorts, (v) =>
+      v
+        .map((cohort) => ({
+          ...cohort,
+          members: [...cohort.members].sort(
+            (a, b) => a.elementId - b.elementId || cmpStr(a.uniqueId, b.uniqueId),
+          ),
+        }))
+        .sort(
+          (a, b) =>
+            cmpStr(a.parameter, b.parameter) ||
+            cmpStr(a.owner.kind, b.owner.kind) ||
+            a.owner.id - b.owner.id,
+        ),
+    ),
   };
-
+  present(canonical);
   const digest = hashCanonical(canonical, true);
-  // The read's native write evidence (raze MAP R4) rides on the capture, frozen with it, so the write can send it back
-  // unchanged. It stays outside the digest: it names the opening it was read in (open fence, revision), so two reads of
-  // one unchanged model in different openings would otherwise get different identities.
-  const evidence = (snapshot as { evidence?: unknown }).evidence;
-  if (evidence !== undefined) canonical["evidence"] = cloneValue(evidence);
-  // Non-enumerable digest so JSON serialization and strict response decoders see pure snapshot fields;
-  // authoritative identity lives in the module-private `issuedDigests` ledger.
-  Object.defineProperty(canonical, "digest", {
-    value: digest,
-    enumerable: false,
-    writable: false,
-    configurable: false,
-  });
-
-  const frozen = deepFreeze(canonical as unknown as Capture<T>);
-  issuedDigests.set(frozen, digest);
-  return frozen;
+  // The read's native write evidence rides on the capture so the write can send it back unchanged. It stays outside
+  // the digest: it names the opening it was read in, so two reads of one unchanged model in different openings would
+  // otherwise get different identities.
+  if (evidence !== undefined) canonical["evidence"] = evidence;
+  // Non-enumerable, so JSON and strict response decoders see only snapshot fields.
+  Object.defineProperty(canonical, "digest", { value: digest, enumerable: false });
+  return canonical as unknown as Capture<T>;
 }

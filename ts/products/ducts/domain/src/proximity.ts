@@ -40,7 +40,7 @@ import { elementLabeler } from "./element-label.ts";
 import type { DuctInferenceGrade } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import { cells } from "./geometry.ts";
-import { requireCapture, type Capture } from "./capture.ts";
+import type { Capture } from "./capture.ts";
 import { isVacant, peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctSnapshot } from "./types.ts";
 
@@ -506,7 +506,6 @@ export function inferJoints(
   tolIn = 1,
   work: DuctsDesign | null = null,
 ): Inference {
-  requireCapture(snapshot);
   const key = `${tolIn}:${topologyRulingsKey(work)}`;
   const hit = inferences.get(snapshot);
   if (hit?.key === key) return hit.value;
@@ -878,7 +877,6 @@ export function tolerate(
   work: DuctsDesign | null = null,
   tolIn = 1,
 ): Inference & { snapshot: DuctSnapshot; links: InferredLink[] } {
-  requireCapture(snapshot);
   const inference = inferJoints(snapshot, tolIn, work);
   const link = (
     x: { id: string; grade: DuctInferenceGrade },

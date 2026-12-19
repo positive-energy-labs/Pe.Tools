@@ -8,7 +8,7 @@ export {
   type PricingInput,
   type CalcSnapshot,
 } from "./build.ts";
-export { toCapture, isCapture, type Capture } from "../../capture.ts";
+export { toCapture, type Capture } from "../../capture.ts";
 export {
   resolveInputs,
   scopeInputs,
