@@ -83,7 +83,7 @@ import { activityReader } from "./reads/shell-activity.ts";
 import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import {
-  contextOf,
+  contextCallerOf,
   isAppPageFrame,
   loadOffItsPage,
   OPAQUE_ORIGIN,
@@ -324,8 +324,8 @@ export const coreRequestIdentityMiddleware = (
               403,
             );
           }
-          const context = contextOf(presentedContext);
-          if (!context) {
+          const ctxCaller = contextCallerOf(presentedContext);
+          if (!ctxCaller) {
             return identityRefusal(
               "context.unknown",
               "This host never minted that caller context.",
@@ -334,7 +334,7 @@ export const coreRequestIdentityMiddleware = (
           }
           const ctxId: RequestIdentityValue = {
             requestId: randomUUID(),
-            caller: context.caller,
+            caller: ctxCaller,
             readOnly: false,
           };
           return yield* Effect.provideService(handler, RequestIdentity, ctxId);
