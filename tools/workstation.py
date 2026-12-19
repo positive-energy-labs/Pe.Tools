@@ -774,7 +774,7 @@ def setup():
                     "-p:Configuration=Debug.R25",
                     env=env,
                 )
-                # The full check's r24 stage (ts/scripts/verify.ts) builds this; restore it while the feed is reachable.
+                # Restore the configurations that pnpm verify --no-restore builds after checkout setup.
                 failed |= run(
                     "dotnet",
                     "restore",
@@ -782,6 +782,15 @@ def setup():
                     "--configfile",
                     str(config),
                     "-p:Configuration=Debug.R24",
+                    env=env,
+                )
+                failed |= run(
+                    "dotnet",
+                    "restore",
+                    "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj",
+                    "--configfile",
+                    str(config),
+                    "-p:Configuration=Release",
                     env=env,
                 )
 
