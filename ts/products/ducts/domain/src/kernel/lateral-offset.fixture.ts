@@ -6,7 +6,16 @@
  * signed axial, perpendicular lateral); a Revit readback of the same model is what proves C# agrees.
  */
 import { TEST_WALK } from "../test-inputs.ts";
-import { connOf, ductOf, issueOf, nodeOf, round, snapshotOf, systemOf } from "../test-snapshot.ts";
+import {
+  connOf,
+  ductOf,
+  issueOf,
+  nodeOf,
+  round,
+  snapshotOf,
+  systemOf,
+  uniqueIdOf,
+} from "../test-snapshot.ts";
 import type { DuctSnapshot } from "../types.ts";
 
 type P = readonly [number, number, number];
@@ -62,11 +71,14 @@ const to = (elementId: number, connector: number) =>
   ({ kind: "element", target: { elementId, connector } }) as const;
 const vacant = { kind: "vacant" } as const;
 
+const READ_AT = "2026-12-19T00:00:00Z";
+const REQUIRED_ESP = "PE_M_Fan_ExternalStaticPressure";
+
 export const lateralOffsetSnapshot = (): DuctSnapshot =>
   snapshotOf({
     document: {
       title: "lateral offset",
-      readAt: "2026-12-19T00:00:00Z",
+      readAt: READ_AT,
       elapsedMs: 0,
       networkBasedCalculations: false,
     },
@@ -142,4 +154,14 @@ export const lateralOffsetSnapshot = (): DuctSnapshot =>
       }),
     ],
     tolerances: { candidateBoxIn: 36 },
+    // The fan coil's instance ESP parameter, read with the walk: what a write preparation mints onto.
+    parameterCohorts: [
+      {
+        parameter: REQUIRED_ESP,
+        owner: { kind: "instance", id: 100 },
+        members: [{ elementId: 100, uniqueId: uniqueIdOf(100) }],
+        basis: READ_AT,
+        complete: true,
+      },
+    ],
   });

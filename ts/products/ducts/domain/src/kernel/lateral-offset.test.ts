@@ -10,6 +10,8 @@ import {
   type DuctsFirm,
 } from "@pe/ducts-contract/duct-inputs";
 import { CRITERION_WORDS, criterionLabel } from "@pe/ducts-contract/criterion-words.neutral";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it } from "vite-plus/test";
 import { toCapture } from "../capture.ts";
 import { JOIN_KEY, resolveCriteria, type WorkLayer } from "../calc/inputs.ts";
@@ -20,6 +22,7 @@ import { suggestRoster } from "../roster.ts";
 import { stamped } from "../test-inputs.ts";
 import { autoJoinRule, candidatesOf, connectorKey, nearOf } from "./inferred-joins.ts";
 import { REVIT_FLOW_SLOT } from "./terminal-flow.ts";
+import { lateralOffsetAnswers } from "./lateral-offset.canonical.ts";
 import { lateralOffsetSnapshot } from "./lateral-offset.fixture.ts";
 
 const capture = toCapture(lateralOffsetSnapshot());
@@ -146,4 +149,24 @@ it("a wider design limit never widens the physical heal: 1.5 in off axis stays u
     expect(plan.groups).toEqual([]);
     expect([...plan.hard.values()].some((h) => h.note.includes("not on one axis"))).toBe(true);
   }
+});
+
+it("one canonical answer string, which Chromium and a Revit readback must reproduce", () => {
+  const answers = lateralOffsetAnswers(lateralOffsetSnapshot(), {
+    fan: 100,
+    upstream: 1,
+    downstream: 2,
+  });
+  const parsed = JSON.parse(answers) as {
+    name: string;
+    claim: string;
+    requiredEspInWg: number | null;
+  }[];
+  expect(parsed.map((a) => [a.name, a.claim, a.requiredEspInWg])).toEqual([
+    ["default", "incomplete", null],
+    ["firm", "incomplete", null],
+    ["work", "complete", 0.180134],
+    ["cleared", "incomplete", null],
+  ]);
+  if (process.env.R3_EV) writeFileSync(join(process.env.R3_EV, "node-canonical.json"), answers);
 });
