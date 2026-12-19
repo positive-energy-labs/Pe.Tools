@@ -12,7 +12,7 @@ namespace Pe.Shared.Portable.Tests.RevitData;
 /// </summary>
 [TestFixture]
 public sealed class DuctEvidenceTests {
-    private static readonly DuctEvidenceOpening Opening = new("doc-key", "source-key", new DocumentOpenFence("incarnation-1", "open-1", 1), 7);
+    private static readonly DuctEvidenceOpening Opening = new("doc-key", "source-key", new DuctEvidenceFence("incarnation-1", "open-1", 1), 7);
     private const string Store = "absent";
 
     // The near side: unit 100 -> duct 1 -> elbow 2 -> duct 3, whose far end (3:1) is open at x = 10 ft. The far side is
@@ -133,6 +133,19 @@ public sealed class DuctEvidenceTests {
         // Port 1 is another classification: joining a return duct to it changes nothing the assignment decides from.
         Assert.That(Assign(Model().Repeer(100, 1, [4])), Is.Empty);
         Assert.That(Codes(Assign(Model().Repeer(100, 0, [1, 4]))), Is.EqualTo($"{DuctGuardCodes.EvidenceStale}@port:100:0"));
+    }
+
+    [Test]
+    public void The_products_systems_read_covers_a_heal_of_its_own_ends() {
+        // The product heals only ends of its `systems` read (heal.ts takes ends from the read's nodes and segments), and
+        // that read is sealed from the system's members (DuctSnapshots.Evidence). DuctWritePreflight.Roots(heal) walks
+        // from the named elements without continuing, so it stays inside what the read measured.
+        var read = Read(Model(), new DuctEvidenceRoots([], [1, 2, 3], [50], [], Walk: true, Continue: false));
+        var heal = new DuctEvidenceRoots([], [1, 3], [], [], Walk: true, Continue: false);
+        Assert.That(Judge(Model(), heal, read), Is.Empty);
+        var findings = DuctEvidenceJudge.Judge(new DuctWriteExpect([read]), Opening, Store,
+            DuctEvidenceScope.Capture(Model(), heal, DuctEvidence.Authoritative), ["flow:3:1"]);
+        Assert.That(findings, Is.Empty, "a cap on 3:1 rests on its measured flow");
     }
 
     [Test]

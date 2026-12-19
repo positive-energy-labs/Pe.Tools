@@ -199,10 +199,11 @@ public static class DuctFanAssigner {
         return $"{read.Name}: base equipment {Label(read.BaseEquipment!)} (connector {port.Id}), name, type and {Word(kind)} unchanged, {after.CriticalPathLossInWg?.ToString("0.###") ?? "no"} in-wg critical path";
     }
 
-    private static IEnumerable<Connector> Partners(Connector c) =>
+    /// <summary>The connectors joined to <paramref name="c" /> on other elements; the duct evidence binds each one's system (DuctEvidenceModel).</summary>
+    internal static IEnumerable<Connector> Partners(Connector c) =>
         c.IsConnected ? c.AllRefs.Cast<Connector>().Where(r => r.Owner.Id != c.Owner.Id) : [];
 
-    private static long? SystemOf(Connector c) => Try(() => c.MEPSystem?.Id.Value());
+    internal static long? SystemOf(Connector c) => Try(() => c.MEPSystem?.Id.Value());
 
     /// <summary>The firm tag (PE_G___TagInstance), else Mark, else the type name, with the id.</summary>
     private static string Label(Element e) {

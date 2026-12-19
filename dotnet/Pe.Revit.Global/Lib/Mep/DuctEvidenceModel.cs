@@ -126,6 +126,13 @@ internal sealed class DuctEvidenceModel(Document doc) : IDuctEvidenceModel {
         text.Append(Xyz(frame.BasisZ)).Append('>').Append(Xyz(frame.BasisX)).Append('/')
             .Append(c.DuctSystemType).Append('/').Append(c.Direction).Append("/sys=").Append(c.MEPSystem?.Id.Value())
             .Append("/to=").Append(string.Join("|", DuctSnapshots.Peers(c).Select(o => $"{o.Owner.Id.Value()}:{o.Id}").OrderBy(k => k, StringComparer.Ordinal)));
+        // A unit's port that is in no system is picked by the system of each connector joined to it (DuctFanAssigner.Port).
+        // Peer ids and the system's member set cannot say which connector of a multiport partner is in the system, so
+        // each partner connector's own system is read here through the assigner's own Partners and SystemOf, so the
+        // evidence is the input the decision uses (a system Revit fails to report reads as none, for both).
+        if (DuctSnapshots.CategoryOf(c.Owner) == BuiltInCategory.OST_MechanicalEquipment)
+            text.Append("/partners=").Append(string.Join("|", DuctFanAssigner.Partners(c)
+                .Select(p => $"{p.Owner.Id.Value()}:{p.Id}@{DuctFanAssigner.SystemOf(p)}").OrderBy(k => k, StringComparer.Ordinal)));
         if (DuctSnapshots.CategoryOf(c.Owner) == BuiltInCategory.OST_DuctTerminal)
             text.Append("/assigned=").Append(c.AssignedDuctLossMethod).Append(':').Append(Raw(c.AssignedPressureDrop));
         return text.ToString();
@@ -340,7 +347,7 @@ public static class DuctWritePreflight {
             var basis = PeDocumentIdentity.Observe(doc);
             var fence = basis.Fence;
             return new DuctEvidenceOpening(basis.Key.Value, basis.Source.Value,
-                new DocumentOpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch), basis.Revision);
+                new DuctEvidenceFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch), basis.Revision);
         } catch (Exception) {
             // Fail closed: whatever the SDK throws for an unidentified document, the judge refuses a null opening.
             return null;

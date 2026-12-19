@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Newtonsoft.Json;
 
 namespace Pe.Shared.RevitData.Ducts;
 
@@ -15,9 +16,25 @@ namespace Pe.Shared.RevitData.Ducts;
 
 /// <summary>
 ///     The opening a read measured: SDK document key, basis source, open fence and change revision. A write whose
-///     evidence names any other opening or revision is refused.
+///     evidence names any other opening or revision is refused. Revision must be on the wire: 0 is a real revision, so
+///     an omitted one would decode as a matching value (Required.Always makes the op decoder refuse it instead; Include
+///     writes it even through a serializer that drops defaults, such as RevitDataJson).
 /// </summary>
-public sealed record DuctEvidenceOpening(string Key, string Source, DocumentOpenFence Fence, long Revision);
+public sealed record DuctEvidenceOpening(
+    string Key,
+    string Source,
+    DuctEvidenceFence Fence,
+    [property: JsonProperty(Required = Required.Always, DefaultValueHandling = DefaultValueHandling.Include)] long Revision);
+
+/// <summary>
+///     The open fence a read measured (the SDK's <see cref="DocumentOpenFence" />, restated for this boundary alone).
+///     KeyEpoch must be on the wire: 0 is a real epoch, and a digest over the decoded value cannot tell an omitted
+///     epoch from an explicit 0, so the op decoder refuses a fence without one before the door runs.
+/// </summary>
+public sealed record DuctEvidenceFence(
+    string IncarnationId,
+    string OpenId,
+    [property: JsonProperty(Required = Required.Always, DefaultValueHandling = DefaultValueHandling.Include)] int KeyEpoch);
 
 /// <summary>
 ///     The authoritative search bounds, fixed natively (<see cref="DuctEvidence.Authoritative" />). EnvelopeIn is how far

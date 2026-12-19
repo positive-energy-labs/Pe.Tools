@@ -183,6 +183,95 @@ public sealed class DuctWriteGuardProofTests {
         }
     }
 
+    /// <summary>
+    ///     The assigner picks a unit port that is in no system by the system of each connector joined to it. Here the
+    ///     unit's +X port is joined to a two-port partner unit whose -X connector is the system's and whose +X connector
+    ///     is another's; the unit's -X port (same class) runs to an unrelated system's duct. Swapping which of the
+    ///     partner's connectors is in the system keeps every element id, every peer id and the system's member set the
+    ///     same, yet changes the port the assigner would pick: the bound partner membership refuses it.
+    /// </summary>
+    [Test]
+    public void An_assignment_refuses_a_membership_only_change_on_a_multiport_partner_and_a_clean_unrelated_partner_does_not_block(UIApplication uiapp) {
+        var doc = Project(uiapp.Application);
+        try {
+            var twin = UnitType(uiapp, doc, "GuardProofTwin", false,
+                (p => p.FaceNormal.X > 0.99, DuctSystemType.SupplyAir, FlowDirectionType.Out),
+                (p => p.FaceNormal.X < -0.99, DuctSystemType.SupplyAir, FlowDirectionType.Out));
+            FamilyInstance unit = null!, partner = null!;
+            MechanicalSystem system = null!, onward = null!;
+            Connector Facing(Element e, double x) => DuctSnapshots.HvacConnectors(e).Single(c => c.CoordinateSystem.BasisZ.X * x > 0.99);
+            Edit(doc, "join the unit to a two-port partner and give each side a system", () => {
+                unit = doc.Create.NewFamilyInstance(XYZ.Zero, twin, Level(doc), StructuralType.NonStructural);
+                partner = doc.Create.NewFamilyInstance(new XYZ(2, 0, 0), twin, Level(doc), StructuralType.NonStructural);
+                doc.Regenerate();
+                Facing(unit, 1).ConnectTo(Facing(partner, -1));
+                var back = Facing(unit, -1);
+                _ = Duct.Create(doc, RoundType(doc), Level(doc).Id, back, back.Origin + new XYZ(-8, 0, 0));
+                var ahead = Facing(partner, 1);
+                _ = Duct.Create(doc, RoundType(doc), Level(doc).Id, ahead, ahead.Origin + new XYZ(8, 0, 0));
+                doc.Regenerate();
+                onward = (MechanicalSystem)Facing(partner, 1).MEPSystem;
+                var joined = Facing(partner, -1);
+                if (joined.MEPSystem is MechanicalSystem held) held.Remove(Set(joined));
+                system = doc.Create.NewMechanicalSystem(null, Set(joined), DuctSystemType.SupplyAir);
+                if (Facing(unit, 1).MEPSystem is MechanicalSystem own) own.Remove(Set(Facing(unit, 1)));
+            });
+            long? SystemOf(Connector c) => DuctFanAssigner.SystemOf(c);
+            var (port, other) = (Facing(unit, 1), Facing(unit, -1));
+            Assert.Multiple(() => {
+                Assert.That(SystemOf(port), Is.Null, "fixture premise: the unit's +X port is in no system");
+                Assert.That(SystemOf(Facing(partner, -1)), Is.EqualTo(system.Id.Value()), "fixture premise: the partner's joined connector is the system's");
+                Assert.That(SystemOf(Facing(partner, 1)), Is.EqualTo(onward.Id.Value()), "fixture premise: the partner's other connector is another system's");
+                Assert.That(DuctFanAssigner.Partners(other).Select(SystemOf), Has.None.EqualTo(system.Id.Value()), "fixture premise: the same-class -X partner is unrelated");
+            });
+            var request = new DuctAssignFanRequest(system.Id.Value(), unit.Id.Value());
+            // The system's own read, and a read of the unit (the system's members are the partner alone).
+            DuctEvidence[] Reads() => [
+                Read(doc, new DuctSnapshotSelector(DuctSelectorKind.Systems, SystemIds: [system.Id.Value()])),
+                Read(doc, new DuctSnapshotSelector(DuctSelectorKind.Ids, Ids: [unit.Id.Value()]))
+            ];
+            var proposed = Reads();
+            var planned = DuctFanAssigner.Assign(doc, request with { Expect = new DuctWriteExpect(proposed) }, true);
+            Assert.That(planned.Outcome, Is.EqualTo("planned"), "the clean unrelated same-class partner does not block: " + planned.Reason);
+            Assert.That(planned.Connector, Is.EqualTo(port.Id));
+
+            string Members(MechanicalSystem m) => string.Join(",", m.Elements.Cast<Element>().Select(e => e.Id.Value()).OrderBy(i => i));
+            string Peers() => string.Join(",", DuctSnapshots.HvacConnectors(unit).SelectMany(c => DuctSnapshots.Peers(c)).Select(c => c.Owner.Id.Value()).OrderBy(i => i));
+            var (members, peers) = (Members(system), Peers());
+            Edit(doc, "swap which partner connector is in the system", () => {
+                var (joined, ahead) = (Facing(partner, -1), Facing(partner, 1));
+                onward.Remove(Set(ahead));
+                system.Add(Set(ahead));
+                system.Remove(Set(joined));
+                onward.Add(Set(joined));
+            });
+            Assert.Multiple(() => {
+                Assert.That(SystemOf(Facing(partner, 1)), Is.EqualTo(system.Id.Value()), "fixture premise: the membership swapped");
+                Assert.That(Members(system), Is.EqualTo(members), "fixture premise: the system's member set is unchanged");
+                Assert.That(Peers(), Is.EqualTo(peers), "fixture premise: the unit's physical partners are unchanged");
+                Assert.That(SystemOf(port), Is.Null, "fixture premise: the unit's own port is still in no system");
+            });
+            var before = State(doc);
+            foreach (var preview in new[] { true, false }) {
+                var refused = DuctFanAssigner.Assign(doc, request with { Expect = new DuctWriteExpect(proposed.Select(r => Restamp(r, doc)).ToList()) }, preview);
+                Assert.Multiple(() => {
+                    Assert.That(refused.Outcome, Is.EqualTo("refused"));
+                    Assert.That(refused.Reason, Does.Contain($"[evidence-stale] port:{unit.Id.Value()}:{port.Id}:"));
+                    Assert.That(refused.Reason, Does.Not.Contain($"port:{unit.Id.Value()}:{other.Id}:"), "the unrelated partner's port is unchanged");
+                    Assert.That(State(doc), Is.EqualTo(before), $"a refused assignment {(preview ? "preview" : "apply")} changed the document");
+                });
+            }
+        } finally {
+            RevitFamilyFixtureHarness.CloseDocument(doc);
+        }
+    }
+
+    private static ConnectorSet Set(Connector c) {
+        var set = new ConnectorSet();
+        set.Insert(c);
+        return set;
+    }
+
     [Test]
     public void A_heal_refuses_a_changed_facing_neighbour_and_caps_only_on_a_measured_flow_and_a_local_rule(UIApplication uiapp) {
         var doc = Project(uiapp.Application);
@@ -240,39 +329,12 @@ public sealed class DuctWriteGuardProofTests {
     private sealed record Fans(FamilyInstance One, Duct Duct, Duct Far, FamilyInstance Peer, FamilySymbol Type);
 
     private static Fans Build(UIApplication ui, Document doc) {
-        var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_MechanicalEquipment, "GuardProofUnit");
-        Family loaded;
-        try {
-            using (var tx = new Transaction(family, "Two-port unit with fan statics")) {
-                _ = tx.Start();
-                _ = family.FamilyManager.AddParameter(TypeStatic, GroupTypeId.Mechanical, SpecTypeId.HvacPressure, false);
-                _ = family.FamilyManager.AddParameter(InstanceStatic, GroupTypeId.Mechanical, SpecTypeId.HvacPressure, true);
-                var plane = SketchPlane.Create(family, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero));
-                XYZ[] corners = [new(-1, -1, 0), new(1, -1, 0), new(1, 1, 0), new(-1, 1, 0)];
-                var profile = new CurveArray();
-                for (var i = 0; i < 4; i++) profile.Append(Line.CreateBound(corners[i], corners[(i + 1) % 4]));
-                var loops = new CurveArrArray();
-                loops.Append(profile);
-                var box = family.FamilyCreate.NewExtrusion(true, loops, plane, 1);
-                family.Regenerate();
-                var faces = box.get_Geometry(new Options { ComputeReferences = true }).OfType<Solid>().SelectMany(s => s.Faces.OfType<PlanarFace>()).ToList();
-                void Port(PlanarFace face, DuctSystemType kind, FlowDirectionType direction) {
-                    var port = ConnectorElement.CreateDuctConnector(family, kind, ConnectorProfileType.Round, face.Reference);
-                    _ = port.get_Parameter(BuiltInParameter.CONNECTOR_DIAMETER).Set(1.0);
-                    _ = port.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_DIRECTION_PARAM).Set((int)direction);
-                }
-                Port(faces.Single(p => p.FaceNormal.Z > 0.99), DuctSystemType.SupplyAir, FlowDirectionType.Out);
-                Port(faces.Single(p => p.FaceNormal.X > 0.99), DuctSystemType.ReturnAir, FlowDirectionType.In);
-                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
-            }
-            loaded = family.LoadFamily(doc, new DefaultFamilyLoadOptions());
-        } finally { _ = family.Close(false); }
+        var symbol = UnitType(ui, doc, "GuardProofUnit", true,
+            (p => p.FaceNormal.Z > 0.99, DuctSystemType.SupplyAir, FlowDirectionType.Out),
+            (p => p.FaceNormal.X > 0.99, DuctSystemType.ReturnAir, FlowDirectionType.In));
         FamilyInstance one = null!, peer = null!;
         Duct duct = null!, far = null!;
-        FamilySymbol symbol = null!;
         Edit(doc, "place the units and their ducts", () => {
-            symbol = (FamilySymbol)doc.GetElement(loaded.GetFamilySymbolIds().Single());
-            if (!symbol.IsActive) symbol.Activate();
             one = doc.Create.NewFamilyInstance(new XYZ(40, 0, 0), symbol, Level(doc), StructuralType.NonStructural);
             peer = doc.Create.NewFamilyInstance(new XYZ(120, 0, 0), symbol, Level(doc), StructuralType.NonStructural);
             doc.Regenerate();
@@ -285,6 +347,44 @@ public sealed class DuctWriteGuardProofTests {
         });
         Assert.That(Port(one, DuctSystemType.SupplyAir).IsConnected, Is.True, "the unit's supply port joins its duct");
         return new Fans(one, duct, far, peer, symbol);
+    }
+
+    /// <summary>A loaded, active box unit family type (2 ft square, 1 ft tall) with round 12 in duct ports on the faces named; with statics, the type-owned and instance fan static parameters.</summary>
+    private static FamilySymbol UnitType(UIApplication ui, Document doc, string name, bool statics,
+        params (Func<PlanarFace, bool> Face, DuctSystemType Kind, FlowDirectionType Direction)[] ports) {
+        var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_MechanicalEquipment, name);
+        Family loaded;
+        try {
+            using (var tx = new Transaction(family, "Box unit")) {
+                _ = tx.Start();
+                if (statics) {
+                    _ = family.FamilyManager.AddParameter(TypeStatic, GroupTypeId.Mechanical, SpecTypeId.HvacPressure, false);
+                    _ = family.FamilyManager.AddParameter(InstanceStatic, GroupTypeId.Mechanical, SpecTypeId.HvacPressure, true);
+                }
+                var plane = SketchPlane.Create(family, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero));
+                XYZ[] corners = [new(-1, -1, 0), new(1, -1, 0), new(1, 1, 0), new(-1, 1, 0)];
+                var profile = new CurveArray();
+                for (var i = 0; i < 4; i++) profile.Append(Line.CreateBound(corners[i], corners[(i + 1) % 4]));
+                var loops = new CurveArrArray();
+                loops.Append(profile);
+                var box = family.FamilyCreate.NewExtrusion(true, loops, plane, 1);
+                family.Regenerate();
+                var faces = box.get_Geometry(new Options { ComputeReferences = true }).OfType<Solid>().SelectMany(s => s.Faces.OfType<PlanarFace>()).ToList();
+                foreach (var (face, kind, direction) in ports) {
+                    var port = ConnectorElement.CreateDuctConnector(family, kind, ConnectorProfileType.Round, faces.Single(face).Reference);
+                    _ = port.get_Parameter(BuiltInParameter.CONNECTOR_DIAMETER).Set(1.0);
+                    _ = port.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_DIRECTION_PARAM).Set((int)direction);
+                }
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            loaded = family.LoadFamily(doc, new DefaultFamilyLoadOptions());
+        } finally { _ = family.Close(false); }
+        FamilySymbol symbol = null!;
+        Edit(doc, "activate " + name, () => {
+            symbol = (FamilySymbol)doc.GetElement(loaded.GetFamilySymbolIds().Single());
+            if (!symbol.IsActive) symbol.Activate();
+        });
+        return symbol;
     }
 
     private static Connector Port(Element unit, DuctSystemType kind) =>
