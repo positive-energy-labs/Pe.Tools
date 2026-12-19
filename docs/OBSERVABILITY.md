@@ -12,6 +12,10 @@ the firm's explicit `posthog.api-key` in `keys.json`. Missing configuration disa
 
 | Event | Source | Notes |
 |---|---|---|
+| `revit_document_open` | Revit add-in | Match `started` and `finished` by `request_id`. Both include the number of non-linked documents already open. Completion adds `outcome` and `duration_ms`. No document names, paths or model IDs. |
+| `revit_closing` | Revit add-in | Best-effort notification that application shutdown began. It can be lost on exit. |
+| `revit_process_exit` | Installed host through Tray | Windows reported a signed `exit_code` for a verified Revit process. Join `revit_process_session_id` to the add-in's `process_session_id` on the same installation. |
+| `revit_watch_failed` | Installed host through Tray | The observer could not verify the process or read its exit code. Exclude these from exit counts. |
 | `app_boot` | Revit add-in startup, host startup | version fleet + DAU denominator. The installed host adds `foreign_addin_count` and `foreign_addin_years`: Pe.Tools `.addin` manifests Revit can load that are not this install's own, found by the manifest `legacy[]` rule the SDK MSI uses (`foreign-addins.ts`); counts and year tokens only, no paths |
 | `host_op` | host `POST /call` dispatch, and each settled action receipt | op, origin_class, ts_only, outcome, `duration_ms`. A settled action adds `status` and, when it failed, a closed `fault_code`: the refusal code it carries, else `action.failed`. Never the input, error text or issue messages (ADR 0018) |
 | `refusal_count` | host request admission (`request-identity.ts`) | `reason_code`, `count: 1` per refused request. Admission counts its own refusals and every door 403 that names its code in `x-pe-refusal`; the code is the closed `receiptReasonCodeSchema`, else `refused` |
@@ -22,6 +26,25 @@ the firm's explicit `posthog.api-key` in `keys.json`. Missing configuration disa
 | `ui_feedback` | web feedback picker → host `POST /pe/feedback` | user note on one picked element: comment, url, selector, component + stack names, html, rect, cropped WebP `picture` data URL (≤256KB, else `picture_error`). Awaited: the popover keeps the note until PostHog accepts |
 | `agent_feedback` | Pea's `pe_feedback` tool, host `POST /pe/agent-feedback` | Pea's report on its own tooling: surface, expected, observed, workaround, refs, with host-stamped caller, opaque thread/turn ids, harness and model. Kept locally first in `pe.db` (`kv` namespace `agent-feedback`); exported on the shared 64-pending queue, marked delivered (`kv` namespace `agent-feedback.delivered`) once sent, and replayed at the next host start with the `feedbackId` as the event uuid until delivered (ADR 0019) |
 | `update_outcome` | Installed host | An offer carries `phase=available`. For timing, filter to `finished` and `failed` and group by `request_id`. |
+
+## Investigating a Revit exit
+
+The host verifies the add-in against its connected Revit sessions before accepting a report.
+Discovery can lag startup. The add-in retries the same pending receipt after 1, 2, 4, 8,
+16 and 32 seconds. The next submission can restart delivery. The queue holds 64 facts in
+memory and cannot survive a crash.
+
+Look for an unfinished open followed by a nonzero Windows exit code in the same session.
+Neither signal proves a crash or identifies an add-in. A bridge disconnect alone produces
+no exit event. Observation requires the installed host and Tray to have seen the process
+before it exited and to stay running through the exit.
+
+Run the shared `pe-diagnostics` export promptly. Even limited exports include summaries
+of up to three recent journals per Revit year (2023–2026). Timings can include linked
+models. For files above 24 MiB only the first and last 12 MiB are scanned. Full text is
+opt-in with `-IncludeRevitJournals` and no `-Destination`. Review the local archive under
+`%LOCALAPPDATA%\Pe.Diagnostics-Review` before sharing. Redaction can miss private data.
+Journal text stays out of PostHog.
 
 ## Update diagnostics
 

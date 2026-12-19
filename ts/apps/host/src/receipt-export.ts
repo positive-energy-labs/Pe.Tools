@@ -99,6 +99,10 @@ const mcpFields = [
   "$mcp_server_build",
 ] as const;
 const eventFields = {
+  revit_document_open: ["revit_version", "open_document_count", "phase", "outcome", "duration_ms"],
+  revit_closing: ["revit_version"],
+  revit_process_exit: ["revit_version", "revit_process_session_id", "exit_code"],
+  revit_watch_failed: ["revit_version", "revit_process_session_id"],
   provider_setup: ["harness", "setup_status", "duration_ms", "count"],
   app_boot: [
     "revit_version",
