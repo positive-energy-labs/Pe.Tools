@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { actionReceiptStateSchema } from "./action-receipts.ts";
 import { callerRunRefSchema } from "./caller.ts";
 import {
   documentActTargetSchema,
@@ -11,7 +12,11 @@ import { workKeySchema } from "./route-state.ts";
 const ms = z.int().nonnegative().max(8_640_000_000_000_000);
 const range = { fromMs: ms, toMs: ms };
 const version = z.string().regex(/^[a-f0-9]{64}$/);
-const cursor = z.strictObject({ version, offset: z.int().positive() });
+const cursor = z.strictObject({ version, asOfMs: ms, offset: z.int().positive() });
+export const activityLifetimeSchema = z.tuple([
+  openFenceSchema.unwrap().shape.incarnationId,
+  openFenceSchema.unwrap().shape.openId,
+]);
 const processIdentity = { pid: z.int().positive(), processStartMs: ms };
 const foreground = z.strictObject({
   kind: z.literal("foreground"),
@@ -26,8 +31,8 @@ const observation = { at: ms, id: z.string().min(1) };
 const fact = { at: ms, seq: z.int().positive() };
 const receipt = { ...fact, id: z.string().min(1), revision: z.int().positive() };
 
-// Only the attention partition carries additive time. Tray rows are the original evidence
-// (including points) and can overlap. A clip never changes the observer's end verdict.
+// Only attention is additive. Tray spans can overlap. Through stops at the observation
+// horizon, where unknown never asserts that the recorder is still running.
 const row = z.discriminatedUnion("source", [
   z.strictObject({
     source: z.literal("tray"),
@@ -63,7 +68,7 @@ const row = z.discriminatedUnion("source", [
     source: z.literal("document"),
     ...fact,
     action: z.enum(["document-opened", "document-moved", "document-closed"]),
-    lifetime: z.string(),
+    lifetime: activityLifetimeSchema,
     document: documentKeySchema,
     next: documentKeySchema.nullable(),
   }),
@@ -84,7 +89,7 @@ const row = z.discriminatedUnion("source", [
     source: z.literal("action"),
     ...receipt,
     run: callerRunRefSchema.nullable(),
-    state: z.enum(["running", "succeeded", "failed", "incomplete", "unknown", "cancelled"]),
+    state: actionReceiptStateSchema,
     document: documentKeySchema.nullable(),
     fence: openFenceSchema.nullable(),
   }),
@@ -115,20 +120,23 @@ const row = z.discriminatedUnion("source", [
 
 export const shellActivity = {
   key: "shell.activity",
-  help: "For today's or yesterday's time entries across apps and documents use shell.activity (verified local owner only, no Revit needed). Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Only attention rows partition time. Exclude idle and locked, leave unknown and conflict gaps. Foreground is evidence, never inferred work. Refresh from the start on change.",
+  help: "For today's or yesterday's time entries across apps and documents use shell.activity (local desktop or terminal only, unavailable in provider turns, no Revit needed). Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Evidence stops at asOfMs. Only attention rows partition time. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
   input: z
     .strictObject({ ...range, after: cursor.optional() })
     .refine(({ fromMs, toMs }) => fromMs < toMs, "fromMs must precede toMs"),
   data: z.strictObject({
     ...range,
+    asOfMs: ms,
     version,
     next: cursor.nullable(),
     rows: z.array(row).max(100),
     coverage: z.strictObject({
-      totalRows: z.int().positive(),
+      totalRows: z.int().nonnegative(),
+      truncated: z.boolean(),
       activity: z.enum(["retained-only", "evicted"]),
       hostFacts: z.enum(["retained-only", "gap"]),
       sync: z.literal("imported-only"),
+      skippedSyncs: z.int().nonnegative(),
       peaRuns: z.literal("unavailable"),
       foregroundMs: ms,
       excludedMs: ms,

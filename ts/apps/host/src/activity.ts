@@ -47,6 +47,17 @@ const visibleSpan = span.extend({
 });
 const visible = z.discriminatedUnion("source", [visibleSpan, focus]);
 export type ActivityRecord = { id: string } & z.infer<typeof visible>;
+
+/** Between samples, freezing at the wall clock would let the next input fill the tail
+ * behind the cursor. Bound a recent unfinished span at its last evidence. An old crash
+ * or pause must never suppress later observations from the other sources. */
+export function activityHorizon(records: ActivityRecord[], now: number, toMs: number) {
+  const last = records.findLast((row) => row.source === "tray");
+  return last?.end === "unknown" && last.through >= now - maxGapMs
+    ? Math.min(last.through, now, toMs)
+    : Math.min(now, toMs);
+}
+
 type Observation = z.infer<typeof sample> | RevitFocus;
 
 const keyOf = (seq: number) => String(seq).padStart(16, "0");

@@ -76,18 +76,28 @@ export const recordOf = (db: CoreDb, id: string) => {
 /** The UUID-keyed occurrence is authoritative even when its publication has expired.
  * Import normalizes Revit time to ISO UTC. No fact sequence or import date scopes this read. */
 export function datedSyncs(db: CoreDb, fromMs: number, toMs: number) {
-  return db
+  const rows = db
     .select({ id: kv.key, value: kv.value })
     .from(kv)
     .where(eq(kv.ns, NS_RECORD))
     .orderBy(kv.key)
-    .all()
-    .flatMap(({ id, value }) => {
+    .all();
+  const occurrences: { record: SyncOccurrence; at: number }[] = [];
+  let skippedSyncs = 0;
+  for (const { id, value } of rows) {
+    try {
       const record = syncOccurrenceSchema.parse(JSON.parse(value));
       const at = Date.parse(record.at);
-      if (record.id !== id || !Number.isSafeInteger(at)) throw Error("Invalid sync occurrence");
-      return at >= fromMs && at < toMs ? [{ record, at }] : [];
-    });
+      // Only a normalized Revit instant can be placed. Date.parse accepts ambiguous
+      // date fragments as well. Count incompatible records across the whole store.
+      if (record.id !== id || !Number.isSafeInteger(at) || new Date(at).toISOString() !== record.at)
+        skippedSyncs++;
+      else if (at >= fromMs && at < toMs) occurrences.push({ record, at });
+    } catch {
+      skippedSyncs++;
+    }
+  }
+  return { occurrences, skippedSyncs };
 }
 
 /** Every imported sync of one document, oldest first. */

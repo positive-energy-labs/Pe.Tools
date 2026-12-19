@@ -25,6 +25,7 @@ import { activityReader } from "../src/reads/shell-activity.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
 import { RevitObservations } from "../src/revit-observations.ts";
 import { importSyncSpool } from "../src/sync-handoff.ts";
+import { NS_RECORD } from "../src/sync-store.ts";
 import { effectTest } from "./effect-test.ts";
 import { settle } from "./settle.ts";
 import { basis, local1, local2, spool } from "./sync-spool-fixtures.ts";
@@ -178,6 +179,28 @@ effectTest(
       spool(spoolRoot, { ...sync, id: first });
       const second = spool(spoolRoot, { ...sync, status: "failed", capture: "abandoned" });
       yield* importSyncSpool(spoolRoot).pipe(Effect.provide(ctx));
+      yield* TestClock.setTime(window.toMs);
+      // Corruption, a mismatched UUID and an ambiguous date cannot hide valid imports.
+      const persisted = db.db
+        .select()
+        .from(peDbSchema.kv)
+        .all()
+        .find((r) => r.ns === NS_RECORD && r.key === first)!;
+      const undated = randomUUID();
+      db.transaction("activity-test.damage", (tx) =>
+        tx
+          .insert(peDbSchema.kv)
+          .values([
+            { ...persisted, key: randomUUID(), value: "{" },
+            { ...persisted, key: randomUUID() },
+            {
+              ...persisted,
+              key: undated,
+              value: JSON.stringify({ ...JSON.parse(persisted.value), id: undated, at: "2026" }),
+            },
+          ])
+          .run(),
+      );
       expect(
         db.db
           .select()
@@ -188,6 +211,8 @@ effectTest(
       connect();
       const { rows, coverage } = yield* page();
       expect(coverage).toMatchObject({
+        skippedSyncs: 3,
+        truncated: false,
         foregroundMs: 20000,
         excludedMs: 10000,
         unknownMs: 30000,
@@ -214,8 +239,12 @@ effectTest(
         { end: "unknown", through: fromMs + 45000 },
       ]);
       expect(rows.filter((r) => r.source === "document")).toMatchObject([
-        { document: local1, next: local2, lifetime },
-        { document: local1, lifetime: JSON.stringify(["another", "opening"]) },
+        {
+          document: local1,
+          next: local2,
+          lifetime: [target.fence.incarnationId, target.fence.openId],
+        },
+        { document: local1, lifetime: ["another", "opening"] },
       ]);
       expect(rows.filter((r) => r.source === "save")).toMatchObject([
         { at: fromMs, fence: target.fence },
@@ -241,7 +270,7 @@ effectTest(
         {
           source: "tray",
           at: fromMs + 35000,
-          through: fromMs + 45000,
+          through: fromMs + 40000,
           end: "unknown",
           clip: { fromMs: fromMs + 36000, toMs: fromMs + 40000 },
         },
@@ -253,6 +282,7 @@ effectTest(
   "overlap, reused PID and exclusions cannot double count, and a single point survives",
   () =>
     Effect.gen(function* () {
+      yield* TestClock.setTime(window.toMs);
       const { db, connect, page } = yield* open();
       connect();
       const history = new ActivityHistory(db);
@@ -336,6 +366,7 @@ effectTest(
         { ...window, toMs: fromMs - 1 },
         { ...window, fromMs: 1.5 },
         { ...window, toMs: Number.MAX_SAFE_INTEGER + 1 },
+        { ...window, asOfMs: fromMs },
         { ...window, document: local1 },
         { ...window, title },
       ])
@@ -344,10 +375,11 @@ effectTest(
 );
 
 effectTest(
-  "bounded traversal over equal-time observations detects eviction and extension between pages",
+  "a live cursor survives continuing samples but refuses changed evidence, a new window and eviction",
   () =>
     Effect.gen(function* () {
-      const { db, connect, read, page } = yield* open();
+      yield* TestClock.setTime(fromMs + 7500);
+      const { db, facts, connect, read, page } = yield* open();
       connect();
       const history = new ActivityHistory(db, 602);
       const sample = tray(history);
@@ -360,25 +392,97 @@ effectTest(
           event: { kind: "active" },
           ...processId,
         });
+      sample(5000);
       const first = yield* page();
+      expect(first.asOfMs).toBe(fromMs + 5000);
+      expect(first.next?.asOfMs).toBe(first.asOfMs);
+      expect(first.coverage).toMatchObject({ foregroundMs: 5000, unknownMs: 0, truncated: true });
       const ids = new Set<string>();
       let result = first;
+      let t = 5000;
       while (true) {
         expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(18000);
-        for (const row of result.rows) if (row.source === "revit") ids.add(row.id);
+        for (const row of result.rows) {
+          expect(row.at).toBeLessThanOrEqual(first.asOfMs);
+          if (row.source === "revit") ids.add(row.id);
+          if (row.source === "tray" || row.source === "attention")
+            expect(row.through).toBeLessThanOrEqual(first.asOfMs);
+        }
         if (!result.next) break;
+        t += 5000;
+        yield* TestClock.setTime(fromMs + t);
+        sample(t);
+        if (t === 10000)
+          yield* Effect.promise(() =>
+            facts.appendAll(
+              [{ kind: "document-saved", document: local1, fence: target.fence, saveAs: false }],
+              fromMs + t,
+            ),
+          );
         result = yield* page({ ...window, after: result.next });
         expect(result.version).toBe(first.version);
+        expect(result.coverage).toEqual(first.coverage);
       }
       expect(ids.size).toBe(600);
       const resume = { ...window, after: first.next };
       expect((yield* Effect.flip(read({ ...resume, toMs: window.toMs + 1 }))).status).toBe(409);
-      sample(5000);
+      expect(
+        (yield* Effect.flip(
+          read({ ...window, after: { ...first.next, asOfMs: first.asOfMs - 1 } }),
+        )).status,
+      ).toBe(409);
+      const current = yield* page();
+      expect(current.coverage.foregroundMs).toBe(t);
+      sample(t + 1000, { kind: "stop" });
+      // Stop changes end evidence at the current boundary, but not inside the earlier one.
+      expect((yield* Effect.flip(read({ ...window, after: current.next }))).status).toBe(409);
+      expect((yield* page(resume)).version).toBe(first.version);
+      yield* Effect.promise(() =>
+        facts.appendAll(
+          [{ kind: "document-saved", document: local2, fence: target.fence, saveAs: true }],
+          first.asOfMs,
+        ),
+      );
       expect((yield* Effect.flip(read(resume))).status).toBe(409);
-      const second = yield* page();
-      sample(6000, { kind: "locked" });
-      sample(7000);
-      expect((yield* Effect.flip(read({ ...window, after: second.next }))).status).toBe(409);
+      const beforeEviction = yield* page();
+      sample(t + 2000, { kind: "locked" });
+      sample(t + 3000);
+      expect((yield* Effect.flip(read({ ...window, after: beforeEviction.next }))).status).toBe(
+        409,
+      );
       expect((yield* page()).coverage.activity).toBe("evicted");
     }),
+);
+
+effectTest("the horizon hides later points, syncs and ends without inventing future gaps", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(fromMs - 1);
+    const { db, ctx, rootPath, connect, page } = yield* open();
+    const sample = tray(new ActivityHistory(db));
+    sample(0);
+    sample(10000);
+    sample(11000, { kind: "stop" });
+    const spoolRoot = join(rootPath, "spool");
+    spool(spoolRoot, { at: new Date(fromMs + 6000).toISOString(), after: basis(1, local1) });
+    yield* importSyncSpool(spoolRoot).pipe(Effect.provide(ctx));
+    connect();
+    expect(yield* page()).toMatchObject({
+      rows: [],
+      next: null,
+      coverage: { totalRows: 0, unknownMs: 0, truncated: true },
+    });
+    yield* TestClock.setTime(fromMs + 5000);
+    const clipped = yield* page();
+    expect(clipped.rows).toMatchObject([
+      { source: "tray", through: fromMs + 5000, end: "unknown" },
+      { source: "attention", through: fromMs + 5000 },
+    ]);
+    yield* TestClock.setTime(window.toMs);
+    expect((yield* page()).rows).toMatchObject([
+      { source: "tray", through: fromMs + 10000, end: "ended" },
+      { source: "attention", through: fromMs + 10000 },
+      { source: "sync", at: fromMs + 6000 },
+      { source: "attention", event: { kind: "unknown" } },
+    ]);
+  }),
 );

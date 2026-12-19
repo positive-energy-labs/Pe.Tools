@@ -1,10 +1,10 @@
-import { parseWorkKey, shellActivity } from "@pe/host-contracts/agent";
+import { activityLifetimeSchema, parseWorkKey, shellActivity } from "@pe/host-contracts/agent";
 import { Refused, RequestIdentity, type AuthorityDb, type CoreDb } from "@pe/host-core";
 import { defineRead } from "@pe/host-core/reads";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { createHash } from "node:crypto";
 import type { z } from "zod";
-import { activityEvicted, readActivity } from "../activity.ts";
+import { activityEvicted, activityHorizon, readActivity } from "../activity.ts";
 import type { HostFactEntry, HostFacts } from "../host-facts.ts";
 import { datedSyncs } from "../sync-store.ts";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
@@ -19,8 +19,13 @@ function factRow({ event, at: time, seq }: HostFactEntry): Row | undefined {
   const fact = { seq, at: Date.parse(time) };
   switch (event.kind) {
     case "document-lifecycle": {
-      const { action, document, lifetime, next } = event;
-      return { source: "document", ...fact, action, document, lifetime, next };
+      const { action, document, next } = event;
+      try {
+        const lifetime = activityLifetimeSchema.parse(JSON.parse(event.lifetime));
+        return { source: "document", ...fact, action, document, lifetime, next };
+      } catch {
+        return;
+      }
     }
     case "document-saved": {
       const { document, fence, saveAs } = event;
@@ -117,26 +122,36 @@ function partition(rows: Row[], { fromMs, toMs }: Args) {
   return totals;
 }
 
-function project(db: CoreDb, facts: HostFacts, args: Args) {
-  const { fromMs, toMs } = args;
+function project(db: CoreDb, facts: HostFacts, { fromMs, toMs, after }: Args, now: number) {
+  // The request end is exclusive. A point at the frozen observation instant is evidence,
+  // but no duration can run past it. Reuse that instant for every source on every page.
+  const records = readActivity(db, fromMs, Math.min(toMs, (after?.asOfMs ?? now) + 1));
+  const asOfMs = after?.asOfMs ?? activityHorizon(records, now, toMs);
+  const until = Math.min(toMs, asOfMs + 1);
   const rows: Row[] = [];
-  for (const record of readActivity(db, fromMs, toMs)) {
+  for (const record of records) {
+    if (record.at >= until || asOfMs < fromMs) continue;
     if (record.source === "revit") rows.push(record);
-    else if (record.through > fromMs || record.at >= fromMs)
+    else {
+      const through = Math.min(asOfMs, record.through);
+      if (through < record.at || (through <= fromMs && record.at < fromMs)) continue;
       rows.push({
         ...record,
-        clip: {
-          fromMs: Math.max(fromMs, record.at),
-          toMs: Math.min(toMs, record.through),
-        },
+        through,
+        end: record.through > asOfMs ? "unknown" : record.end,
+        clip: { fromMs: Math.max(fromMs, record.at), toMs: through },
       });
+    }
   }
   const { entries, gap } = facts.read(0);
+  let missingFacts = gap;
   for (const entry of entries) {
     const row = factRow(entry);
-    if (row && row.at >= fromMs && row.at < toMs) rows.push(row);
+    if (row && row.at >= fromMs && row.at < until) rows.push(row);
+    if (!row && entry.event.kind === "document-lifecycle") missingFacts = true;
   }
-  for (const { record, at } of datedSyncs(db, fromMs, toMs)) {
+  const { occurrences, skippedSyncs } = datedSyncs(db, fromMs, until);
+  for (const { record, at } of occurrences) {
     const { id, document, status, before, after, capture } = record;
     rows.push({
       source: "sync",
@@ -149,28 +164,37 @@ function project(db: CoreDb, facts: HostFacts, args: Args) {
       captureOutcome: capture.outcome,
     });
   }
-  const totals = partition(rows, args);
+  const totals = partition(rows, { fromMs, toMs: Math.max(fromMs, asOfMs) });
   // Stable ties retain the owner's insertion order (activity key, fact seq, sync UUID).
   rows.sort((a, b) => a.at - b.at);
   const coverage: Page["coverage"] = {
     totalRows: rows.length,
+    truncated: asOfMs < toMs,
     ...totals,
     activity: activityEvicted(db) ? "evicted" : "retained-only",
-    hostFacts: gap ? "gap" : "retained-only",
+    hostFacts: missingFacts ? "gap" : "retained-only",
     sync: "imported-only",
+    skippedSyncs,
     peaRuns: "unavailable",
   };
-  return { rows, coverage };
+  return { rows, coverage, asOfMs };
 }
 
-// No persisted snapshot or background feed. Hash only visible evidence, including in-place
-// extensions and retention changes. Require a restart instead of skipping or duplicating a row.
+const changed = () =>
+  new Refused({
+    problem: "activity.changed",
+    status: 409,
+    message: "Restart the activity read without after.",
+  });
+
+// Hash only what is visible at the frozen horizon. A correction inside it requires
+// a restart. Further samples outside it need no stored snapshot to keep pages stable.
 function page(
-  { rows, coverage }: ReturnType<typeof project>,
+  { rows, coverage, asOfMs }: ReturnType<typeof project>,
   { fromMs, toMs, after }: Args,
 ): Page | Refused {
   const start = after?.offset ?? 0;
-  const hash = createHash("sha256").update(JSON.stringify([fromMs, toMs, coverage]));
+  const hash = createHash("sha256").update(JSON.stringify([fromMs, toMs, asOfMs, coverage]));
   // Leave room for coverage, the stateless read and the tool envelope below MCP's spill limit.
   let remaining = 16_000;
   let offset = start;
@@ -182,20 +206,15 @@ function page(
     if (remaining >= 0) offset++;
   }
   const version = hash.digest("hex");
-  if (after && (after.version !== version || start >= rows.length))
-    return new Refused({
-      problem: "activity.changed",
-      status: 409,
-      message: "Restart the activity read without after.",
-    });
-  if (offset === start)
+  if (after && (after.version !== version || start >= rows.length)) return changed();
+  if (offset === start && rows.length)
     return new Refused({
       problem: "activity.size",
       status: 413,
       message: "One observation exceeds the activity page limit.",
     });
-  const next = offset < rows.length ? { offset, version } : null;
-  return { fromMs, toMs, version, coverage, rows: rows.slice(start, offset), next };
+  const next = offset < rows.length ? { offset, version, asOfMs } : null;
+  return { fromMs, toMs, asOfMs, version, coverage, rows: rows.slice(start, offset), next };
 }
 
 const unavailable = () =>
@@ -205,12 +224,14 @@ const unavailable = () =>
     message: "Local activity could not be read.",
   });
 
-export const activityReader =
-  (authority: AuthorityDb["Service"], facts: HostFacts) => (args: Args) =>
-    authority
+export const activityReader = (authority: AuthorityDb["Service"], facts: HostFacts) =>
+  Effect.fn("Activity.read")(function* (args: Args) {
+    const now = yield* Clock.currentTimeMillis;
+    if (args.after && args.after.asOfMs > Math.min(now, args.toMs)) return yield* changed();
+    return yield* authority
       .read((db) => {
         try {
-          return page(project(db, facts, args), args);
+          return page(project(db, facts, args, now), args);
         } catch {
           // No statement, parser error or private payload belongs in diagnostics.
           return unavailable();
@@ -222,6 +243,7 @@ export const activityReader =
           result instanceof Refused ? Effect.fail(result) : Effect.succeed(result),
         ),
       );
+  });
 
 export const shellActivityRead = (runtime: DesktopReadRuntime) =>
   defineRead({
@@ -236,7 +258,8 @@ export const shellActivityRead = (runtime: DesktopReadRuntime) =>
         return yield* new Refused({
           problem: "activity.local-only",
           status: 403,
-          message: "Activity requires a verified local owner.",
+          message:
+            "Activity is unavailable in agent turns and remote sessions. Ask the person to open it on the local desktop or use their local terminal.",
         });
     }),
     run: Effect.fn("Shell.activity")(function* (args) {
