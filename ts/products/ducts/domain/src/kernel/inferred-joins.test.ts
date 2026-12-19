@@ -95,7 +95,6 @@ it("a measured vacant port is an end-to-end candidate only in elements the read 
       toConnector: 1,
       pair: ["1:2", "2:1"],
       opposed: true,
-      aligned: true,
       axialIn: 0.4,
       lateralIn: 0,
       partnerVacant: true,

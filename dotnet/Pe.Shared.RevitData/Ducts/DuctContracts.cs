@@ -425,9 +425,7 @@ public sealed record DuctPeer {
     public static readonly DuctPeer Vacant = new(DuctPeerKind.Vacant);
     public static readonly DuctPeer Unresolved = new(DuctPeerKind.Unresolved);
     public static DuctPeer Element(long elementId, int connector) => new(DuctPeerKind.Element, new DuctRef(elementId, connector));
-    public static DuctPeer Element(DuctRef target) => new(DuctPeerKind.Element, target);
     public static DuctPeer Excluded(long elementId, int connector) => new(DuctPeerKind.Excluded, new DuctRef(elementId, connector));
-    public static DuctPeer Excluded(DuctRef target) => new(DuctPeerKind.Excluded, target);
     public static DuctRef? ElementTargetOf(DuctConnector c) => c.Peer.Kind == DuctPeerKind.Element ? c.Peer.Target : null;
     public static bool IsVacant(DuctConnector c) => c.Peer.Kind == DuctPeerKind.Vacant;
 }
