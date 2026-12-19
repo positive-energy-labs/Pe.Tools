@@ -177,6 +177,9 @@ const start = async () => {
     180_000,
   );
   await wait(async () => discoverHostBaseUrl() ?? undefined, "Host claim", 60_000);
+  // The terminal adopts this Host's token; a restart replaces the previous one.
+  delete process.env.PE_CONTEXT;
+  await adoptTerminalContext();
   log("ready", found);
   return found;
 };
@@ -191,9 +194,12 @@ let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
 const verdict: Record<string, unknown> = { day, zone, gateway: gateway ? "loopback" : "off" };
 try {
   let origin = await start();
-  await adoptTerminalContext();
-  const terminal = { "x-pe-context": process.env.PE_CONTEXT! };
-  const host = async (path: string, body: unknown, headers: Record<string, string> = terminal) => {
+  // Read at each call: a restarted Host issues the terminal a new token (`start`).
+  const host = async (
+    path: string,
+    body: unknown,
+    headers: Record<string, string> = { "x-pe-context": process.env.PE_CONTEXT! },
+  ) => {
     const res = await fetch(origin + path, {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
