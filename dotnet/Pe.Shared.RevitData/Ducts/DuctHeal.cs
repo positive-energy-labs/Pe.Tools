@@ -9,9 +9,9 @@ namespace Pe.Shared.RevitData.Ducts;
 // one transaction per group.
 
 /// <summary>
-///     Groups are the approved systems; each group is one transaction on apply. Expect is what the proposal read
-///     (<see cref="DuctWriteExpect" />): `ducts.heal` and `ducts.heal.preview` refuse without it or on any difference. A
-///     rehearsal recipe, which always rolls back, may omit it.
+///     Groups are the approved systems; each group is one transaction on apply. Expect is the evidence of the reads the
+///     proposal decided from (<see cref="DuctWriteExpect" />): without it, or on any difference the native guard finds,
+///     the heal and its preview refuse before any transaction.
 /// </summary>
 public sealed record DuctHealRequest(IReadOnlyList<DuctHealGroup> Groups, DuctWriteExpect? Expect = null);
 

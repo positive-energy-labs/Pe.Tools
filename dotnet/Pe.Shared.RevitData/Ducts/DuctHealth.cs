@@ -13,8 +13,8 @@ public static class DuctHealth {
     /// <summary>An open end's neighbourhood, in either way of its connector. The sheet's and the `from` walk's default.</summary>
     public const double CandidateBoxIn = 36;
     /// <summary>
-    ///     A vacant, opposed partner this close is a near miss, and the widest gap `ducts.heal` bridges: its spike PROVED
-    ///     a 3 in union and a 2.8 in extend and FALSIFIED a 13.7 in extend (DuctHealer.JoinGapIn reads this).
+    ///     A vacant, opposed partner this close is a near miss. The widest gap `ducts.heal` bridges is its own physical
+    ///     limit (DuctHealer.JoinGapIn, also 3 in) and does not read this.
     /// </summary>
     public const double AutoJoinGapIn = 3.0;
     /// <summary>Two outward axes with a cosine at or below minus this are opposed.</summary>

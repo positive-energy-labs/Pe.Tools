@@ -1,0 +1,298 @@
+using NUnit.Framework;
+using Pe.Shared.RevitData;
+using Pe.Shared.RevitData.Ducts;
+
+namespace Pe.Shared.Portable.Tests.RevitData;
+
+/// <summary>
+///     The native duct write guard (raze MAP R4, wave/R4/decision.md), portable: the real scope walk
+///     (<see cref="DuctEvidenceScope" />) and judge (<see cref="DuctEvidenceJudge" />) over a plain in-memory duct graph that
+///     answers the same questions Revit's model does (connections, open ends, what sits within the envelope). The Revit
+///     readings themselves are proved only on the desk (`DuctWriteGuardProofTests`).
+/// </summary>
+[TestFixture]
+public sealed class DuctEvidenceTests {
+    private static readonly DuctEvidenceOpening Opening = new("doc-key", "source-key", new DocumentOpenFence("incarnation-1", "open-1", 1), 7);
+    private const string Store = "absent";
+
+    // The near side: unit 100 -> duct 1 -> elbow 2 -> duct 3, whose far end (3:1) is open at x = 10 ft. The far side is
+    // not joined to it: duct 4 starts 2 in away (a vacant end inside the 60 in envelope) and runs to terminal 5. A
+    // second unit 200 of the same family type (type 900) sits alone. System 50 holds the near side.
+    private static Graph Model() => new Graph()
+        .Add(100, passes: false, type: 900, cohort: 900, ports: [P(0, (0, 0, 0), [1], system: 50), P(1, (0, -1, 0), [], system: null)])
+        .Add(1, passes: true, type: 800, ports: [P(0, (0, 0, 0), [100], 50), P(1, (5, 0, 0), [2], 50)])
+        .Add(2, passes: true, type: 700, ports: [P(0, (5, 0, 0), [1], 50), P(1, (5, 0, 0), [3], 50)])
+        .Add(3, passes: true, type: 800, ports: [P(0, (5, 0, 0), [2], 50), P(1, (10, 0, 0), [], 50)])
+        .Add(4, passes: true, type: 800, ports: [P(0, (10 + 2.0 / 12, 0, 0), [], null), P(1, (20, 0, 0), [5], null)])
+        .Add(5, passes: false, type: 600, ports: [P(0, (20, 0, 0), [4], null)])
+        .Add(200, passes: false, type: 900, cohort: 900, ports: [P(0, (100, 100, 0), [], null)])
+        .System(50, "SA members 1,2,3; base none")
+        .Type(900, "fan type values").Type(800, "duct type routing caps=77").Type(700, "elbow").Type(600, "grille");
+
+    private static (int, (double, double, double), long[], long?, string?) P(int index, (double, double, double) at, long[] peers, long? system, string? flow = "0") =>
+        (index, at, peers, system, flow);
+
+    /// <summary>A `from` read of the unit, as `ducts.snapshot.walk` seals it.</summary>
+    private static DuctEvidence FromRead(Graph g, long unit = 100) => Read(g, new DuctEvidenceRoots([unit], [], [], [], Walk: true, Continue: true));
+
+    private static DuctEvidence Read(Graph g, DuctEvidenceRoots roots) {
+        var capture = DuctEvidenceScope.Capture(g, roots, DuctEvidence.Authoritative);
+        return DuctEvidence.Seal(Opening, Store, DuctEvidence.Authoritative, roots, capture.Facts, capture.Omissions);
+    }
+
+    /// <summary>What `DuctWritePreflight.Roots` derives for a fan static written on the unit alone.</summary>
+    private static readonly DuctEvidenceRoots NearFanStatic = new([100], [], [], [], Walk: true, Continue: true);
+
+    private static IReadOnlyList<DuctGuardFinding> Judge(Graph live, DuctEvidenceRoots scope, params DuctEvidence[] reads) =>
+        DuctEvidenceJudge.Judge(new DuctWriteExpect(reads), Opening, Store, DuctEvidenceScope.Capture(live, scope, DuctEvidence.Authoritative));
+
+    private static string Codes(IEnumerable<DuctGuardFinding> findings) => string.Join(" ", findings.Select(f => $"{f.Code}@{f.Subject}"));
+
+    [Test]
+    public void A_clean_fan_static_over_an_unjoined_far_side_passes_when_the_proposal_read_it() {
+        var g = Model();
+        var read = FromRead(g);
+        Assert.That(read.Facts.Select(f => f.Subject), Does.Contain("element:4").And.Contain("element:5").And.Contain("near:3:1"),
+            "the unit's own read follows the possible continuation across the gap and measures the far side");
+        Assert.That(Judge(Model(), NearFanStatic, read), Is.Empty);
+    }
+
+    [Test]
+    public void A_near_only_proposal_is_refused_for_the_far_side_it_never_read_even_though_no_far_element_is_written() {
+        // The caller supplies no bridge and no far target: its read stopped at the near side's physical edge.
+        var nearOnly = Read(Model(), new DuctEvidenceRoots([100], [], [], [], Walk: true, Continue: false));
+        Assert.That(nearOnly.Facts.Select(f => f.Subject), Does.Not.Contain("element:5"));
+        var findings = Judge(Model(), NearFanStatic, nearOnly);
+        Assert.That(findings.Select(f => f.Code).Distinct(), Is.EqualTo(new[] { DuctGuardCodes.ScopeUncovered }), Codes(findings));
+        Assert.That(findings.Select(f => f.Subject), Does.Contain("element:5").And.Contain("flow:5:0").And.Contain("near:4:0"),
+            "the terminal that sets the far flow, and the far duct's open end, are each named");
+    }
+
+    [Test]
+    public void A_changed_far_terminal_stales_a_fan_static_written_on_the_near_unit_alone() {
+        var read = FromRead(Model());
+        var edited = Model().Reread(5, "grille flow 140 cfm");
+        var findings = Judge(edited, NearFanStatic, read);
+        Assert.That(Codes(findings), Is.EqualTo($"{DuctGuardCodes.EvidenceStale}@element:5"));
+    }
+
+    [Test]
+    public void A_new_element_inside_an_open_ends_envelope_stales_its_neighbourhood() {
+        var read = FromRead(Model());
+        var crowded = Model().Add(6, passes: true, type: 800, ports: [P(0, (10, 1, 0), [7], null), P(1, (10, 2, 0), [7], null)]);
+        var findings = Judge(crowded, NearFanStatic, read);
+        Assert.That(findings.Select(f => f.Subject), Does.Contain("near:3:1").And.Contain("near:4:0"), Codes(findings));
+        Assert.That(findings.Where(f => f.Subject.StartsWith("near:", StringComparison.Ordinal)).Select(f => f.Code).Distinct(),
+            Is.EqualTo(new[] { DuctGuardCodes.EvidenceStale }));
+    }
+
+    [Test]
+    public void N1_dropping_one_required_fact_from_otherwise_clean_matching_evidence_refuses_on_that_fact_alone() {
+        var clean = FromRead(Model());
+        Assert.That(Judge(Model(), NearFanStatic, clean), Is.Empty, "control: the same evidence, complete, passes");
+        // Resealed, so its digest is valid: the only difference is the one missing fact, with nothing moved.
+        var facts = clean.Facts.Where(f => f.Subject != "element:5").ToDictionary(f => f.Subject, f => f.State);
+        var omitted = DuctEvidence.Seal(clean.Opening, clean.Store, clean.Bounds, clean.Roots, facts, clean.Omissions);
+        var findings = Judge(Model(), NearFanStatic, omitted);
+        Assert.That(Codes(findings), Is.EqualTo($"{DuctGuardCodes.ScopeUncovered}@element:5"));
+    }
+
+    [Test]
+    public void Stale_target_evidence_is_refused_natively_with_the_current_opening_and_revision() {
+        // A direct native call with the dispatcher's current context: only the moved elbow's own evidence differs.
+        var read = FromRead(Model());
+        var moved = Model().Move(2, (5.1, 0, 0));
+        var findings = Judge(moved, NearFanStatic, read);
+        Assert.That(findings.Select(f => f.Code).Distinct(), Is.EqualTo(new[] { DuctGuardCodes.EvidenceStale }), Codes(findings));
+        Assert.That(findings.Select(f => f.Subject), Does.Contain("port:2:0").And.Not.Contain("document"));
+        // A revision change alone is a different refusal, the one the dispatcher also makes.
+        var revised = DuctEvidenceJudge.Judge(new DuctWriteExpect([read]), Opening with { Revision = 8 }, Store,
+            DuctEvidenceScope.Capture(Model(), NearFanStatic, DuctEvidence.Authoritative));
+        Assert.That(Codes(revised), Is.EqualTo($"{DuctGuardCodes.DocumentChanged}@document"));
+    }
+
+    [Test]
+    public void A_shared_type_static_depends_on_every_unit_of_the_type_and_who_they_are() {
+        // DuctWritePreflight: a type-owned fan static makes each unit of the type an origin and its membership a fact.
+        var scope = new DuctEvidenceRoots([100, 200], [], [], [900], Walk: true, Continue: true);
+        var fan = FromRead(Model());
+        var peer = FromRead(Model(), 200);
+        Assert.That(Judge(Model(), scope, fan, peer), Is.Empty, "control: the fan's and the peer's own walks");
+        Assert.That(Codes(Judge(Model(), scope, fan)), Does.Contain($"{DuctGuardCodes.ScopeUncovered}@element:200"));
+        var joined = Model().Add(201, passes: false, type: 900, cohort: 900, ports: [P(0, (200, 0, 0), [], null)]);
+        Assert.That(Codes(Judge(joined, scope, fan, peer)), Does.Contain($"{DuctGuardCodes.EvidenceStale}@cohort:900"));
+    }
+
+    [Test]
+    public void An_assignment_ignores_a_cleanly_unrelated_port_and_refuses_a_change_to_its_own() {
+        var read = Read(Model(), new DuctEvidenceRoots([], [1, 2, 3], [50], [], Walk: true, Continue: false));
+        string[] subjects = ["system:50", "port:100:0"];
+        IReadOnlyList<DuctGuardFinding> Assign(Graph live) =>
+            DuctEvidenceJudge.Judge(new DuctWriteExpect([read]), Opening, Store, DuctEvidenceScope.Subjects(live, subjects));
+        Assert.That(Assign(Model()), Is.Empty, "control");
+        // Port 1 is another classification: joining a return duct to it changes nothing the assignment decides from.
+        Assert.That(Assign(Model().Repeer(100, 1, [4])), Is.Empty);
+        Assert.That(Codes(Assign(Model().Repeer(100, 0, [1, 4]))), Is.EqualTo($"{DuctGuardCodes.EvidenceStale}@port:100:0"));
+    }
+
+    [Test]
+    public void A_cap_cannot_rest_on_withheld_flow_and_an_unreadable_reading_cannot_support_a_decision() {
+        var withheld = Model().Flow(3, 1, null);
+        var heal = new DuctEvidenceRoots([], [3], [], [], Walk: true, Continue: false);
+        var read = Read(withheld, heal);
+        Assert.That(read.Facts.Single(f => f.Subject == "flow:3:1").State, Is.EqualTo(DuctEvidence.Withheld));
+        var findings = DuctEvidenceJudge.Judge(new DuctWriteExpect([read]), Opening, Store,
+            DuctEvidenceScope.Capture(withheld, heal, DuctEvidence.Authoritative), ["flow:3:1"]);
+        Assert.That(Codes(findings), Is.EqualTo($"{DuctGuardCodes.EvidenceUnusable}@flow:3:1"));
+
+        var broken = Model().Unreadable(2);
+        var unreadableRead = Read(broken, heal);
+        Assert.That(unreadableRead.Omissions, Has.Some.StartsWith("element:2:"));
+        var refused = Judge(Model(), heal, unreadableRead);
+        Assert.That(refused.Select(f => f.Code), Does.Contain(DuctGuardCodes.EvidenceIncomplete).And.Contain(DuctGuardCodes.EvidenceUnusable), Codes(refused));
+        var liveBroken = Judge(broken, heal, Read(Model(), heal));
+        Assert.That(liveBroken.Select(f => f.Code), Does.Contain(DuctGuardCodes.ScopeIncomplete), Codes(liveBroken));
+    }
+
+    [Test]
+    public void A_scope_past_its_bound_is_incomplete_not_silently_cut() {
+        var small = new DuctEvidenceBounds(60, 3);
+        var capture = DuctEvidenceScope.Capture(Model(), NearFanStatic, small);
+        Assert.That(capture.Omissions, Has.Some.StartsWith("scope: more than 3 elements"));
+    }
+
+    [Test]
+    public void Continuations_that_face_each_other_are_walked_once() {
+        // 3:1 and 4:0 each sit inside the other's envelope; the walk visits each side once and ends.
+        var capture = DuctEvidenceScope.Capture(Model(), new DuctEvidenceRoots([], [4], [], [], Walk: true, Continue: true), DuctEvidence.Authoritative);
+        Assert.That(capture.Facts.Keys, Does.Contain("element:100").And.Contain("element:5"));
+        Assert.That(capture.Omissions, Is.Empty);
+    }
+
+    [Test]
+    public void A_floating_inline_part_inside_a_walked_duct_is_in_scope() {
+        var g = Model().Add(9, passes: true, type: 700, ports: [P(0, (2, 0, 0), [], null), P(1, (2.5, 0, 0), [], null)]).Inside(9, 1);
+        var capture = DuctEvidenceScope.Capture(g, NearFanStatic, DuctEvidence.Authoritative);
+        Assert.That(capture.Facts.Keys, Does.Contain("element:9"));
+    }
+
+    [Test]
+    public void The_digest_is_canonical_and_seals_every_field() {
+        var a = FromRead(Model());
+        var b = FromRead(Model());
+        Assert.That(b.Digest, Is.EqualTo(a.Digest), "two reads of an unchanged model are byte-identical");
+        var truncated = a with { Facts = a.Facts.Skip(1).ToList() };
+        Assert.That(Codes(DuctEvidenceJudge.Judge(new DuctWriteExpect([truncated]), Opening, Store, new DuctEvidenceCapture(new Dictionary<string, string>(), []))),
+            Is.EqualTo($"{DuctGuardCodes.EvidenceAltered}@expect.reads[0]"));
+        var widened = DuctEvidence.Seal(a.Opening, a.Store, new DuctEvidenceBounds(36, 5000), a.Roots, a.Facts.ToDictionary(f => f.Subject, f => f.State), []);
+        Assert.That(DuctEvidenceJudge.Judge(new DuctWriteExpect([widened]), Opening, Store, new DuctEvidenceCapture(new Dictionary<string, string>(), []))
+            .Select(f => f.Code), Is.EqualTo(new[] { DuctGuardCodes.BoundsMismatch }));
+    }
+
+    [Test]
+    public void Missing_malformed_conflicting_and_stale_store_evidence_each_refuse() {
+        var none = new DuctEvidenceCapture(new Dictionary<string, string>(), []);
+        Assert.That(Codes(DuctEvidenceJudge.Judge(null, Opening, Store, none)), Is.EqualTo($"{DuctGuardCodes.ExpectMissing}@expect"));
+        Assert.That(Codes(DuctEvidenceJudge.Judge(new DuctWriteExpect([null!]), Opening, Store, none)),
+            Is.EqualTo($"{DuctGuardCodes.EvidenceMalformed}@expect.reads[0]"));
+        var read = FromRead(Model());
+        var badState = read with { Facts = [new DuctEvidenceFact("element:1", "zero")] };
+        Assert.That(DuctEvidenceJudge.Judge(new DuctWriteExpect([badState]), Opening, Store, none).Single().Code, Is.EqualTo(DuctGuardCodes.EvidenceMalformed));
+        var other = FromRead(Model().Reread(1, "duct resized"));
+        Assert.That(DuctEvidenceJudge.Judge(new DuctWriteExpect([read, other]), Opening, Store, none).Select(f => f.Code).Distinct(),
+            Is.EqualTo(new[] { DuctGuardCodes.EvidenceConflict }));
+        Assert.That(Codes(DuctEvidenceJudge.Judge(new DuctWriteExpect([read]), Opening, "0123456789ab", none)), Is.EqualTo($"{DuctGuardCodes.StoreStale}@store"));
+        Assert.That(DuctEvidenceJudge.Judge(new DuctWriteExpect([read]), null, Store, none).Select(f => f.Code), Is.EqualTo(new[] { DuctGuardCodes.DocumentUnavailable }));
+    }
+
+    [Test]
+    public void A_store_only_write_depends_on_its_opening_and_store_alone() {
+        var roster = Read(Model(), DuctEvidenceRoots.None);
+        Assert.That(roster.Facts, Is.Empty);
+        Assert.That(Judge(Model().Reread(5, "anything"), DuctEvidenceRoots.None, roster), Is.Empty);
+    }
+
+    [Test]
+    public void Unset_zero_and_absent_are_different_readings() {
+        Assert.That(DuctEvidence.StateOf("values 5=unset"), Is.Not.EqualTo(DuctEvidence.StateOf("values 5=d0")));
+        Assert.That(DuctEvidence.StateOf("values "), Is.Not.EqualTo(DuctEvidence.StateOf("values 5=unset")));
+        var gone = Model().Remove(5);
+        Assert.That(DuctEvidenceScope.Capture(gone, NearFanStatic, DuctEvidence.Authoritative).Facts["element:5"], Is.EqualTo(DuctEvidence.Absent));
+    }
+
+    /// <summary>
+    ///     A plain duct graph: elements with typed ports at points. Near and continuation answers come from those points,
+    ///     the way Revit's bounding-box collector and vacant-connector check answer them.
+    /// </summary>
+    private sealed class Graph : IDuctEvidenceModel {
+        private sealed record Port(int Index, (double X, double Y, double Z) At, long[] Peers, long? System, string? Flow);
+        private sealed record Node(long Id, bool Passes, long? Type, long? Cohort, string Text, List<Port> Ports, bool Broken = false);
+        private readonly Dictionary<long, Node> nodes = new();
+        private readonly Dictionary<long, string> systems = new();
+        private readonly Dictionary<long, string> types = new();
+        private readonly Dictionary<long, long> inside = new();
+
+        public Graph Add(long id, bool passes, long type, (int, (double, double, double), long[], long?, string?)[] ports, long? cohort = null) {
+            this.nodes[id] = new Node(id, passes, type, cohort, $"element {id}",
+                ports.Select(p => new Port(p.Item1, p.Item2, p.Item3, p.Item4, p.Item5)).ToList());
+            return this;
+        }
+
+        public Graph System(long id, string text) { this.systems[id] = text; return this; }
+        public Graph Type(long id, string text) { this.types[id] = text; return this; }
+        public Graph Reread(long id, string text) { this.nodes[id] = this.nodes[id] with { Text = text }; return this; }
+        public Graph Remove(long id) { this.nodes.Remove(id); return this; }
+        public Graph Unreadable(long id) { this.nodes[id] = this.nodes[id] with { Broken = true }; return this; }
+        public Graph Inside(long part, long duct) { this.inside[part] = duct; return this; }
+
+        public Graph Move(long id, (double, double, double) to) {
+            var n = this.nodes[id];
+            this.nodes[id] = n with { Ports = n.Ports.Select(p => p with { At = to }).ToList() };
+            return this;
+        }
+
+        public Graph Repeer(long id, int index, long[] peers) {
+            var n = this.nodes[id];
+            this.nodes[id] = n with { Ports = n.Ports.Select(p => p.Index == index ? p with { Peers = peers } : p).ToList() };
+            return this;
+        }
+
+        public Graph Flow(long id, int index, string? flow) {
+            var n = this.nodes[id];
+            this.nodes[id] = n with { Ports = n.Ports.Select(p => p.Index == index ? p with { Flow = flow } : p).ToList() };
+            return this;
+        }
+
+        public DuctEvidenceElement? Element(long id) =>
+            !this.nodes.TryGetValue(id, out var n)
+                ? null
+                : new DuctEvidenceElement(id, n.Passes, n.Type, n.Cohort,
+                    n.Broken ? DuctReading.Failed("Revit refused the read") : DuctReading.Value(n.Text),
+                    n.Ports.Select(p => new DuctEvidencePort(p.Index,
+                        DuctReading.Value($"{p.At}/{string.Join("|", p.Peers)}/{p.System}"),
+                        p.Flow is null ? DuctReading.Withhold("network-based calculations") : DuctReading.Value(p.Flow),
+                        p.Peers, p.System)).ToList());
+
+        public IReadOnlyDictionary<DuctEnd, DuctEvidenceNear> Near(IReadOnlyCollection<DuctEnd> ends, double envelopeIn) {
+            var reach = envelopeIn / 12;
+            static double Dist((double X, double Y, double Z) a, (double X, double Y, double Z) b) =>
+                Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2) + Math.Pow(a.Z - b.Z, 2));
+            return ends.ToDictionary(end => end, end => {
+                var at = this.nodes[end.Element].Ports.Single(p => p.Index == end.Connector).At;
+                var hits = this.nodes.Values.Where(n => n.Ports.Any(p => Dist(p.At, at) <= reach + 1)).Select(n => n.Id).ToList();
+                var vacant = this.nodes.Values.Where(n => n.Ports.Any(p => p.Peers.Length == 0 && Dist(p.At, at) <= reach)).Select(n => n.Id).ToList();
+                return new DuctEvidenceNear(hits, vacant);
+            });
+        }
+
+        public IReadOnlyList<long> Inline(IReadOnlyCollection<long> walked) =>
+            this.inside.Where(kv => walked.Contains(kv.Value)).Select(kv => kv.Key).ToList();
+
+        public DuctReading? System(long id) => this.systems.TryGetValue(id, out var s) ? DuctReading.Value(s) : null;
+
+        public DuctReading? Type(long id) => this.types.TryGetValue(id, out var t) ? DuctReading.Value(t) : null;
+
+        public IReadOnlyList<long>? Cohort(long typeId) =>
+            this.nodes.Values.Where(n => n.Cohort == typeId).Select(n => n.Id).OrderBy(id => id).ToList();
+    }
+}

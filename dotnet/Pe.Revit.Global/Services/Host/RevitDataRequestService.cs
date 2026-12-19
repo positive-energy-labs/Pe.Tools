@@ -185,8 +185,8 @@ internal sealed class RevitDataRequestService {
                 [BridgeOperationExceptions.Issue("$", "DuctsDocumentReadOnly", "The active project document is read-only.", "Open a writable project document and retry.")]);
         try {
             if (!preview) return Lib.Mep.DuctHealer.Heal(document, request, false, scope, cancellationToken);
-            // The preview rehearses through the owner directly, so it asks the write guard itself (DuctHealer.Guard).
-            if (Lib.Mep.DuctHealer.Guard(document, request) is { } guard)
+            // The preview rehearses through the owner directly, so it calls the one native preflight itself.
+            if (Lib.Mep.DuctWritePreflight.Refusal(document, request) is { } guard)
                 return Lib.Mep.DuctHealer.RefusedPreviewResult(request, guard);
             var execution = Lib.Mep.DuctHealer.Rehearse(document, request, new RehearsalRunSpec(
                 Name: "ducts.heal.preview", RecipeKind: RehearsalRecipeKind.DuctHeal,
@@ -235,8 +235,8 @@ internal sealed class RevitDataRequestService {
                 [BridgeOperationExceptions.Issue("$", "DuctsDocumentReadOnly", "The active project document is read-only.", "Open a writable project document and retry.")]);
         try {
             if (!preview) return Lib.Mep.DuctFanAssigner.Assign(document, request, false, scope, cancellationToken);
-            // The preview rehearses through the owner directly, so it asks the write guard itself.
-            if (Lib.Mep.DuctFanAssigner.Guard(document, request) is { } guard)
+            // The preview rehearses through the owner directly, so it calls the one native preflight itself.
+            if (Lib.Mep.DuctWritePreflight.Refusal(document, request) is { } guard)
                 return Lib.Mep.DuctFanAssigner.RefusedResult(document, request, true, guard);
             var execution = Lib.Mep.DuctFanAssigner.Rehearse(document, request, new RehearsalRunSpec(
                 Name: "ducts.assign-fan.preview", RecipeKind: RehearsalRecipeKind.DuctAssignFan,

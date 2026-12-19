@@ -73,13 +73,7 @@ const prepareHeal = Effect.fn("Ducts.prepareHeal")(function* ({
       ? Effect.succeed(healRequestGroup(found))
       : Effect.fail(productRefusal(`Group ${group} has nothing to heal`));
   });
-  // Every element an item names (`<elementId>:<connector>`): DuctHealer.TargetElementIds guards the same set.
-  const written = groups.flatMap((g) =>
-    g.items.flatMap((i) =>
-      [i.end, i.other].flatMap((key) => (key ? [Number(key.split(":")[0])] : [])),
-    ),
-  );
-  return { input: { groups }, dependencies: ductWriteEvidence(snapshot), written };
+  return { input: { groups }, dependencies: ductWriteEvidence(snapshot) };
 });
 const prepareFanAssignment = Effect.fn("Ducts.prepareFanAssignment")(function* ({
   intent,
@@ -91,11 +85,7 @@ const prepareFanAssignment = Effect.fn("Ducts.prepareFanAssignment")(function* (
     try: () => fanOf(snapshot, intent.fan!),
     catch: (error) => productRefusal(error instanceof Error ? error.message : String(error)),
   });
-  return {
-    input: intent.fan,
-    dependencies: ductWriteEvidence(snapshot),
-    written: [intent.fan.systemId, intent.fan.unitId],
-  };
+  return { input: intent.fan, dependencies: ductWriteEvidence(snapshot) };
 });
 
 export const heal = ductActionBody(

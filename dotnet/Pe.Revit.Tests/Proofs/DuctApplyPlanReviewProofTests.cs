@@ -141,8 +141,9 @@ public sealed class DuctApplyPlanReviewProofTests {
             });
             var missing = Read(ui, doc, "accessory-missing", Ask(999999999L), State).Writes.Single(w => w.Kind == "component");
             Assert.That(missing.Outcome, Is.EqualTo("refused"));
-            // The write guard refuses a written id it cannot measure before any row is planned (raze MAP R4).
-            Assert.That(missing.Reason, Does.Contain("[target-uncovered] element 999999999"));
+            // The native preflight measures the missing id as absent in the evidence and live alike, so the row's own check
+            // answers (raze MAP R4).
+            Assert.That(missing.Reason, Does.Contain("not in the document"));
         } finally { RevitFamilyFixtureHarness.CloseDocument(doc); }
     }
 
@@ -222,7 +223,7 @@ public sealed class DuctApplyPlanReviewProofTests {
 
     private static DuctApplyResult Read(UIApplication ui, Document doc, string name, DuctApplyRequest request, Func<string> state) {
         // Decided and planned in one turn: the write guard expects what the model holds now (ObservedDuctWrites).
-        var observed = DuctWriteGuards.Observed(doc, request);
+        var observed = ObservedDuctWrites.Observed(doc, request);
         var method = typeof(RevitDataRequestService).GetMethod("PreviewDuctsCore", BindingFlags.Static | BindingFlags.NonPublic)!;
         DuctApplyResult? result = null;
         Exception? failure = null;

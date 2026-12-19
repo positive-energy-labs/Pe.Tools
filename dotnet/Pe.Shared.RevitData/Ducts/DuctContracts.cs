@@ -227,8 +227,8 @@ public sealed record DuctParameterSlots(
 ///     the blob is unreadable and StoreReplacement identifies the bytes a later apply would preserve.
 ///     AirflowCandidates are the air flow parameters the terminals carry, the picker for the TerminalFlow slot;
 ///     FanFlowCandidates the same over HVAC equipment, the picker for the FanFlow slot (coverage per group the unit roots).
-///     StoreState fingerprints the store's raw bytes (<see cref="DuctWriteState.Store" />): a duct write sends it back
-///     as its expected store.
+///     Evidence is the read's native evidence (<see cref="DuctEvidence" />): a duct write sends it back, unchanged, as
+///     part of its expectation.
 /// </summary>
 public sealed record DuctSnapshotData(
     DuctDocument Document,
@@ -252,7 +252,7 @@ public sealed record DuctSnapshotData(
     DuctReach? Reach = null,
     IReadOnlyList<DuctFanParameterCohort>? ParameterCohorts = null,
     OwnerBlobReplacement? StoreReplacement = null,
-    string? StoreState = null) {
+    DuctEvidence? Evidence = null) {
     public DuctFanVocabulary Vocabulary => DuctFanVocabulary.All;
 }
 
@@ -305,9 +305,7 @@ public sealed record DuctDocument(string Title, DateTimeOffset ReadAt, long Elap
 
 /// <summary>
 ///     One supply, return or exhaust MechanicalSystem as Revit reports it: the check beside Pe's own solve.
-///     CriticalPath is GetCriticalPathSectionNumbers(); empty when Revit found none. UniqueId and State (the system's
-///     measured state, <see cref="DuctWriteState" />) are set in a `systems` read: the expectation a write that changes
-///     the system sends back.
+///     CriticalPath is GetCriticalPathSectionNumbers(); empty when Revit found none.
 /// </summary>
 public sealed record DuctSystem(
     long Id,
@@ -318,9 +316,7 @@ public sealed record DuctSystem(
     int? BaseEquipmentConnector,
     double? CriticalPathLossInWg,
     IReadOnlyList<int> CriticalPath,
-    IReadOnlyList<DuctSection> Sections,
-    string? UniqueId = null,
-    string? State = null);
+    IReadOnlyList<DuctSection> Sections);
 
 /// <summary>One MEPSection: Revit's run of elements carrying one flow.</summary>
 public sealed record DuctSection(int Number, double? FlowCfm, double? TotalPressureLossInWg, IReadOnlyList<long> ElementIds);
@@ -422,9 +418,7 @@ public sealed record DuctFact(string Key, double? Value, string? Text, string Un
 /// <summary>
 ///     PhaseCreated and PhaseDemolished name the element's phases (null when it has none, or none demolished it).
 ///     FlowParameter, on a terminal, is the TerminalFlow slot that supplied its terminalFlow fact; on equipment, the
-///     FanFlow slot that supplied its fanFlow fact; null when none did. State is the element's measured state
-///     (<see cref="DuctWriteState" />) in a bounded read (`from`, `ids`, `systems`), null in document and roster reads:
-///     a duct write sends it back as the target's expectation.
+///     FanFlow slot that supplied its fanFlow fact; null when none did.
 /// </summary>
 public sealed record DuctNode(
     long Id,
@@ -448,8 +442,7 @@ public sealed record DuctNode(
     string? PhaseCreated = null,
     string? PhaseDemolished = null,
     string? FlowParameter = null,
-    string? Reason = null,
-    string? State = null);
+    string? Reason = null);
 
 public sealed record DuctRoughness(double ValueFt, DuctProvenance Provenance);
 
@@ -472,7 +465,6 @@ public enum DuctCurveKind {
 /// <summary>
 ///     PhaseCreated and PhaseDemolished as on <see cref="DuctNode" />. InsulationIn is the host's
 ///     RBS_REFERENCE_INSULATION_THICKNESS in inches (null when none): the separate DuctInsulation element is never read.
-///     State as on <see cref="DuctNode" />.
 /// </summary>
 public sealed record DuctSegment(
     long Id,
@@ -497,8 +489,7 @@ public sealed record DuctSegment(
     string? PhaseCreated = null,
     string? PhaseDemolished = null,
     string? Reason = null,
-    double? InsulationIn = null,
-    string? State = null);
+    double? InsulationIn = null);
 
 /// <summary>Pass-1 flow: terminal design flow summed up the tree from the single root. At a tapped duct it is the upstream-end flow.</summary>
 public sealed record DuctFlow(long SegmentId, double Cfm, DuctProvenance Provenance);

@@ -9,9 +9,9 @@ namespace Pe.Shared.RevitData.Ducts;
 // opens no transaction; the request carries no preview flag, the op key is the mode.
 
 /// <summary>
-///     Host-priced losses, drops in in-wg and design flows in cfm. The plan opens no transaction. Expect is what the
-///     proposal read (<see cref="DuctWriteExpect" />); plan and apply refuse every write when it is missing or the model
-///     differs. It defaults to null only so a refusal can name it: no duct write runs without it.
+///     Host-priced losses, drops in in-wg and design flows in cfm. The plan opens no transaction. Expect is the evidence
+///     of the reads the proposal decided from (<see cref="DuctWriteExpect" />): without it, or on any difference the
+///     native guard finds, plan and apply refuse every write and the store.
 /// </summary>
 public sealed record DuctApplyRequest(
     DuctParameterSlotOverrides? Slots,

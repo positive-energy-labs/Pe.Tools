@@ -35,8 +35,8 @@ type SameKeys<A, B> = [keyof A] extends [keyof B]
 type Slots = NonNullable<DuctsApplyInput["slots"]>;
 type Deletes = NonNullable<DuctsApplyInput["storeDeletes"]>;
 type Pin<T extends true> = T;
-// `expect` is the write guard's evidence (raze MAP R4): the action runtime composes it from the read for
-// every duct write, so a proposal body never carries it.
+// `expect` is the native evidence of the proposal's reads (raze MAP R4): the action runtime attaches it to every duct
+// write, so a proposal body never carries it.
 type Proposal = Omit<DuctsApply.Req.Request, "expect">;
 export type RequestMirror = Pin<SameKeys<DuctsApplyInput, Proposal>>;
 export type SlotMirror = Pin<SameKeys<Slots, DuctsApply.Req.DuctParameterSlotOverrides>>;

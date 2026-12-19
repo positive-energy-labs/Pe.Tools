@@ -9,9 +9,9 @@ namespace Pe.Shared.RevitData.Ducts;
 // back and rolls it back.
 
 /// <summary>
-///     SystemId is the MechanicalSystem; UnitId the mechanical equipment to make its base equipment. Expect is what the
-///     proposal read (<see cref="DuctWriteExpect" />): `ducts.assign-fan` and its preview refuse without it or on any
-///     difference. A rehearsal recipe, which always rolls back, may omit it.
+///     SystemId is the MechanicalSystem; UnitId the mechanical equipment to make its base equipment. Expect is the
+///     evidence of the reads the proposal decided from (<see cref="DuctWriteExpect" />): without it, or on any difference
+///     the native guard finds, the write and its preview refuse before any transaction.
 /// </summary>
 public sealed record DuctAssignFanRequest(long SystemId, long UnitId, DuctWriteExpect? Expect = null);
 

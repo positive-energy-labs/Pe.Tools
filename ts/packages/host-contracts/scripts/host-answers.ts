@@ -81,10 +81,6 @@ export const hostAnswers: readonly HostAnswer[] = [
       // Revit's system label and classification; the heal request's own group and item keys.
       "definitions/DuctSystem/properties/name",
       "definitions/DuctSystem/properties/classification",
-      // The duct write guard's expectation of a system: its UniqueId and measured-state fingerprint
-      // (both null outside a `systems` snapshot read, so null in every rehearsal answer).
-      "definitions/DuctSystem/properties/uniqueId",
-      "definitions/DuctSystem/properties/state",
       "definitions/DuctHealGroupOutcome/properties/group",
       "definitions/DuctHealGroupOutcome/properties/outcome",
       "definitions/DuctHealOutcome/properties/key",

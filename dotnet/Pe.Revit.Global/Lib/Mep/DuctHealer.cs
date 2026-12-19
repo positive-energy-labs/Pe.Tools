@@ -28,8 +28,12 @@ public static class DuctHealer {
     /// <summary>Ends this close are coincident and only ConnectTo. Mirrors HEAL_COINCIDENT_IN (ducts-domain heal.ts).</summary>
     public const double CoincidentIn = 1.0 / 16;
 
-    /// <summary>The widest gap a union or an extend heals: the near-miss auto-join gap, one home (DuctHealth).</summary>
-    public const double JoinGapIn = DuctHealth.AutoJoinGapIn;
+    /// <summary>
+    ///     The widest gap a union or an extend heals: the spike PROVED a 3 in union and a 2.8 in extend and FALSIFIED a
+    ///     13.7 in extend. A physical repair limit owned here, never widened by an engineering setting (raze MAP R1/R4).
+    ///     Mirrors HEAL_JOIN_GAP_IN (ducts-domain heal.ts).
+    /// </summary>
+    public const double JoinGapIn = 3.0;
 
     /// <summary>The post-check: the most two joined connector origins may differ, and the most an end may sit off its partner's axis.</summary>
     public const double CheckTolIn = 1.0 / 16;
@@ -50,7 +54,7 @@ public static class DuctHealer {
         OperationScope? scope = null,
         CancellationToken cancellationToken = default
     ) {
-        if (Guard(doc, request) is { } guard) return RefusedPreviewResult(request, guard) with { PreviewOnly = preview };
+        if (DuctWritePreflight.Refusal(doc, request) is { } guard) return RefusedPreviewResult(request, guard) with { PreviewOnly = preview };
         if (preview) {
             var execution = Rehearse(doc, request, new RehearsalRunSpec(
                 Name: "ducts.heal.preview",
@@ -115,21 +119,6 @@ public static class DuctHealer {
 
     internal static string ComputeRecipeSha(DuctHealRequest request) =>
         RehearsalIdentityRules.ComputeRecipeSha256(new RehearsalRunRequest(RehearsalRecipeKind.DuctHeal, DuctHeal: request));
-
-    /// <summary>
-    ///     The write guard (<see cref="DuctWriteGuards" />) before any group runs. <see cref="Rehearse" /> is not guarded:
-    ///     it always rolls back, and its recipe callers own their own evidence.
-    /// </summary>
-    internal static string? Guard(Document doc, DuctHealRequest request) =>
-        DuctWriteGuards.Refusal(doc, request.Expect, Coverage(doc, request));
-
-    /// <summary>
-    ///     What a heal decides from: every element an item names and every element touching one. A cap reads the joined
-    ///     ducts' cap rules (<see cref="CapSymbol" />); a join reads both ends' sizes, classes and systems, which each
-    ///     element's measured connectors hold.
-    /// </summary>
-    internal static DuctWriteCoverage Coverage(Document doc, DuctHealRequest request) =>
-        DuctSnapshots.TouchCoverage(doc, TargetElementIds(request));
 
     internal static IReadOnlyList<long> TargetElementIds(DuctHealRequest request) =>
         request.Groups.SelectMany(g => g.Items)
@@ -351,13 +340,12 @@ public static class DuctHealer {
         const RoutingPreferenceRuleGroupType caps = RoutingPreferenceRuleGroupType.Caps;
         bool Has(DuctType? t) => t is not null && t.Shape == end.Shape && t.RoutingPreferenceManager.GetNumberOfRules(caps) > 0;
         var own = end.Owner is Duct d ? doc.GetElement(d.GetTypeId()) as DuctType : null;
-        // A fitting's end takes the cap of a duct it already joins. The write guard measures exactly these ducts' cap rules
-        // (DuctSnapshots.TargetState `caps`, over the end and its neighbours), so a document-wide pick of any duct type
-        // would be a decision input no expectation covers (raze MAP R4): with no joined duct carrying one, a person picks.
+        // A fitting's end takes the cap of a duct it already joins. No document-wide pick of an arbitrary duct type (root
+        // ruling, wave/R4/coordination.txt): with neither the end's own duct nor a joined duct carrying a rule, a person picks.
         var type = Has(own)
             ? own
             : Neighbours(end.Owner).OfType<Duct>().Select(x => doc.GetElement(x.GetTypeId()) as DuctType).FirstOrDefault(Has);
-        if (type is null) throw new Refused($"no {end.Shape} duct this end is or joins carries a Caps routing rule; a person picks the cap", "cap");
+        if (type is null) throw new Refused($"neither this end's duct nor a {end.Shape} duct it joins carries a Caps routing rule; a person picks the cap", "cap");
         return doc.GetElement(type.RoutingPreferenceManager.GetRule(caps, 0).MEPPartId) as FamilySymbol
                ?? throw new Refused($"duct type {type.Name}'s Caps rule names no family type", "cap");
     }

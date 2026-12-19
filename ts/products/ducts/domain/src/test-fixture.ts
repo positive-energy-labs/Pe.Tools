@@ -1,7 +1,16 @@
 import { VOCABULARY } from "./calc/scoped-snapshot.ts";
 /** Test support: the six-element slice and the saved synthetic snapshot, both typed with no cast. */
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
-import { connOf, ductOf, factOf, groupOf, nodeOf, snapshotOf, systemOf } from "./test-snapshot.ts";
+import {
+  connOf,
+  ductOf,
+  evidenceOf,
+  factOf,
+  groupOf,
+  nodeOf,
+  snapshotOf,
+  systemOf,
+} from "./test-snapshot.ts";
 import type { DuctSnapshot } from "./types.ts";
 import saved from "@pe/ducts-contract/fixtures/synthetic-snapshot.json" with { type: "json" };
 
@@ -20,9 +29,6 @@ const links = [
   [2, 5],
   [5, 6],
 ];
-/** What native measures for the write guard (`DuctWriteState`): one fixed state per element. */
-const state = (id: number) =>
-  [1, 2, 3, 4].map((part) => String(id * 10 + part).padStart(12, "0")).join(".");
 const connectors = (id: number) =>
   links
     .filter((pair) => pair.includes(id))
@@ -54,7 +60,6 @@ export const snapshot = snapshotOf({
   nodes: [100, 2, 4, 6].map((id) =>
     nodeOf(id, id === 100 ? "equipment" : id === 2 ? "fitting" : "terminal", {
       uniqueId: `fixture:${id}`,
-      state: state(id),
       flowParameter: "Observed flow",
       category: "duct node",
       point: [id === 100 ? 0 : id, 0, 0],
@@ -68,7 +73,6 @@ export const snapshot = snapshotOf({
   segments: [1, 3, 5].map((id) =>
     ductOf(id, {
       uniqueId: `fixture:${id}`,
-      state: state(id),
       size: "8 in",
       diameterIn: 8,
       lengthFt: 2,
@@ -82,13 +86,14 @@ export const snapshot = snapshotOf({
       connectors: connectors(id),
     }),
   ),
-  systems: [
-    systemOf(900, {
-      name: "SA",
-      classification: "Supply Air",
-      uniqueId: "fixture:900",
-      state: state(900),
-    }),
-  ],
-  storeState: "absent",
+  systems: [systemOf(900, { name: "SA", classification: "Supply Air" })],
+  // The native evidence a `from` read of the unit seals: one fact per element subject it measured.
+  evidence: evidenceOf({
+    roots: { origins: [100], seeds: [], systems: [], cohorts: [], walk: true, continue: true },
+    facts: [1, 2, 3, 4, 5, 6, 100].map((id) => ({
+      subject: `element:${id}`,
+      state: String(id).padStart(16, "0"),
+    })),
+    digest: "1".repeat(64),
+  }),
 });

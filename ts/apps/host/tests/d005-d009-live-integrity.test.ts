@@ -435,15 +435,18 @@ async function bootLiveHost(options: {
 
 /**
  * What a real `ducts.snapshot.roster` answers for a walk-shaped snapshot (`DuctSnapshots` roster branch): units and
- * terminals with no measured state, no segments, systems with no UniqueId or state, and the store fingerprint.
+ * terminals, no segments, and evidence that measured no element (its opening and store only).
  */
 const rosterOf = <T extends typeof ductSliceSnapshot>(walk: T) => ({
   ...walk,
-  nodes: walk.nodes
-    .filter((node) => node.kind === "equipment" || node.kind === "terminal")
-    .map(({ state: _state, ...node }) => node),
+  nodes: walk.nodes.filter((node) => node.kind === "equipment" || node.kind === "terminal"),
   segments: [],
-  systems: walk.systems.map(({ state: _state, uniqueId: _uniqueId, ...system }) => system),
+  evidence: walk.evidence && {
+    ...walk.evidence,
+    roots: { origins: [], seeds: [], systems: [], cohorts: [], walk: false, continue: false },
+    facts: [],
+    digest: "2".repeat(64),
+  },
 });
 
 describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
@@ -1613,16 +1616,10 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           target: { key: DOC_KEY, fence: DOC_FENCE, changeRevision: 1, source: DOC_KEY },
         },
       ]);
-      // The write guard's evidence (raze MAP R4) for a store-only ruling: the opening the plan read (fence
-      // included) and the store fingerprint. Its decision reads are rosters, which measure no element, and it writes
-      // none, so it states no target. This witnesses the store-only door only, not the fan calculation's reads.
-      expect(planExpects).toEqual([
-        {
-          document: { key: DOC_KEY, source: DOC_KEY, fence: DOC_FENCE },
-          store: "absent",
-          targets: [],
-        },
-      ]);
+      // The write carries the native evidence of every read its proposal decided from, verbatim (raze MAP R4). This
+      // store-only ruling decides from the slot roster and the roster snapshot, one native answer with one digest, so
+      // it is sent once. Native code, not the host, judges it; this witnesses forwarding only.
+      expect(planExpects).toEqual([{ reads: [rosterOf(ductsSnapshot).evidence] }]);
     } finally {
       retireContext(humanContext);
       await host.close();
@@ -1672,7 +1669,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
             requestId,
             key: opKey,
             verdict: "ok",
-            result: opKey === "ducts.snapshot.roster" ? rosterOf(ductsSnapshot) : ductsSnapshot,
+            result: ductsSnapshot,
           });
         }
         if (opKey === "ducts.tables") {
@@ -2272,12 +2269,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         const opKey = String(body.key ?? body.operationKey ?? "");
         const requestId = String(body.requestId ?? randomUUID());
         if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster")
-          return jsonReply({
-            requestId,
-            key: opKey,
-            verdict: "ok",
-            result: opKey === "ducts.snapshot.roster" ? rosterOf(ductsSnapshot) : ductsSnapshot,
-          });
+          return jsonReply({ requestId, key: opKey, verdict: "ok", result: ductsSnapshot });
         if (opKey === "ducts.tables")
           return jsonReply({
             requestId,

@@ -83,8 +83,6 @@ export interface DuctAction {
     cells?: readonly (readonly [string, string])[];
     subjects?: Record<string, string>;
     nothingToWrite?: boolean;
-    /** Every element and system the request writes: each must carry a measured state in the expectation. */
-    written?: readonly number[];
     labels?: Record<string, string>;
     claim?: { basis: string; requiredEspInWg: number };
   }>;
@@ -249,8 +247,8 @@ export function ductActionBody(
               })
               .pipe(Effect.map((answer) => nativeResponseSchema(key).parse(answer.body)));
           // Every snapshot this proposal decides from, in order: the slot roster, the action's snapshot and every read
-          // `derive` makes (continuations, shared-type peers). The write guard's expectation is built from all of them
-          // (raze MAP R4), so no decision read is dropped, and none is replaced by a later read.
+          // `derive` makes (continuations, shared-type peers). The write carries all of their native evidence (raze MAP
+          // R4), so no decision read is dropped, and none is replaced by a later read.
           const decisionReads: DuctSnapshot[] = [];
           const recorded = (snapshot: DuctSnapshot) => {
             decisionReads.push(snapshot);
@@ -291,15 +289,9 @@ export function ductActionBody(
             deps,
             appliedAt,
           });
-          // Revit measures these states again, derives on its own what the write depends on, and refuses before
-          // writing anything on a difference. A written element no decision read measured refuses here.
-          const expect = yield* productTry("ducts.expect", () =>
-            ductWriteExpect(
-              decisionReads,
-              { key: ctx.mark.key, source: ctx.mark.source, fence: ctx.mark.fence },
-              p.written ?? [],
-            ),
-          );
+          // Native code derives on its own what the write depends on, measures it again and refuses before writing
+          // anything missing or different from these reads (DuctWritePreflight).
+          const expect = yield* productTry("ducts.expect", () => ductWriteExpect(decisionReads));
           const request = z.record(z.string(), z.unknown()).parse({ ...p.input, expect });
           const cells = (p.cells ?? []).map(([field, subject]): [string, string] => [
             field,
