@@ -92,7 +92,8 @@ const cliEnv = (origin: string): NodeJS.ProcessEnv => {
   return { ...env, PE_TOOLS_HOST_SERVICE_NAME: receipt.slice(0, -".json".length) };
 };
 let peaCalls = 0;
-async function pea(origin: string, key: string, request: unknown): Promise<any> {
+/** The CLI's whole printed result: an HTTP route's body, or an operation's envelope. */
+async function peaResult(origin: string, key: string, request: unknown): Promise<any> {
   const file = join(root, `pea-${++peaCalls}.json`);
   writeFileSync(file, JSON.stringify(request));
   const args = ["--import", "jiti/register", "apps/pea/src/main.ts", "host", "call"];
@@ -101,12 +102,16 @@ async function pea(origin: string, key: string, request: unknown): Promise<any> 
     [...args, "--host", origin, "--key", key, "--request-file", file, "--json"],
     { cwd: tsDir, env: cliEnv(origin), timeout: 60_000, maxBuffer: 16 << 20 },
   );
-  // An HTTP route answers with its body; an operation with its executed envelope.
   const result = JSON.parse(stdout);
-  if (!key.startsWith("http:")) assert.equal(result.kind, "executed", stdout);
-  const data = key.startsWith("http:") ? result : result.result.data;
-  save(`j10-pea-${peaCalls}-${key.replace(/[^a-z.-]/gi, "_")}.json`, { request, data });
-  return data;
+  save(`j10-pea-${peaCalls}-${key.replace(/[^a-z.-]/gi, "_")}.json`, { request, result });
+  return result;
+}
+/** An HTTP route's body, or an operation's data from its executed envelope. */
+async function pea(origin: string, key: string, request: unknown): Promise<any> {
+  const result = await peaResult(origin, key, request);
+  if (key.startsWith("http:")) return result;
+  assert.equal(result.kind, "executed", JSON.stringify(result));
+  return result.result.data;
 }
 /** Two answers to one question differ only by when they were read. */
 const timeless = (value: unknown): unknown =>
@@ -530,6 +535,15 @@ try {
     ["A"],
   );
   assert.ok(affected.includes(impact.affectedAlternatives[0].findings[0].reason), affected);
+  // The same sync pair for a local with no sync of this central: its alternatives never join.
+  const foreign = await peaResult(hostOrigin, "document.sync.impact", {
+    before: s.s1,
+    after: s.s2,
+    document: "doc:central-local-3",
+  });
+  // Pea's envelope carries the refusal's code, not the HTTP 409 the host answered with.
+  assert.deepEqual([foreign.kind, foreign.code], ["refused", "selection.document-mismatch"]);
+  assert.match(foreign.reason, /doc:central-local-3 has no sync of that central/);
   await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape" });
   await pressShown(page, markOf(s.s4));
   await pressShown(page, { role: "button", name: "Check which designs this sync reaches" });
