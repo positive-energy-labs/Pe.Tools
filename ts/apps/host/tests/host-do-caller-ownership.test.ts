@@ -2389,19 +2389,20 @@ process.exit(1);
         mcp: { extra: { requestId: actionId } },
       };
       // 1. First standalone HTTP pe_do loses TCP ack -> persists outbox!
-      const firstRes = (await peDo.execute(
-        {
-          actionId,
-          key: "op:scripting.execute",
-          documentKey: DOC_KEY,
-          input: {
-            scriptContent: 'WriteLine("b1-07-standalone");',
-            permissionMode: "WriteTransaction",
-          },
-          timeoutSeconds: 5,
-        } as never,
-        standaloneCtx as never,
-      )) as { isError?: boolean; content?: string };
+      const request = {
+        actionId,
+        key: "op:scripting.execute",
+        documentKey: DOC_KEY,
+        input: {
+          scriptContent: 'WriteLine("b1-07-standalone");',
+          permissionMode: "WriteTransaction",
+        },
+        timeoutSeconds: 5,
+      };
+      const firstRes = (await peDo.prepare(request).run(standaloneCtx)) as {
+        isError?: boolean;
+        content?: string;
+      };
       expect(firstRes.isError).toBe(true);
       const outboxDir = join(stateTree(host.stateDir).state, host.serviceName, "do-outbox");
       const saved = readdirSync(outboxDir)
@@ -2423,19 +2424,10 @@ process.exit(1);
       dropDo = false;
       seenResends.length = 0;
 
-      const retryRes = (await peDo.execute(
-        {
-          actionId,
-          key: "op:scripting.execute",
-          documentKey: DOC_KEY,
-          input: {
-            scriptContent: 'WriteLine("b1-07-standalone");',
-            permissionMode: "WriteTransaction",
-          },
-          timeoutSeconds: 5,
-        } as never,
-        standaloneCtx as never,
-      )) as { isError?: boolean; refusal?: { code?: string } };
+      const retryRes = (await peDo.prepare(request).run(standaloneCtx)) as {
+        isError?: boolean;
+        refusal?: { code?: string };
+      };
       expect(retryRes.isError).toBe(true);
       expect(retryRes.refusal?.code).toBe("journal.discarded");
       expect(seenResends).toEqual([saved?.firstSentAt]);
@@ -2790,14 +2782,13 @@ process.exit(1);
         expect(cliRead.result.receipt.state).toBe("running");
       expect(countOutbox()).toBe(0);
 
-      const mcpRead = (await peDo.execute(
-        { key: "op:action.read", input: { id: runningId }, timeoutSeconds: 5 } as never,
-        {
+      const mcpRead = (await peDo
+        .prepare({ key: "op:action.read", input: { id: runningId }, timeoutSeconds: 5 })
+        .run({
           host: processToolHost(host.baseUrl),
           agent: { toolCallId: randomUUID() },
           mcp: { extra: { requestId: randomUUID() } },
-        } as never,
-      )) as { ok?: boolean; result?: { state?: string } };
+        })) as { ok?: boolean; result?: { state?: string } };
       expect(mcpRead.ok).toBe(true);
       expect(mcpRead.result?.state).toBe("running");
       expect(countOutbox()).toBe(0);
