@@ -8,13 +8,15 @@ import { z } from "zod";
 
 export type FanRef = { unitId: number; portIndex: number };
 export type CoverageGap = {
-  kind: "native-peer" | "budget" | "pricing" | "host-calc" | "cycle";
+  kind: "native-peer" | "budget" | "pricing" | "host-calc" | "cycle" | "loop";
   elementId: number | null;
   ref: string;
 };
 export type Encounter = {
   fan: FanRef;
   host: FanRef;
+  /** Disclosed when multiple foreign roster fans tie at the minimum hop distance (in roster order). */
+  tiedHosts?: readonly FanRef[];
   elementId: number;
   connector: number;
   side: "supply" | "return";
@@ -106,13 +108,14 @@ export const fanRefSchema = z.strictObject({
   portIndex: z.number().int().nonnegative(),
 });
 export const coverageGapSchema = z.strictObject({
-  kind: z.enum(["native-peer", "budget", "pricing", "host-calc", "cycle"]),
+  kind: z.enum(["native-peer", "budget", "pricing", "host-calc", "cycle", "loop"]),
   elementId: id.nullable(),
   ref,
 });
 export const encounterSchema = z.strictObject({
   fan: fanRefSchema,
   host: fanRefSchema,
+  tiedHosts: z.array(fanRefSchema).optional(),
   elementId: id,
   connector: z.number().int().nonnegative(),
   side: z.enum(["supply", "return"]),

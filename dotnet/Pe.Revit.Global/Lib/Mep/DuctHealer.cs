@@ -28,8 +28,12 @@ public static class DuctHealer {
     /// <summary>Ends this close are coincident and only ConnectTo. Mirrors HEAL_COINCIDENT_IN (ducts-domain heal.ts).</summary>
     public const double CoincidentIn = 1.0 / 16;
 
-    /// <summary>The widest gap a union or an extend heals: the near-miss auto-join gap, one home (DuctHealth).</summary>
-    public const double JoinGapIn = DuctHealth.AutoJoinGapIn;
+    /// <summary>
+    ///     The widest gap a union or an extend heals: fixed 3 in physical repair limit, independent of any
+    ///     TypeScript design criterion (spike PROVED 3 in union and 2.8 in extend; FALSIFIED 13.7 in extend).
+    ///     Mirrors HEAL_JOIN_GAP_IN (ducts-domain heal.ts).
+    /// </summary>
+    public const double JoinGapIn = 3.0;
 
     /// <summary>The post-check: the most two joined connector origins may differ, and the most an end may sit off its partner's axis.</summary>
     public const double CheckTolIn = 1.0 / 16;

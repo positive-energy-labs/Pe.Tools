@@ -70,7 +70,7 @@ export type CalcBreakdown = Record<Side, CalcBreakdownSide>;
  * inlets and FC-23's return, no terminal at all, so a terminal-only worst read "—" over three
  * priced runs (UI5, 2026-10-29). Open ends and siblings deliver nothing and never set the worst.
  */
-export const delivers = (end: CalcPath["end"]) =>
+export const delivers = (end: Pick<CalcPath["end"], "kind">) =>
   end.kind === "terminal" || end.kind === "roster-fan-port" || end.kind === "joins-other-fan";
 
 const sum = (legs: readonly Leg[], pick: (l: Leg) => number | null) =>

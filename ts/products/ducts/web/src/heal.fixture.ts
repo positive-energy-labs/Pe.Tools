@@ -8,7 +8,8 @@ export function ra23Snapshot() {
     if (element.groupId) element.groupId = "g10002953";
     if (element.systemName) element.systemName = "RA 23";
     for (const port of element.connectors)
-      if (port.connectedTo?.elementId === 1) port.connectedTo.elementId = 10002955;
+      if (port.peer.kind === "element" && port.peer.target?.elementId === 1)
+        port.peer.target.elementId = 10002955;
   }
   ducts.nodes[0]!.facts = [{ ...ducts.nodes[0]!.facts[0]!, key: "mark", text: "DH-17" }];
   ducts.groups[0]!.id = "g10002953";
@@ -21,7 +22,7 @@ export function ra23Snapshot() {
     facing: [-1, 0, 0],
     diameterIn: 8,
     flowCfm: 0,
-    connectedTo: null,
+    peer: { kind: "vacant" },
   });
   return ducts;
 }

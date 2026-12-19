@@ -1,3 +1,4 @@
+import { peerTarget } from "@pe/ducts-domain/kernel/inferred-joins";
 import type { DuctGraph } from "@pe/ducts-domain/drawn-graph";
 import { paintOf as resolvePaint } from "@pe/web-kernel/scene/grounds";
 import type { Paint, PaintOf, SceneMeshes } from "@pe/web-kernel/scene/types";
@@ -53,8 +54,9 @@ export function equipmentPorts(
   for (const e of elements.values()) {
     if (equipment.has(e.id)) continue;
     for (const c of e.connectors) {
-      if (!c.connectedTo || !equipment.has(c.connectedTo.elementId)) continue;
-      const key = `${c.connectedTo.elementId}:${c.connectedTo.connector}`;
+      const to = peerTarget(c);
+      if (!to || !equipment.has(to.elementId)) continue;
+      const key = `${to.elementId}:${to.connector}`;
       const refs = incoming.get(key) ?? [];
       refs.push({ elementId: e.id, connector: c.index });
       incoming.set(key, refs);
@@ -64,11 +66,12 @@ export function equipmentPorts(
     const owner = byId.get(node.id);
     if (!owner || resolvePaint(owner, paint).tier === "context") return [];
     return node.connectors.flatMap((c): SurfacePort[] => {
+      const to = peerTarget(c);
       const refs = new Map(
-        [
-          ...(c.connectedTo ? [c.connectedTo] : []),
-          ...(incoming.get(`${node.id}:${c.index}`) ?? []),
-        ].map((ref) => [`${ref.elementId}:${ref.connector}`, ref]),
+        [...(to ? [to] : []), ...(incoming.get(`${node.id}:${c.index}`) ?? [])].map((ref) => [
+          `${ref.elementId}:${ref.connector}`,
+          ref,
+        ]),
       );
       return [...refs.values()].flatMap((ref): SurfacePort[] => {
         const route = byId.get(ref.elementId);

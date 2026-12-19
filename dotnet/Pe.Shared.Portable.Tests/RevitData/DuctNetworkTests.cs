@@ -8,7 +8,7 @@ namespace Pe.Shared.Tests.RevitData;
 public sealed class DuctNetworkTests {
     private static DuctConnector Port(int index, long? to = null, int toPort = 0) =>
         new(index, "end", [0, 0, 0], DuctShape.Round, "8\"ø", 8, null, null, null, "bidirectional", null,
-            to is { } id ? new DuctRef(id, toPort) : null);
+            to is { } id ? DuctPeer.Element(id, toPort) : DuctPeer.Vacant);
 
     private static DuctNode Node(long id, DuctNodeKind kind, IReadOnlyList<DuctConnector> ports, params DuctFact[] facts) =>
         new(id, kind, kind.ToString(), "Fam", "Type", null, null, [0, 0, 0], null, "SA 1", "Supply Air", ports, facts, $"u{id}");

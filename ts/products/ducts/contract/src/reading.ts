@@ -26,8 +26,6 @@ export const ductsSnapshotSelectorSchema = z.discriminatedUnion("kind", [
     maxHops: z.number().int().positive().optional(),
     /** Open-end candidate box in inches (C# default 36): the walk's box side and model health's neighbourhood. */
     candidateBoxIn: z.number().positive().optional(),
-    /** Model health's auto-join gap in inches (C# default 3). */
-    autoJoinGapIn: z.number().nonnegative().optional(),
   }),
 ]);
 export type DuctsSnapshotSelector = z.infer<typeof ductsSnapshotSelectorSchema>;

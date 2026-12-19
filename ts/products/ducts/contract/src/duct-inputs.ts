@@ -338,6 +338,7 @@ export const calcNoteSchema = z.strictObject({
     "assumed-flow",
     "flow-conflict",
     "merge",
+    "loop",
     "demoted",
   ]),
   text: z.string(),

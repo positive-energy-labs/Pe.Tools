@@ -21,7 +21,9 @@ const conn = (index: number, classification: string, to: [number, number] | null
   diameterIn: 6,
   direction: "bidirectional",
   classification,
-  connectedTo: to ? { elementId: to[0], connector: to[1] } : null,
+  peer: to
+    ? { kind: "element", target: { elementId: to[0], connector: to[1] } }
+    : { kind: "vacant" },
 });
 /** A straight run of ducts in one group, the first on the unit's `port`. */
 const run = (

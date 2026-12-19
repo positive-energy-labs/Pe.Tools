@@ -1,6 +1,8 @@
 /** Heal proposals only; the native op re-checks and post-checks. Model feet, limits inches. */
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import { requireCapture, type Capture } from "./capture.ts";
+import { isOpposed, isVacant } from "./kernel/inferred-joins.ts";
 import { tolerate, topologyRulingsKey, verdictOf } from "./proximity.ts";
 import { subjectName } from "./words.ts";
 import { withStoredRulings } from "./rulings.ts";
@@ -103,10 +105,14 @@ export const proximityId = (a: string, b: string) =>
 
 const FIX = "Fix it in Revit; its own tools enforce the rules its API does not.";
 
-const plans = new WeakMap<DuctSnapshot, { key: string; plan: HealPlan }>();
+const plans = new WeakMap<Capture<DuctSnapshot>, { key: string; plan: HealPlan }>();
 
 /** Only edit topology verdicts affect healing; a unit-flow edit cannot rebuild it. */
-export function healPlan(snapshot: DuctSnapshot, work: DuctsDesign | null = null): HealPlan {
+export function healPlan(
+  snapshot: Capture<DuctSnapshot>,
+  work: DuctsDesign | null = null,
+): HealPlan {
+  requireCapture(snapshot);
   const key = topologyRulingsKey(withStoredRulings(work, snapshot.store, snapshot));
   const hit = plans.get(snapshot);
   if (hit?.key === key) return hit.plan;
@@ -115,7 +121,7 @@ export function healPlan(snapshot: DuctSnapshot, work: DuctsDesign | null = null
   return plan;
 }
 
-function build(snapshot: DuctSnapshot, raw: DuctsDesign | null): HealPlan {
+function build(snapshot: Capture<DuctSnapshot>, raw: DuctsDesign | null): HealPlan {
   // A stored ruling (an end left out) holds like a edit one (`rulings.ts`).
   const work = withStoredRulings(raw, snapshot.store, snapshot);
   const tolerated = tolerate(snapshot, work);
@@ -126,10 +132,15 @@ function build(snapshot: DuctSnapshot, raw: DuctsDesign | null): HealPlan {
     ]),
   );
   // C# measures each open end against the whole document (DuctHealth `near`), so a partner outside a
+  // per-system read is still known; physical repair uses HEAL_JOIN_GAP_IN (independent of design rules).
   const facingOf = new Map(
     snapshot.issues.flatMap((i) => {
       const port =
-        i.kind === "open-end" && i.connector != null ? i.near?.ports.find((p) => p.autoJoin) : null;
+        i.kind === "open-end" && i.connector != null
+          ? i.near?.ports.find(
+              (p) => p.partnerVacant && isOpposed(p.facingDot) && p.gapIn <= HEAL_JOIN_GAP_IN,
+            )
+          : null;
       return port ? [[`${i.elementId}:${i.connector}` as string, port] as const] : [];
     }),
   );
@@ -152,7 +163,7 @@ function build(snapshot: DuctSnapshot, raw: DuctsDesign | null): HealPlan {
     e.kind === "cap" || e.kind === "equipment"
       ? []
       : e.connectors
-          .filter((c) => !c.connectedTo && c.kind === "end" && c.point.length === 3)
+          .filter((c) => isVacant(c) && c.kind === "end" && c.point.length === 3)
           .map((c) => {
             const k = `${e.id}:${c.index}`;
             return {

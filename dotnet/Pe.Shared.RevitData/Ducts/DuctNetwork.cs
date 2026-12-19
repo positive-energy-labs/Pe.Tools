@@ -63,7 +63,7 @@ public static class DuctNetwork {
         var attach = new HashSet<(long element, long equipment, int port)>();
         foreach (var part in parts.Values)
         foreach (var c in part.Connectors) {
-            if (c.ConnectedTo is not { } to || !parts.TryGetValue(to.ElementId, out var other) || other.Id == part.Id) continue;
+            if (DuctPeer.ElementTargetOf(c) is not { } to || !parts.TryGetValue(to.ElementId, out var other) || other.Id == part.Id) continue;
             if (part.Equipment && other.Equipment) continue;
             if (part.Equipment) attach.Add((other.Id, part.Id, c.Index));
             else if (other.Equipment) attach.Add((part.Id, other.Id, to.Connector));
@@ -151,7 +151,7 @@ public static class DuctNetwork {
             yield return F(ROverD, r / d, "");
         var inlet = n.PartType == "Transition"
             ? TwoPortFlow(ports, c => c.Direction)?.In
-            : parent is { } up ? ports.FirstOrDefault(c => c.ConnectedTo?.ElementId == up) : null;
+            : parent is { } up ? ports.FirstOrDefault(c => DuctPeer.ElementTargetOf(c)?.ElementId == up) : null;
         if (inlet is not null) {
             yield return F(Inlet, inlet.Index, "", DuctProvenance.Derived);
             if (n.PartType == "Transition" && ports.Count == 2
@@ -161,7 +161,7 @@ public static class DuctNetwork {
                 yield return new DuctFact(AoOverA1, ao / a1, null, "", DuctProvenance.Geometry);
         }
         foreach (var c in ports) {
-            if (c.ConnectedTo is not { } to || !segments.TryGetValue(to.ElementId, out var main)) continue;
+            if (DuctPeer.ElementTargetOf(c) is not { } to || !segments.TryGetValue(to.ElementId, out var main)) continue;
             if (main.Connectors.FirstOrDefault(m => m.Index == to.Connector)?.Kind != "curve") continue;
             yield return F(Takeoff, 1, "");
             yield return F(MainSegment, main.Id, "");

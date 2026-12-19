@@ -7,11 +7,14 @@
 import type { CoverageGap } from "@pe/ducts-contract/fans/fans-inputs";
 import type { DuctSnapshot } from "../types.ts";
 
-type Peer = { elementId: number; connector: number };
+type UncoveredPeer = {
+  ref: { elementId: number; connector: number };
+  reason: "read-failed" | "unresolved" | "excluded";
+};
 type Source = "walk" | "reach";
 export type SourceCoverage =
-  /** The source answered. `peers` are its unread peers that sit in another fan's scope. */
-  | { kind: "read"; source: Source; peers: readonly Peer[] }
+  /** The source answered. `peers` are its uncovered peers that sit in another fan's scope. */
+  | { kind: "read"; source: Source; peers: readonly UncoveredPeer[] }
   | {
       kind: "lost";
       source: Source | "snapshot";
@@ -35,9 +38,9 @@ export type CoverageEvidence = Pick<DuctSnapshot, "nodes" | "segments"> &
 
 /**
  * One fan's coverage of one snapshot. `walked` is the fan's scope: the elements its own walk took.
- * An unread peer is another fan's only when it names an element the snapshot holds and this fan did
- * not walk. A `connector` -1 entry names no element, so no fan can disown it: a failed system seed
- * (DuctSnapshots.cs), or a merged part that carried no evidence (`BLIND_PART`, system-reads.ts; P-047).
+ * An uncovered peer is another fan's only when it names an element the snapshot holds and this fan
+ * did not walk. A `connector` -1 entry names no element, so no fan can disown it: a failed system
+ * seed (DuctSnapshots.cs), or a merged part that carried no evidence (`BLIND_PART`, system-reads.ts; P-047).
  */
 export function coverageOf(snapshot: CoverageEvidence, walked: ReadonlySet<number>): Coverage {
   const held = new Set([...snapshot.nodes, ...snapshot.segments].map((e) => e.id));
@@ -47,34 +50,32 @@ export function coverageOf(snapshot: CoverageEvidence, walked: ReadonlySet<numbe
     elementId: number | null,
     ref: string,
   ): SourceCoverage => ({ kind: "lost", source, reason, elementId, ref });
+  const peerRefLabel = (u: UncoveredPeer) =>
+    u.reason === "read-failed"
+      ? `${u.ref.elementId}:${u.ref.connector}`
+      : `${u.ref.elementId}:${u.ref.connector} (${u.reason})`;
   const source = (
     name: Source,
-    peers: readonly Peer[],
+    peers: readonly UncoveredPeer[] | undefined,
     failed: "truncated" | "incomplete" | null,
   ): SourceCoverage[] => {
-    // A source from before the native read listed unread peers cannot say which peers it read.
+    // A source from before the native read listed uncovered peers cannot say which peers it read.
     if (!Array.isArray(peers))
-      return [lost(name, "absent", null, `the native ${name} lists no unread peers`)];
-    const entries = peers.flatMap((p) =>
-      p.connector < 0
+      return [lost(name, "absent", null, `the native ${name} lists no uncovered peers`)];
+    const entries = peers.flatMap((u) => {
+      const p = u.ref;
+      return p.connector < 0
         ? [
             p.elementId < 0
               ? lost(name, "absent", null, "a merged read carried no walk and no reach")
               : lost(name, "seed", null, `system ${p.elementId} seed read failed`),
           ]
         : walked.has(p.elementId)
-          ? [lost(name, "peer", p.elementId, `${p.elementId}:${p.connector}`)]
+          ? [lost(name, "peer", p.elementId, peerRefLabel(u))]
           : held.has(p.elementId)
             ? []
-            : [
-                lost(
-                  name,
-                  "unplaced",
-                  null,
-                  `${p.elementId}:${p.connector} is on no element this read holds`,
-                ),
-              ],
-    );
+            : [lost(name, "unplaced", null, `${peerRefLabel(u)} is on no element this read holds`)];
+    });
     // A walk is truncated unless it says `false` (P-047). A truncated walk is lost whatever it names; an incomplete reach is explained only by a peer it names.
     if (failed === "truncated" || (failed && peers.length === 0))
       entries.push(lost(name, failed, null, `the native ${name} is ${failed}`));
@@ -93,10 +94,10 @@ export function coverageOf(snapshot: CoverageEvidence, walked: ReadonlySet<numbe
   return [
     ...(walk == null
       ? []
-      : source("walk", walk.unreadPeers, walk.truncated === false ? null : "truncated")),
+      : source("walk", walk.uncoveredPeers, walk.truncated === false ? null : "truncated")),
     ...(reach == null
       ? []
-      : source("reach", reach.unreadPeers, reach.complete ? null : "incomplete")),
+      : source("reach", reach.uncoveredPeers, reach.complete ? null : "incomplete")),
   ];
 }
 

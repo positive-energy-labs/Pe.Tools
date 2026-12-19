@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
 
 import type { ConnectorPairRuling } from "../../kernel/inferred-joins.ts";
+import { toCapture } from "../../capture.ts";
 import { healPlan } from "../../heal.ts";
 import type { Grids } from "../../loss-grid.ts";
 import { suggestRoster } from "../../roster.ts";
@@ -35,11 +36,12 @@ const RV7 = 6953852;
 
 const load = () => {
   // Kept: an untyped file boundary (a retained host capture outside git), not a constructed shape.
-  const snap = (
+  const rawSnap = (
     JSON.parse(readFileSync(CHADDS, "utf8").replace(/^\uFEFF/, "")) as { result: DuctSnapshot }
   ).result;
+  const snap = toCapture(rawSnap);
   const r = suggestRoster(snap);
-  return { snap, roster: [...r.fans, ...r.suggestions] };
+  return { rawSnap, snap, roster: [...r.fans, ...r.suggestions] };
 };
 
 it("Chadds RA 37 leaves both side-tapped stubs open even if Revit reports zero", ({ skip }) => {
@@ -48,15 +50,15 @@ it("Chadds RA 37 leaves both side-tapped stubs open even if Revit reports zero",
     console.warn(reason);
     skip(reason);
   }
-  const { snap } = load();
+  const { rawSnap } = load();
   const ids = [14663504, 14663546];
-  expect(snap.systems.find((system) => system.name === "RA 37")?.isWellConnected).toBe(false);
+  expect(rawSnap.systems.find((system) => system.name === "RA 37")?.isWellConnected).toBe(false);
   // The capture predates the zero/null distinction. Replay the two open ends as explicit zeroes.
-  const segments = snap.segments.filter((segment) => ids.includes(segment.id));
+  const segments = rawSnap.segments.filter((segment) => ids.includes(segment.id));
   expect(segments.map((segment) => segment.id).sort()).toEqual(ids);
   for (const segment of segments)
     segment.connectors.find((connector) => connector.index === 1)!.flowCfm = 0;
-  const plan = healPlan(snap);
+  const plan = healPlan(toCapture(rawSnap));
   for (const id of ids) {
     expect(
       plan.groups.flatMap((group) => group.items).some((item) => item.key === `cap:${id}:1`),
@@ -564,7 +566,7 @@ it.skipIf(!existsSync(CHADDS))(
     };
     const widget = buildCalc({
       ...input,
-      snapshot: renamed,
+      snapshot: toCapture(renamed),
       inputs: inputsFor(renamed, { slot: "revit:Flow" }),
     });
     expect(widget.blockers).toContainEqual(

@@ -19,6 +19,7 @@ import { withStoredRulings } from "../rulings.ts";
 import { survey, type Survey } from "../survey.ts";
 import { systemList } from "./system-list.ts";
 import { systemNotes } from "./system-list-search.ts";
+import { toCapture } from "../capture.ts";
 import type { DuctSnapshot } from "../types.ts";
 import { workElementId } from "../work-subject.ts";
 import { z } from "zod";
@@ -53,11 +54,12 @@ interface PricingValue {
 }
 
 export function pricingValue(
-  snapshot: DuctSnapshot,
+  rawSnapshot: DuctSnapshot,
   calcs: readonly Calc[],
   design: DuctsDesign,
   settings: readonly SettingTierRead[] = [],
 ): PricingValue {
+  const snapshot = toCapture(rawSnapshot);
   const stored = withStoredRulings(design, snapshot.store, snapshot) ?? design;
   const surveyed = survey(snapshot, design);
   const heal = healPlan(snapshot, design);

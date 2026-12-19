@@ -33,9 +33,12 @@
             "heightIn": 12,
             "direction": "in",
             "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 11599307,
-              "connector": 1
+            "peer": {
+              "kind": "element",
+              "target": {
+                "elementId": 11599307,
+                "connector": 1
+              }
             },
             "areaFt2": 1,
             "facing": [
@@ -64,9 +67,12 @@
             "diameterIn": 10,
             "direction": "out",
             "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 10205336,
-              "connector": 2
+            "peer": {
+              "kind": "element",
+              "target": {
+                "elementId": 10205336,
+                "connector": 2
+              }
             },
             "areaFt2": 0.54542,
             "facing": [
@@ -135,9 +141,12 @@
             "diameterIn": 10,
             "direction": "in",
             "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 12398836,
-              "connector": 1
+            "peer": {
+              "kind": "element",
+              "target": {
+                "elementId": 12398836,
+                "connector": 1
+              }
             },
             "areaFt2": 0.54542,
             "facing": [
@@ -159,9 +168,12 @@
             "diameterIn": 10,
             "direction": "out",
             "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 12398824,
-              "connector": 1
+            "peer": {
+              "kind": "element",
+              "target": {
+                "elementId": 12398824,
+                "connector": 1
+              }
             },
             "areaFt2": 0.54542,
             "facing": [
@@ -187,7 +199,7 @@
       "inletIndex": 1,
       "outletIndex": 0,
       "inletAreaFt2": 0.545415391248228,
-      "outletAreaFt2": 1.0,
+      "outletAreaFt2": 1,
       "ratio": 1.8334649444186342
     },
     {
@@ -223,9 +235,12 @@
             "flowCfm": 309,
             "direction": "bidirectional",
             "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 6497546,
-              "connector": 0
+            "peer": {
+              "kind": "element",
+              "target": {
+                "elementId": 6497546,
+                "connector": 0
+              }
             },
             "areaFt2": 2.94278,
             "facing": [
@@ -256,9 +271,12 @@
             "flowCfm": 309,
             "direction": "bidirectional",
             "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 6497307,
-              "connector": 5
+            "peer": {
+              "kind": "element",
+              "target": {
+                "elementId": 6497307,
+                "connector": 5
+              }
             },
             "areaFt2": 2.90599,
             "facing": [
@@ -325,9 +343,12 @@
             "flowCfm": 309,
             "direction": "bidirectional",
             "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 6497557,
-              "connector": 1
+            "peer": {
+              "kind": "element",
+              "target": {
+                "elementId": 6497557,
+                "connector": 1
+              }
             },
             "areaFt2": 2.90599,
             "facing": [
@@ -365,7 +386,10 @@
               -0.707,
               -0.707,
               0
-            ]
+            ],
+            "peer": {
+              "kind": "unresolved"
+            }
           }
         ],
         "facts": [
@@ -419,9 +443,12 @@
             "heightIn": 12,
             "direction": "out",
             "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 12182309,
-              "connector": 0
+            "peer": {
+              "kind": "element",
+              "target": {
+                "elementId": 12182309,
+                "connector": 0
+              }
             },
             "areaFt2": 1,
             "facing": [
@@ -451,9 +478,12 @@
             "heightIn": 18,
             "direction": "in",
             "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 6064216,
-              "connector": 1
+            "peer": {
+              "kind": "element",
+              "target": {
+                "elementId": 6064216,
+                "connector": 1
+              }
             },
             "areaFt2": 2,
             "facing": [
@@ -528,9 +558,12 @@
             "heightIn": 21,
             "direction": "in",
             "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 12186032,
-              "connector": 1
+            "peer": {
+              "kind": "element",
+              "target": {
+                "elementId": 12186032,
+                "connector": 1
+              }
             },
             "areaFt2": 2.55208,
             "facing": [
@@ -558,9 +591,12 @@
             "heightIn": 18,
             "direction": "out",
             "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 10220093,
-              "connector": 1
+            "peer": {
+              "kind": "element",
+              "target": {
+                "elementId": 10220093,
+                "connector": 1
+              }
             },
             "areaFt2": 2,
             "facing": [
@@ -590,8 +626,8 @@
       "rootEquipmentPort": 1,
       "inletIndex": 1,
       "outletIndex": 2,
-      "inletAreaFt2": 2.0,
-      "outletAreaFt2": 1.0,
+      "inletAreaFt2": 2,
+      "outletAreaFt2": 1,
       "ratio": 0.5
     }
   ]

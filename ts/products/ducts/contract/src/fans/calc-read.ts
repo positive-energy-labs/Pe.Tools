@@ -99,6 +99,7 @@ const pathEnd = z.object({
   elementId,
   connector: portIndex.optional(),
   fan: fanRef.nullable().optional(),
+  tiedFans: z.array(fanRef).optional(),
 });
 const sideTotals = z.object({
   worstPath: z.number().nullable(),

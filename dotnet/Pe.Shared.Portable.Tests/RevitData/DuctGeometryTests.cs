@@ -8,11 +8,11 @@ namespace Pe.Shared.Tests.RevitData;
 public sealed class DuctGeometryTests {
     private static DuctConnector Round(int index, double d, long? to = null, int toPort = 0, string kind = "end") =>
         new(index, kind, [0, 0, 0], DuctShape.Round, $"{d}\"ø", d, null, null, null, "bidirectional", null,
-            to is { } id ? new DuctRef(id, toPort) : null);
+            to is { } id ? DuctPeer.Element(id, toPort) : DuctPeer.Vacant);
 
     private static DuctConnector Rect(int index, double w, double h, long? to = null, int toPort = 0) =>
         new(index, "end", [0, 0, 0], DuctShape.Rectangular, $"{w}x{h}", null, w, h, null, "bidirectional", null,
-            to is { } id ? new DuctRef(id, toPort) : null);
+            to is { } id ? DuctPeer.Element(id, toPort) : DuctPeer.Vacant);
 
     private static DuctNode Node(long id, DuctNodeKind kind, string? part, IReadOnlyList<DuctConnector> ports, params DuctFact[] facts) =>
         new(id, kind, kind.ToString(), "Fam", "Type", part, null, [0, 0, 0], null, "SA 1", "Supply Air", ports, facts, $"u{id}");

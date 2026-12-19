@@ -1,3 +1,4 @@
+import { requireCapture, type Capture } from "../../capture.ts";
 import type { FanPort } from "../../roster.ts";
 import type { CalcSnapshot } from "./build.ts";
 import {
@@ -14,7 +15,7 @@ export interface AssumedFlow {
   cfm: number;
   source: string;
 }
-const cache = new WeakMap<CalcSnapshot, Map<string, Map<string, AssumedFlow>>>();
+const cache = new WeakMap<Capture<CalcSnapshot>, Map<string, Map<string, AssumedFlow>>>();
 
 const designed = (unit: Graph["all"][number]) =>
   !isSegment(unit) && unit.facts.some((f) => f.key === "fanFlow" && f.value != null && f.value > 0);
@@ -28,7 +29,7 @@ const designed = (unit: Graph["all"][number]) =>
  * (absent from the result), never another fan's sum and never its Revit connector flow.
  */
 export function assumedFanFlows(
-  snapshot: CalcSnapshot,
+  snapshot: Capture<CalcSnapshot>,
   roster: readonly FanPort[],
   /** A terminal's resolved design flow (`inputs.terminals`). */
   terminalCfm: (elementId: number) => number | null,
@@ -36,6 +37,7 @@ export function assumedFanFlows(
   cfmKey: string,
   options: Omit<WalkOptions, "roster" | "owners">,
 ): Map<string, AssumedFlow> {
+  requireCapture(snapshot);
   const key = JSON.stringify([
     cfmKey,
     roster.map((p) => [p.unitId, p.portIndex, p.inletPortIndex, p.kind]),
@@ -76,7 +78,7 @@ export function assumedFanFlows(
       const w = walkFrom(g, unit, connector, { ...options, roster, owners: owners.get(unit.id) });
       // R-SIB needs no pass here: the walk already stops at every roster fan, so a sibling end
       // never credits a terminal, and the borrow below keeps its own intake-direction gate.
-      terminateMerges(w);
+      terminateMerges(w, roster);
       const terminals = new Map<number, number | null>();
       const sideReceiving = new Set<string>();
       for (const e of w.ends) {

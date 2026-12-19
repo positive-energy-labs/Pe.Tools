@@ -10,6 +10,7 @@ import { inputsFor } from "../../test-inputs.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
 
+import { toCapture } from "../../capture.ts";
 import { suggestRoster } from "../../roster.ts";
 import type { DuctSnapshot } from "../../types.ts";
 import { buildCalc } from "./index.ts";
@@ -25,16 +26,17 @@ it.skipIf(!existsSync(CHADDS))(
   "FC-23 on Chadds: no tee or tap onto another roster fan's network; assumed-only blockers cite their cause",
   () => {
     // Kept: an untyped file boundary (a retained host capture outside git), not a constructed shape.
-    const snap = (
-      JSON.parse(readFileSync(CHADDS, "utf8").replace(/^\uFEFF/, "")) as { result: DuctSnapshot }
-    ).result;
+    const snap = toCapture(
+      (JSON.parse(readFileSync(CHADDS, "utf8").replace(/^\uFEFF/, "")) as { result: DuctSnapshot })
+        .result,
+    );
     const r = suggestRoster(snap);
     const roster = [...r.fans, ...r.suggestions];
     const g = graphOf(snap);
     const unit = g.byId.get(FC23)!;
     const owners = foreignOwners(g, roster, unit);
     // 13770538 is on the other FC-23's trunk (it shares a component with RV-14; the nearer fan names it).
-    expect(owners.get(13770538)?.unitId).toBe(OTHER_FC23);
+    expect(owners.get(13770538)?.port.unitId).toBe(OTHER_FC23);
     expect(owners.has(13756998)).toBe(false);
 
     // R-A on the raw walk, both passes: the tee at 13756998:0 is refused and the end stays open.
@@ -65,7 +67,7 @@ it.skipIf(!existsSync(CHADDS))(
       .map((m) => ({ kind: m[1]!, to: Number(m[2]) }));
     expect(heals.length).toBeGreaterThan(0);
     expect(heals.filter((h) => h.kind !== "join" && owners.has(h.to))).toEqual([]);
-    expect(heals.some((h) => owners.get(h.to)?.unitId === OTHER_FC23)).toBe(false);
+    expect(heals.some((h) => owners.get(h.to)?.port.unitId === OTHER_FC23)).toBe(false);
     expect(sheet.notes.some((i) => i.text.startsWith("tee 13756998:0"))).toBe(false);
     // Nothing on either pass reaches the other fan's grille branch.
     const all = [...sheet.blockers, ...sheet.assumed.blockers];
