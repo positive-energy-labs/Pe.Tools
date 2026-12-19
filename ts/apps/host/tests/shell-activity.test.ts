@@ -91,10 +91,27 @@ const open = Effect.fn("ActivityTest.open")(function* () {
         return shellActivity.data.parse(answer.value);
       }),
     );
-  const connect = () => {
-    runtime.shellActivity = activityReader(authority, facts);
+  const connect = (history?: ActivityHistory) => {
+    runtime.shellActivity = activityReader(authority, facts, history);
   };
-  return { db, facts, ctx, read, page, connect, authority, rootPath };
+  const recordPeaRead = Effect.gen(function* () {
+    const receipts = createReceiptExport(
+      authority,
+      Context.get(ctx, ActionJournal),
+      { host: null, web: null },
+      0,
+      undefined,
+      settle,
+    );
+    yield* Effect.addFinalizer(() => Effect.promise(receipts.close));
+    const run = { thread: "test-thread", turn: "test-run" };
+    yield* receipts.recordTurnDocumentRead(
+      { kind: "pea", context: "test", thread: run.thread, run },
+      target,
+    );
+    return run;
+  });
+  return { db, facts, ctx, read, page, connect, recordPeaRead, rootPath };
 });
 
 effectTest(
@@ -102,7 +119,7 @@ effectTest(
   () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(fromMs + 33000);
-      const { db, facts, ctx, page, connect, authority, rootPath } = yield* open();
+      const { db, facts, ctx, page, connect, recordPeaRead, rootPath } = yield* open();
       const history = new ActivityHistory(db);
       const observe = new RevitObservations(facts, history);
       const sample = tray(history);
@@ -154,20 +171,7 @@ effectTest(
           fromMs + 13500,
         ),
       );
-      const receipts = createReceiptExport(
-        authority,
-        Context.get(ctx, ActionJournal),
-        { host: null, web: null },
-        0,
-        undefined,
-        settle,
-      );
-      const run = { thread: "test-thread", turn: "test-run" };
-      yield* Effect.addFinalizer(() => Effect.promise(receipts.close));
-      yield* receipts.recordTurnDocumentRead(
-        { kind: "pea", context: "test", thread: run.thread, run },
-        target,
-      );
+      const run = yield* recordPeaRead;
       const spoolRoot = join(rootPath, "spool");
       const sync = {
         at: new Date(fromMs + 22500).toISOString(),
@@ -208,7 +212,7 @@ effectTest(
           .all()
           .some((r) => r.value.includes(title)),
       ).toBe(true);
-      connect();
+      connect(history);
       const { rows, coverage } = yield* page();
       expect(coverage).toMatchObject({
         skippedSyncs: 3,
@@ -284,8 +288,8 @@ effectTest(
     Effect.gen(function* () {
       yield* TestClock.setTime(window.toMs);
       const { db, connect, page } = yield* open();
-      connect();
       const history = new ActivityHistory(db);
+      connect(history);
       for (const [start, end, event] of [
         [0, 10000, app],
         [1000, 8000, app],
@@ -374,18 +378,78 @@ effectTest(
     }),
 );
 
-for (const [transition, event] of [
-  ["switch", { ...app, app: "Mail", pid: 19 }],
-  ["idle onset", { kind: "idle" }],
-  ["lock", { kind: "locked" }],
-  ["stop", { kind: "stop" }],
+effectTest(
+  "a four-minute reading pause leaves the last minute unknown and its events visible",
+  () =>
+    Effect.gen(function* () {
+      const now = fromMs + 245000;
+      yield* TestClock.setTime(now);
+      const { db, facts, ctx, page, connect, recordPeaRead, rootPath } = yield* open();
+      const history = new ActivityHistory(db);
+      connect(history);
+      const sample = tray(history);
+      sample(0);
+      for (let ms = 5000; ms <= 245000; ms += 5000) sample(ms, app, 5000);
+      const observe = new RevitObservations(facts, history);
+      yield* Effect.promise(() =>
+        observe.native(
+          { source: "revit", at: now - 40000, target, event: { kind: "saved", saveAs: false } },
+          processId,
+        ),
+      );
+      const spoolRoot = join(rootPath, "spool");
+      const id = spool(spoolRoot, { at: new Date(now - 30000).toISOString(), after: basis(2) });
+      yield* importSyncSpool(spoolRoot).pipe(Effect.provide(ctx));
+      const run = yield* recordPeaRead;
+      history.observe({
+        source: "revit",
+        at: now - 10000,
+        target,
+        event: { kind: "active" },
+        ...processId,
+      });
+      const lastMinute = { fromMs: now - 60000, toMs: now + 1000 };
+      const recent = yield* page(lastMinute);
+      expect(recent.asOfMs).toBe(now);
+      expect(recent.rows).toMatchObject([
+        { source: "attention", at: lastMinute.fromMs, through: now, event: { kind: "unknown" } },
+        { source: "save", at: now - 40000 },
+        { source: "sync", at: now - 30000, id },
+        { source: "revit", at: now - 10000 },
+        { source: "document-read", at: now, run },
+      ]);
+      expect(recent.coverage).toMatchObject({
+        trayCutoffMs: fromMs + 5000,
+        foregroundMs: 0,
+        unknownMs: 60000,
+        truncated: true,
+      });
+      const whole = yield* page({ fromMs, toMs: now });
+      expect(whole.coverage).toMatchObject({
+        foregroundMs: 5000,
+        unknownMs: 240000,
+        truncated: false,
+      });
+      expect(whole.rows.filter((r) => r.source !== "tray" && r.source !== "attention")).toEqual(
+        recent.rows.slice(1, -1),
+      );
+    }),
+);
+
+for (const [transition, event, lastInput] of [
+  ["switch", { ...app, app: "Mail", pid: 19 }, 5000],
+  ["idle onset", { kind: "idle" }, 5000],
+  ["lock", { kind: "locked" }, 5000],
+  ["stop", { kind: "stop" }, 5000],
+  ["resume", app, 29500],
+  ["quiet tick", app, 5000],
 ] as const) {
   effectTest(`a later ${transition} preserves the cutoff version and its Revit points`, () =>
     Effect.gen(function* () {
-      yield* TestClock.setTime(fromMs + 7500);
+      yield* TestClock.setTime(fromMs + 27500);
       const { db, connect, page } = yield* open();
-      connect();
       const history = new ActivityHistory(db);
+      connect(history);
       const sample = tray(history);
       sample(0);
       sample(5000);
@@ -398,25 +462,73 @@ for (const [transition, event] of [
           event: { kind: "active" },
           ...processId,
         });
+      for (let ms = 10000; ms <= 25000; ms += 5000) sample(ms, app, 5000);
       const first = yield* page();
-      expect(first.next?.asOfMs).toBe(cutoff);
+      expect(first.asOfMs).toBe(fromMs + 27500);
+      expect(first.next).toMatchObject({ asOfMs: first.asOfMs, trayCutoffMs: cutoff });
+      expect(first.coverage).toMatchObject({
+        trayCutoffMs: cutoff,
+        foregroundMs: 5000,
+        unknownMs: 22500,
+      });
       expect(first.rows[0]).toMatchObject({ source: "tray", through: cutoff, end: "unknown" });
-      // The next sample ends the old span at its last input. Idle also starts there.
-      yield* TestClock.setTime(fromMs + 11000);
-      sample(10000, event, 5000);
+      yield* TestClock.setTime(fromMs + 31000);
+      sample(30000, event, lastInput);
       const fresh = yield* page();
-      expect(fresh.rows[0]).toMatchObject({ source: "tray", through: cutoff, end: "ended" });
-      if (event.kind === "idle") expect(fresh.coverage.excludedMs).toBe(5000);
-      const second = yield* page({ ...window, after: first.next });
-      expect(second.version).toBe(first.version);
-      expect(second.next).toBeNull();
-      const points = [...first.rows, ...second.rows]
-        .filter((r) => r.source === "revit")
-        .filter((r) => r.at === cutoff);
+      expect(fresh.rows[0]).toMatchObject({
+        source: "tray",
+        through: fromMs + lastInput,
+        end: event === app ? "unknown" : "ended",
+      });
+      expect(fresh.coverage.foregroundMs).toBe(lastInput);
+      if (event.kind === "idle") expect(fresh.coverage.excludedMs).toBe(25000);
+      const rows = [...first.rows];
+      let next = first.next;
+      while (next) {
+        const more = yield* page({ ...window, after: next });
+        expect(more.version).toBe(first.version);
+        expect(more.coverage).toEqual(first.coverage);
+        rows.push(...more.rows);
+        next = more.next;
+      }
+      const points = rows.filter((r) => r.source === "revit");
+      expect(points.every((r) => r.at === cutoff)).toBe(true);
       expect(new Set(points.map((r) => r.id)).size).toBe(101);
     }),
   );
 }
+
+effectTest(
+  "only the selected recorder freezes Tray time, and an earlier end invalidates paging",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(fromMs + 7500);
+      const { db, connect, page, read } = yield* open();
+      const history = new ActivityHistory(db);
+      connect(history);
+      const current = tray(history);
+      const earlier = tray(new ActivityHistory(db));
+      earlier(0);
+      earlier(1000);
+      current(2000);
+      current(5000);
+      for (let i = 0; i < 101; i++)
+        history.observe({
+          source: "revit",
+          at: fromMs + 7000,
+          target,
+          event: { kind: "active" },
+          ...processId,
+        });
+      const first = yield* page();
+      expect(first.next?.trayCutoffMs).toBe(fromMs + 5000);
+      expect(first.rows[0]).toMatchObject({ through: fromMs + 1000, end: "unknown" });
+      yield* TestClock.setTime(fromMs + 8000);
+      earlier(8000, { kind: "stop" });
+      expect((yield* page()).rows[0]).toMatchObject({ through: fromMs + 1000, end: "ended" });
+      expect((yield* Effect.flip(read({ ...window, after: first.next }))).status).toBe(409);
+    }),
+);
 
 effectTest(
   "a live cursor survives continuing samples but refuses changed evidence, a new window and eviction",
@@ -424,8 +536,8 @@ effectTest(
     Effect.gen(function* () {
       yield* TestClock.setTime(fromMs + 7500);
       const { db, facts, connect, read, page } = yield* open();
-      connect();
       const history = new ActivityHistory(db, 602);
+      connect(history);
       const sample = tray(history);
       sample(0);
       for (let i = 0; i < 600; i++)
@@ -438,9 +550,13 @@ effectTest(
         });
       sample(5000);
       const first = yield* page();
-      expect(first.asOfMs).toBe(fromMs + 5000);
+      expect(first.asOfMs).toBe(fromMs + 7500);
       expect(first.next?.asOfMs).toBe(first.asOfMs);
-      expect(first.coverage).toMatchObject({ foregroundMs: 5000, unknownMs: 0, truncated: true });
+      expect(first.coverage).toMatchObject({
+        foregroundMs: 5000,
+        unknownMs: 2500,
+        truncated: true,
+      });
       const ids = new Set<string>();
       let result = first;
       let t = 5000;
@@ -469,6 +585,16 @@ effectTest(
       }
       expect(ids.size).toBe(600);
       const resume = { ...window, after: first.next };
+      expect(
+        (yield* Effect.flip(
+          read({ ...window, after: { ...first.next, trayCutoffMs: fromMs + 5001 } }),
+        )).status,
+      ).toBe(409);
+      expect(
+        (yield* Effect.flip(
+          read({ ...window, after: { ...first.next, trayCutoffMs: first.asOfMs + 1 } }),
+        )).status,
+      ).toBe(400);
       expect((yield* Effect.flip(read({ ...resume, toMs: window.toMs + 1 }))).status).toBe(409);
       expect(
         (yield* Effect.flip(

@@ -15,6 +15,7 @@ import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 
 import {
+  AuthorityDb,
   CacheDb,
   CheckpointHistory,
   identify,
@@ -78,6 +79,7 @@ import { currentMachine } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import type { ActivityHistory } from "./activity.ts";
+import { activityReader } from "./reads/shell-activity.ts";
 import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import {
@@ -757,6 +759,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const AppRoutes = Layer.unwrap(
     Effect.gen(function* () {
       const facts = yield* openHostFacts((yield* ReceiptExport).actionCursor);
+      readRuntime.shellActivity = activityReader(yield* AuthorityDb, facts, options.activity);
       const observations = new RevitObservations(facts, options.activity);
       if (revit) yield* observeDocuments(observations);
       const history = yield* CheckpointHistory;
