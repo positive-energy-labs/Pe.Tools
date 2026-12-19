@@ -13,6 +13,7 @@ import {
   timeDayStateSchema,
   timeProposeInspectResultSchema,
   timeProposeResultSchema,
+  timeProposeStatusResultSchema,
   timeUnbilledSchema,
   type shellActivity,
   type TimeAcceptance,
@@ -28,6 +29,8 @@ import { peClient } from "#/host/pe-client";
 type Row = z.output<typeof shellActivity.data>["rows"][number];
 /** Structurally the band's window and reading (T3's `model.ts`): only what the draft uses. */
 interface DraftWindow {
+  readonly fromMs: number;
+  readonly toMs: number;
   readonly zone: string;
   readonly day: string;
   readonly days: number;
@@ -36,7 +39,11 @@ type DraftReading =
   | { readonly state: "reading" }
   | {
       readonly state: "ready";
-      readonly answer: { readonly version: string; readonly rows: readonly Row[] };
+      readonly answer: {
+        readonly window: Pick<DraftWindow, "fromMs" | "toMs" | "zone">;
+        readonly version: string;
+        readonly rows: readonly Row[];
+      };
     }
   | { readonly state: "refused" };
 
@@ -142,6 +149,13 @@ const clock = (ms: number, zone: string) =>
     hourCycle: "h23",
   });
 const short = (digest: string) => digest.slice(0, 8);
+/** What The Current files: an activity, and a line (one token) or a category, never both. */
+const filed = (entry: Edit) =>
+  entry.activity !== null &&
+  (entry.line === null) !== (entry.category === null) &&
+  (entry.line === null || /^\S{1,128}$/.test(entry.line));
+/** Refusals after which this view no longer shows the stored draft. */
+const outdatedCodes = new Set(["time.draft-changed", "time.acceptance-replaced"]);
 
 function daysOf(window: DraftWindow) {
   const start = Date.parse(window.day + "T00:00:00Z");
@@ -150,7 +164,15 @@ function daysOf(window: DraftWindow) {
   );
 }
 
-export function ActivityDraft({ window, reading, selected, select }: ActivityDraftProps) {
+export function ActivityDraft({ window, reading: given, selected, select }: ActivityDraftProps) {
+  // Evidence from another window (a day or zone change still in flight) is no evidence here.
+  const reading: DraftReading =
+    given.state === "ready" &&
+    (given.answer.window.fromMs !== window.fromMs ||
+      given.answer.window.toMs !== window.toMs ||
+      given.answer.window.zone !== window.zone)
+      ? { state: "reading" }
+      : given;
   const days = daysOf(window);
   const [picked, setPicked] = useState(window.day);
   const day = days.includes(picked) ? picked : window.day;
@@ -189,8 +211,12 @@ function DayDraft(props: {
   const [edits, setEdits] = useState<Edit[] | null>(null);
   const [included, setIncluded] = useState<string[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // Once the Host says the stored draft moved on, nothing here may be saved or accepted until the
+  // person loads the current one.
+  const [outdated, setOutdated] = useState(false);
 
   const adopt = (next: TimeDayState) => {
+    setOutdated(false);
     setState(next);
     setEdits(next.draft ? next.draft.entries.map(toEdit) : null);
     setIncluded(next.draft ? next.draft.contextIds : null);
@@ -216,13 +242,18 @@ function DayDraft(props: {
     try {
       const answer = await run();
       if (answer.ok) then(answer.value);
-      else setProblem(answer.problem);
+      else {
+        setProblem(answer.problem);
+        if (outdatedCodes.has(answer.problem.code ?? "")) setOutdated(true);
+      }
     } catch {
       setProblem({ status: 0, code: null, message: "The Host did not answer." });
     } finally {
       setBusy(null);
     }
   };
+  const reload = () =>
+    act("reload", () => send("time.day", { day, zone }, timeDayStateSchema), adopt);
 
   const draft = state?.draft ?? null;
   const saved = useMemo(() => draft?.entries.map(toEdit) ?? [], [draft]);
@@ -278,7 +309,7 @@ function DayDraft(props: {
     );
 
   const evidenceVersion = props.reading.state === "ready" ? props.reading.answer.version : null;
-  const incomplete = edits?.some((entry) => entry.activity === null) ?? false;
+  const incomplete = edits?.some((entry) => !filed(entry)) ?? false;
   const totalHours = (edits ?? []).reduce((sum, entry) => sum + (hoursOf(entry.hours) ?? 0), 0);
   const acceptance = state.acceptance;
   const current = acceptance && draft && acceptance.draftDigest === draft.digest;
@@ -313,7 +344,7 @@ function DayDraft(props: {
             zone={zone}
             bandVersion={evidenceVersion}
             busy={busy === "draft"}
-            dirty={dirty}
+            dirty={dirty || outdated}
             rebuild={() => void build(draft.digest)}
           />
           <table className="w-full border-collapse" data-time-entries={edits?.length ?? 0}>
@@ -331,7 +362,7 @@ function DayDraft(props: {
                   saved={saved.find((s) => s.key === entry.key)}
                   context={state.context}
                   selected={props.selected}
-                  select={props.select}
+                  select={props.reading.state === "ready" ? props.select : null}
                   index={index}
                   update={(change) => update(entry.key, change)}
                   remove={() =>
@@ -366,7 +397,7 @@ function DayDraft(props: {
               kind="framed"
               label="Save edits"
               busy={busy === "save"}
-              refusal={dirty ? null : "Nothing to save"}
+              refusal={outdated ? "Load the current draft first" : dirty ? null : "Nothing to save"}
               onPress={save}
             />
             <Button
@@ -397,15 +428,17 @@ function DayDraft(props: {
                 label={`Accept ${edits?.length ?? 0} entries · ${totalHours.toFixed(2)} h`}
                 busy={busy === "accept"}
                 refusal={
-                  dirty
-                    ? "Save your edits first"
-                    : !edits?.length
-                      ? "Add at least one entry"
-                      : incomplete
-                        ? "Choose an activity for every entry"
-                        : current
-                          ? "This revision is already accepted"
-                          : null
+                  outdated
+                    ? "Load the current draft first"
+                    : dirty
+                      ? "Save your edits first"
+                      : !edits?.length
+                        ? "Add at least one entry"
+                        : incomplete
+                          ? "Every entry needs an activity and a line or a category"
+                          : current
+                            ? "This revision is already accepted"
+                            : null
                 }
                 onPress={() => void accept()}
               />
@@ -414,7 +447,23 @@ function DayDraft(props: {
         </>
       )}
       {problem && <Refusal problem={problem} />}
-      {acceptance && (
+      {outdated && (
+        <div className="grid gap-1" data-time-outdated="">
+          <p data-tone="caution">
+            This view no longer matches the stored draft. Load the current draft; edits made here
+            are discarded.
+          </p>
+          <span>
+            <Button
+              kind="framed"
+              label="Load the current draft"
+              busy={busy === "reload"}
+              onPress={() => void reload()}
+            />
+          </span>
+        </div>
+      )}
+      {acceptance && !outdated && (
         <Accepted
           acceptance={acceptance}
           current={!!current}
@@ -484,7 +533,8 @@ function EntryRow(p: {
   saved: Edit | undefined;
   context: readonly TimeContextItem[];
   selected: string | null;
-  select: (mark: string | null) => void;
+  /** Null while the band is not showing this day's reading. */
+  select: ((mark: string | null) => void) | null;
   index: number;
   update: (change: Partial<Edit>) => void;
   remove: () => void;
@@ -593,6 +643,9 @@ function EntryRow(p: {
         {entry.line !== null && entry.category !== null && (
           <p data-tone="caution">The Current takes a line or a category, not both.</p>
         )}
+        {entry.line !== null && !/^\S{1,128}$/.test(entry.line) && (
+          <p data-tone="caution">A line id is one word, without spaces.</p>
+        )}
         <p className="text-ink-2">
           {entry.measured ? (
             <>
@@ -618,7 +671,7 @@ function EntryRow(p: {
 function EvidenceLink(p: {
   marks: readonly string[];
   selected: string | null;
-  select: (mark: string | null) => void;
+  select: ((mark: string | null) => void) | null;
 }) {
   const at = p.selected ? p.marks.indexOf(p.selected) : -1;
   const next = p.marks[(at + 1) % p.marks.length]!;
@@ -627,7 +680,8 @@ function EvidenceLink(p: {
       kind="quiet"
       label={`Show in band (${at + 1 > 0 ? `${at + 1} of ` : ""}${p.marks.length})`}
       hint="Select this entry's attention intervals in the band, one at a time"
-      onPress={() => p.select(next)}
+      refusal={p.select ? null : "The band is still reading this day"}
+      onPress={() => p.select?.(next)}
     />
   );
 }
@@ -682,6 +736,8 @@ function Accepted(p: {
   const [destination, setDestination] = useState<TimeDestination | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  /** Entries whose lookup by key found nothing or could not check, in this view only. */
+  const [unknown, setUnknown] = useState<readonly number[]>([]);
   const run = async <T,>(label: string, go: () => Promise<Answer<T>>, then: (v: T) => void) => {
     setBusy(label);
     setProblem(null);
@@ -729,8 +785,8 @@ function Accepted(p: {
                 {entry.line ?? (entry.category ? categoryWords[entry.category] : "")}
               </span>
               <span className="min-w-0 wrap-anywhere">{entry.detail}</span>
-              <Delivery row={row} />
-              {row && (
+              <Delivery row={row} unknown={unknown.includes(index)} />
+              {(row?.state === "proposing" || row?.state === "ambiguous") && (
                 <Button
                   kind="quiet"
                   label={`Check status of entry ${index + 1}`}
@@ -743,9 +799,16 @@ function Accepted(p: {
                         send(
                           "time.propose.status",
                           { acceptanceId: acceptance.acceptanceId, index },
-                          timeDayStateSchema,
+                          timeProposeStatusResultSchema,
                         ),
-                      p.adopt,
+                      ({ receipt, state }) => {
+                        setUnknown((list) =>
+                          receipt.state === "ambiguous"
+                            ? [...list.filter((i) => i !== index), index]
+                            : list.filter((i) => i !== index),
+                        );
+                        p.adopt(state);
+                      },
                     )
                   }
                 />
@@ -814,37 +877,36 @@ function Accepted(p: {
   );
 }
 
-function Delivery({ row }: { row: TimeOutboxRow | undefined }): ReactNode {
+/** Receipt or unknown, never a verdict: whether the hours are posted is decided in The Current. */
+function Delivery({
+  row,
+  unknown,
+}: {
+  row: TimeOutboxRow | undefined;
+  unknown: boolean;
+}): ReactNode {
   if (!row) return null;
-  const sent: Record<TimeOutboxRow["state"], string> = {
-    proposing: "Sending, or uncertain if the Host stopped. It will not be sent again.",
-    proposed: "Proposed. The Current replied with this proposal.",
-    ambiguous: "Uncertain whether The Current received it. It will not be sent again.",
-    refused: "The Current refused this proposal. Nothing was posted.",
+  const words: Record<TimeOutboxRow["state"], string> = {
+    proposing:
+      "Sending now, or the Host stopped while sending. Unknown whether The Current received it.",
+    proposed:
+      "Received by The Current. Its decision is there; nothing here says whether the hours are posted.",
+    ambiguous: "Unknown whether The Current received it.",
+    refused: "The Current refused this proposal. It holds nothing for this entry.",
   };
-  const receipt = row.receipt;
-  const checked = !receipt
-    ? row.state === "proposed"
-      ? "Waiting for your yes in The Current. Not posted."
-      : "Check status to look it up by its key."
-    : !receipt.found
-      ? "Not found by its key. That does not prove it never arrived."
-      : receipt.decision === "approved"
-        ? "Approved in The Current: the hours are posted."
-        : receipt.decision === "rejected"
-          ? "Rejected in The Current. Nothing was posted."
-          : "The Current holds it, waiting for your yes. Not posted.";
-  const posted = receipt?.found && receipt.decision === "approved";
+  const uncertain = row.state === "proposing" || row.state === "ambiguous";
   return (
     <span
       data-time-outbox={row.state}
-      data-time-receipt={receipt ? (receipt.found ? receipt.decision : "missing") : "unchecked"}
-      data-tone={posted || (row.state === "proposed" && !receipt) ? undefined : "caution"}
+      data-time-receipt={row.state === "proposed" ? "received" : unknown ? "unknown" : "unchecked"}
+      data-tone={uncertain ? "caution" : undefined}
     >
-      {sent[row.state]} {checked}
-      {(receipt?.found ? receipt.proposalId : row.proposalId) && (
-        <span className="font-mono"> {receipt?.found ? receipt.proposalId : row.proposalId}</span>
-      )}
+      {words[row.state]}
+      {row.proposalId && <span className="font-mono"> {row.proposalId}</span>}
+      {uncertain &&
+        (unknown
+          ? " Not found by its key, or The Current could not be checked. That does not prove it never arrived. It will not be sent again from here: look for it in The Current, or enter it there yourself."
+          : " It will not be sent again. Check status looks it up by its key.")}
     </span>
   );
 }

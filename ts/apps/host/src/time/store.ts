@@ -10,7 +10,6 @@ import {
   type TimeDraft,
   type TimeOutboxRow,
   type TimeOutcome,
-  type TimeReceipt,
 } from "@pe/host-contracts/agent";
 import { sha256Hex } from "@pe/host-core/sha256";
 import type { CoreDb } from "@pe/host-core";
@@ -239,7 +238,6 @@ export function reserveOutbox(
     proposalId: null,
     reservedAt: now,
     finishedAt: null,
-    receipt: null,
   };
   tx.insert(kv)
     .values({
@@ -268,6 +266,21 @@ export function reserveOutbox(
   return "reserved";
 }
 
+function outboxRow(tx: CoreDb, key: string) {
+  const row = tx
+    .select({ value: kv.value })
+    .from(kv)
+    .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, key)))
+    .get();
+  return row && decode(timeOutboxRowSchema, row.value);
+}
+function writeOutboxRow(tx: CoreDb, row: TimeOutboxRow) {
+  tx.update(kv)
+    .set({ value: JSON.stringify(timeOutboxRowSchema.parse(row)) })
+    .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, row.key)))
+    .run();
+}
+
 /** Finishes a proposing reservation exactly once. */
 export function finishOutbox(
   tx: CoreDb,
@@ -275,46 +288,30 @@ export function finishOutbox(
   outcome: TimeOutcome,
   now: number,
 ): "finished" | "missing" | "finished-already" {
-  const row = tx
-    .select({ value: kv.value })
-    .from(kv)
-    .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, key)))
-    .get();
-  const current = row && decode(timeOutboxRowSchema, row.value);
+  const current = outboxRow(tx, key);
   if (!current) return "missing";
   if (current.state !== "proposing") return "finished-already";
-  const next: TimeOutboxRow = {
+  writeOutboxRow(tx, {
     ...current,
     state: outcome.state,
     proposalId: outcome.state === "proposed" ? outcome.proposalId : null,
     finishedAt: now,
-  };
-  tx.update(kv)
-    .set({ value: JSON.stringify(timeOutboxRowSchema.parse(next)) })
-    .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, key)))
-    .run();
+  });
   return "finished";
 }
 
-/** Records what a read-only lookup by the same key found. It never changes the send outcome and
- * never makes a row sendable again. A receipt's proposal must match one already recorded. */
-export function recordReceipt(
+/** A scoped receipt found under the row's own key settles an uncertain reservation as proposed:
+ * The Current holds it, and its decision lives there. Only a proposing or ambiguous row moves, once.
+ * A miss writes nothing, so a later miss can never undo a receipt. */
+export function reconcileOutbox(
   tx: CoreDb,
   key: string,
-  receipt: TimeReceipt,
-): "recorded" | "missing" | "mismatch" {
-  const row = tx
-    .select({ value: kv.value })
-    .from(kv)
-    .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, key)))
-    .get();
-  const current = row && decode(timeOutboxRowSchema, row.value);
+  proposalId: string,
+  now: number,
+): "reconciled" | "missing" | "settled" {
+  const current = outboxRow(tx, key);
   if (!current) return "missing";
-  if (receipt.found && current.proposalId !== null && current.proposalId !== receipt.proposalId)
-    return "mismatch";
-  tx.update(kv)
-    .set({ value: JSON.stringify(timeOutboxRowSchema.parse({ ...current, receipt })) })
-    .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, key)))
-    .run();
-  return "recorded";
+  if (current.state !== "proposing" && current.state !== "ambiguous") return "settled";
+  writeOutboxRow(tx, { ...current, state: "proposed", proposalId, finishedAt: now });
+  return "reconciled";
 }

@@ -82,6 +82,7 @@ import {
   timeProposeInspectResultSchema,
   timeProposeInspectSchema,
   timeProposeResultSchema,
+  timeProposeStatusResultSchema,
   timeProposeSchema,
   timeProposeStatusSchema,
 } from "./time-entries.ts";
@@ -334,7 +335,7 @@ export const httpRoutes = {
     "POST",
     "/pe/time/propose/status",
     timeProposeStatusSchema,
-    timeDayStateSchema,
+    timeProposeStatusResultSchema,
     metadataWrite,
     { principal: "human" },
   ),

@@ -32,7 +32,7 @@ import {
   finishOutbox,
   readAcceptance,
   readOutbox,
-  recordReceipt,
+  reconcileOutbox,
   reserveOutbox,
   timeNamespaces,
   writeDraft,
@@ -243,7 +243,7 @@ effectTest(
       const contextId = withContext.context[0].id;
       expect(withContext.context[0]).toMatchObject({ excerpt: marker, from: run });
 
-      // Incomplete entries cannot be accepted; the person supplies activity and line.
+      // Incomplete entries cannot be accepted; the person supplies activity and a line or category.
       expect(yield* failure(desk.accept(people.browser, { day, digest: draft.digest }))).toEqual([
         422,
         "time.entry-incomplete",
@@ -262,7 +262,12 @@ effectTest(
             detail: "Ductwork layout",
             basis: [...revit.basis, contextId],
           },
-          { ...mail, activity: "coordination" as const, hours: 0.25 },
+          {
+            ...mail,
+            activity: "general" as const,
+            category: "internal-meetings" as const,
+            hours: 0.25,
+          },
           {
             key: "eperson1",
             hours: 0.5,
@@ -284,8 +289,16 @@ effectTest(
         yield* failure(desk.save(people.browser, { ...edits, contextIds: [randomUUID()] })),
       ).toEqual([422, "time.context-unknown"]);
       expect(yield* failure(desk.save(people.terminal, edits))).toEqual([403, "time.browser-only"]);
+      // Neither a line nor a category: The Current could not file it, so it cannot be accepted.
+      const unfiled = (yield* desk.save(people.browser, edits)).draft!;
+      expect(yield* failure(desk.accept(people.browser, { day, digest: unfiled.digest }))).toEqual([
+        422,
+        "time.entry-incomplete",
+      ]);
+      edits.baseDigest = unfiled.digest;
+      edits.entries[2] = { ...edits.entries[2], line: "line-8" };
       const saved = (yield* desk.save(people.browser, edits)).draft!;
-      expect(saved.revision).toBe(2);
+      expect(saved.revision).toBe(3);
       expect(saved.entries[2].measured).toBeNull();
       expect(saved.entries[0].measured).toEqual(revit.measured);
       // A second tab still holding the first revision cannot save or accept over the edit.
@@ -316,8 +329,8 @@ effectTest(
           line: "line-7",
           detail: "Ductwork layout",
         },
-        { day, hours: 0.25, activity: "coordination" },
-        { day, hours: 0.5, activity: "pm", detail: "Call" },
+        { day, hours: 0.25, activity: "general", category: "internal-meetings" },
+        { day, hours: 0.5, activity: "pm", line: "line-8", detail: "Call" },
       ]);
       for (const entry of acceptance.payload) timeLogEntrySchema.parse(entry);
       expect(acceptance.corrections).toEqual({ added: 1, removed: 0, changed: 2 });
@@ -326,7 +339,8 @@ effectTest(
       const again = yield* desk.accept(people.browser, { day, digest: saved.digest });
       expect(again.acceptance.acceptanceId).toBe(acceptance.acceptanceId);
 
-      // Proposing is a second explicit act, refused here until the adapter exists. Never faked.
+      // Proposing is a second explicit act through the real adapter. No gateway: nothing leaves.
+      // With one configured, every refusal below comes before any network call.
       const confirm = {
         acceptanceId: acceptance.acceptanceId,
         day,
@@ -336,13 +350,16 @@ effectTest(
         label: "Disposable Person",
         week: "2027-W11",
       };
-      expect(yield* failure(desk.propose(people.browser, confirm))).toEqual([
-        503,
-        "time.delivery-unavailable",
-      ]);
       expect(yield* failure(unset.propose(people.browser, confirm))).toEqual([
         503,
         "time.gateway-unset",
+      ]);
+      expect(
+        yield* failure(desk.propose(people.browser, { ...confirm, payloadDigest: "f".repeat(64) })),
+      ).toEqual([409, "time.acceptance-changed"]);
+      expect(yield* failure(desk.propose(people.browser, { ...confirm, index: 3 }))).toEqual([
+        409,
+        "time.acceptance-changed",
       ]);
       for (const who of [people.terminal, people.pea, people.forwarded])
         expect(
@@ -379,38 +396,36 @@ effectTest(
         "reserved-already",
         "missing",
       ]);
-      // A status check records a receipt and never changes the send outcome or re-opens a send.
-      expect(
-        yield* failure(
-          desk.status(people.browser, { acceptanceId: acceptance.acceptanceId, index: 1 }),
-        ),
-      ).toEqual([503, "time.delivery-unavailable"]);
+      // A lookup is offered only for an uncertain row, by the person in the browser, and only
+      // through a configured gateway. These refuse before any network call.
+      const ask = (index: number) => ({ acceptanceId: acceptance.acceptanceId, index });
+      expect(yield* failure(desk.status(people.browser, ask(0)))).toEqual([
+        409,
+        "time.reservation-settled",
+      ]);
+      expect(yield* failure(desk.status(people.browser, ask(2)))).toEqual([
+        404,
+        "time.no-reservation",
+      ]);
+      expect(yield* failure(unset.status(people.browser, ask(1)))).toEqual([
+        503,
+        "time.gateway-unset",
+      ]);
+      for (const who of [people.terminal, people.pea, people.forwarded])
+        expect(yield* failure(desk.status(who, ask(1)))).toEqual([403, "time.browser-only"]);
+      // A receipt found by the row's own key settles it as proposed, once. Nothing re-opens a send.
       const receipts = yield* authority.tx("test.receipt", (tx) => [
-        recordReceipt(tx, key(0), {
-          found: true,
-          checkedAt: 11,
-          proposalId: "other",
-          decision: "open",
-        }),
-        recordReceipt(tx, key(1), { found: false, checkedAt: 12 }),
-        recordReceipt(tx, key(0), {
-          found: true,
-          checkedAt: 13,
-          proposalId: "proposal-9",
-          decision: "approved",
-        }),
-        recordReceipt(tx, "missing", { found: false, checkedAt: 14 }),
+        reconcileOutbox(tx, key(0), "other", 11),
+        reconcileOutbox(tx, key(1), "proposal-10", 12),
+        reconcileOutbox(tx, key(1), "proposal-11", 13),
+        reconcileOutbox(tx, "missing", "proposal-12", 14),
         reserveOutbox(tx, { ...confirm, index: 1 }, key(1) + "-after-check", 15),
       ]);
-      expect(receipts).toEqual(["mismatch", "recorded", "recorded", "missing", "reserved-already"]);
+      expect(receipts).toEqual(["settled", "reconciled", "settled", "missing", "reserved-already"]);
       const outbox = (yield* desk.day(people.browser, { day, zone })).outbox;
-      expect(outbox.map((row) => row.receipt)).toEqual([
-        { found: true, checkedAt: 13, proposalId: "proposal-9", decision: "approved" },
-        { found: false, checkedAt: 12 },
-      ]);
-      expect(outbox.map((row) => [row.index, row.state, row.proposalId])).toEqual([
-        [0, "proposed", "proposal-9"],
-        [1, "ambiguous", null],
+      expect(outbox.map((row) => [row.index, row.state, row.proposalId, row.finishedAt])).toEqual([
+        [0, "proposed", "proposal-9", 5],
+        [1, "proposed", "proposal-10", 12],
       ]);
       expect(
         yield* authority.read((db) => readAcceptance(db, acceptance.acceptanceId)?.payload),

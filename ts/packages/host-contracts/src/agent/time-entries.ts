@@ -43,23 +43,29 @@ const hours = z
   .positive()
   .max(24)
   .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-6, "At most 0.01 h");
-const line = z.string().trim().min(1).max(128);
+// No transformation: The Current receives the line exactly as typed, a single token.
+const line = z.string().regex(/^\S{1,128}$/, "One line id, no spaces");
 const detail = z.string().max(500);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const ms = z.int().nonnegative().max(8_640_000_000_000_000);
 /** A band mark (`activityMarkId`) or a staged context id. */
 const basisId = z.string().min(1).max(128);
 
-/** Exactly the arguments The Current's `time::log-entry` receives. Delivery sends these bytes. */
-export const timeLogEntrySchema = z.strictObject({
-  day,
-  hours,
-  activity: timeActivitySchema,
-  line: line.optional(),
-  category: timeCategorySchema.optional(),
-  detail: detail.optional(),
-  unbilledReason: timeUnbilledSchema.optional(),
-});
+/** Exactly the arguments The Current's `time::log-entry` receives. Delivery sends these bytes.
+ * An entry is billed to a line or filed under a category, never both or neither. */
+export const timeLogEntrySchema = z
+  .strictObject({
+    day,
+    hours,
+    activity: timeActivitySchema,
+    line: line.optional(),
+    category: timeCategorySchema.optional(),
+    detail: detail.optional(),
+    unbilledReason: timeUnbilledSchema.optional(),
+  })
+  .refine((entry) => (entry.line === undefined) !== (entry.category === undefined), {
+    message: "A line or a category, not both",
+  });
 
 /** What the person edits. `measured` is Host provenance: a save cannot set or change it. */
 const editable = {
@@ -160,16 +166,12 @@ export const timeOutcomeSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("ambiguous") }),
   z.strictObject({ state: z.literal("refused") }),
 ]);
-/** A read-only lookup by the same key. Found is a confirmed receipt; only an approved decision
- * means The Current posted the hours. Missing never proves the request did not arrive. */
-export const timeReceiptSchema = z.discriminatedUnion("found", [
-  z.strictObject({ found: z.literal(false), checkedAt: ms }),
-  z.strictObject({
-    found: z.literal(true),
-    checkedAt: ms,
-    proposalId: z.string().min(1).max(256),
-    decision: z.enum(["open", "approved", "rejected"]),
-  }),
+/** A read-only lookup by the reservation's own key. Proposed means The Current holds the
+ * proposal; its decision lives there. Ambiguous means not found or not checkable, which never
+ * proves a lost request did not arrive. */
+export const timeReceiptSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("proposed"), proposalId: z.string().min(1).max(256) }),
+  z.strictObject({ state: z.literal("ambiguous") }),
 ]);
 /** One reservation per accepted entry, written before any external call and never re-sent. */
 export const timeOutboxRowSchema = z.strictObject({
@@ -183,7 +185,6 @@ export const timeOutboxRowSchema = z.strictObject({
   proposalId: z.string().min(1).max(256).nullable(),
   reservedAt: ms,
   finishedAt: ms.nullable(),
-  receipt: timeReceiptSchema.nullable(),
 });
 
 export const timeDayRequestSchema = z.strictObject({ day, zone });
@@ -229,6 +230,10 @@ export const timeProposeStatusSchema = z.strictObject({
 });
 export const timeProposeResultSchema = z.strictObject({
   outcome: timeOutcomeSchema,
+  state: timeDayStateSchema,
+});
+export const timeProposeStatusResultSchema = z.strictObject({
+  receipt: timeReceiptSchema,
   state: timeDayStateSchema,
 });
 
