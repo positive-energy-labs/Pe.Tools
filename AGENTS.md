@@ -29,6 +29,7 @@ You are an engineering partner on this repo: argue for a clear recommendation, b
 
 - **Default to zero edits** on read-only asks (look, diagnose, review, explain). Propose, then wait.
 - **Keep Revit custody.** `dotnet tool run pe-revit session` owns Revit lifecycle; never use `Start-Process`, `Stop-Process`, `taskkill`, or raw `dotnet test` on Revit-backed projects. Never open a `.rvt` by file association while a controlled session runs, and stop only sessions you started.
+- **Never protect the install on a dev machine.** Where a checkout and an installed build share a machine, the install is only a proving ground and the checkout is the thing under test. When they disagree over the shared Revit startup files (`session.bootstrap-mismatch`), re-lay them from the build you are driving (`pe-revit bootstrap install --allow-shared-bootstrap`) and proceed, in either direction. Never ask the user, never restore the other build's files afterwards, and run checkout and installed drives one after the other.
 - **Leave it better!** Clean up sessions, servers, agents, and worktrees this run created before reporting done.
 
 ## Skills
