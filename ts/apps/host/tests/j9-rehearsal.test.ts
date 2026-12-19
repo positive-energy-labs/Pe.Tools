@@ -16,27 +16,26 @@
  *
  * Durable rows are read straight from pe.db, never through the doors under test.
  */
-import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { mintContext } from "../src/page-identity.ts";
-import { bootSpaceHost } from "./space-host.ts";
-import { encodeSolidBoxChunk, RUNNER_BINARY } from "./space-fixtures.ts";
+import { bootSpaceHost, peDbAll, peDbGet } from "./space-host.ts";
+import { RUNNER_BINARY } from "./space-fixtures.ts";
 import {
   LINKED,
   DOC,
   FENCE,
-  OCCUPIED,
   ROUTE,
   beam,
-  hostSource,
   occupiedSnapshot,
   scenePsc1,
   sha,
-  snapshotOf,
   stage,
+  TRIAL_DUCT,
+  TRIAL_ELEMENT,
+  trialRegion,
   withoutTimings,
 } from "./space-snapshot-fixtures.ts";
 import { generatedJsonSchema } from "@pe/host-contracts/native-schemas";
@@ -46,9 +45,6 @@ import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.
 import { ok, opRunOk, scriptedCli } from "./j9-worker-cli.ts";
 
 const human = mintContext({ kind: "human", via: "local" });
-/** Created inside the trial: Revit's UniqueId ends in its ElementId (900001 = 0xdbba1). */
-const TRIAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-000dbba1";
-const TRIAL_ELEMENT = 900001;
 const REAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-00000101";
 /** The producer's digest of the recipe it ran, as native computes it (never the host's). */
 const recipeOf = (body: { kind: string; ductHeal?: unknown }) =>
@@ -56,56 +52,12 @@ const recipeOf = (body: { kind: string; ductHeal?: unknown }) =>
 const RECIPE_SHA = sha(new TextEncoder().encode("native recipe: heal in the worker"));
 const OWN_BASIS = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
 
-/** The trial region as Revit read it inside the rolled-back group: a new duct across the route. */
-const trialDuct = encodeSolidBoxChunk({
-  docKey: DOC,
-  elementId: TRIAL_ELEMENT,
-  uniqueId: TRIAL_DUCT,
-  category: "Ducts",
-  box: { minX: 14, minY: 9, minZ: 5, maxX: 16, maxY: 11, maxZ: 7 },
-});
-const trialSnapshot = () =>
-  snapshotOf({
-    token: "trial",
-    revision: 12,
-    observedAt: "2026-12-17T09:00:00Z",
-    reach: OCCUPIED,
-    sources: [hostSource(12)],
-    placed: [
-      {
-        sourceIndex: 0,
-        elements: [
-          {
-            elementId: TRIAL_ELEMENT,
-            subjectUniqueId: TRIAL_DUCT,
-            chunkSha256: trialDuct.ref.sha256,
-            outcome: "acquired",
-            reason: "none",
-          },
-        ],
-      },
-    ],
-    chunks: [trialDuct.ref],
-  });
-
-const peDb = (stateDir: string) => {
-  const found = readdirSync(stateDir, { recursive: true, encoding: "utf8" }).filter(
-    (path) => path === "pe.db" || path.endsWith("/pe.db"),
-  );
-  expect(found).toHaveLength(1);
-  return join(stateDir, found[0]!);
-};
 /** Every rehearsal row pe.db holds, by namespace. */
-const rehearsalRows = (stateDir: string) => {
-  const db = new DatabaseSync(peDb(stateDir), { readOnly: true });
-  try {
-    return db
-      .prepare("SELECT ns, key, value FROM kv WHERE ns LIKE 'rehearsal%' ORDER BY ns, key")
-      .all() as { ns: string; key: string; value: string }[];
-  } finally {
-    db.close();
-  }
-};
+const rehearsalRows = (host: { dbPath: string }) =>
+  peDbAll<{ ns: string; key: string; value: string }>(
+    host,
+    "SELECT ns, key, value FROM kv WHERE ns LIKE 'rehearsal%' ORDER BY ns, key",
+  );
 
 /**
  * Whether a rehearsal answer still names the created duct by a bare Revit id: its UniqueId outside
@@ -119,16 +71,13 @@ const namesBare = (answer: unknown, run: string) => {
 };
 
 /** A point as pe.db sealed it: its attested model state and Space watermark. */
-const sealed = (stateDir: string, point: string) => {
-  const db = new DatabaseSync(peDb(stateDir), { readOnly: true });
-  try {
-    const row = db
-      .prepare("SELECT value FROM kv WHERE ns = 'history_point' AND key = ?")
-      .get(point) as { value: string };
-    return JSON.parse(row.value) as { basisId: string | null; observedThrough: number };
-  } finally {
-    db.close();
-  }
+const sealed = (host: { dbPath: string }, point: string) => {
+  const row = peDbGet<{ value: string }>(
+    host,
+    "SELECT value FROM kv WHERE ns = 'history_point' AND key = ?",
+    point,
+  );
+  return JSON.parse(row!.value) as { basisId: string | null; observedThrough: number };
 };
 
 test("J9 through the host doors: a kept rehearsal stays trial evidence across restart", async () => {
@@ -208,14 +157,11 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       observedId,
     ]);
     const p0 = await post("/pe/history", { kind: "captured", document: DOC });
-    expect(sealed(host.stateDir, p0.id).basisId).toMatch(/^[0-9a-f]{64}$/);
+    expect(sealed(host, p0.id).basisId).toMatch(/^[0-9a-f]{64}$/);
     const alt = await post("/pe/alternatives", { document: DOC, point: p0.id, name: "Heal" });
 
     // ── Rehearse alternative @0 through the one dispatch; the region is kept, not returned. ──
-    const region = stage(host.stateDir, {
-      snapshot: trialSnapshot(),
-      chunks: [trialDuct.chunk.bytes],
-    });
+    const region = stage(host.stateDir, trialRegion());
     pendingRegion = region.receipt;
     const request = {
       kind: "duct-heal",
@@ -252,7 +198,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     expect(existsSync(region.folder), "host takes Revit's staging folder").toBe(false);
     // The host bound the run id; it never asserted a recipe digest.
     expect(rehearsed).toEqual([{ ...request, run: ran.json.run }]);
-    const kept = rehearsalRows(host.stateDir);
+    const kept = rehearsalRows(host);
     const row = JSON.parse(kept.find((r) => r.ns === "rehearsal_run")!.value);
     expect(row).toMatchObject({
       run: ran.json.run,
@@ -268,10 +214,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     expect(trialId).not.toBe(observedId);
     // Another recipe on the same revision is not its rehearsal: refused by name, its staged region
     // dropped, the run kept but never confirmed for it. (Edit the alternative to rehearse another.)
-    const strayRegion = stage(host.stateDir, {
-      snapshot: trialSnapshot(),
-      chunks: [trialDuct.chunk.bytes],
-    });
+    const strayRegion = stage(host.stateDir, trialRegion());
     pendingRegion = strayRegion.receipt;
     const other = await call("rehearsal.run", {
       ...request,
@@ -279,7 +222,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     });
     expect([other.status, other.json?.error?.code]).toEqual([409, "rehearsal.recipe-mismatch"]);
     expect(existsSync(strayRegion.folder)).toBe(false);
-    const afterOther = rehearsalRows(host.stateDir);
+    const afterOther = rehearsalRows(host);
     expect(afterOther.filter((r) => r.ns === "rehearsal_pin")).toEqual(
       kept.filter((r) => r.ns === "rehearsal_pin"),
     );
@@ -314,10 +257,10 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     const p1 = await post("/pe/history", { kind: "captured", document: DOC });
     // The trial capture committed before this seal (the watermark covers it), at another model
     // state; the point still attests the observed one.
-    expect(sealed(host.stateDir, p1.id).observedThrough).toBeGreaterThan(
-      sealed(host.stateDir, p0.id).observedThrough,
+    expect(sealed(host, p1.id).observedThrough).toBeGreaterThan(
+      sealed(host, p0.id).observedThrough,
     );
-    expect(sealed(host.stateDir, p1.id).basisId).toBe(sealed(host.stateDir, p0.id).basisId);
+    expect(sealed(host, p1.id).basisId).toBe(sealed(host, p0.id).basisId);
 
     // ── A new question about the rehearsed alternative, offline from the kept region. ──
     const inside = {
@@ -474,14 +417,14 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     await checkBars();
 
     // ── Restart over the same pe.db and CAS: the same rows, the same bars. ──
-    const rowsBefore = rehearsalRows(host.stateDir);
+    const rowsBefore = rehearsalRows(host);
     await host.close();
     // The disposable cache goes too: the rehearsed answer re-derives from durable evidence alone.
     rmSync(join(host.stateDir, "disposable"), { recursive: true, force: true });
     for (const name of ["cache.db", "cache.db-wal", "cache.db-shm"])
       rmSync(join(host.stateDir, name), { force: true });
     host = await boot();
-    expect(rehearsalRows(host.stateDir)).toEqual(rowsBefore);
+    expect(rehearsalRows(host)).toEqual(rowsBefore);
     await checkBars();
     expect(withoutTimings(await askRehearsed())).toEqual(withoutTimings(rehearsedAnswer));
   } finally {
@@ -550,10 +493,7 @@ test("J9 through the host doors: a refusal a detached copy can lift runs in the 
     const alternative = { id: alt.json.alternativeId, revision: 0 };
     // The worker's detached copy ran it in place; Revit keys the copy as its own document, so its
     // region is that copy's and never this document's evidence.
-    const region = stage(host.stateDir, {
-      snapshot: trialSnapshot(),
-      chunks: [trialDuct.chunk.bytes],
-    });
+    const region = stage(host.stateDir, trialRegion());
     const run = crypto.randomUUID();
     cli.script("session start", ok());
     cli.script("doc open", ok());
@@ -592,7 +532,7 @@ test("J9 through the host doors: a refusal a detached copy can lift runs in the 
     expect(cli.calls[1]).toContain("--detach");
     expect(cli.calls[2]).toContain("op run rehearsal.native-run");
     const row = JSON.parse(
-      rehearsalRows(host.stateDir).find((r) => r.ns === "rehearsal_run" && r.key === run)!.value,
+      rehearsalRows(host).find((r) => r.ns === "rehearsal_run" && r.key === run)!.value,
     );
     expect(row).toMatchObject({
       document: DOC,
@@ -605,7 +545,7 @@ test("J9 through the host doors: a refusal a detached copy can lift runs in the 
       }),
       createdUniqueIds: [trialIdentity(run, TRIAL_DUCT)],
     });
-    expect(rehearsalRows(host.stateDir).filter((r) => r.ns === "rehearsal_region")).toEqual([]);
+    expect(rehearsalRows(host).filter((r) => r.ns === "rehearsal_region")).toEqual([]);
     expect(ran.json.createdUniqueIds).toEqual([trialIdentity(run, TRIAL_DUCT)]);
     expect(existsSync(region.folder), "the copy's staged region is dropped").toBe(false);
   } finally {

@@ -17,7 +17,10 @@ const fixture = (name: string) =>
 const QUEUE_UNRESPONSIVE = fixture("op-run-queue-unresponsive");
 /** `op cancel` / `op wait` on the uncooperative script (J1 `lp-j1-worker2/010.log`, `011.log`). */
 const ABANDONED = fixture("op-cancel-abandoned");
-const LAUNCH = { cmd: "pe-revit", args: [] };
+export const LAUNCH = { cmd: "pe-revit", args: [] };
+/** Each call's verb, as `pe-revit` spells it (`session start`, `op run`). */
+export const verbs = (calls: ReadonlyArray<string>) =>
+  calls.map((c) => c.split(" ").slice(0, 2).join(" "));
 
 /** A reply in the recorded envelope's exact frame, with this verb's result, echoing its request id. */
 const reply =
