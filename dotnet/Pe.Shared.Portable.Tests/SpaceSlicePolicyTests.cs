@@ -49,7 +49,7 @@ public sealed class SpaceSlicePolicyTests {
         Assert.That(cursor.Remaining, Is.EqualTo(2));
         var next = read with { UniqueIds = ["focus"], Resume = "ticket", SliceMaxElements = 64, YieldOnLimit = false };
         Assert.Throws<InvalidOperationException>(() => cursor.RequireSameRead(next with { UniqueIds = ["other"] }, basis));
-        Assert.Throws<InvalidOperationException>(() => cursor.RequireSameRead(next with { Representation = SceneRepresentationMode.PreferDirect }, basis));
+        Assert.Throws<InvalidOperationException>(() => cursor.RequireSameRead(next with { ContextRepresentation = SceneContextRepresentation.Meshes }, basis));
         Assert.Throws<InvalidOperationException>(() => cursor.RequireSameRead(next, basis with { Revision = 2 }));
         Assert.Throws<InvalidOperationException>(() => cursor.RequireSameRead(next, basis with { Sources = [host, link] }));
         var moved = Identity.ToArray();

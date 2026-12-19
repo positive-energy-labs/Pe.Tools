@@ -272,7 +272,6 @@ export interface DesktopContributionsOptions {
 export {
   desktopSpaceRunnerLayer,
   encodeSpaceReplayFrame,
-  resolveIfcHelperCommand,
   resolveSpaceRunnerExecutable,
   type DesktopSpaceRunnerOptions,
   type SpaceRunnerCommand,

@@ -36,11 +36,6 @@ import {
 } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
-  hasPrivateDirectIfcStaging,
-  reconcileStagedDirectIfc,
-  sanitizeDiagnostic,
-} from "./direct-ifc.ts";
-import {
   activeSet,
   capturesNow,
   guardLiveCapture,
@@ -156,7 +151,6 @@ const acquire = Effect.fn("Space.acquire")(function* (
   const { open } = state;
   const read = yield* RevitRead;
   const guard = guardLiveCapture(yield* RevitFleet, state);
-  let forceNative = pictureRound === null;
   let resume: string | undefined;
   let previous = Infinity;
   for (let slice = 0; slice < MAX_ACQUISITION_SLICES; slice++) {
@@ -170,9 +164,6 @@ const acquire = Effect.fn("Space.acquire")(function* (
           ...sliceBudget,
           yieldOnLimit,
           ...(resume ? { resume } : {}),
-          ...(pictureRound === null
-            ? {}
-            : { representation: forceNative ? "native" : "prefer-direct" }),
         },
         target: { kind: "document", ...open.act, session: open.sessionId },
       })
@@ -203,40 +194,6 @@ const acquire = Effect.fn("Space.acquire")(function* (
       previous = remaining;
       continue;
     }
-    if (!forceNative && hasPrivateDirectIfcStaging(answer.body)) {
-      const reconciled = yield* reconcileStagedDirectIfc({
-        rawStaging: evidenceOf(answer.body)?.staging,
-        state,
-        supersedes,
-      });
-      if (reconciled.kind === "reconciled") {
-        yield* Effect.logInfo(
-          `space.picture.direct-ifc route=${reconciled.route} observationId=${reconciled.observationId}`,
-        );
-        return reconciled.observationId;
-      }
-      if (reconciled.kind === "stale")
-        return yield* new Refused({
-          problem: "space.stale",
-          status: 409,
-          message: reconciled.reason,
-        });
-      yield* Effect.logInfo(
-        `space.picture.ifc-fallback reason=${reconciled.fallbackReason} detail=${reconciled.reasons[0] ?? "none"}`,
-      );
-      // Native fallback is a different representation. Retry this hold without borrowing the
-      // IFC cursor, its staged bytes or a second first-picture allowance after a continuation.
-      forceNative = true;
-      resume = undefined;
-      previous = Infinity;
-      slice--;
-      continue;
-    }
-    const discoveryReasons = work?.directIfcFallbackReasons;
-    if (!forceNative && discoveryReasons?.length)
-      yield* Effect.logInfo(
-        `space.picture.ifc-fallback reason=${sanitizeDiagnostic(discoveryReasons.join(","))} detail=native-discovery-fallback`,
-      );
     const ingested = yield* ingestSpaceStaging(answer.body, supersedes, guard);
     const id = evidenceOf(ingested)?.observationId;
     return typeof id === "string" && id.length > 0 ? id : null;
@@ -360,8 +317,8 @@ const askLive = Effect.fn("Space.askLive")(function* (
 ) {
   const { open, host: basis } = state;
   const store = yield* SpaceObservations;
-  // The freshly validated native inventory also vouches for this ask's reconciled IFC
-  // observations. Their unverified representation marker deliberately differs from Revit's.
+  // What this ask acquired was read now, whatever Revit can report of its sources: exactly the
+  // observation IDs its own acquisitions returned, never another commit that landed meanwhile.
   const acquired = new Set<string>();
   const ask = Effect.fn("Space.askAtBasis")(function* (allowZeroEvidencePlan: boolean) {
     const fresh = (yield* store.getByBasis(basis)).filter((r) => acquired.has(r.observationId));

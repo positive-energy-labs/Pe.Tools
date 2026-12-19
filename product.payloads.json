@@ -42,15 +42,7 @@
       "app/bin/space/Pe.Space.Runner.runtimeconfig.json",
       "app/bin/space/Pe.Space.dll",
       "app/bin/space/Pe.Shared.RevitData.dll",
-      "app/bin/space/coreclr.dll",
-      "app/bin/space/THIRD-PARTY-NOTICES.md",
-      "app/bin/ifc-helper/pe_ifc_helper.py",
-      "app/bin/ifc-helper/requirements.txt",
-      "app/bin/ifc-helper/runtime-pin.json",
-      "app/bin/ifc-helper/README.md",
-      "app/bin/ifc-helper/THIRD-PARTY-NOTICES.md",
-      "app/bin/ifc-helper/helper-manifest.json",
-      "app/bin/ifc-helper/python/python.exe"
+      "app/bin/space/coreclr.dll"
     ]
   },
   "years": ["2023", "2024", "2025", "2026"],
@@ -161,12 +153,6 @@
       "name": "space",
       "source": ".artifacts/publish/installer/space",
       "entry": "Pe.Space.Runner.exe"
-    },
-    {
-      "type": "VersionedApp",
-      "name": "ifc-helper",
-      "source": ".artifacts/publish/installer/ifc-helper",
-      "entry": "pe_ifc_helper.py"
     },
     {
       "type": "VersionedApp",

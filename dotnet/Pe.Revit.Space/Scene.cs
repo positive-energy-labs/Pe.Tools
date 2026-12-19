@@ -183,17 +183,12 @@ public static class Scene {
                 approx, catId, role, run, box));
         }
 
-        var preferDirectIfc = request.Representation == SceneRepresentationMode.PreferDirect
-            && !overview
-            && !document.IsModifiable
-            && staging is not null;
-
         var focusGeometryCalls = 0;
         void Plan() {
             plan.Levels = Timed("levels", () => Levels.Read(document, cancellationToken));
             plan.ObservedAt = world.BuiltUtc;
             foreach (var p in world.Partitions)
-                plan.Sources.Add(p.Placement, new(p.DocumentKey, p.LinkInstanceId, p.DirectIfc, p.Data));
+                plan.Sources.Add(p.Placement, new(p.DocumentKey, p.LinkInstanceId, p.Data));
             // Resolve requested focus (UniqueIds joined with ElementIds); absent UniqueIds record ConfirmedAbsent.
             var resolvedFocusElements = new List<(Partition Source, Element Element)>();
             var resolvedFocusIds = new HashSet<(Placement, long)>();
@@ -301,15 +296,6 @@ public static class Scene {
                 if (overview) {
                     focusReadings.Add(new FocusReading(subject, FocusReadingStatus.Present, null));
                     extraUnavailable.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name, "Overview: no bounding box available."));
-                    continue;
-                }
-                if (preferDirectIfc && bounds is { } directFocusBounds
-                    && !source.HasWarmSessionHit(element)
-                    && source.TryDeferToDirectIfc(element, directFocusBounds, isFocus: true)) {
-                    focusReadings.Add(new FocusReading(subject, FocusReadingStatus.Present, directFocusBounds));
-                    focusSubjects.Add(subject);
-                    focusBoxes.Add(directFocusBounds);
-                    drawnFocusCount++;
                     continue;
                 }
                 SpaceAcquisitionStore.CapturedGeometry captured;
@@ -438,8 +424,6 @@ public static class Scene {
                 }
                 var bounds = member.Bounds!.Value;
                 try {
-                    if (preferDirectIfc && !partition.HasWarmSessionHit(element)
-                        && partition.TryDeferToDirectIfc(element, bounds, isFocus: false)) continue;
                     var captured = CaptureWhole(partition, element, bounds);
                     if (captured.Acquisition.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed) {
                         plan.Limit ??= "missing-geometry";
@@ -530,55 +514,11 @@ public static class Scene {
             if (export is not null && staging is not null && !document.IsModifiable) {
                 budget.Check();
                 staging.Snapshot(export, cancellationToken);
-                var directSources = new List<IfcDirectSourceBinding>();
-                foreach (var p in world.Partitions) {
-                    if (p.PendingDirectIfc.Count == 0 || p.DirectIfc.PrivateIfcPath is not { Length: > 0 } privPath)
-                        continue;
-                    var obs = world.Observations.FirstOrDefault(o => o.Placement == p.Placement);
-                    if (obs is null || obs.Revision.Kind != RevisionKind.Observed || obs.Revision.Opening is null || obs.Revision.ChangeRevision is null)
-                        continue;
-                    directSources.Add(new IfcDirectSourceBinding(
-                        p.Source,
-                        p.Placement,
-                        p.DocumentKey,
-                        p.LinkInstanceId,
-                        obs.Revision.Version ?? "",
-                        obs.Revision.ChangeRevision.Value,
-                        obs.Revision.Opening,
-                        obs.ToHost,
-                        privPath,
-                        p.DirectIfc.FileLength,
-                        p.DirectIfc.FileLastWriteUtcTicks,
-                        p.PendingDirectIfc.ToArray(),
-                        p.DirectIfc.AuthoritativeIfcToLinkTransform,
-                        p.DirectIfc.ImportTransformAuthority));
-                }
-                if (directSources.Count > 0) {
-                    staging.IfcDirect(new IfcDirectStagingManifest(
-                        SpaceReplayProtocol.SchemaVersion,
-                        world.HostDocumentKey,
-                        world.HostFence,
-                        world.CurrentEpoch,
-                        directSources));
-                }
                 budget.Check();
                 stagingReceipt = staging.Complete();
             }
 
             phases["finishStaging"] = clock.Elapsed.TotalMilliseconds - stagingStart;
-            List<string>? directIfcFallbackReasons = null;
-            if (preferDirectIfc) {
-                var reasons = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var p in world.Partitions) {
-                    if (p.Kind != SourceKind.IfcLink) continue;
-                    if (!p.DirectIfc.IsEligible && !string.IsNullOrWhiteSpace(p.DirectIfc.ReasonCode))
-                        reasons.Add(p.DirectIfc.ReasonCode);
-                    if (p.HasDirectIfcDuplicateGuidFallback)
-                        reasons.Add("ifc-native-duplicate-guid");
-                }
-                if (reasons.Count > 0)
-                    directIfcFallbackReasons = reasons.OrderBy(r => r, StringComparer.Ordinal).ToList();
-            }
 
             // Close the API hold ONLY AFTER staging completes, measuring the full synchronous native callback exit.
             apiHold.Dispose();
@@ -589,7 +529,7 @@ public static class Scene {
                 budget.PeakRetainedTriangles, budget.NativeCalls, budget.Diagnostics(), budget.NativeTriangles,
                 budget.GeometryCalls - focusGeometryCalls, phases,
                 budget.Slice.LongestHoldMilliseconds, budget.Slice.CumulativeHoldMilliseconds, budget.Slice.HoldCount,
-                basisValidations, ledgerTouches, sessionHits, directIfcFallbackReasons);
+                basisValidations, ledgerTouches, sessionHits);
 
             var completeness = SceneCompleteness.From(evidence, deferred, plan.Limited, limit,
                 exactDetail: detail != SpaceDetail.Outline);

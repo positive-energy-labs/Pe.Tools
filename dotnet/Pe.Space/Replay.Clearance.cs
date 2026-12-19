@@ -268,28 +268,19 @@ public static partial class SpaceReplay {
                 }
             }
 
-            if (nearest is not null) {
-                segments.Add(nearest);
-            } else if (unknown is not null) {
-                segments.Add(unknown);
-            } else if (!ctx.IsNativeVerified) {
-                segments.Add(new SweepSegment(segIdx, "UNKNOWN", null, null, null,
-                    "unverified-direct-ifc", "Direct IFC geometry is not native-verified; native Revit clearance check is required before certifying CLEAR."));
-            } else {
-                segments.Add(new SweepSegment(segIdx, "CLEAR", null, null, null,
-                    "no-surface-within-clearance", "Cleared all verified surfaces and closed solids."));
-            }
+            segments.Add(nearest ?? unknown ?? new SweepSegment(segIdx, "CLEAR", null, null, null,
+                "no-surface-within-clearance", "Cleared all verified surfaces and closed solids."));
         }
 
         var queryEvidence = ctx.BuildEvidence(sweep.Scope,
             askedRules with { Categories = categories.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToArray() })
             .Summarize();
-        var complete = ctx.IsNativeVerified && queryEvidence.HasCompleteCoverage();
+        var complete = queryEvidence.HasCompleteCoverage();
         var hasBlocked = segments.Any(s => s.Verdict is "HIT" or "NEAR");
         var hasUnknown = segments.Any(s => s.Verdict == "UNKNOWN");
         var verdict = hasBlocked
             ? (complete ? SweepClearanceVerdict.FullBlocked : SweepClearanceVerdict.SampledGap)
-            : hasUnknown || !ctx.IsNativeVerified
+            : hasUnknown
                 ? SweepClearanceVerdict.Unknown
                 : (complete ? SweepClearanceVerdict.FullClear : SweepClearanceVerdict.SampledGap);
 
