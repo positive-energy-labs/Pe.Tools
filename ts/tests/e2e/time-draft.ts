@@ -658,8 +658,8 @@ try {
       page,
       async ({ body, header, service }: { body: string; header: string; service: string }) => {
         const save = () =>
-          fetch("/pe/time/draft/save", {
-            method: "POST",
+          fetch("/pe/time/draft", {
+            method: "PUT",
             headers: { "content-type": "application/json", [header]: service },
             body,
           }).then((r) => r.headers.get("x-pe-refusal") ?? String(r.status));
