@@ -293,4 +293,71 @@ public sealed class SceneFocusTruthTests {
         var expectedComposite = SpaceGeometryChunkCodec.ComputeSha256Hex(System.Text.Encoding.UTF8.GetBytes("obs-1|obs-2"));
         Assert.That(resp.Provenance.ObservationId, Is.EqualTo(expectedComposite));
     }
+
+    [Test]
+    public void MultiFocus_OverviewToMeshesAndWiderRadius_RequestsUncoveredFocusInOneRoundWithoutHull() {
+        var basis = new EvidenceBasis("doc-s3", Fence, 1, [HostObs(1)]);
+        var run = new SceneRun([0, 0, 0], [10, 0, 0], SceneRunShape.Round, null, null, 1, [0, 1, 0]);
+        var runBox = run.Bounds();
+        var fittingBox = new Aabb(20, 0, 0, 22, 2, 2);
+        var ovSearch = new SpaceSearch(
+            [runBox.Expand(10), fittingBox.Expand(10)],
+            SpaceDetail.Outline,
+            new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], AcquisitionRequested: false),
+            []);
+        var ovSnap = new SpaceObservationSnapshot(
+            1, "obs-ov", FixedTime, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
+            basis, [ovSearch], [],
+            [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "doc-s3", [
+                new PlacedElementRef(1, "run-1", null, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported, runBox, "Ducts", Run: run),
+                new PlacedElementRef(2, "fit-1", null, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported, fittingBox, "Duct Fittings", OrientedBox: SceneProjector.OverviewBox(fittingBox))
+            ])],
+            [],
+            FocusReadings: [
+                new FocusReading(Sub("run-1"), FocusReadingStatus.Present, runBox),
+                new FocusReading(Sub("fit-1"), FocusReadingStatus.Present, fittingBox)
+            ]);
+
+        // 1. Overview -> Meshes: run-1 already satisfies focus detail (Run), fit-1 does not.
+        // NeededFocus MUST include BOTH so one capture covers run-1's mesh context too (no round-2 hull).
+        var upgrade = SpaceReplay.Execute(
+            new SpaceReplayRequest(1, ovSnap, new SpaceReplayQuestion(
+                SpaceReplayQuestionKind.Scene,
+                Scene: new SceneReplayRequest([Sub("run-1"), Sub("fit-1")], 10, SceneContextRepresentation.Meshes))),
+            new Dictionary<string, byte[]>());
+        Assert.That(upgrade.Status, Is.EqualTo(SpaceReplayStatus.Gap));
+        Assert.That(upgrade.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
+        Assert.That(upgrade.Gap.NeededBox, Is.Null);
+        Assert.That(upgrade.Gap.NeededFocus!.Subjects.Select(s => s.SubjectUniqueId), Is.EquivalentTo(new[] { "fit-1", "run-1" }));
+
+        // 2. Wider radius (10 -> 12 ft) with both focus subjects already observed at Meshes:
+        // returns NeededFocus for both subjects and NO union hull NeededBox.
+        var fitMesh = EncodeBox(2, "fit-1", fittingBox);
+        var meshSearch = new SpaceSearch(
+            [runBox.Expand(10), fittingBox.Expand(10)],
+            SpaceDetail.Mesh,
+            new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], AcquisitionRequested: true),
+            []);
+        var meshSnap = new SpaceObservationSnapshot(
+            1, "obs-mesh", FixedTime, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
+            basis, [meshSearch], [],
+            [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "doc-s3", [
+                new PlacedElementRef(1, "run-1", null, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported, runBox, "Ducts", Run: run),
+                new PlacedElementRef(2, "fit-1", fitMesh.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, fittingBox, "Duct Fittings")
+            ])],
+            [fitMesh.Ref],
+            FocusReadings: [
+                new FocusReading(Sub("run-1"), FocusReadingStatus.Present, runBox),
+                new FocusReading(Sub("fit-1"), FocusReadingStatus.Present, fittingBox)
+            ]);
+        var wider = SpaceReplay.Execute(
+            new SpaceReplayRequest(1, meshSnap, new SpaceReplayQuestion(
+                SpaceReplayQuestionKind.Scene,
+                Scene: new SceneReplayRequest([Sub("run-1"), Sub("fit-1")], 12, SceneContextRepresentation.Meshes))),
+            new Dictionary<string, byte[]> { [fitMesh.Ref.Sha256] = fitMesh.Bytes });
+        Assert.That(wider.Status, Is.EqualTo(SpaceReplayStatus.Gap));
+        Assert.That(wider.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
+        Assert.That(wider.Gap.NeededBox, Is.Null);
+        Assert.That(wider.Gap.NeededFocus!.Subjects.Select(s => s.SubjectUniqueId), Is.EquivalentTo(new[] { "run-1", "fit-1" }));
+    }
 }

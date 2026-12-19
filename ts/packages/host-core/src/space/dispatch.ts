@@ -201,35 +201,6 @@ const acquire = Effect.fn("Space.acquire")(function* (
   return null;
 });
 
-/** True when a scene answer came from an incomplete capture (deferred elements), not projection triangle truncation. */
-const sceneAnswerDeferredSchema = z.looseObject({
-  artifact: z
-    .looseObject({
-      scene: z
-        .looseObject({
-          completeness: z
-            .looseObject({
-              complete: z.boolean().optional(),
-              limitReason: z.string().nullish(),
-            })
-            .optional(),
-        })
-        .optional(),
-    })
-    .optional(),
-  omissions: z.array(z.looseObject({ reason: z.string().optional() })).optional(),
-});
-
-function hasCaptureDeferredOmission(result: SpaceAnswer): boolean {
-  if (result.status !== "answered" || result.kind !== "scene" || !result.answer) return false;
-  const parsed = sceneAnswerDeferredSchema.safeParse(result.answer);
-  if (!parsed.success) return false;
-  const completeness = parsed.data.artifact?.scene?.completeness;
-  if (!completeness || completeness.complete !== false) return false;
-  if (completeness.limitReason === "output-budget") return false;
-  return (parsed.data.omissions ?? []).some((o) => o.reason === "deferred");
-}
-
 type SpaceAnswer = Effect.Success<ReturnType<typeof querySpace>>;
 
 /**
@@ -335,15 +306,14 @@ const askLive = Effect.fn("Space.askLive")(function* (
             reason: `No capture of ${basis.key} stands for its model state now; nothing was acquired for it.`,
           });
     const observationIds = now.map((r) => r.observationId);
-    return yield* querySpace({ ...input, basis, observationIds }, null);
+    return yield* querySpace({ ...input, basis, observationIds }, null, true);
   });
 
   let current = yield* ask(true);
   const attempted = new Set<string>();
   let repaired = false;
   for (let round = 0; round < MAX_ACQUISITION_ROUNDS; round++) {
-    const deferredScene = hasCaptureDeferredOmission(current);
-    if (current.status === "answered" && !deferredScene) return current;
+    if (current.status === "answered") return current;
     // Only the engine can identify a digest conflict. Re-plan the question once from
     // scratch. Never pick a winner by age or retry malformed evidence.
     const conflict =
@@ -352,8 +322,7 @@ const askLive = Effect.fn("Space.askLive")(function* (
         : undefined;
     if (conflict && !conflict.every((id) => current.provenance?.observationIds.includes(id)))
       return current;
-    const plan =
-      conflict || deferredScene ? yield* planSpaceWithoutEvidence(input, basis) : current;
+    const plan = conflict ? yield* planSpaceWithoutEvidence(input, basis) : current;
     const capture = captureRequestFromGap(open, plan.gap);
     if (!capture) return current;
     const key = canonicalRouteInput(capture);

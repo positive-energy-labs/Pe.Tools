@@ -48,11 +48,25 @@ public static class Scene {
         SceneRequest request,
         System.Threading.CancellationToken cancellationToken,
         SpaceStaging? staging,
-        Action<ObservationKey>? onRecorded
+        Action<ObservationKey>? onRecorded,
+        bool encodeChunks = true
     ) {
         if (request.YieldOnLimit || request.Resume is not null)
             throw new ArgumentException("Only a staged scene read can yield.");
-        return Read(document, request, cancellationToken, staging, onRecorded, new SceneAcquisition()).Capture!;
+        return Read(document, request, cancellationToken, staging, onRecorded, new SceneAcquisition(), encodeChunks).Capture!;
+    }
+
+    /// <summary>Single direct picture read: projects PSC1 directly in Revit into private staging (no snapshot or geometry chunks).</summary>
+    public static SceneArtifact WritePicture(Document document, SceneRequest request, System.Threading.CancellationToken cancellationToken) {
+        if (request.YieldOnLimit || request.Resume is not null)
+            throw new ArgumentException("A direct picture read cannot yield or resume.");
+        using var staging = SpaceStaging.Begin();
+        using var vertices = new MemoryStream();
+        var metadata = Write(document, request, vertices, cancellationToken, staging: null, onRecorded: null);
+        vertices.Position = 0;
+        var staged = staging.Scene(output => SceneEncoder.Write(metadata, vertices, output));
+        var artifact = SceneEncoder.Receipt(metadata, staged);
+        return artifact with { Evidence = artifact.Evidence with { Staging = staging.Complete() } };
     }
 
     /// <summary>One bridge turn. Only a terminal read hands its private staging to the host.</summary>
@@ -78,7 +92,7 @@ public static class Scene {
 
     private static (SceneArtifact Artifact, SceneCaptureResult? Capture) Read(
         Document document, SceneRequest request, System.Threading.CancellationToken cancellationToken,
-        SpaceStaging? staging, Action<ObservationKey>? onRecorded, SceneAcquisition plan
+        SpaceStaging? staging, Action<ObservationKey>? onRecorded, SceneAcquisition plan, bool encodeChunks = true
     ) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         if (request.MaxTriangles is < SceneReplayRequest.MinTriangles or > SceneReplayRequest.MaxAllowedTriangles)
@@ -508,7 +522,7 @@ public static class Scene {
                     .Select(p => new CoverageGap(p.Placement, null, CoverageReason.Deferred, cursor.RemainingAt(p.Placement)));
                 evidence = evidence with { Coverage = SpaceCoverage.CollapseDeferrals(evidence.Coverage.Concat(remaining)) };
             } else {
-                export = Timed("snapshot", () => SpaceSnapshot.Build(world, evidence, levels, searches, focusReadings));
+                export = Timed("snapshot", () => SpaceSnapshot.Build(world, evidence, levels, searches, focusReadings, encodeChunks));
                 stagingStart = clock.Elapsed.TotalMilliseconds;
             }
             if (export is not null && staging is not null && !document.IsModifiable) {
@@ -584,12 +598,18 @@ public static class Scene {
         SpaceStaging? staging,
         Action<ObservationKey>? onRecorded
     ) {
-        var capture = Capture(document, request, cancellationToken, staging, onRecorded);
+        var capture = Capture(document, request, cancellationToken, staging, onRecorded, encodeChunks: staging is not null);
         var export = capture.Export;
-        var decodedChunks = new Dictionary<string, DecodedGeometryChunk>(export.Chunks.Count, StringComparer.OrdinalIgnoreCase);
-        foreach (var chunk in export.Chunks) {
-            if (SpaceGeometryChunkCodec.TryDecodeVerified(chunk.Bytes, chunk.Ref, out var decoded, out _) && decoded is not null)
-                decodedChunks[chunk.Ref.Sha256] = decoded;
+        IReadOnlyDictionary<string, DecodedGeometryChunk> decodedChunks;
+        if (export.InMemoryChunks is { } inMemory) {
+            decodedChunks = inMemory;
+        } else {
+            var decodedMap = new Dictionary<string, DecodedGeometryChunk>(export.Chunks.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var chunk in export.Chunks) {
+                if (SpaceGeometryChunkCodec.TryDecodeVerified(chunk.Bytes, chunk.Ref, out var decoded, out _) && decoded is not null)
+                    decodedMap[chunk.Ref.Sha256] = decoded;
+            }
+            decodedChunks = decodedMap;
         }
         var basis = export.Snapshot.Basis;
         var detail = request.ContextRepresentation == SceneContextRepresentation.Overview ? SpaceDetail.Outline : SpaceDetail.Mesh;

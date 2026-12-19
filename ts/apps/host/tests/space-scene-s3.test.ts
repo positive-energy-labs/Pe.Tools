@@ -415,4 +415,134 @@ describe("Slice 3: compose gap recovery, host NeededFocus, initial read limits",
       rmSync(stateRoot, { recursive: true, force: true });
     }
   });
+
+  test("J0-frame: budget-stopped capture answers in 1 round and system switch scopes replaySet", async () => {
+    expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+    const stateRoot = join(tmpdir(), `pe-s3-j0-frame-${randomUUID()}`);
+    const human = mintContext({ kind: "human", via: "local" });
+    const boxEx: Aabb = { minX: 200, minY: 200, minZ: 0, maxX: 202, maxY: 202, maxZ: 2 };
+    const reachEx: Aabb = { minX: 190, minY: 190, minZ: -10, maxX: 212, maxY: 212, maxZ: 12 };
+    const requests: Array<Record<string, unknown>> = [];
+
+    const host = await bootSpaceHost({
+      stateRoot,
+      doc: DOC,
+      fence: FENCE,
+      sessions: true,
+      reply: (key, body) => {
+        if (key !== "revit.detail.space-scene") return null;
+        const req = body as Record<string, unknown>;
+        requests.push(req);
+        const isEx = Array.isArray(req.uniqueIds) && req.uniqueIds.includes("ex-focus");
+        const uid = isEx ? "ex-focus" : "sa-focus";
+        const box = isEx ? boxEx : BOX_FOCUS;
+        const reach = isEx ? reachEx : REACH_WIDE;
+        const staged = stage(host.stateDir, {
+          snapshot: {
+            ...snapshotOf({
+              token: `${isEx ? "ex" : "sa"}-${requests.length}`,
+              revision: 9,
+              observedAt: `2026-12-17T10:2${requests.length}:00Z`,
+              reach,
+              sources: [hostSource(9)],
+              placed: [
+                {
+                  sourceIndex: 0,
+                  elements: [
+                    {
+                      elementId: isEx ? 302 : 301,
+                      subjectUniqueId: uid,
+                      outcome: "approximate",
+                      reason: "unsupported",
+                      hostBox: box,
+                      category: "Ducts",
+                    },
+                  ],
+                },
+              ],
+              chunks: [],
+            }),
+            searches: [
+              {
+                boxes: [reach],
+                detail: "outline",
+                rules: {
+                  sources: ["Host"],
+                  categories: [],
+                  kinds: ["Solid", "Mesh"],
+                  layers: [],
+                  exclusions: [],
+                  acquisitionRequested: false,
+                },
+                omissions: [
+                  { placement: { hostDocumentKey: DOC, linkUniqueId: null }, reason: "deferred" },
+                ],
+              },
+            ],
+            coverage: [
+              {
+                placement: { hostDocumentKey: DOC, linkUniqueId: null },
+                reason: "deferred",
+                count: 42,
+              },
+            ],
+            focusReadings: [{ subject: focusSubject(uid), status: "present", bounds: box }],
+          },
+        });
+        return {
+          scene: {
+            completeness: {
+              complete: false,
+              deferredCandidates: 42,
+              limitReason: "acquisition-budget",
+            },
+          },
+          evidence: { documentKey: DOC, staging: staged.receipt },
+        };
+      },
+    });
+    try {
+      const call = (key: string, request: unknown) =>
+        host.http("/call", { key, request }, human, { document: DOC });
+
+      // 1. Budget-stopped SA capture answers in 1 round (no duplicate re-plan round!).
+      const sa = await call("space.query", {
+        documentKey: DOC,
+        question: {
+          kind: "scene",
+          scene: {
+            focus: [focusSubject("sa-focus")],
+            contextPaddingFt: 10,
+            contextRepresentation: "overview",
+          },
+        },
+      });
+      expect(sa.status, sa.text).toBe(200);
+      expect(sa.json.status).toBe("answered");
+      expect(requests).toHaveLength(1);
+      expect(sa.json.provenance.observationIds).toHaveLength(1);
+
+      // 2. Switch to disjoint EX system: captures once and scopes replaySet to ONLY EX's snapshot!
+      const ex = await call("space.query", {
+        documentKey: DOC,
+        question: {
+          kind: "scene",
+          scene: {
+            focus: [focusSubject("ex-focus")],
+            contextPaddingFt: 10,
+            contextRepresentation: "overview",
+          },
+        },
+      });
+      expect(ex.status, ex.text).toBe(200);
+      expect(ex.json.status).toBe("answered");
+      expect(requests).toHaveLength(2);
+      expect(ex.json.provenance.observationIds).toHaveLength(1);
+      expect(ex.json.provenance.observationIds[0]).not.toBe(sa.json.provenance.observationIds[0]);
+    } finally {
+      await host.close();
+      retireContext(human);
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  });
 });

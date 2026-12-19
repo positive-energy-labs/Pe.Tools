@@ -76,10 +76,17 @@ describe("crossing geometry & pin contract", () => {
     pinContent({ ...frame, hidden: hidden.hidden });
   });
 
-  test("sceneQuestion forwards every requested focus member without dropping unresolved ids", () => {
+  test("sceneQuestion uses direct picture live and forwards unresolved ids on History/proposed", () => {
     const elements = elementIndex([{ elementId: 101, uniqueId: "uid-101" }]);
     const req = sceneFocusRequest([101, 202], false, 10, "meshes");
-    const ask = sceneQuestion("doc-a" as DocumentKey, 5, req, elements, null, OBSERVED);
+    expect(sceneQuestion("doc-a" as DocumentKey, 5, req, elements, null, OBSERVED)).toEqual({
+      kind: "direct",
+      document: "doc-a",
+      revision: 5,
+      request: req,
+    });
+
+    const ask = sceneQuestion("doc-a" as DocumentKey, 5, req, elements, "pt-1", OBSERVED);
     expect(ask).not.toBeNull();
     expect(ask!.kind).toBe("query");
     const scene = (ask as Extract<NonNullable<typeof ask>, { kind: "query" }>).request.question
@@ -87,13 +94,13 @@ describe("crossing geometry & pin contract", () => {
     expect(scene.focus.map((f) => f.subjectUniqueId)).toEqual(["uid-101"]);
     expect(scene.unresolvedElementIds).toEqual([202]);
 
-    // Even when ALL element IDs are unresolved, the ask is still forwarded (never silently null).
+    // Even when ALL element IDs are unresolved on a dated ask, it is still forwarded (never silently null).
     const allMissing = sceneQuestion(
       "doc-a" as DocumentKey,
       5,
       sceneFocusRequest([303], false, 10, "overview"),
       elements,
-      null,
+      "pt-1",
       OBSERVED,
     );
     expect(allMissing).not.toBeNull();

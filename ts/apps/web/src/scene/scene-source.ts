@@ -1,13 +1,12 @@
 /**
- * One scene source per selection. Web captures nothing — it asks the host one question (`space.query`)
- * or fetches one immutable digest (`digest`), and keys decoded scene bytes strictly by the host-returned
- * `PictureRef.id` SHA-256 in the bounded `sceneCache` (512 MB / 32 scenes).
- *
- * The host owns live acquisition, bounded slice continuation, and History saved answers; the browser
- * never invokes `revit.detail.space-scene` directly and never caches receipt maps across openings.
+ * One scene source per selection. Live observed pictures call `revit.detail.space-scene` directly
+ * (`kind: "direct"`, single-read PSC1 into `HeavyReadCache`, matching main's picture path); History
+ * points, proposed designs, crossings and Pea ask `space.query` (`kind: "query"`). Decoded scene
+ * bytes are keyed strictly by the host-returned `PictureRef.id` SHA-256 in the bounded `sceneCache`
+ * (512 MB / 32 scenes).
  */
 import { useMemo, useSyncExternalStore } from "react";
-import type { DocumentBasisRef } from "@pe/host-contracts/agent";
+import type { DocumentBasisRef, DocumentKey } from "@pe/host-contracts/agent";
 import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
 import {
   HostCallError,
@@ -52,6 +51,12 @@ export const askSpace = (request: SpaceAsk, signal?: AbortSignal) =>
 
 export type SceneAsk =
   | { readonly kind: "digest"; readonly id: string }
+  | {
+      readonly kind: "direct";
+      readonly document: DocumentKey;
+      readonly revision: string | number;
+      readonly request: SceneFocusRequest;
+    }
   | {
       readonly kind: "query";
       /** Live revision or History point — included only to re-ask the host when model state advances. */
@@ -102,11 +107,19 @@ const PENDING: Snapshot = { state: "pending" };
 /** Transient Revit queue busy (`revit.busy`) backs off 1 s -> 15 s while subscribed. */
 const BUSY_RETRY_FIRST_MS = 1_000;
 const BUSY_RETRY_CEILING_MS = 15_000;
+const LIVE_OBSERVED: PicturedSelection = {
+  origin: "observed",
+  intent: "live",
+  point: null,
+  alternative: null,
+  laterEvidence: [],
+};
 const isRevitBusy = (error: unknown) =>
   error instanceof HostCallError &&
   (error.problem?.code === "revit.busy" ||
     error.problem?.problem === "revit.busy" ||
     error.problem?.kind === "revit.busy" ||
+    error.problem?.kind === "BridgeBusy" ||
     (error.status === 503 && /\bbusy\b/i.test(error.message)));
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((done, fail) => {
@@ -117,10 +130,13 @@ const sleep = (ms: number, signal: AbortSignal) =>
   });
 
 const sources = new Map<string, Source>();
+const directReceipts = new Map<string, PictureRef>();
 const identity = (ask: SceneAsk) =>
   ask.kind === "digest"
     ? `digest:${ask.id}`
-    : JSON.stringify([SCENE_FORMAT, ask.revision, ask.request]);
+    : ask.kind === "direct"
+      ? JSON.stringify([SCENE_FORMAT, "direct", ask.document, ask.revision, ask.request])
+      : JSON.stringify([SCENE_FORMAT, ask.revision, ask.request]);
 
 async function fetchScene(id: string, signal: AbortSignal): Promise<Decoded> {
   if (!SHA256.test(id)) throw Error("Scene id must be a SHA-256 artifact id");
@@ -138,11 +154,11 @@ async function fetchScene(id: string, signal: AbortSignal): Promise<Decoded> {
   return sceneCache.putDecoded(id, { metadata, positions: meshes.positions, meshes });
 }
 
-async function askWhileBusy(request: SpaceAsk, signal: AbortSignal) {
+async function retryWhileBusy<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
   for (let delay = BUSY_RETRY_FIRST_MS; ; delay = Math.min(BUSY_RETRY_CEILING_MS, delay * 2)) {
     signal.throwIfAborted();
     try {
-      return await askSpace(request, signal);
+      return await run();
     } catch (error) {
       if (!isRevitBusy(error)) throw error;
       await sleep(delay, signal);
@@ -170,6 +186,15 @@ class Source {
           omissions: [],
           selection: null,
         };
+        if (this.current.state !== "ready" || this.current.data !== data)
+          this.current = { state: "ready", data, receipt };
+        return this.current;
+      }
+    }
+    if (this.ask.kind === "direct") {
+      const receipt = directReceipts.get(this.key);
+      const data = receipt ? sceneCache.getDecoded<Decoded>(receipt.id) : undefined;
+      if (receipt && data) {
         if (this.current.state !== "ready" || this.current.data !== data)
           this.current = { state: "ready", data, receipt };
         return this.current;
@@ -209,9 +234,36 @@ class Source {
   private async resolve(signal: AbortSignal): Promise<PictureRef> {
     if (this.ask.kind === "digest")
       return { id: this.ask.id, observationIds: null, basis: null, omissions: [], selection: null };
+    if (this.ask.kind === "direct") {
+      const cached = directReceipts.get(this.key);
+      if (cached) return cached;
+      await Promise.resolve();
+      const ask = this.ask;
+      const result = await retryWhileBusy(
+        () =>
+          callHostRpc(
+            "revit.detail.space-scene",
+            { ...ask.request, picture: true },
+            { documentKey: ask.document, signal },
+          ),
+        signal,
+      );
+      const receipt: PictureRef = {
+        id: result.id,
+        observationIds: null,
+        basis: null,
+        omissions: [],
+        selection: LIVE_OBSERVED,
+      };
+      directReceipts.delete(this.key);
+      directReceipts.set(this.key, receipt);
+      if (directReceipts.size > 32) directReceipts.delete(directReceipts.keys().next().value!);
+      return receipt;
+    }
     // Let selection replacement release the previous subscription before the host may ask Revit.
     await Promise.resolve();
-    const result = await askWhileBusy(this.ask.request, signal);
+    const queryAsk = this.ask;
+    const result = await retryWhileBusy(() => askSpace(queryAsk.request, signal), signal);
     if (result.kind !== "scene" || !result.answer) {
       // A named gap carries its own plain reason (a design's refusal names the edit ids).
       const reason = result.gap?.["reason"];
