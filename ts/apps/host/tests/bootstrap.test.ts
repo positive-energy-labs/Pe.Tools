@@ -15,11 +15,23 @@ import {
   bootstrapInstallArgv,
   bootstrapVerifyArgv,
 } from "@pe/host-contracts/pe-revit-contract";
-import { expect } from "vite-plus/test";
+import { beforeAll, expect } from "vite-plus/test";
 import { Context, Effect, Layer } from "effect";
 import { makeRevitLaunchStep, classifyRevitCliReply } from "../src/local/contributions.ts";
 import { bootstrapEvidence, sdkEnvelope } from "../src/local/sdk-cli-step.ts";
 import { effectTest } from "./effect-test.ts";
+
+// --root redirects Addins, but Windows still uses a machine-wide Revit census and
+// the user's known folders for signing. Keep routine runs off that desktop.
+const bootstrapTest = effectTest.skipIf(process.platform !== "linux", "Linux scratch CLI");
+beforeAll(() => {
+  const prior = process.env.PeDevSignDisabled;
+  process.env.PeDevSignDisabled = "true";
+  return () => {
+    if (prior === undefined) delete process.env.PeDevSignDisabled;
+    else process.env.PeDevSignDisabled = prior;
+  };
+});
 
 const config = {
   sourceRoot: resolve(import.meta.dirname, "../../../.."),
@@ -27,7 +39,7 @@ const config = {
   revitState: { kind: "machine" },
 } as const;
 
-effectTest("bootstrap verifies only the installed year and root and detects damaged bytes", () =>
+bootstrapTest("bootstrap verifies only the installed year and root and detects damaged bytes", () =>
   Effect.gen(function* () {
     const root = mkdtempSync(join(process.env.PE_TEST_HOME_ROOT!, "bootstrap-"));
     const year = "2025";
@@ -62,7 +74,7 @@ effectTest("bootstrap verifies only the installed year and root and detects dama
     expect(damaged.exitCode).toBe(3);
     expect(classify(verify, damaged)).toBe("failed");
     expect(bootstrapEvidence(verify, damaged)?.kind).toBe("repairable");
-    if (process.platform === "linux" && process.getuid?.() !== 0) {
+    if (process.getuid?.() !== 0) {
       chmodSync(file, 0);
       const unreadable = yield* read(verify);
       expect(unreadable.exitCode).toBe(3);
@@ -71,7 +83,7 @@ effectTest("bootstrap verifies only the installed year and root and detects dama
   }),
 );
 
-effectTest(
+bootstrapTest(
   "the journal aligns a missing bootstrap and verifies a repeat install",
   () =>
     Effect.gen(function* () {

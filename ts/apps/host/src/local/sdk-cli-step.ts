@@ -214,7 +214,7 @@ export function bootstrapEvidence(args: readonly string[], value: unknown) {
     args.indexOf("--year") !== args.lastIndexOf("--year") ||
     args.indexOf("--root") !== args.lastIndexOf("--root") ||
     (args.includes("--root") && (!root || !isAbsolute(root))) ||
-    (verb !== "verify" && verb !== "install" && verb !== "remove")
+    (verb !== "verify" && verb !== "install")
   )
     return null;
 
@@ -255,8 +255,7 @@ export function bootstrapEvidence(args: readonly string[], value: unknown) {
   }
 
   const [action] = result.actions;
-  const noChange =
-    effect?.state === "not-sent" && (verb === "remove" || action?.status === "already-current");
+  const noChange = effect?.state === "not-sent" && action?.status === "already-current";
   if (
     result.verb !== verb ||
     exitCode !== 0 ||
@@ -267,9 +266,8 @@ export function bootstrapEvidence(args: readonly string[], value: unknown) {
     action.year !== Number(year) ||
     !isAbsolute(action.dest) ||
     relative(directory, dirname(action.dest)) ||
-    (verb === "install"
-      ? action.op !== "copy" || !["installed", "already-current"].includes(action.status)
-      : action.op !== "delete" || action.status !== "removed")
+    action.op !== "copy" ||
+    !["installed", "already-current"].includes(action.status)
   )
     return null;
   return { kind: "ok" as const, directory, binary };

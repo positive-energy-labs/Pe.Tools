@@ -23,7 +23,7 @@ const toBootstrapRefused = (error: unknown): Refused =>
     ? error
     : bootstrapRefused(error instanceof Error ? error.message : String(error));
 
-/** The SDK owns its installation directory; never reproduce its filenames or infer a destination. */
+/** Derive the directory from the SDK-reported base and year. Install must confirm it via action.dest. */
 async function readBootstrapInstallation(year: string, config: SdkCliLaunchConfig, root?: string) {
   const argv = bootstrapVerifyArgv({ year, root });
   // effect-edge: island, phase 5
