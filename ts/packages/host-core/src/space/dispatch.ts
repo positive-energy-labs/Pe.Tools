@@ -42,9 +42,11 @@ import {
 } from "./replay.ts";
 
 // Replaying the prefix on every small slice turned a 24.8 s Chadds read into 240.3 s.
-// Give a picture one minute of uncached context work first. SceneSliceClock excludes
-// setup and staging, so this is not a wall-clock bound on the Revit hold.
-const FIRST_PICTURE = { sliceMaxMilliseconds: 60_000 };
+// Give the first read of a picture the J6 element budget and one minute of uncached
+// context. Native checks limits at context candidates. Cold focus misses count toward
+// the element limit, but focus, setup, warm replay and staging are outside the clock.
+// Neither limit interrupts focus or bounds the full Revit hold.
+const FIRST_PICTURE = { sliceMaxElements: 800, sliceMaxMilliseconds: 60_000 };
 const SHORT_SLICE = { sliceMaxElements: 64, sliceMaxMilliseconds: 4_000 };
 const MAX_ACQUISITION_SLICES = 32;
 const MAX_ACQUISITION_ROUNDS = 4;
@@ -148,7 +150,7 @@ const acquire = Effect.fn("Space.acquire")(function* (
   open: FleetDocument,
   request: CaptureRequest,
   supersedes: readonly string[],
-  picture: boolean,
+  pictureRound: number | null,
 ) {
   const read = yield* RevitRead;
   /** The captures this acquisition committed: the only ones it may vouch for as read now. */
@@ -161,7 +163,7 @@ const acquire = Effect.fn("Space.acquire")(function* (
         via: null,
         request: {
           ...request,
-          ...(picture && slice === 0 ? FIRST_PICTURE : SHORT_SLICE),
+          ...(pictureRound === 0 && slice === 0 ? FIRST_PICTURE : SHORT_SLICE),
         },
         target: { kind: "document", ...open.act, session: open.sessionId },
       })
@@ -169,7 +171,7 @@ const acquire = Effect.fn("Space.acquire")(function* (
     // The projected scene's work describes replay. Keep the actual native holds here,
     // including any completed slices of a subsequently cancelled picture.
     const work = answer.body.scene?.work;
-    if (picture && work)
+    if (pictureRound !== null && work)
       yield* Effect.logInfo(
         `space.picture context=${request.contextRepresentation} slice=${slice + 1} totalMs=${work.cumulativeApiHoldMilliseconds} longestMs=${work.longestApiHoldMilliseconds}`,
       );
@@ -336,7 +338,12 @@ const askLive = Effect.fn("Space.askLive")(function* (
     if (!conflict && attempted.has(key)) return current;
     attempted.add(key);
     if (conflict) repaired = true;
-    for (const id of yield* acquire(open, capture, conflict ?? [], input.question.kind === "scene"))
+    for (const id of yield* acquire(
+      open,
+      capture,
+      conflict ?? [],
+      input.question.kind === "scene" ? round : null,
+    ))
       acquired.add(id);
     current = yield* ask(false);
   }

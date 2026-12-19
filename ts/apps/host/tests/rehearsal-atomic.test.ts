@@ -15,6 +15,7 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
   const stateRoot = mkdtempSync(join(tmpdir(), "pe-rehearsal-crash-"));
   const human = mintContext({ kind: "human", via: "local" });
   const rehearsalRunId = crypto.randomUUID();
+  let answeredRun = rehearsalRunId;
   const issued: unknown[] = [];
   let host: Awaited<ReturnType<typeof bootSpaceHost>> | undefined;
   try {
@@ -39,7 +40,7 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
         if (key === "rehearsal.native-run")
           return rehearsalOutcome(
             {
-              run: rehearsalRunId,
+              run: answeredRun,
               alternative,
               recipeSha256: "a".repeat(64),
               documentKey: DOC,
@@ -98,7 +99,7 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
         {
           key: "rehearsal.run",
           request: {
-            run: rehearsalRunId,
+            run: answeredRun,
             alternative,
             kind: "placement-commit",
             placement: { level },
@@ -119,6 +120,70 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
     mutate.run("$.recipeSha256", "a".repeat(64), rehearsalRunId);
     mutate.run("$.placement", null, rehearsalRunId);
     expect((await build({})).text).toContain("rehearsal.recipe-unknown");
+    // Keep an older confirmed run underneath the one whose placement is absent.
+    answeredRun = crypto.randomUUID();
+    const newer = await replay("Level 9");
+    expect(newer.status, newer.text).toBe(200);
+    db.prepare(
+      "UPDATE kv SET value=json_remove(value, '$.placement') WHERE ns='rehearsal_run' AND key=?",
+    ).run(answeredRun);
+    const readTimeline = () =>
+      host!.http("/pe/reads/value", { read: "shell.timeline", args: { document: DOC } }, human);
+    const timeline = await readTimeline();
+    expect(timeline.status, timeline.text).toBe(200);
+    expect(timeline.json.value.events).toContainEqual(
+      expect.objectContaining({
+        kind: "alternative-fork",
+        target: expect.objectContaining({
+          evidence: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "rehearsal",
+              subject: answeredRun,
+              state: "confirmed",
+            }),
+          ]),
+        }),
+      }),
+    );
+    const compare = () =>
+      host!.http(
+        "/call",
+        {
+          key: "decision.compare",
+          request: {
+            document: DOC,
+            left: { kind: "alternative", alternativeId: alternative.id, revision: 0 },
+            right: { kind: "live" },
+          },
+        },
+        human,
+      );
+    const comparison = await compare();
+    expect(comparison.status, comparison.text).toBe(200);
+    expect(comparison.json.left.rehearsals).toMatchObject([
+      { run: answeredRun, answering: true },
+      { run: rehearsalRunId, answering: false },
+    ]);
+    const before = host.wire.count();
+    expect((await build({ rehearsalRunId: answeredRun })).text).toContain(
+      "rehearsal.recipe-unknown",
+    );
+    expect(host.wire.count()).toBe(before);
+    // Malformed evidence must never silently select the older confirmed rehearsal.
+    mutate.run("$.placement", "invalid", answeredRun);
+    const broken = await compare();
+    expect(broken.status, broken.text).toBe(200);
+    expect(broken.json.left.side.rehearsalStanding).toBeNull();
+    expect(broken.json.left.rehearsals).toMatchObject([{ run: rehearsalRunId, answering: false }]);
+    const remaining = await readTimeline();
+    expect(remaining.status, remaining.text).toBe(200);
+    expect(remaining.json.value.events).toContainEqual(
+      expect.objectContaining({
+        kind: "alternative-fork",
+        target: expect.objectContaining({ id: alternative.id, evidence: [] }),
+      }),
+    );
+    expect((await build({ rehearsalRunId: answeredRun })).text).toContain("rehearsal.unknown");
     mutate.run("$.run", crypto.randomUUID(), rehearsalRunId);
     expect((await build({})).text).toContain("rehearsal.unknown");
     expect(issued).toHaveLength(1);

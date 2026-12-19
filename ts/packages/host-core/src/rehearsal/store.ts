@@ -91,8 +91,10 @@ export interface RevisionRehearsals {
   readonly alternative: RehearsalAlternative;
   /** The revision's pinned recipe; null before any run of it was kept. */
   readonly recipeSha256: string | null;
-  /** The newest `confirmed` run of this revision; null when none has earned it. */
+  /** The newest confirmed run, unless an unreadable newer entry obscures it. */
   readonly rehearsal: RehearsalRun | null;
+  /** The answering run, or the latest known incident when none answers. */
+  readonly standing: RehearsalRun | null;
   readonly runs: ReadonlyArray<RehearsalRun>;
 }
 
@@ -162,7 +164,8 @@ const recipeConflict = (
 /** A run row as stored: its region is its own row, written once the capture is stored. */
 const storedRunSchema = rehearsalRunBaseSchema
   .omit({ observationId: true })
-  .extend({ placement: rehearsedPlacementSchema.nullable() })
+  // An outcome can stand as history without giving a build any placement authority.
+  .extend({ placement: rehearsedPlacementSchema.nullish() })
   .superRefine(checkSavedFileInvariant);
 const storedRun = (db: CoreDb, run: string): StoredRehearsal | undefined => {
   const value = readKv(db, NS_RUN, run);
@@ -176,7 +179,10 @@ const storedRun = (db: CoreDb, run: string): StoredRehearsal | undefined => {
   const parsed = storedRunSchema.safeParse(raw);
   if (!parsed.success || parsed.data.run !== run) return undefined;
   const { placement, ...row } = parsed.data;
-  return { run: { ...row, observationId: readKv(db, NS_REGION, run) ?? null }, placement };
+  return {
+    run: { ...row, observationId: readKv(db, NS_REGION, run) ?? null },
+    placement: placement ?? null,
+  };
 };
 const runOf = (db: CoreDb, run: string) => storedRun(db, run)?.run;
 const createdOf = (db: CoreDb, run: string): TrialElements | undefined => {
@@ -252,7 +258,11 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
         const pins = pinned === null && normalized.restoration.opened;
         tx.insert(historyKv)
           .values([
-            { ns: NS_RUN, key: normalized.run, value: JSON.stringify({ ...row, placement }) },
+            {
+              ns: NS_RUN,
+              key: normalized.run,
+              value: JSON.stringify(placement ? { ...row, placement } : row),
+            },
             { ns: NS_CREATED, key: normalized.run, value: JSON.stringify(validCreated.data) },
             {
               ns: NS_ALT,
@@ -348,10 +358,10 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
     read("Rehearsal lookup failed", (db) => Option.fromUndefinedOr(createdOf(db, run)));
 
   const ofRevision = (alternative: RehearsalAlternative) =>
-    read("Rehearsal lookup failed", (db): RevisionRehearsals | Refused => {
+    read("Rehearsal lookup failed", (db): RevisionRehearsals => {
       const head = altHead(alternative);
       const index = db
-        .select({ value: historyKv.value })
+        .select({ key: historyKv.key, value: historyKv.value })
         .from(historyKv)
         .where(
           and(
@@ -361,27 +371,19 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
           ),
         )
         .orderBy(desc(historyKv.key))
-        .all();
-      // A broken index entry must never promote an older rehearsal to current.
-      const runs: RehearsalRun[] = [];
-      for (const { value } of index) {
-        const run = runOf(db, value);
-        if (!run || altKey(run.alternative) !== altKey(alternative))
-          return refused(
-            "rehearsal.unavailable",
-            503,
-            "Rehearsal history has an unreadable or unrelated run.",
-          );
-        runs.push(run);
-      }
+        .all()
+        .map(({ key, value }) => {
+          const run = runOf(db, value);
+          return run && key === altHead(run.alternative) + padSeq(run.seq) ? run : null;
+        });
+      // Discard incompatible rows from history, but stop the search for the current
+      // rehearsal at the first gap. Otherwise an older confirmation could take its place.
+      const rehearsal = index.find((run) => !run || run.state === "confirmed") ?? null;
+      const standing = rehearsal ?? index[0] ?? null;
+      const runs = index.filter((run) => run !== null);
       const recipeSha256 = readKv(db, NS_PIN, altKey(alternative)) ?? null;
-      const rehearsal = runs.find((r) => r.state === "confirmed") ?? null;
-      return { alternative, recipeSha256, rehearsal, runs };
-    }).pipe(
-      Effect.flatMap((result) =>
-        result instanceof Refused ? Effect.fail(result) : Effect.succeed(result),
-      ),
-    );
+      return { alternative, recipeSha256, rehearsal, standing, runs };
+    });
 
   const recordIncident = Effect.fn("RehearsalOutcomes.recordIncident")(function* (
     incident: RehearsalBindingIncidentRecord,
