@@ -187,6 +187,18 @@ export class ActivityHistory {
   }
 }
 
+/** Insertion order shows eviction, never a complete time horizon. */
+export function activityEvicted(db: CoreDb) {
+  const first = db
+    .select({ key: kv.key })
+    .from(kv)
+    .where(privateRows)
+    .orderBy(kv.key)
+    .limit(1)
+    .get();
+  return first !== undefined && first.key > keyOf(1);
+}
+
 /** Strip titles inside SQLite, then validate the title-free projection. Only overlapping rows
  * cross into the reader. Idle and locked rows are exclusion evidence. */
 export function readActivity(db: CoreDb, fromMs: number, toMs: number) {

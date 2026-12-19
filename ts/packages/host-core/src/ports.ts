@@ -271,6 +271,8 @@ export class HostConfig extends Context.Service<
 /* ── 7. HostContributions: what a shell adds ──────────────────────────────────────────────── */
 /** Value carried by `RequestIdentity`: who crossed the door, under which request, and whether writes are forbidden. */
 export interface RequestIdentityValue {
+  /** Positive local initiation evidence from the desktop transport. Never inferred from a proxy hop. */
+  readonly localOwner?: true;
   readonly requestId: string;
   readonly caller: Caller;
   readonly readOnly: boolean;

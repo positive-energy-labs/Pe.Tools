@@ -330,9 +330,16 @@ export const coreRequestIdentityMiddleware = (
               403,
             );
           }
+          const localTerminal =
+            verified.kind === "absent" &&
+            ctxCaller.kind === "human" &&
+            ctxCaller.via === "cli" &&
+            ctxCaller.device === undefined &&
+            ctxCaller.login === undefined;
           const ctxId: RequestIdentityValue = {
             requestId: randomUUID(),
             caller: ctxCaller,
+            ...(localTerminal ? { localOwner: true } : {}),
             readOnly: false,
           };
           return yield* Effect.provideService(handler, RequestIdentity, ctxId);
@@ -439,7 +446,9 @@ export const coreRequestIdentityMiddleware = (
         const isClientReadOnly = verified.kind === "person" && verified.role === "client";
         const isPea = verified.kind === "agent";
         const ownNavigation =
-          navigation && ["same-origin", "none", undefined].includes(flatHeaders["sec-fetch-site"]);
+          directLoopback &&
+          navigation &&
+          ["same-origin", "none", undefined].includes(flatHeaders["sec-fetch-site"]);
         const maybeSetBrowserCookie = (res: Response.HttpServerResponse) => {
           if (!isPea && !isClientReadOnly && ownNavigation && !pathname.startsWith("/pages")) {
             const existing = readCookieValue(flatHeaders.cookie, browserCookieName);
@@ -491,6 +500,7 @@ export const coreRequestIdentityMiddleware = (
             const browserHuman: RequestIdentityValue = {
               requestId: randomUUID(),
               caller: { kind: "human", via: "local" },
+              localOwner: true,
               readOnly: false,
             };
             return yield* Effect.provideService(handler, RequestIdentity, browserHuman);

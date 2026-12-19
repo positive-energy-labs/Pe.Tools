@@ -73,6 +73,23 @@ export const recordOf = (db: CoreDb, id: string) => {
   return row ? syncOccurrenceSchema.parse(JSON.parse(row.value)) : undefined;
 };
 
+/** The UUID-keyed occurrence is authoritative even when its publication has expired.
+ * Import normalizes Revit time to ISO UTC. No fact sequence or import date scopes this read. */
+export function datedSyncs(db: CoreDb, fromMs: number, toMs: number) {
+  return db
+    .select({ id: kv.key, value: kv.value })
+    .from(kv)
+    .where(eq(kv.ns, NS_RECORD))
+    .orderBy(kv.key)
+    .all()
+    .flatMap(({ id, value }) => {
+      const record = syncOccurrenceSchema.parse(JSON.parse(value));
+      const at = Date.parse(record.at);
+      if (record.id !== id || !Number.isSafeInteger(at)) throw Error("Invalid sync occurrence");
+      return at >= fromMs && at < toMs ? [{ record, at }] : [];
+    });
+}
+
 /** Every imported sync of one document, oldest first. */
 export const listSyncOccurrences = Effect.fn("SyncHandoff.list")(function* (document: DocumentKey) {
   const authority = yield* AuthorityDb;
