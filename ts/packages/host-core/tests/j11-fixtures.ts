@@ -39,18 +39,3 @@ export const converted = (documentKey: string): PlacementBuild.Res.Response => (
   placedUniqueIds: ["duct-321", "elbow-322"],
   report: PLACEMENT_REPORT,
 });
-
-export const lateBlocker = (documentKey: string): PlacementBuild.Res.Response => ({
-  ...converted(documentKey),
-  state: "refused",
-  replaceable: false,
-  draftRetained: true,
-  failureKind: "collision",
-  reason: "BLOCKED by late pipe",
-  blocker: "Pipe 509",
-  jointsVerified: false,
-  clearanceVerified: false,
-  placedElementIds: [],
-  placedUniqueIds: [],
-  report: "NOT COMMITTED. Draft retained. Unrelated PEA-TK-PLACE 888 untouched.",
-});

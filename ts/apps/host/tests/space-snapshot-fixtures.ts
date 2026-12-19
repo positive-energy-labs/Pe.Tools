@@ -23,7 +23,7 @@ export const DOC = documentKeySchema.parse("doc-space-offline");
 export const LINK = "doc-space-offline-link";
 export const FENCE = { incarnationId: "inc-sp", openId: "open-sp-1", keyEpoch: 1 };
 /** The link's own opening: a loaded link is its own roster row, never the host's opening. */
-export const LINK_FENCE = {
+const LINK_FENCE = {
   incarnationId: FENCE.incarnationId,
   openId: "open-sp-link",
   keyEpoch: 1,
