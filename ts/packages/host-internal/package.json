@@ -5,7 +5,6 @@
   "type": "module",
   "exports": {
     "./native-declaration": "./src/native-declaration.ts",
-    "./native-evidence": "./src/native-evidence.ts",
     "./firm-file": "./src/firm-file.ts",
     "./settings-files": "./src/settings-files.ts",
     "./target-homes": "./src/target-homes.ts",
