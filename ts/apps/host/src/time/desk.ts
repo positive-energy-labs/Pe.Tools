@@ -72,7 +72,7 @@ function localOwner(identity: RequestIdentityValue) {
 }
 /** Drafting, editing and acceptance are the person's own acts in their desktop browser. A local
  * terminal, an agent shell or Pea cannot accept on their behalf. */
-function localBrowser(identity: RequestIdentityValue) {
+export function localBrowser(identity: RequestIdentityValue) {
   const { caller } = identity;
   if (localOwner(identity) === undefined && caller.kind === "human" && caller.via === "local")
     return;
@@ -83,12 +83,12 @@ function localBrowser(identity: RequestIdentityValue) {
   );
 }
 
-function digestOf(draft: Omit<TimeDraft, "digest">) {
+export function digestOf(draft: Omit<TimeDraft, "digest">) {
   const { day, zone, revision, entries, contextIds } = draft;
   return sha256Hex(canonicalRouteInput({ day, zone, revision, entries, contextIds }));
 }
 
-function dayState(db: CoreDb, day: string, zone: string): TimeDayState {
+export function dayState(db: CoreDb, day: string, zone: string): TimeDayState {
   const acceptance = latestAcceptance(db, day) ?? null;
   return {
     day,
@@ -167,27 +167,10 @@ const fromDelivery = <A>(call: () => Promise<A>) =>
         : deliveryFailed(),
   });
 
-export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
-  /** Entries whose one send is under way in this Host. A lookup waits for its answer. */
-  const sending = new Set<string>();
-  const read = <A>(f: (db: CoreDb) => Sync<A | Refused>) =>
-    authority.read(f).pipe(
-      Effect.mapError(unavailable),
-      Effect.flatMap((a) => (a instanceof Refused ? Effect.fail(a) : Effect.succeed(a as A))),
-    );
-  const tx = <A>(label: string, f: (db: CoreDb) => Sync<A | Refused>) =>
-    authority.tx(label, f).pipe(
-      Effect.mapError(unavailable),
-      Effect.flatMap((a) => (a instanceof Refused ? Effect.fail(a) : Effect.succeed(a as A))),
-    );
-  const admit = (refusal: Refused | undefined) => (refusal ? Effect.fail(refusal) : Effect.void);
-
-  /** Every page of one frozen read. A change mid-read restarts from the first page; three
-   * changes in a row refuse. A refusal or outage is never an empty day. */
-  const readAll = Effect.fn("Time.readActivity")(function* (window: {
-    fromMs: number;
-    toMs: number;
-  }) {
+/** Every page of one frozen read. A change mid-read restarts from the first page; three changes in
+ * a row refuse. A refusal or outage is never an empty day. */
+export const readWholeWindow = (readActivity: TimeDeskPorts["readActivity"]) =>
+  Effect.fn("Time.readActivity")(function* (window: { fromMs: number; toMs: number }) {
     for (let attempt = 0; attempt < 3; attempt++) {
       const rows: Page["rows"] = [];
       let first: Page | undefined;
@@ -218,6 +201,23 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
       "Activity kept changing while the draft was read. Try again.",
     );
   });
+
+export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
+  /** Entries whose one send is under way in this Host. A lookup waits for its answer. */
+  const sending = new Set<string>();
+  const read = <A>(f: (db: CoreDb) => Sync<A | Refused>) =>
+    authority.read(f).pipe(
+      Effect.mapError(unavailable),
+      Effect.flatMap((a) => (a instanceof Refused ? Effect.fail(a) : Effect.succeed(a as A))),
+    );
+  const tx = <A>(label: string, f: (db: CoreDb) => Sync<A | Refused>) =>
+    authority.tx(label, f).pipe(
+      Effect.mapError(unavailable),
+      Effect.flatMap((a) => (a instanceof Refused ? Effect.fail(a) : Effect.succeed(a as A))),
+    );
+  const admit = (refusal: Refused | undefined) => (refusal ? Effect.fail(refusal) : Effect.void);
+
+  const readAll = readWholeWindow(readActivity);
 
   /** Delivery needs a configured gateway. The adapter then refuses any The Current that does not
    * advertise keyed proposals with atomic person and editable-week checks (tc-key.md). */
@@ -271,6 +271,7 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
           entries,
           contextIds: [],
           initial: entries,
+          assist: null,
         };
         writeDraft(db, { ...body, digest: digestOf(body) });
         return dayState(db, day, zone);

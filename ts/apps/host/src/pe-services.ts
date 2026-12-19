@@ -83,6 +83,7 @@ import { createPluginsHandler } from "./plugins-handler.ts";
 import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
 import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { configuredApertureGateway } from "./aperture-gateway.ts";
+import { boundPrivateProcessor, timeAssist } from "./time/assist.ts";
 import { timeDesk } from "./time/desk.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
 import {
@@ -571,6 +572,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       authority: authorityDb,
       readActivity,
       gateway: configuredApertureGateway,
+    }),
+    timeAssist: timeAssist({
+      authority: authorityDb,
+      readActivity,
+      processor: boundPrivateProcessor,
     }),
   });
   readRuntime.resource = (request) =>

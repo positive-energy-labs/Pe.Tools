@@ -25,6 +25,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { Button, Empty, Input, OutcomeLine, Switcher } from "@pe/ui/write";
 import { peClient } from "#/host/pe-client";
+import { ProviderDraft } from "./assist";
 
 type Row = z.output<typeof shellActivity.data>["rows"][number];
 /** Structurally the band's window and reading (T3's `model.ts`): only what the draft uses. */
@@ -57,8 +58,8 @@ export interface ActivityDraftProps {
   readonly select: (mark: string | null) => void;
 }
 
-type Problem = { status: number; code: string | null; message: string };
-type Answer<T> = { ok: true; value: T } | { ok: false; problem: Problem };
+export type Problem = { status: number; code: string | null; message: string };
+export type Answer<T> = { ok: true; value: T } | { ok: false; problem: Problem };
 type TimeRoute =
   | "time.day"
   | "time.draft"
@@ -66,10 +67,13 @@ type TimeRoute =
   | "time.accept"
   | "time.propose.inspect"
   | "time.propose"
-  | "time.propose.status";
+  | "time.propose.status"
+  | "time.assist.check"
+  | "time.assist"
+  | "time.assist.cancel";
 
 /** One door for every time route. A refusal keeps its code and fixed words; nothing else. */
-async function send<T>(
+export async function send<T>(
   id: TimeRoute,
   body: unknown,
   schema: z.ZodType<T>,
@@ -347,6 +351,21 @@ function DayDraft(props: {
             dirty={dirty || outdated}
             rebuild={() => void build(draft.digest)}
           />
+          <ProviderDraft
+            day={day}
+            zone={zone}
+            draft={draft}
+            blocked={
+              outdated
+                ? "Load the current draft first"
+                : dirty
+                  ? "Save or discard your edits first"
+                  : busy
+                    ? "Wait for the current action"
+                    : null
+            }
+            adopt={adopt}
+          />
           <table className="w-full border-collapse" data-time-entries={edits?.length ?? 0}>
             <thead className="text-ink-2">
               <tr>
@@ -476,7 +495,7 @@ function DayDraft(props: {
   );
 }
 
-function Refusal({ problem }: { problem: Problem }) {
+export function Refusal({ problem }: { problem: Problem }) {
   return (
     <div data-time-refusal={problem.code ?? problem.status}>
       <OutcomeLine kind="refused" text={problem.message} />

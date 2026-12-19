@@ -102,6 +102,36 @@ export const timeEvidenceSchema = z.strictObject({
   hostFacts: z.enum(["retained-only", "gap"]),
 });
 
+/** The verified private processor, exactly as p3's trusted plugin seam names it
+ * (wave/T1/p3/private-contract.md). The approval id is a version of that binding, never a
+ * credential: any change to provider, model, origin, certificate or verification changes it. */
+export const timeAssistDestinationSchema = z.strictObject({
+  approvalId: digest,
+  provider: z.literal("aperture-claude"),
+  model: z.string().regex(/^claude-[a-zA-Z0-9._-]{1,120}$/),
+  endpointOrigin: z
+    .string()
+    .max(256)
+    .refine((value) => {
+      const url = URL.parse(value);
+      return url?.protocol === "https:" && url.origin === value;
+    }, "One exact HTTPS origin"),
+  expiresAtMs: ms,
+});
+
+/** What the person approved for one provider-assisted draft, kept only in this private store.
+ * The draft keeps it through edits; a local rebuild clears it. */
+export const timeDraftAssistSchema = z.strictObject({
+  ...timeAssistDestinationSchema.shape,
+  promptVersion: z.string().min(1).max(64),
+  /** sha256 of the exact prompt sent. */
+  inputDigest: digest,
+  /** Context ids the prompt carried: the stored selection of the revision the person approved. */
+  contextIds: z.array(z.uuid()).max(40),
+  /** Foreground intervals beyond the prompt's bound; their time could not be cited. */
+  intervalsOmitted: z.int().nonnegative(),
+});
+
 export const timeDraftSchema = z.strictObject({
   day,
   zone,
@@ -114,6 +144,8 @@ export const timeDraftSchema = z.strictObject({
   contextIds: z.array(z.uuid()).max(40),
   /** The Host's first draft, kept so acceptance can count corrections without a diff store. */
   initial: z.array(timeDraftEntrySchema).max(64),
+  /** Set when a verified private processor drafted `initial`; null for a local draft. */
+  assist: timeDraftAssistSchema.nullable(),
 });
 
 export const timeContextSourceSchema = z.enum([
@@ -239,6 +271,22 @@ export const timeProposeStatusResultSchema = z.strictObject({
   state: timeDayStateSchema,
 });
 
+/** Provider-assisted drafting. Local-browser only, never discoverable, never automatic. */
+export const timeAssistCheckSchema = z.strictObject({});
+export const timeAssistCheckResultSchema = z.strictObject({
+  destination: timeAssistDestinationSchema.nullable(),
+});
+/** One explicit use: the person saw `approved` and asked for this one call. The Host takes the
+ * evidence window and the context selection from the stored revision `replace`, never from here. */
+export const timeAssistRequestSchema = z.strictObject({
+  day,
+  zone,
+  replace: digest,
+  approved: timeAssistDestinationSchema,
+});
+export const timeAssistCancelSchema = z.strictObject({ day });
+export const timeAssistCancelResultSchema = z.strictObject({ cancelled: z.boolean() });
+
 export const timeContextStageSchema = z.strictObject({
   day,
   items: z.array(z.strictObject(contextItemInput)).min(1).max(40),
@@ -277,3 +325,5 @@ export type TimeDestination = z.output<typeof timeDestinationSchema>;
 export type TimeOutcome = z.output<typeof timeOutcomeSchema>;
 export type TimeOutboxRow = z.output<typeof timeOutboxRowSchema>;
 export type TimeReceipt = z.output<typeof timeReceiptSchema>;
+export type TimeAssistDestination = z.output<typeof timeAssistDestinationSchema>;
+export type TimeDraftAssist = z.output<typeof timeDraftAssistSchema>;

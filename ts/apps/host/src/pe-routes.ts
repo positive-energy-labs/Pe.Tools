@@ -11,6 +11,7 @@ import { fileHomes, type FileHomes } from "./file-homes.ts";
 import type { SpaceServices, ThreadPresence } from "./pe-services.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
 import type { TurnElementNamesObservation, TurnElementNamesRequest } from "./turn-element-names.ts";
+import type { TimeAssist } from "./time/assist.ts";
 import type { TimeDesk } from "./time/desk.ts";
 import { hostAuthoredRefusal } from "./work-start.ts";
 
@@ -220,6 +221,8 @@ interface PeRoutesOptions {
   homesServices: Context.Context<HomesServices>;
   /** Private time drafting. Each method checks its own local-owner admission. */
   time: TimeDesk;
+  /** Provider-assisted drafting; local browser only, unavailable without a verified processor. */
+  timeAssist: TimeAssist;
 }
 
 interface PeRouteInvocation {
@@ -535,6 +538,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
       timeAnswer(options.time.propose(invocation.identity, body)),
     "time.propose.status": ({ body, invocation }) =>
       timeAnswer(options.time.status(invocation.identity, body)),
+    "time.assist.check": ({ invocation }) =>
+      timeAnswer(options.timeAssist.check(invocation.identity)),
+    "time.assist": ({ body, invocation }) =>
+      timeAnswer(options.timeAssist.draft(invocation.identity, body)),
+    "time.assist.cancel": ({ body, invocation }) =>
+      timeAnswer(options.timeAssist.cancel(invocation.identity, body)),
     "time.context.stage": ({ body, invocation }) =>
       timeAnswer(options.time.stage(invocation.identity, body)),
 
