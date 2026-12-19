@@ -29,13 +29,14 @@ export async function sendTime<T>(
   const response = await peClient.response(id, { body } as never, signal ? { signal } : undefined);
   const raw: unknown = await response.json().catch(() => null);
   if (response.ok) return { ok: true, value: schema.parse(raw) };
-  const error = (raw as { error?: unknown } | null)?.error;
+  // The browser receives a refusal as `{error: {code, message}}`, as every other work door reads it.
+  const message = (raw as { error?: { message?: unknown } } | null)?.error?.message;
   return {
     ok: false,
     problem: {
       status: response.status,
       code: response.headers.get("x-pe-refusal"),
-      message: typeof error === "string" ? error : `The Host refused (${response.status}).`,
+      message: typeof message === "string" ? message : `The Host refused (${response.status}).`,
     },
   };
 }
