@@ -483,9 +483,11 @@ effectTest(
     }),
 );
 
-for (const [transition, event, lastInput] of [
-  ["switch", { ...app, app: "Mail", pid: 19 }, 5000],
+const mail = { ...app, app: "Mail", pid: 19 };
+for (const [transition, event, lastInput, quietWindow = app] of [
+  ["switch", mail, 5000],
   ["idle onset", { kind: "idle" }, 5000],
+  ["idle onset after a quiet switch", { kind: "idle" }, 5000, mail],
   ["lock", { kind: "locked" }, 5000],
   ["stop", { kind: "stop" }, 5000],
   ["resume", app, 29500],
@@ -509,7 +511,7 @@ for (const [transition, event, lastInput] of [
           event: { kind: "active" },
           ...processId,
         });
-      for (let ms = 10000; ms <= 25000; ms += 5000) sample(ms, app, 5000);
+      for (let ms = 10000; ms <= 25000; ms += 5000) sample(ms, quietWindow, 5000);
       const first = yield* page();
       expect(first.asOfMs).toBe(fromMs + 27500);
       expect(first.next).toMatchObject({ asOfMs: first.asOfMs, trayCutoffMs: cutoff });
@@ -525,7 +527,7 @@ for (const [transition, event, lastInput] of [
       expect(fresh.rows[0]).toMatchObject({
         source: "tray",
         through: fromMs + lastInput,
-        end: event === app ? "unknown" : "ended",
+        end: event.kind === "foreground" ? "unknown" : "ended",
       });
       expect(fresh.coverage.foregroundMs).toBe(lastInput);
       if (event.kind === "idle") expect(fresh.coverage.excludedMs).toBe(25000);

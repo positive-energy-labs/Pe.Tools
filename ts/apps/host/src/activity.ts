@@ -117,12 +117,12 @@ export class ActivityHistory {
     this.#current = undefined;
   }
 
-  /** Quiet samples prove continuity, never input. Only Tray spans can still change
-   * back to the last input, or to a window switch with no subsequent input. */
+  /** Quiet samples prove continuity, never input. A window switch without input
+   * has no stored span and idle can still backdate across it to the last input. */
   trayCutoff(now: number) {
     const current = this.#current;
     if (!current || current.sampledAt > now || now - current.sampledAt > maxGapMs) return now;
-    return current.stored?.row.through ?? current.since;
+    return current.stored?.row.through ?? current.idleFloor;
   }
 
   /** The sole title-bearing boundary. Never propagate a parser error, statement or payload to logs. */

@@ -53,7 +53,7 @@ const line = (ms: number, event: Record<string, unknown> = foreground, lastInput
   });
 const dbPath = () => join(mkdtempSync(join(tmpdir(), "pe-attention-")), "pe.db");
 
-test("quiet samples hold the horizon at the last input until typing resumes or the window changes", () => {
+test("quiet samples hold the cutoff at the last input across window changes", () => {
   const db = openPeDb(dbPath());
   try {
     const history = new ActivityHistory(db);
@@ -69,7 +69,7 @@ test("quiet samples hold the horizon at the last input until typing resumes or t
     for (let ms = 35000; ms <= 50000; ms += 5000) history.line(line(ms, foreground, 29500));
     expect(horizon(52000)).toBe(29500);
     history.line(line(55000, { ...foreground, title: "Another window" }, 29500));
-    expect(horizon(56000)).toBe(55000);
+    expect(horizon(56000)).toBe(29500);
     expect(rows()).toHaveLength(1);
     expect(rows()[0]).toMatchObject({ at: start, through: start + 29500, end: "ended" });
     history.line(line(60000, { kind: "locked" }));
