@@ -2,6 +2,7 @@ import {
   type CallPolicy,
   type Command,
   type Routes,
+  shellActivity,
   callPolicies,
   capabilityPrincipals,
 } from "@pe/host-contracts/agent";
@@ -59,7 +60,12 @@ export function createPeCatalog<const Extra extends HttpReads>(
   const transport = definePeRouteApi(routes);
   const opEntry = (op: HostOperationDefinition) =>
     nativeEntry(op, productPolicies[op.key] ?? callPolicies[op.key]);
-  const valueReadInput = namedReadInput(reads.inputs);
+  if (Object.hasOwn(reads.inputs, shellActivity.key))
+    throw Error(`Product cannot declare built-in read '${shellActivity.key}'`);
+  const valueReadInput = namedReadInput({
+    [shellActivity.key]: shellActivity.input,
+    ...reads.inputs,
+  });
   const routeAxes = hostRouteAxes(
     [
       ...hostOpCatalog.filter((op) => !local.some((local) => local.key === op.key)).map(opEntry),
@@ -84,10 +90,14 @@ export function createPeCatalog<const Extra extends HttpReads>(
                     discovery: {
                       key: `route:${key}`,
                       title: key,
-                      description:
-                        discovery.namedReads && reads.help
-                          ? discovery.description + " " + reads.help
-                          : discovery.description,
+                      ...(discovery.namedReads
+                        ? { finds: ["shell.activity", "time entries", "timesheet"] }
+                        : {}),
+                      description: discovery.namedReads
+                        ? [discovery.description, shellActivity.help, reads.help]
+                            .filter(Boolean)
+                            .join(" ")
+                        : discovery.description,
                       needs: "nothing",
                       effect: "query",
                       principal: ["human", "pea"],

@@ -452,7 +452,7 @@ export const httpRoutes = {
     {
       discovery: {
         description:
-          "Publish a registered host Value. Supply read, args, subscription (any unique string) and generation (0 for a first read); the result is in value.data.",
+          "Read a registered host value. Pass {read, args} as pe_read input and use result.value.",
         namedReads: true,
       },
     },

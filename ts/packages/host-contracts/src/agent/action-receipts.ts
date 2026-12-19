@@ -258,6 +258,9 @@ const actionReceiptDefinition = receiptStates(
   retainedAttempt.extend({ target: receiptTargetSchema }),
 );
 export type ActionReceipt = z.infer<typeof actionReceiptDefinition>;
+export const actionReceiptStateSchema = z.enum(
+  actionReceiptDefinition.options.map((option) => option.shape.state.value),
+);
 export const actionReceiptSchema: z.ZodType<ActionReceipt> = actionReceiptDefinition.overwrite(
   (row) => ({ ...row, outcome: invocationOutcome(row) }),
 );
