@@ -161,8 +161,6 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
         if (key !== "revit.detail.space-scene") return null;
         const req = body as Record<string, unknown>;
         requests.push(req);
-        expect(req.sliceMaxElements).toBeGreaterThan(0);
-        expect(req.sliceMaxMilliseconds).toBeGreaterThan(0);
 
         if (req.contextRepresentation === "overview") {
           const ov = stage(host.stateDir, {
@@ -335,6 +333,18 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
       expect(requests).toHaveLength(4);
       expect(requests[1]!.uniqueIds).toEqual(["duct-focus"]);
       expect(requests[1]!.contextRepresentation).toBe("meshes");
+      // Both pictures start with one time-bounded read. Only a deferred capture pays
+      // for short continuations, each replaying the same focus and reach.
+      for (const first of requests.slice(0, 2)) {
+        expect(first.sliceMaxElements).toBeUndefined();
+        expect(first.sliceMaxMilliseconds).toBe(60_000);
+      }
+      for (const continuation of requests.slice(2))
+        expect(continuation).toEqual({
+          ...requests[1],
+          sliceMaxElements: 64,
+          sliceMaxMilliseconds: 4_000,
+        });
 
       // 3. Third ask: repeat meshes -> zero new Revit calls!
       const repeat = await call("space.query", {
