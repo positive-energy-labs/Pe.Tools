@@ -3,7 +3,6 @@ import { Option, Schema } from "effect";
 /** Pea's tool registration shared by stdio and HTTP transports. */
 import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
 import { peaProductTools } from "./pea/index.ts";
-import { isActivityCall } from "./pea/capability-tools.ts";
 import { peaAgentInstructions } from "./pea/instructions.ts";
 import { capResultText, RESULT_CAP_CHARS } from "./shared/spill.ts";
 import type { McpTool, PeaToolHost } from "./shared/tool.ts";
@@ -120,9 +119,10 @@ export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpSer
       { description: tool.description, inputSchema: tool.inputSchema },
       async (input: unknown, ctx: ServerContext): Promise<CallToolResult> => {
         const { id: requestId, signal, _meta } = ctx.mcpReq;
-        const activity = isActivityCall(input);
+        let invocation: ReturnType<McpTool["prepare"]> | undefined;
         let release: (() => void) | undefined;
         try {
+          invocation = tool.prepare(input as never);
           signal.throwIfAborted();
           const opened = await session.open({
             tool: tool.id,
@@ -143,15 +143,20 @@ export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpSer
             id = randomUUID();
             calls.set(key, id);
           }
-          const result = await tool.execute(input as never, {
+          const result = await invocation.run({
             agent: { toolCallId: id },
             // v2 moved the request id to ctx.mcpReq.id; tools still read the v1-shaped extra.requestId.
             mcp: { extra: { requestId } },
             host,
           });
-          return activity ? activityContent(result) : toContent(tool, result);
+          return invocation.mcpOutput ? activityContent(result) : toContent(tool, result);
         } catch (error) {
-          if (activity) return activityError();
+          if (!invocation)
+            return {
+              isError: true,
+              content: [{ type: "text", text: "Cannot prepare tool call." }],
+            };
+          if (invocation.mcpOutput) return activityError();
           return {
             isError: true,
             content: [

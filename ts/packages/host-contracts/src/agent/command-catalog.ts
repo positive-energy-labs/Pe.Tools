@@ -67,6 +67,7 @@ import {
   turnElementNamesObservationSchema,
   turnElementNamesRequestSchema,
 } from "./turn-element-names.ts";
+import { shellActivity } from "./shell-activity.ts";
 import { statelessReadAnswer, statelessReadRequest } from "./value.ts";
 import { workStepRequestSchema } from "./work-timeline.ts";
 import {
@@ -179,6 +180,9 @@ type DoorDependencies = { reads: readonly string[]; commands: readonly string[] 
 type DoorPolicy = CatalogAxes & {
   uses: CatalogLink["uses"] | ((dependencies: DoorDependencies) => CatalogLink["uses"]);
 };
+/** The same declarations drive named-read discovery and MCP dispatch. */
+export const builtInReads = [shellActivity] as const;
+
 type DoorDiscovery = { description: string; input?: z.ZodType; namedReads?: true };
 type DoorOptions = {
   principal?: ReturnType<typeof route>["principal"];
