@@ -1,13 +1,16 @@
 // A day's time drafted, edited and accepted beside the activity band, as the person does it: the
 // built Pe plugin and web on a built p3 (`T3CODE_PE_DIR`), real SQLite, headless Chromium with
 // trusted CDP input. Invented Tray traces and one invented staged context item in a disposable
-// root. No provider, Revit or Tray. Needs T3's `/activity` route beside this branch's draft pane.
-//   From ts/apps/host, after `pnpm --filter @pe/host build:plugin` and the checkout web build:
-//   T3CODE_PE_DIR=<built p3> node --import tsx ../../tests/e2e/time-draft.ts
+// root. No provider, Revit or Tray. Needs T3's `/activity` route with this branch's draft pane
+// mounted in it.
+//   From ts, after `pnpm --filter @pe/host build:plugin` and the checkout web build:
+//   T3CODE_PE_DIR=<built p3> node --import jiti/register tests/e2e/time-draft.ts
 // Without TIME_GATEWAY the Aperture gateway is off and proposing refuses before any call. With
 // TIME_GATEWAY=<loopback origin> (a disposable The Current behind it, e.g. the T2 desk-proof
-// harness) the person also proposes and looks up proposals; TIME_CONTROL names a file the drive
-// writes to steer that receiver. TIME_OUT keeps screenshots and the verdict.
+// harness) the person proposes two entries, loses one reply, accepts again without changing them,
+// adds an equal row, edits in two tabs, restarts the Host and recovers the lost receipt; it never
+// sends either entry twice. TIME_CONTROL names a file the drive writes to steer that receiver.
+// TIME_OUT keeps screenshots and the verdict.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -68,7 +71,6 @@ const { resolveDesktopHostConfig, desktopPeDbPath } =
   await import("../../apps/host/src/desktop-config.ts");
 const { ActivityHistory } = await import("../../apps/host/src/activity.ts");
 const { appendContext, timeNamespaces } = await import("../../apps/host/src/time/store.ts");
-const { configuredApertureGateway } = await import("../../apps/host/src/aperture-gateway.ts");
 const { readTier } = await import("../../packages/host-internal/src/settings-files.ts");
 const { openPeDb } = await import("../../packages/host-internal/src/sqlite/pe-db.ts");
 const { discoverHostBaseUrl, adoptTerminalContext } =
@@ -84,7 +86,6 @@ const settings = readTier("user", "aperture", null).path;
 assert(settings !== null && settings.startsWith(root + sep));
 mkdirSync(dirname(settings), { recursive: true });
 writeFileSync(settings, JSON.stringify({ gateway: gateway ?? false }));
-assert.equal(configuredApertureGateway(), gateway);
 const steer = (mode: string) => control && writeFileSync(control, mode);
 steer("");
 
@@ -141,35 +142,54 @@ const at = (minutes: number) => Date.parse(day + "T09:00:00Z") + minutes * 60_00
   }
 }
 
-const launch = spawn(
-  process.execPath,
-  [
-    "scripts/run-t3-pe.ts",
-    "--t3-dir",
-    p3,
-    "--base-dir",
-    join(root, "p3"),
-    "--no-revit",
-    "--no-tray",
-  ],
-  { stdio: ["ignore", "pipe", "pipe"] },
-);
+/** Every Host output line of every run, scanned for markers at the end. */
 let output = "";
-for (const stream of [launch.stdout, launch.stderr]) stream.on("data", (c) => (output += c));
-const markers = [title, contextMarker, acceptedMarker];
-let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
-const verdict: Record<string, unknown> = { day, zone, gateway: gateway ? "loopback" : "off" };
-try {
-  const origin = await wait(
+let launch: ReturnType<typeof spawn> | undefined;
+/** Starts the built Host on the same disposable root; a restart reuses its database. */
+const start = async () => {
+  let mine = "";
+  const child = spawn(
+    process.execPath,
+    [
+      "scripts/run-t3-pe.ts",
+      "--t3-dir",
+      p3!,
+      "--base-dir",
+      join(root, "p3"),
+      "--no-revit",
+      "--no-tray",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  launch = child;
+  for (const stream of [child.stdout, child.stderr])
+    stream.on("data", (c) => {
+      output += c;
+      mine += c;
+    });
+  const found = await wait(
     async () => {
-      if (launch.exitCode !== null) throw Error(`Host exited during startup:\n${output}`);
-      return checkoutBrowserOrigin(output, true);
+      if (child.exitCode !== null) throw Error(`Host exited during startup:\n${mine}`);
+      return checkoutBrowserOrigin(mine, true);
     },
     "host origin",
     180_000,
   );
   await wait(async () => discoverHostBaseUrl() ?? undefined, "Host claim", 60_000);
-  log("ready", origin);
+  log("ready", found);
+  return found;
+};
+const stop = async () => {
+  if (!launch) return;
+  launch.kill("SIGTERM");
+  await exited(launch, 20_000);
+  log("host stopped", launch.exitCode, launch.signalCode);
+};
+const markers = [title, contextMarker, acceptedMarker];
+let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
+const verdict: Record<string, unknown> = { day, zone, gateway: gateway ? "loopback" : "off" };
+try {
+  let origin = await start();
   await adoptTerminalContext();
   const terminal = { "x-pe-context": process.env.PE_CONTEXT! };
   const host = async (path: string, body: unknown, headers: Record<string, string> = terminal) => {
@@ -206,10 +226,18 @@ try {
 
   browser = await openBrowser({ mode: "headless", home: join(root, "chromium") });
   const errors: string[] = [];
-  const read = <T>(page: BrowserPage, fn: () => T) =>
-    page.evaluate(fn as () => never) as Promise<T>;
+  const pages: BrowserPage[] = [];
+  const read = <T, A extends unknown[] = []>(
+    page: BrowserPage,
+    fn: (...args: A) => T,
+    ...args: A
+  ) =>
+    (page.evaluate as (f: unknown, ...a: unknown[]) => Promise<unknown>)(fn, ...args) as Promise<
+      Awaited<T>
+    >;
   const open = async () => {
     const page = await browser!.page();
+    pages.push(page);
     await page.send("Page.enable");
     await page.send("Runtime.enable");
     page.subscribe(({ method, params }) => {
@@ -390,7 +418,7 @@ try {
 
   // Nobody but the person's browser accepts or drafts. Staging is Pea's alone.
   const current = (await dayState()).draft!;
-  const byTerminal = await host("/pe/time/accept", { day, digest: current.digest });
+  const byTerminal = await host("/pe/time/accept", { day, zone, digest: current.digest });
   assert.deepEqual([byTerminal.status, byTerminal.code], [403, "time.browser-only"]);
   const draftByTerminal = await host("/pe/time/draft", { day, zone, replace: current.digest });
   assert.deepEqual([draftByTerminal.status, draftByTerminal.code], [403, "time.browser-only"]);
@@ -456,75 +484,258 @@ try {
     verdict.propose = "time.gateway-unset";
     await shot(page, "7-gateway-off.png", "[data-time-refusal]");
   } else {
-    const destination = String(
-      await until("destination", () =>
-        read(
-          page,
-          () =>
-            (document.querySelector("[data-time-destination]") as HTMLElement | null)?.innerText ??
-            null,
+    const destination = async (tab: BrowserPage) =>
+      String(
+        await until("destination", () =>
+          read(
+            tab,
+            () =>
+              (document.querySelector("[data-time-destination]") as HTMLElement | null)
+                ?.innerText ?? null,
+          ),
         ),
-      ),
-    );
-    assert.match(destination, /Jessica Rivera/);
-    assert.match(destination, /2026-W28/);
-    const outbox = () =>
-      read(page, () =>
-        [...document.querySelectorAll("[data-time-outbox]")].map((e) => [
-          e.getAttribute("data-time-outbox"),
-          e.getAttribute("data-time-receipt"),
+      );
+    const shown = await destination(page);
+    assert.match(shown, /Jessica Rivera/);
+    assert.match(shown, /2026-W28/);
+    /** Every send on screen: key, state, receipt. */
+    const sends = (tab: BrowserPage) =>
+      read(tab, () =>
+        [...document.querySelectorAll("[data-time-delivery]")].map((row) => [
+          row.getAttribute("data-time-delivery"),
+          row.querySelector("[data-time-outbox]")?.getAttribute("data-time-outbox") ?? null,
+          row.querySelector("[data-time-outbox]")?.getAttribute("data-time-receipt") ?? null,
         ]),
       );
-    const offered = (name: string) =>
-      read(page, () => document.body.innerHTML).then((html) =>
-        html.includes(`aria-label="${name}`),
-      );
+    const offered = (tab: BrowserPage, name: string) =>
+      read(tab, () => document.body.innerHTML).then((html) => html.includes(`aria-label="${name}`));
+    const [k1, k2] = acceptance.keys;
     await one.press({ role: "button", name: /^Propose entry 1 to / });
-    await until("entry 1 received", async () => (await outbox()).length === 1);
-    assert.deepEqual(await outbox(), [["proposed", "received"]]);
+    await until("entry 1 received", async () => (await sends(page)).length === 1);
+    assert.deepEqual(
+      (await sends(page)).map((r) => r.slice(1)),
+      [["proposed", "received"]],
+    );
     // The receiver drops the reply to the second proposal after committing it.
     steer("drop");
     await one.press({ role: "button", name: /^Propose entry 2 to / });
-    await until("entry 2 uncertain", async () => (await outbox()).length === 2);
-    assert.deepEqual(await outbox(), [
-      ["proposed", "received"],
-      ["ambiguous", "unchecked"],
-    ]);
-    assert.equal(await offered("Propose entry 2"), false);
-    await shot(page, "7-uncertain.png", '[data-time-accepted="1"]');
+    await until("entry 2 uncertain", async () => (await sends(page)).length === 2);
+    const keys = (await sends(page)).map((r) => r[0]!);
+    assert.deepEqual(
+      (await sends(page)).map((r) => r.slice(1)),
+      [
+        ["proposed", "received"],
+        ["ambiguous", "unchecked"],
+      ],
+    );
+    assert(keys[0]!.startsWith(`pe:time:${day}:${k1}#1@`), keys[0]);
+    assert(keys[1]!.startsWith(`pe:time:${day}:${k2}#1@`), keys[1]);
+    assert.equal(await offered(page, "Propose entry"), false);
+    await shot(page, "7-uncertain.png", "[data-time-deliveries]");
     // A lookup under another application finds nothing: unknown, never resent.
     steer("newapp");
-    await one.press({ role: "button", name: "Check status of entry 2" });
-    await until("entry 2 unknown", async () => (await outbox())[1]?.[1] === "unknown");
+    await one.press({ role: "button", name: /^Check status of / });
+    await until("entry 2 unknown", async () => (await sends(page))[1]?.[2] === "unknown");
     assert.match(await text(page), /look for it in The Current, or enter it there yourself/);
-    assert.equal(await offered("Propose entry 2"), false);
-    await shot(page, "8-unknown.png", '[data-time-accepted="1"]');
+    await shot(page, "8-unknown.png", "[data-time-deliveries]");
+
+    // review-1 S1: untick the only context item, save and accept again. No sent argument
+    // changes. Both sends stay listed and checkable, and neither entry is offered again.
+    await one.press("[data-time-context-item] input[type=checkbox]");
+    await one.press({ role: "button", name: "Save edits" });
+    await until("fourth revision", async () => (await revision(page)) === 4);
+    await one.press({ role: "button", name: /^Accept 2 entries/ });
+    const second = await until("accepted again", async () => {
+      const state = await dayState();
+      return state.acceptance?.revision === 4 ? state : undefined;
+    });
+    assert.equal(second.acceptance!.payloadDigest, acceptance.payloadDigest);
+    assert.deepEqual(second.acceptance!.keys, acceptance.keys);
+    await until("second acceptance on screen", () =>
+      read(
+        page,
+        () =>
+          document.querySelector("[data-time-acceptance]")?.getAttribute("data-time-acceptance") ??
+          null,
+      ).then((id) => id === second.acceptance!.acceptanceId),
+    );
+    assert.deepEqual(
+      (await sends(page)).map((r) => r[0]),
+      keys,
+    );
+    assert.equal(await read(page, () => document.querySelectorAll("[data-time-sent]").length), 2);
+    assert.equal(await offered(page, "Propose entry"), false);
+    assert.equal(await offered(page, "Check where proposals would go"), false);
+    assert.equal(await offered(page, "Check status of"), true);
+    assert.equal(
+      await read(
+        page,
+        () => document.querySelectorAll("[data-time-entry][data-time-locked]").length,
+      ),
+      2,
+    );
+    await shot(page, "9-accepted-again.png", "[data-time-deliveries]");
+
+    // An equal row is its own entry: add it, move it first, save and accept. Only it is offered.
+    await one.press({ role: "button", name: "Add an entry" });
+    const twin = await read(page, () =>
+      [...document.querySelectorAll("[data-time-entry]")].at(-1)!.getAttribute("data-time-entry"),
+    );
+    assert(twin && twin !== k1 && twin !== k2);
+    await one.fill(field(twin, "Hours"), "0.25");
+    await one.choose(field(twin, "Activity"), "g");
+    await one.choose(field(twin, "Category"), "i");
+    await one.fill(field(twin, "Detail"), "Coordination with structure");
+    await one.press({ role: "button", name: "Move entry 3 up" });
+    await one.press({ role: "button", name: "Move entry 2 up" });
+    await one.press({ role: "button", name: "Save edits" });
+    await until("fifth revision", async () => (await revision(page)) === 5);
+    await one.press({ role: "button", name: /^Accept 3 entries/ });
+    const third = await until("third acceptance", async () => {
+      const state = await dayState();
+      return state.acceptance?.revision === 5 ? state.acceptance : undefined;
+    });
+    assert.deepEqual(third.keys, [twin, k1, k2]);
+    assert.deepEqual(third.payload[0], third.payload[2]);
+    await until("third acceptance on screen", () =>
+      read(
+        page,
+        () =>
+          document.querySelector("[data-time-acceptance]")?.getAttribute("data-time-acceptance") ??
+          null,
+      ).then((id) => id === third.acceptanceId),
+    );
+    await one.press({ role: "button", name: "Check where proposals would go" });
+    await destination(page);
+    assert.equal(await offered(page, "Propose entry 1 to"), true);
+    assert.equal(await offered(page, "Propose entry 2 to"), false);
+    assert.equal(await offered(page, "Propose entry 3 to"), false);
+    await shot(page, "10-equal-row.png", "[data-time-acceptance]");
+
+    // review-1 L2: a lookup keeps a detail typed but not saved.
+    await one.fill(field(twin, "Detail"), "typed, not saved");
+    await one.press({ role: "button", name: /^Check status of / });
+    await until("lookup answered", () =>
+      read(page, () => (document.querySelector('[aria-busy="true"]') ? null : true)),
+    );
+    assert.equal((await sends(page))[1]?.[2], "unknown");
+    const typed = (tab: BrowserPage) =>
+      read(
+        tab,
+        (s: string) => (document.querySelector(s) as HTMLInputElement).value,
+        field(twin, "Detail"),
+      );
+    assert.equal(await typed(page), "typed, not saved");
+    assert.equal(await read(page, () => !!document.querySelector("[data-time-outdated]")), false);
+
+    // Another tab reloads the day, sees every send, and changes the unsent sibling.
+    const other2 = await open();
+    const three = act(other2);
+    await three.front();
+    assert.equal(await revision(other2), 5);
+    assert.deepEqual(
+      (await sends(other2)).map((r) => r[0]),
+      keys,
+    );
+    await three.fill(field(twin, "Detail"), "Typed elsewhere");
+    await three.press({ role: "button", name: "Save edits" });
+    await until("sixth revision", async () => (await revision(other2)) === 6);
+    await shot(other2, "11-other-tab.png", "[data-time-entries]");
+
+    // review-1 L1: the first tab still shows revision 5's acceptance. Its proposal refuses
+    // before anything leaves, and the typed detail stays.
+    await one.front();
+    await one.press({ role: "button", name: /^Propose entry 1 to / });
+    assert.equal(await until("stale proposal refused", () => refusal(page)), "time.draft-changed");
+    assert.equal(await typed(page), "typed, not saved");
+    assert.equal((await sends(page)).length, 2);
+    await shot(page, "12-stale-propose.png", "[data-time-refusal]");
+
+    // Two saves from one revision at the same instant, as the person's browser: one wins.
+    const base = (await dayState()).draft!;
+    const raced = await read(
+      page,
+      async (body: string) => {
+        const save = () =>
+          fetch("/pe/time/draft/save", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body,
+          }).then((r) => r.headers.get("x-pe-refusal") ?? String(r.status));
+        return (await Promise.all([save(), save()])).sort();
+      },
+      JSON.stringify({
+        day,
+        zone,
+        baseDigest: base.digest,
+        contextIds: base.contextIds,
+        entries: base.entries.map(({ measured: _m, ...e }) => ({
+          ...e,
+          detail: e.key === twin ? "Concurrent" : e.detail,
+        })),
+      }),
+    );
+    assert.deepEqual(raced, ["200", "time.draft-changed"]);
+    verdict.concurrentSave = raced;
+
+    // The Host restarts. The day reopens with both sends, and the lost receipt is recovered by
+    // its original key. Nothing is offered or sent again.
+    for (const tab of pages.splice(0)) await tab.close().catch(() => {});
+    await stop();
+    origin = await start();
+    const after = await open();
+    const four = act(after);
+    await four.front();
+    assert.equal(await revision(after), 7);
+    assert.deepEqual(
+      (await sends(after)).map((r) => r.slice(0, 2)),
+      [
+        [keys[0], "proposed"],
+        [keys[1], "ambiguous"],
+      ],
+    );
     steer("");
-    await one.press({ role: "button", name: "Check status of entry 2" });
-    await until("entry 2 received", async () => (await outbox())[1]?.[1] === "received");
-    assert.deepEqual(await outbox(), [
-      ["proposed", "received"],
-      ["proposed", "received"],
-    ]);
-    assert.match(await text(page), /nothing here says whether the hours are posted/);
-    assert.equal(await offered("Check status"), false);
-    verdict.outbox = (await dayState()).outbox.map((r) => ({
-      key: r.key,
-      index: r.index,
-      state: r.state,
-      proposalId: r.proposalId,
-    }));
-    log("outbox", verdict.outbox);
-    await shot(page, "9-received.png", '[data-time-accepted="1"]');
+    await four.press({ role: "button", name: /^Check status of / });
+    await until("entry 2 received", async () => (await sends(after))[1]?.[2] === "received");
+    assert.match(await text(after), /nothing here says whether the hours are posted/);
+    assert.equal(await offered(after, "Check status of"), false);
+    assert.equal(await offered(after, "Propose entry"), false);
+    const final = await read(after, () =>
+      [...document.querySelectorAll("[data-time-delivery]")].map(
+        (row) => (row as HTMLElement).innerText,
+      ),
+    );
+    assert(
+      final.every(
+        (t) => /Jessica Rivera/.test(t) && /2026-W28/.test(t) && /unbilled reason/.test(t),
+      ),
+    );
+    await shot(after, "13-restarted-recovered.png", "[data-time-deliveries]");
+    const ledger = await read(
+      after,
+      async (body: string) => {
+        const r = await fetch("/pe/time/day", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        });
+        return (await r.json()) as { deliveries: unknown[] };
+      },
+      JSON.stringify({ day, zone }),
+    );
+    verdict.deliveries = ledger.deliveries;
+    verdict.recovered = {
+      key: keys[1],
+      proposalId: (ledger.deliveries[1] as { proposalId: string }).proposalId,
+    };
+    log("deliveries", verdict.deliveries);
   }
   assert.deepEqual(errors, [], "page exceptions");
   writeFileSync(join(OUT, "verdict.json"), JSON.stringify(verdict, null, 2));
 } finally {
   await browser?.close().catch(() => {});
-  launch.kill("SIGTERM");
-  await exited(launch, 20_000);
+  await stop();
   for (const marker of markers) assert(!output.includes(marker), "marker in Host output");
-  log("host stopped", launch.exitCode, launch.signalCode);
 }
 
 // Every table and every text file under the disposable root: each marker only where it belongs.
@@ -555,6 +766,7 @@ const allowed = [
   `1@${timeNamespaces.context}`,
   `2@${timeNamespaces.draft}`,
   `2@${timeNamespaces.accept}`,
+  `2@${timeNamespaces.delivery}`,
 ];
 assert.deepEqual(
   [...hits].filter((h) => !allowed.includes(h)),

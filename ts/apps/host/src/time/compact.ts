@@ -1,5 +1,6 @@
 import {
   activityMarkId,
+  newTimeEntryKey,
   type shellActivity,
   type TimeDraftEntry,
   type TimeEvidence,
@@ -10,44 +11,6 @@ type Page = z.output<typeof shellActivity.data>;
 type Row = Page["rows"][number];
 /** Every page of one frozen read: one window, one horizon, one version. */
 export type ActivityAnswer = Omit<Page, "rows" | "next"> & { rows: Row[] };
-
-const dayMs = 86_400_000;
-/** UTC offset of `zone` at `utcMs`, from Intl's wall clock. */
-function offsetMs(utcMs: number, zone: string) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: zone,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "numeric",
-      day: "numeric",
-      hour: "numeric",
-      minute: "numeric",
-      second: "numeric",
-    })
-      .formatToParts(utcMs)
-      .map(({ type, value }) => [type, Number(value)]),
-  );
-  const wall = Date.UTC(
-    parts.year,
-    parts.month - 1,
-    parts.day,
-    parts.hour,
-    parts.minute,
-    parts.second,
-  );
-  return wall - Math.floor(utcMs / 1000) * 1000;
-}
-function midnight(day: string, zone: string) {
-  const wall = Date.parse(day + "T00:00:00Z");
-  const first = wall - offsetMs(wall, zone);
-  return wall - offsetMs(first, zone);
-}
-/** A local calendar day is [its midnight, the next midnight), so a DST day is 23 or 25 hours. */
-export function localDayWindow(day: string, zone: string) {
-  const next = new Date(Date.parse(day + "T00:00:00Z") + dayMs).toISOString().slice(0, 10);
-  return { fromMs: midnight(day, zone), toMs: midnight(next, zone) };
-}
 
 type AttentionKind = Extract<Row, { source: "attention" }>["event"]["kind"];
 export interface CompactInterval {
@@ -62,12 +25,11 @@ export interface CompactActivity {
   readonly syncs: readonly { readonly id: string; readonly at: number; readonly status: string }[];
 }
 
-/** The bounded, title-free input any draft is built from. */
-export const compactCapBytes = 24 * 1024;
-
 /** Attention is the only additive source. Adjacent intervals of one kind and app merge; points,
- * observations and document identities stay out, so nothing here can assign time to a model. */
-export function compactActivity(answer: ActivityAnswer): CompactActivity | "too-much-activity" {
+ * observations and document identities stay out, so nothing here can assign time to a model.
+ * Never refused for size: totals cover the whole day, and only what a draft stores is bounded
+ * (64 entries of at most 200 basis ids, 512 listed applications). */
+export function compactActivity(answer: ActivityAnswer): CompactActivity {
   const intervals: CompactInterval[] = [];
   const syncs: { id: string; at: number; status: string }[] = [];
   for (const row of answer.rows) {
@@ -87,17 +49,29 @@ export function compactActivity(answer: ActivityAnswer): CompactActivity | "too-
         ...(app === undefined ? {} : { app }),
       });
   }
-  const compact = { intervals, syncs };
-  return Buffer.byteLength(JSON.stringify(compact)) > compactCapBytes
-    ? "too-much-activity"
-    : compact;
+  return { intervals, syncs };
 }
 
 const hundredthHourMs = 36_000;
+const msOfHours = (hours: number) => Math.round(hours * 100) * hundredthHourMs;
+const maxEntries = 64;
+const listedApps = 512;
 
-/** One entry per foreground application with its measured attention. Activity, line and detail
- * are the person's to supply: the Host never guesses a project or a billing activity. */
-export function localDraftEntries(compact: CompactActivity): TimeDraftEntry[] {
+export interface Allocation {
+  readonly entries: TimeDraftEntry[];
+  readonly apps: TimeEvidence["apps"];
+  readonly otherAppsMs: number;
+}
+
+/** One entry per foreground application with its measured attention, after `carried`: entries
+ * already sent, kept unchanged, whose measured time is not drafted again. Each new entry is rounded
+ * down to whole hundredths of an hour and capped at 24 h; what that leaves out stays in `apps`.
+ * Activity, line and detail are the person's to supply: the Host never guesses a project or a
+ * billing activity. */
+export function localDraftEntries(
+  compact: CompactActivity,
+  carried: readonly TimeDraftEntry[] = [],
+): Allocation {
   const apps = new Map<string, { ms: number; basis: string[] }>();
   for (const interval of compact.intervals) {
     if (interval.kind !== "foreground" || interval.app === undefined) continue;
@@ -106,26 +80,46 @@ export function localDraftEntries(compact: CompactActivity): TimeDraftEntry[] {
     if (app.basis.length < 200) app.basis.push(interval.id);
     apps.set(interval.app, app);
   }
-  return [...apps.entries()]
-    .map(([app, { ms, basis }]) => ({ app, ms, basis }))
+  const sent = new Map<string, number>();
+  for (const { measured } of carried)
+    if (measured) sent.set(measured.app, (sent.get(measured.app) ?? 0) + measured.ms);
+  const fresh = [...apps.entries()]
+    .map(([app, { ms, basis }]) => ({ app, ms: Math.max(0, ms - (sent.get(app) ?? 0)), basis }))
     .filter(({ ms }) => Math.floor(ms / hundredthHourMs) > 0)
     .sort((a, b) => b.ms - a.ms)
-    .slice(0, 64)
-    .map(({ app, ms, basis }, index) => ({
-      key: "e" + index.toString(36),
-      // Rounded down: a drafted entry never claims more time than was measured.
-      hours: Math.min(24, Math.floor(ms / hundredthHourMs) / 100),
-      activity: null,
-      line: null,
-      category: null,
-      detail: "",
-      unbilledReason: null,
-      basis,
-      measured: { ms, app },
-    }));
+    .slice(0, Math.max(0, maxEntries - carried.length))
+    .map(
+      ({ app, ms, basis }): TimeDraftEntry => ({
+        key: newTimeEntryKey(),
+        hours: Math.min(24, Math.floor(ms / hundredthHourMs) / 100),
+        activity: null,
+        line: null,
+        category: null,
+        detail: "",
+        unbilledReason: null,
+        basis,
+        measured: { ms, app },
+      }),
+    );
+  const entries = [...carried, ...fresh];
+  const drafted = new Map<string, number>();
+  for (const { measured, hours } of entries)
+    if (measured) drafted.set(measured.app, (drafted.get(measured.app) ?? 0) + msOfHours(hours));
+  const measured = [...apps.entries()]
+    .map(([app, { ms }]) => ({ app, ms, drafted: drafted.get(app) ?? 0 }))
+    .sort((a, b) => b.ms - a.ms || (a.app < b.app ? -1 : 1));
+  return {
+    entries,
+    apps: measured.slice(0, listedApps),
+    otherAppsMs: measured.slice(listedApps).reduce((sum, { ms }) => sum + ms, 0),
+  };
 }
 
-export function evidenceOf(answer: ActivityAnswer, compact: CompactActivity): TimeEvidence {
+export function evidenceOf(
+  answer: ActivityAnswer,
+  compact: CompactActivity,
+  { apps, otherAppsMs }: Allocation,
+): TimeEvidence {
   const { coverage } = answer;
   return {
     fromMs: answer.fromMs,
@@ -141,5 +135,7 @@ export function evidenceOf(answer: ActivityAnswer, compact: CompactActivity): Ti
     syncs: compact.syncs.length,
     activity: coverage.activity,
     hostFacts: coverage.hostFacts,
+    apps,
+    otherAppsMs,
   };
 }

@@ -3,18 +3,19 @@ import {
   timeAcceptanceSchema,
   timeContextItemSchema,
   timeDraftSchema,
-  timeOutboxRowSchema,
+  timeDeliverySchema,
   type TimeAcceptance,
   type TimeContextItem,
   type TimeDestination,
+  type TimeDelivery,
   type TimeDraft,
-  type TimeOutboxRow,
   type TimeOutcome,
 } from "@pe/host-contracts/agent";
 import { sha256Hex } from "@pe/host-core/sha256";
 import type { CoreDb } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
 import type { z } from "zod";
 
 /** Private, local and bounded. Siblings of `private_activity`, never mixed into its key order.
@@ -24,11 +25,11 @@ export const timeNamespaces = {
   draft: "private_time_draft",
   context: "private_time_context",
   accept: "private_time_accept",
-  outbox: "private_time_outbox",
+  delivery: "private_time_delivery",
 } as const;
 const caps = { draft: 64, context: 512, accept: 400 } as const;
-const outboxCap = 4096;
-type Kind = Exclude<keyof typeof timeNamespaces, "outbox">;
+const refusedCap = 4096;
+type Kind = Exclude<keyof typeof timeNamespaces, "delivery">;
 
 function decode<T>(schema: z.ZodType<T>, value: string): T | undefined {
   try {
@@ -95,7 +96,7 @@ export function writeDraft(tx: CoreDb, draft: TimeDraft) {
   evict(tx, "draft");
 }
 
-const byDay = (kind: Kind, day: string) =>
+const byDay = (kind: keyof typeof timeNamespaces, day: string) =>
   and(
     eq(kv.ns, timeNamespaces[kind]),
     sql`case when json_valid(${kv.value}) then json_extract(${kv.value}, '$.day') = ${day} end`,
@@ -162,75 +163,117 @@ export function currentAcceptance(db: CoreDb, acceptanceId: string) {
 export const payloadDigestOf = (payload: TimeAcceptance["payload"]) =>
   sha256Hex(canonicalRouteInput(payload));
 
-const outboxRows = (db: CoreDb, acceptanceId: string) =>
-  db
-    .select({ key: kv.key, value: kv.value })
-    .from(kv)
-    .where(
-      and(
-        eq(kv.ns, timeNamespaces.outbox),
-        sql`case when json_valid(${kv.value}) then json_extract(${kv.value}, '$.acceptanceId') = ${acceptanceId} end`,
-      ),
-    )
-    .all();
+/** Rows that block another send of one entry. Matched on the raw JSON so a row that no longer
+ * decodes still blocks: an unreadable send is not permission to send again. Only an explicit
+ * refusal opens a next attempt. */
+const sendsOf = (day: string, entry: string) =>
+  and(
+    eq(kv.ns, timeNamespaces.delivery),
+    sql`case when json_valid(${kv.value}) then json_extract(${kv.value}, '$.day') = ${day} and json_extract(${kv.value}, '$.entry') = ${entry} end`,
+  );
 
-/** Decodable reservations for one acceptance, in entry order. */
-export function readOutbox(db: CoreDb, acceptanceId: string): TimeOutboxRow[] {
-  return outboxRows(db, acceptanceId)
-    .flatMap(({ value }) => decode(timeOutboxRowSchema, value) ?? [])
-    .sort((a, b) => a.index - b.index);
+/** Every decodable send for one day, oldest first. */
+export function readDeliveries(db: CoreDb, day: string): TimeDelivery[] {
+  return db
+    .select({ value: kv.value })
+    .from(kv)
+    .where(byDay("delivery", day))
+    .all()
+    .flatMap(({ value }) => decode(timeDeliverySchema, value) ?? [])
+    .sort((a, b) => a.reservedAt - b.reservedAt || a.attempt - b.attempt);
 }
 
-export type Confirmation = TimeDestination & {
+/** Entry keys of one day that may not be sent or changed: a send is under way, uncertain or
+ * received. */
+export function heldEntries(db: CoreDb, day: string): Set<string> {
+  return new Set(
+    db
+      .select({ value: kv.value })
+      .from(kv)
+      .where(byDay("delivery", day))
+      .all()
+      .flatMap(({ value }) => {
+        try {
+          const row = JSON.parse(value) as { entry?: unknown; state?: unknown };
+          return row.state === "refused" || typeof row.entry !== "string" ? [] : [row.entry];
+        } catch {
+          return [];
+        }
+      }),
+  );
+}
+
+/** The next attempt number for one entry, or "held" while a send blocks it. */
+export function nextAttempt(db: CoreDb, day: string, entry: string): number | "held" {
+  let attempt = 0;
+  for (const { value } of db
+    .select({ value: kv.value })
+    .from(kv)
+    .where(sendsOf(day, entry))
+    .all()) {
+    try {
+      const row = JSON.parse(value) as { attempt?: unknown; state?: unknown };
+      if (row.state !== "refused" || typeof row.attempt !== "number") return "held";
+      attempt = Math.max(attempt, row.attempt);
+    } catch {
+      return "held";
+    }
+  }
+  return attempt + 1;
+}
+
+export type Reservation = TimeDestination & {
   acceptanceId: string;
   day: string;
+  zone: string;
   payloadDigest: string;
-  index: number;
+  entry: string;
+  attempt: number;
 };
 
-/** Written and committed before any external call. A second reservation for the same entry
- * refuses whatever state the first is in, so an uncertain send is never repeated, even after a
- * crash. Undecodable rows still count: an unreadable reservation is not permission to resend. */
-export function reserveOutbox(
+/** Written and committed before any external call, only for the current exact acceptance of the
+ * current stored draft in the same zone, and only when nothing blocks the entry. A send that is
+ * under way, uncertain or received is never repeated, even after a crash, an edit, a new
+ * acceptance or a rebuild. */
+export function reserveDelivery(
   tx: CoreDb,
-  confirmation: Confirmation,
+  reservation: Reservation,
+  args: TimeDelivery["args"],
   key: string,
   now: number,
-): "reserved" | "not-current" | "changed" | "index" | "reserved-already" {
-  const acceptance = currentAcceptance(tx, confirmation.acceptanceId);
+): "reserved" | "not-current" | "changed" | "window-changed" | "entry" | "held" {
+  const acceptance = currentAcceptance(tx, reservation.acceptanceId);
   if (!acceptance) return "not-current";
+  const draft = readDraft(tx, acceptance.day);
   if (
-    acceptance.day !== confirmation.day ||
-    acceptance.payloadDigest !== confirmation.payloadDigest ||
-    payloadDigestOf(acceptance.payload) !== acceptance.payloadDigest
+    acceptance.day !== reservation.day ||
+    acceptance.payloadDigest !== reservation.payloadDigest ||
+    payloadDigestOf(acceptance.payload) !== acceptance.payloadDigest ||
+    draft?.digest !== acceptance.draftDigest
   )
     return "changed";
-  if (!Number.isInteger(confirmation.index) || !acceptance.payload[confirmation.index])
-    return "index";
-  const taken = outboxRows(tx, confirmation.acceptanceId).some(({ key: existing, value }) => {
-    if (existing === key) return true;
-    try {
-      return JSON.parse(value)?.index === confirmation.index;
-    } catch {
-      return true;
-    }
-  });
+  if (draft.zone !== reservation.zone || acceptance.zone !== reservation.zone)
+    return "window-changed";
+  const index = acceptance.keys.indexOf(reservation.entry);
+  if (index < 0 || !isDeepStrictEqual(acceptance.payload[index], args)) return "entry";
+  const attempt = nextAttempt(tx, reservation.day, reservation.entry);
   if (
-    taken ||
+    attempt !== reservation.attempt ||
     tx
       .select({ key: kv.key })
       .from(kv)
-      .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, key)))
+      .where(and(eq(kv.ns, timeNamespaces.delivery), eq(kv.key, key)))
       .get()
   )
-    return "reserved-already";
-  const { person, label, week, acceptanceId, day, payloadDigest, index } = confirmation;
-  const row: TimeOutboxRow = {
+    return "held";
+  const { person, label, week, acceptanceId, day, entry } = reservation;
+  const row: TimeDelivery = {
     key,
-    acceptanceId,
     day,
-    payloadDigest,
-    index,
+    entry,
+    attempt,
+    args,
+    acceptanceId,
     person,
     label,
     week,
@@ -241,57 +284,56 @@ export function reserveOutbox(
   };
   tx.insert(kv)
     .values({
-      ns: timeNamespaces.outbox,
+      ns: timeNamespaces.delivery,
       key,
-      value: JSON.stringify(timeOutboxRowSchema.parse(row)),
+      value: JSON.stringify(timeDeliverySchema.parse(row)),
     })
     .run();
-  // Bounded by finished rows only. A proposing or ambiguous row is the guard against resending.
-  const finished = tx
+  // Bounded by refusals only. Every other row is the guard against a second send of its entry,
+  // and each one took the person's own click.
+  const refusedRows = tx
     .select({ key: kv.key, value: kv.value })
     .from(kv)
-    .where(eq(kv.ns, timeNamespaces.outbox))
+    .where(eq(kv.ns, timeNamespaces.delivery))
     .all()
     .flatMap(({ key: rowKey, value }) => {
-      const decoded = decode(timeOutboxRowSchema, value);
-      return decoded?.state === "proposed" || decoded?.state === "refused"
-        ? [{ rowKey, reservedAt: decoded.reservedAt }]
-        : [];
+      const decoded = decode(timeDeliverySchema, value);
+      return decoded?.state === "refused" ? [{ rowKey, reservedAt: decoded.reservedAt }] : [];
     });
-  const over = finished.length - outboxCap;
-  for (const { rowKey } of finished.sort((a, b) => a.reservedAt - b.reservedAt).slice(0, over))
+  const over = refusedRows.length - refusedCap;
+  for (const { rowKey } of refusedRows.sort((a, b) => a.reservedAt - b.reservedAt).slice(0, over))
     tx.delete(kv)
-      .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, rowKey)))
+      .where(and(eq(kv.ns, timeNamespaces.delivery), eq(kv.key, rowKey)))
       .run();
   return "reserved";
 }
 
-function outboxRow(tx: CoreDb, key: string) {
-  const row = tx
+export function readDelivery(db: CoreDb, key: string) {
+  const row = db
     .select({ value: kv.value })
     .from(kv)
-    .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, key)))
+    .where(and(eq(kv.ns, timeNamespaces.delivery), eq(kv.key, key)))
     .get();
-  return row && decode(timeOutboxRowSchema, row.value);
+  return row && decode(timeDeliverySchema, row.value);
 }
-function writeOutboxRow(tx: CoreDb, row: TimeOutboxRow) {
+function writeDelivery(tx: CoreDb, row: TimeDelivery) {
   tx.update(kv)
-    .set({ value: JSON.stringify(timeOutboxRowSchema.parse(row)) })
-    .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, row.key)))
+    .set({ value: JSON.stringify(timeDeliverySchema.parse(row)) })
+    .where(and(eq(kv.ns, timeNamespaces.delivery), eq(kv.key, row.key)))
     .run();
 }
 
-/** Finishes a proposing reservation exactly once. */
-export function finishOutbox(
+/** Finishes a proposing send exactly once. */
+export function finishDelivery(
   tx: CoreDb,
   key: string,
   outcome: TimeOutcome,
   now: number,
 ): "finished" | "missing" | "finished-already" {
-  const current = outboxRow(tx, key);
+  const current = readDelivery(tx, key);
   if (!current) return "missing";
   if (current.state !== "proposing") return "finished-already";
-  writeOutboxRow(tx, {
+  writeDelivery(tx, {
     ...current,
     state: outcome.state,
     proposalId: outcome.state === "proposed" ? outcome.proposalId : null,
@@ -300,18 +342,18 @@ export function finishOutbox(
   return "finished";
 }
 
-/** A scoped receipt found under the row's own key settles an uncertain reservation as proposed:
- * The Current holds it, and its decision lives there. Only a proposing or ambiguous row moves, once.
+/** A scoped receipt found under the row's own key settles an uncertain send as proposed: The
+ * Current holds it, and its decision lives there. Only a proposing or ambiguous row moves, once.
  * A miss writes nothing, so a later miss can never undo a receipt. */
-export function reconcileOutbox(
+export function reconcileDelivery(
   tx: CoreDb,
   key: string,
   proposalId: string,
   now: number,
 ): "reconciled" | "missing" | "settled" {
-  const current = outboxRow(tx, key);
+  const current = readDelivery(tx, key);
   if (!current) return "missing";
   if (current.state !== "proposing" && current.state !== "ambiguous") return "settled";
-  writeOutboxRow(tx, { ...current, state: "proposed", proposalId, finishedAt: now });
+  writeDelivery(tx, { ...current, state: "proposed", proposalId, finishedAt: now });
   return "reconciled";
 }

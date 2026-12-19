@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import { Refused, sha256Hex } from "@pe/host-core";
-import { withApertureMcp, type ApertureMcp } from "@pe/mcps/aperture";
+import { openApertureMcp, withApertureMcp, type ApertureMcp } from "@pe/mcps/aperture";
+import { Effect } from "effect";
 import { z } from "zod";
 
 const command = "time::log-entry";
@@ -40,30 +41,46 @@ const entry = z
     unbilledReason: unbilledReason.optional(),
   })
   .refine((e) => (e.line === undefined) !== (e.category === undefined));
+const entryKey = z.string().regex(/^e[0-9a-z]{16}$/);
 const acceptance = z.object({
   acceptanceId: z.uuid(),
   day: z.iso.date(),
   payloadDigest: z.string().regex(/^[a-f0-9]{64}$/),
   payload: z.array(entry).min(1).max(64),
+  keys: z.array(entryKey).min(1).max(64),
 });
 type Acceptance = {
   acceptanceId: string;
   day: string;
   payloadDigest: string;
   payload: readonly z.input<typeof entry>[];
+  keys: readonly string[];
 };
 type Destination = { person: string; label: string; week: string };
-type Confirmation = Destination & Omit<Acceptance, "payload"> & { index: number };
+/** One send of one logical entry: its own key and attempt, never a list position. */
+type Confirmation = Destination &
+  Omit<Acceptance, "payload" | "keys"> & { entry: string; attempt: number };
 type Receipt = { state: "proposed"; proposalId: string } | { state: "ambiguous" };
 type Outcome = Receipt | { state: "refused" };
 
-const keyOf = ({ acceptanceId, index, payloadDigest }: Confirmation) =>
-  `pe:time:${acceptanceId}#${index}@${payloadDigest.slice(0, 12)}`;
+/** The proposal key names the logical entry and its attempt, not an acceptance or a position, so
+ * a new acceptance of the same entry can never mint a second key for it. The digest binds the
+ * exact arguments sent. */
+const keyOf = (
+  { day, entry: logical, attempt }: { day: string; entry: string; attempt: number },
+  args: z.input<typeof entry>,
+) => `pe:time:${day}:${logical}#${attempt}@${sha256Hex(canonicalRouteInput(args)).slice(0, 12)}`;
 
+/** The Host's ledger, on the caller's own fiber: no callback leaves it. */
 type Outbox = {
-  /** Revalidate current acceptance and commit a unique (acceptanceId, index) or throw. */
-  reserve: (confirmation: Confirmation, key: string) => void | Promise<void>;
-  finish: (key: string, outcome: Outcome) => void | Promise<void>;
+  /** Revalidate the current acceptance, draft and window, and commit the entry's next attempt
+   * while nothing blocks it, or refuse. */
+  reserve: (
+    confirmation: Confirmation,
+    args: z.output<typeof entry>,
+    key: string,
+  ) => Effect.Effect<void, Refused>;
+  finish: (key: string, outcome: Outcome) => Effect.Effect<void, Refused>;
 };
 
 function refuse(problem: string, message: string): never {
@@ -74,6 +91,8 @@ function acceptedCopy(input: Acceptance) {
   const result = acceptance.safeParse(input);
   if (
     !result.success ||
+    result.data.keys.length !== result.data.payload.length ||
+    new Set(result.data.keys).size !== result.data.keys.length ||
     result.data.payload.some((e) => e.day !== result.data.day) ||
     sha256Hex(canonicalRouteInput(result.data.payload)) !== result.data.payloadDigest
   )
@@ -254,6 +273,21 @@ async function destinationFor(mcp: ApertureMcp, read: Tool, day: string): Promis
   return { person: person.id, label: person.name, week };
 }
 
+/** The Current 0ba0fbf's exact tc_do refusals that hold nothing (wave/T2/tc-key.md). Each is
+ * checked before any write. `proposal-key-reused` is left out on purpose: it says the key already
+ * holds another request, so it is unknown, never final. Any other text is unknown too. */
+const finalRefusals = new Set([
+  "refused (unauthorized): sign in with an authorized account",
+  "refused (proposable): choose a real command outside the proposal group",
+  "refused (proposal-args): check tc_find. Keyed time needs a valid day, no supersedes, expectedPerson and requireEditableWeek true",
+  "refused (proposal-args): supply a command string, an args object and only fields listed by tools/list",
+  "refused (proposal-person): confirm the signed-in person again with people::whoami",
+  "refused (proposal-identity): reconnect through a verified OAuth application",
+  "refused (proposal-key): provide a valid proposal key as shown by tools/list",
+  "refused (proposal-key): use 1 to 128 characters matching the tools/list key pattern",
+  "refused (week-open): the entry week is no longer editable",
+]);
+
 async function sendOnce(
   mcp: ApertureMcp,
   write: Tool,
@@ -271,9 +305,7 @@ async function sendOnce(
       requireEditableWeek: true,
     });
     if (result.error)
-      return /^refused(?: \([a-z0-9-]+\): |: needs )/.test(result.text)
-        ? { state: "refused" }
-        : { state: "ambiguous" };
+      return finalRefusals.has(result.text) ? { state: "refused" } : { state: "ambiguous" };
     const match =
       /^proposed ([A-Za-z0-9_-]{1,256}) \(key ([A-Za-z0-9:._#@-]{1,128}), (?:created|recovered)\)$/.exec(
         result.text,
@@ -309,53 +341,101 @@ export async function inspectDelivery(gateway: string, accepted: Acceptance): Pr
   return preflight(gateway, acceptedCopy(accepted).day, async (destination) => destination);
 }
 
-export async function proposeEntry(
+const unreachable = () =>
+  new Refused({
+    problem: "tc.unavailable",
+    status: 503,
+    message: "Could not verify The Current through Aperture.",
+  });
+/** One step against The Current. Only a fixed Host refusal crosses; never raw MCP text. */
+const step = <A>(run: () => Promise<A>) =>
+  Effect.tryPromise({ try: run, catch: (e) => (e instanceof Refused ? e : unreachable()) });
+
+/** Preflight, reserve, send once, finish: one MCP session, held as a resource. A lost reply or an
+ * interruption after the reservation leaves the row uncertain, never free to send again. */
+export function proposeEntry(
   gateway: string,
   accepted: Acceptance,
   confirmation: Confirmation,
   outbox: Outbox,
-): Promise<Outcome> {
-  const { acceptanceId, day, payload, payloadDigest } = acceptedCopy(accepted);
-  const confirmed = { ...confirmation };
-  const { index } = confirmed;
-  if (
-    confirmed.acceptanceId !== acceptanceId ||
-    confirmed.day !== day ||
-    confirmed.payloadDigest !== payloadDigest ||
-    !Number.isSafeInteger(index) ||
-    !payload[index]
-  )
-    refuse("time.acceptance-changed", "Confirm the exact accepted entry before proposing.");
-  const key = keyOf(confirmed);
-  return preflight(gateway, day, async (destination, mcp, write) => {
-    if (
-      confirmed.person !== destination.person ||
-      confirmed.label !== destination.label ||
-      confirmed.week !== destination.week
-    )
-      refuse("tc.destination", "Confirm the current account and week before proposing.");
-    await outbox.reserve(confirmed, key);
-    const outcome = await sendOnce(mcp, write, payload[index], key, destination.person);
-    try {
-      await outbox.finish(key, outcome);
-    } catch {
-      refuse(
-        "time.delivery-unknown",
-        "Could not save the proposal result. Check The Current before taking further action.",
-      );
-    }
-    return outcome;
+): Effect.Effect<Outcome, Refused> {
+  return Effect.gen(function* () {
+    const { day, args, key, confirmed } = yield* Effect.try({
+      try: () => {
+        const { acceptanceId, day, payload, payloadDigest, keys } = acceptedCopy(accepted);
+        const confirmed = { ...confirmation };
+        const args = payload[keys.indexOf(confirmed.entry)];
+        if (
+          confirmed.acceptanceId !== acceptanceId ||
+          confirmed.day !== day ||
+          confirmed.payloadDigest !== payloadDigest ||
+          !Number.isSafeInteger(confirmed.attempt) ||
+          confirmed.attempt < 1 ||
+          !args
+        )
+          refuse("time.acceptance-changed", "Confirm the exact accepted entry before proposing.");
+        return { day, args, key: keyOf(confirmed, args), confirmed };
+      },
+      catch: (e) => (e instanceof Refused ? e : unreachable()),
+    });
+    return yield* Effect.acquireUseRelease(
+      step(() => openApertureMcp(gateway)),
+      ({ mcp }) =>
+        Effect.gen(function* () {
+          const { write, read } = yield* step(() => discover(mcp));
+          const destination = yield* step(() => destinationFor(mcp, read, day));
+          if (
+            confirmed.person !== destination.person ||
+            confirmed.label !== destination.label ||
+            confirmed.week !== destination.week
+          )
+            return yield* new Refused({
+              problem: "tc.destination",
+              status: 409,
+              message: "Confirm the current account and week before proposing.",
+            });
+          yield* outbox.reserve(confirmed, args, key);
+          // Never rejects: a lost response is ambiguous, and the call is never repeated.
+          const outcome = yield* Effect.promise(() =>
+            sendOnce(mcp, write, args, key, destination.person),
+          );
+          yield* outbox.finish(key, outcome).pipe(
+            Effect.mapError(
+              () =>
+                new Refused({
+                  problem: "time.delivery-unknown",
+                  status: 409,
+                  message:
+                    "Could not save the proposal result. Check The Current before taking further action.",
+                }),
+            ),
+          );
+          return outcome;
+        }),
+      ({ close }) => Effect.promise(close),
+    );
   });
 }
 
-const uncertain = acceptance.omit({ payload: true }).extend({
+const uncertain = z.object({
   key: z.string(),
-  index: z.int().min(0).max(63),
+  day: z.iso.date(),
+  entry: entryKey,
+  attempt: z.int().positive(),
+  args: entry,
   state: z.enum(["proposing", "ambiguous"]),
   person: who.shape.id,
   label: who.shape.name,
   week: z.string(),
 });
+type Uncertain = Destination & {
+  key: string;
+  day: string;
+  entry: string;
+  attempt: number;
+  args: z.input<typeof entry>;
+  state: string;
+};
 const found = z.strictObject({
   key: z.string(),
   proposalId: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/),
@@ -363,14 +443,12 @@ const found = z.strictObject({
 
 /** A lookup never sends the payload or reopens delivery. A week can close and a verdict can
  * arrive after proposing. Only a scoped receipt establishes that The Current got this entry. */
-export async function reconcileEntry(
-  gateway: string,
-  row: Confirmation & { key: string; state: string },
-): Promise<Receipt> {
+export async function reconcileEntry(gateway: string, row: Uncertain): Promise<Receipt> {
   const parsed = uncertain.safeParse(row);
   if (
     !parsed.success ||
-    parsed.data.key !== keyOf(parsed.data) ||
+    parsed.data.args.day !== parsed.data.day ||
+    parsed.data.key !== keyOf(parsed.data, parsed.data.args) ||
     parsed.data.week !== weekOf(parsed.data.day)
   )
     refuse("time.reservation", "Check the original uncertain proposal before looking it up.");

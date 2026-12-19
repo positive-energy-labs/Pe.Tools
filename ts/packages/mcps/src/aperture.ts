@@ -6,11 +6,11 @@ export type ApertureMcp = {
   call: (tool: Tool, args: Record<string, unknown>) => Promise<{ text: string; error: boolean }>;
 };
 
-/** One operation, one gateway, one fresh listing. No provider context or auth handoff. */
-export async function withApertureMcp<T>(
+/** One operation, one gateway, one fresh listing. No provider context or auth handoff. The caller
+ * owns the session and must `close` it; `withApertureMcp` does both for a plain async callback. */
+export async function openApertureMcp(
   gateway: string,
-  run: (mcp: ApertureMcp) => Promise<T>,
-): Promise<T> {
+): Promise<{ mcp: ApertureMcp; close: () => Promise<void> }> {
   const url = new URL("/v1/mcp", apertureGatewaySchema.parse(gateway));
   const client = new Client({ name: "pe-host", version: "0.0.0" });
   const signal = AbortSignal.timeout(15_000);
@@ -23,11 +23,16 @@ export async function withApertureMcp<T>(
         signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
       }),
   });
+  const close = async () => {
+    // A teardown failure cannot change the result of an acknowledged write.
+    await transport.terminateSession().catch(() => undefined);
+    await client.close();
+  };
   try {
     await client.connect(transport, { signal });
     // Calling without a cursor makes this SDK aggregate all pages.
     const { tools } = await client.listTools(undefined, { signal });
-    return await run({
+    const mcp: ApertureMcp = {
       tools,
       async call(tool, args) {
         // Pin the discovered definition. Without it callTool can refresh and retry a header mismatch.
@@ -40,10 +45,22 @@ export async function withApertureMcp<T>(
           throw new Error("Expected one MCP text response.");
         return { text: part.text, error: result.isError === true };
       },
-    });
+    };
+    return { mcp, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+export async function withApertureMcp<T>(
+  gateway: string,
+  run: (mcp: ApertureMcp) => Promise<T>,
+): Promise<T> {
+  const { mcp, close } = await openApertureMcp(gateway);
+  try {
+    return await run(mcp);
   } finally {
-    // A teardown failure cannot change the result of an acknowledged write.
-    await transport.terminateSession().catch(() => undefined);
-    await client.close();
+    await close();
   }
 }

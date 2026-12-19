@@ -2,9 +2,12 @@ import {
   activityMarkId,
   shellActivity,
   timeDayStateSchema,
+  timeDraftSaveSchema,
   timeLogEntrySchema,
+  newTimeEntryKey,
   type TimeDayState,
 } from "@pe/host-contracts/agent";
+import { calendarWindow } from "@pe/host-contracts/calendar";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { AuthorityDb, Refused, type RequestIdentityValue } from "@pe/host-core";
 import { peDbSchema, sharedPeDb } from "@pe/host-internal/sqlite";
@@ -21,27 +24,23 @@ import { desktopHostLayer } from "../src/compose.ts";
 import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { HostFacts } from "../src/host-facts.ts";
 import { activityReader } from "../src/reads/shell-activity.ts";
-import {
-  compactActivity,
-  localDayWindow,
-  localDraftEntries,
-  type ActivityAnswer,
-} from "../src/time/compact.ts";
+import { compactActivity, localDraftEntries, type ActivityAnswer } from "../src/time/compact.ts";
 import { timeDesk } from "../src/time/desk.ts";
 import {
-  finishOutbox,
+  finishDelivery,
+  nextAttempt,
   readAcceptance,
-  readOutbox,
-  reconcileOutbox,
-  reserveOutbox,
+  reconcileDelivery,
+  reserveDelivery,
   timeNamespaces,
   writeDraft,
+  type Reservation,
 } from "../src/time/store.ts";
 import { effectTest } from "./effect-test.ts";
 
 const day = "2027-03-15";
 const zone = "UTC";
-const window = localDayWindow(day, zone);
+const window = calendarWindow(day, 1, zone);
 const at = (minutes: number) => window.fromMs + 9 * 3_600_000 + minutes * 60_000;
 const title = "private-title-" + randomUUID();
 const marker = "private-context-" + randomUUID();
@@ -62,16 +61,34 @@ const people = {
   ),
 };
 
-test("a local day is its own calendar day, so a DST day is 23 hours", () => {
-  const spring = localDayWindow("2027-03-14", "America/New_York");
+test("a local day is its own calendar day, the band's, and a skipped date is named", () => {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const spring = calendarWindow("2027-03-14", 1, "America/New_York");
   expect(spring.toMs - spring.fromMs).toBe(23 * 3_600_000);
-  expect(new Date(spring.fromMs).toISOString()).toBe("2027-03-14T05:00:00.000Z");
-  const fall = localDayWindow("2027-11-07", "America/New_York");
+  expect(iso(spring.fromMs)).toBe("2027-03-14T05:00:00.000Z");
+  const fall = calendarWindow("2027-11-07", 1, "America/New_York");
   expect(fall.toMs - fall.fromMs).toBe(25 * 3_600_000);
   expect(window.toMs - window.fromMs).toBe(86_400_000);
+  // Midnight does not exist on these days: the day starts at 01:00 local (review-1 L3).
+  expect(iso(calendarWindow("2026-09-06", 1, "America/Santiago").fromMs)).toBe(
+    "2026-09-06T04:00:00.000Z",
+  );
+  expect(iso(calendarWindow("2026-03-08", 1, "America/Havana").fromMs)).toBe(
+    "2026-03-08T05:00:00.000Z",
+  );
+  const apia = calendarWindow("2011-12-30", 1, "Pacific/Apia");
+  expect([apia.skipped, apia.toMs - apia.fromMs]).toEqual([["2011-12-30"], 0]);
+  expect(calendarWindow("2011-12-29", 3, "Pacific/Apia").skipped).toEqual(["2011-12-30"]);
 });
 
-test("compaction keeps only additive attention, merges neighbours and refuses past its cap", () => {
+test("hours are whole hundredths exactly, never rounded", () => {
+  const entry = (hours: number) =>
+    timeLogEntrySchema.safeParse({ day, hours, activity: "pm", line: "l" }).success;
+  expect([0.01, 0.29, 0.91, 24].map(entry)).toEqual([true, true, true, true]);
+  expect([1e-9, 0.001, 0.015, 0, 24.01, Number.NaN].map(entry)).toEqual(Array(6).fill(false));
+});
+
+test("compaction keeps only additive attention, merges neighbours and never refuses a busy day", () => {
   const base = { fromMs: 0, toMs: 100_000, asOfMs: 100_000, version: "a".repeat(64) };
   const coverage = {
     trayCutoffMs: 100_000,
@@ -102,7 +119,6 @@ test("compaction keeps only additive attention, merges neighbours and refuses pa
     ],
   };
   const compact = compactActivity(answer);
-  if (compact === "too-much-activity") throw Error("cap");
   expect(compact.intervals.map((i) => [i.kind, i.app ?? null, i.through - i.at])).toEqual([
     ["foreground", "Revit", 20_000],
     ["unknown", null, 10_000],
@@ -111,22 +127,55 @@ test("compaction keeps only additive attention, merges neighbours and refuses pa
     ["conflict", null, 10_000],
     ["foreground", "Revit", 30_000],
   ]);
-  // Hours round down: 50 s is 0.01 h; 20 s of Mail is under 0.01 h and cannot be an entry.
-  const entries = localDraftEntries(compact);
+  // Hours round down: 50 s is 0.01 h; 20 s of Mail is under 0.01 h and cannot be an entry. Both
+  // stay in the allocation, so the 14 s and the 20 s left out are visible.
+  const { entries, apps, otherAppsMs } = localDraftEntries(compact);
   expect(entries.map((e) => [e.measured?.app, e.measured?.ms, e.hours, e.activity])).toEqual([
     ["Revit", 50_000, 0.01, null],
   ]);
   expect(entries[0].basis).toEqual(["attention:0", "attention:70000"]);
+  expect(entries[0].key).toMatch(/^e[0-9a-z]{16}$/);
+  expect([apps, otherAppsMs]).toEqual([
+    [
+      { app: "Revit", ms: 50_000, drafted: 36_000 },
+      { app: "Mail", ms: 20_000, drafted: 0 },
+    ],
+    0,
+  ]);
+  // An entry already sent is kept as it is and its measured time is not drafted again.
+  const sent = { ...entries[0], hours: 0.01, activity: "pm" as const, line: "l-1" };
+  const again = localDraftEntries(
+    compactActivity({
+      ...answer,
+      rows: [
+        ...answer.rows,
+        { source: "attention", at: 100_000, through: 172_000, event: fg("Revit") },
+      ],
+    }),
+    [sent],
+  );
+  expect(again.entries.map((e) => [e.key === sent.key, e.measured?.ms, e.hours])).toEqual([
+    [true, 50_000, 0.01],
+    [false, 72_000, 0.02],
+  ]);
+  expect(again.apps[0]).toEqual({ app: "Revit", ms: 122_000, drafted: 108_000 });
   const dense: ActivityAnswer = {
     ...answer,
     rows: Array.from({ length: 2000 }, (_, i) => ({
       source: "attention" as const,
-      at: i * 10,
-      through: i * 10 + 10,
+      at: i * 10_000,
+      through: i * 10_000 + 10_000,
       event: i % 2 ? fg("Revit") : { kind: "unknown" as const },
     })),
   };
-  expect(compactActivity(dense)).toBe("too-much-activity");
+  const busy = localDraftEntries(compactActivity(dense));
+  // 2,000 alternating ten-second intervals: far past the old 24 KiB refusal, drafted in full.
+  expect(
+    busy.entries.map((e) => [e.measured?.app, e.measured?.ms, e.hours, e.basis.length]),
+  ).toEqual([["Revit", 10_000_000, 2.77, 200]]);
+  expect(busy.apps).toEqual([{ app: "Revit", ms: 10_000_000, drafted: 9_972_000 }]);
+  const keys = new Set(Array.from({ length: 50 }, () => localDraftEntries(compact).entries[0].key));
+  expect(keys.size).toBe(50);
 });
 
 const open = Effect.fn("TimeTest.open")(function* () {
@@ -247,14 +296,21 @@ effectTest(
       expect(withContext.context[0]).toMatchObject({ excerpt: marker, from: run });
 
       // Incomplete entries cannot be accepted; the person supplies activity and a line or category.
-      expect(yield* failure(desk.accept(people.browser, { day, digest: draft.digest }))).toEqual([
-        422,
-        "time.entry-incomplete",
-      ]);
+      expect(
+        yield* failure(desk.accept(people.browser, { day, zone, digest: draft.digest })),
+      ).toEqual([422, "time.entry-incomplete"]);
       const [revit, mail] = draft.entries;
+      expect(new Set(draft.entries.map((e) => e.key)).size).toBe(2);
+      expect(draft.evidence.apps).toEqual([
+        { app: "Revit", ms: revit.measured!.ms, drafted: Math.round(revit.hours * 100) * 36_000 },
+        { app: "Mail", ms: mail.measured!.ms, drafted: Math.round(mail.hours * 100) * 36_000 },
+      ]);
       type Edit = Omit<typeof revit, "measured">;
+      const strip = ({ measured: _m, ...entry }: Partial<typeof revit>) => entry as Edit;
+      const added = newTimeEntryKey();
       const edits = {
         day,
+        zone,
         baseDigest: draft.digest,
         contextIds: [contextId],
         entries: [
@@ -272,7 +328,7 @@ effectTest(
             hours: 0.25,
           },
           {
-            key: "eperson1",
+            key: added,
             hours: 0.5,
             activity: "pm" as const,
             line: null,
@@ -281,46 +337,81 @@ effectTest(
             unbilledReason: null,
             basis: [contextId],
           },
-        ].map(({ measured: _m, ...entry }: Partial<typeof revit>) => entry as Edit),
+        ].map(strip),
       };
-      const forged = { ...edits, entries: [{ ...edits.entries[0], basis: ["tray:99999"] }] };
-      expect(yield* failure(desk.save(people.browser, forged))).toEqual([
-        422,
-        "time.basis-unknown",
-      ]);
+      expect(timeDraftSaveSchema.safeParse(edits).success).toBe(true);
+      const hoursOff = { ...edits, entries: [{ ...edits.entries[0], hours: 1e-9 }] };
+      expect(timeDraftSaveSchema.safeParse(hoursOff).success).toBe(false);
+      // Each entry cites only its own recorded evidence and context included now.
+      for (const basis of [["tray:99999"], [...mail.basis], [contextId]]) {
+        const forged = {
+          ...edits,
+          contextIds: basis[0] === contextId ? [] : edits.contextIds,
+          entries: [{ ...edits.entries[0], basis }],
+        };
+        expect(yield* failure(desk.save(people.browser, forged))).toEqual([
+          422,
+          "time.basis-unknown",
+        ]);
+      }
       expect(
         yield* failure(desk.save(people.browser, { ...edits, contextIds: [randomUUID()] })),
       ).toEqual([422, "time.context-unknown"]);
       expect(yield* failure(desk.save(people.terminal, edits))).toEqual([403, "time.browser-only"]);
+      // A different zone is a different day window: nothing edits a draft built for another.
+      expect(yield* failure(desk.save(people.browser, { ...edits, zone: "Asia/Tokyo" }))).toEqual([
+        409,
+        "time.window-changed",
+      ]);
+      const tokyo = yield* desk.day(people.browser, { day, zone: "Asia/Tokyo" });
+      expect([tokyo.zone, tokyo.draft?.zone, tokyo.window.fromMs]).toEqual([
+        "Asia/Tokyo",
+        zone,
+        calendarWindow(day, 1, "Asia/Tokyo").fromMs,
+      ]);
       // Neither a line nor a category: The Current could not file it, so it cannot be accepted.
       const unfiled = (yield* desk.save(people.browser, edits)).draft!;
-      expect(yield* failure(desk.accept(people.browser, { day, digest: unfiled.digest }))).toEqual([
-        422,
-        "time.entry-incomplete",
-      ]);
+      expect(
+        yield* failure(desk.accept(people.browser, { day, zone, digest: unfiled.digest })),
+      ).toEqual([422, "time.entry-incomplete"]);
       edits.baseDigest = unfiled.digest;
       edits.entries[2] = { ...edits.entries[2], line: "line-8" };
-      const saved = (yield* desk.save(people.browser, edits)).draft!;
+      // Two tabs save from the same revision at once: exactly one wins.
+      const raced = yield* Effect.all(
+        [desk.save(people.browser, edits), desk.save(people.browser, edits)].map((save) =>
+          Effect.result(save),
+        ),
+        { concurrency: "unbounded" },
+      );
+      expect(raced.map((r) => (r._tag === "Success" ? "saved" : r.failure.problem)).sort()).toEqual(
+        ["saved", "time.draft-changed"],
+      );
+      const saved = (yield* desk.day(people.browser, { day, zone })).draft!;
       expect(saved.revision).toBe(3);
       expect(saved.entries[2].measured).toBeNull();
       expect(saved.entries[0].measured).toEqual(revit.measured);
-      // A second tab still holding the first revision cannot save or accept over the edit.
-      expect(yield* failure(desk.save(people.browser, edits))).toEqual([409, "time.draft-changed"]);
-      expect(yield* failure(desk.accept(people.browser, { day, digest: draft.digest }))).toEqual([
-        409,
-        "time.draft-changed",
-      ]);
       expect(
-        yield* failure(desk.accept(people.browser, { day: "2027-03-16", digest: saved.digest })),
+        yield* failure(desk.accept(people.browser, { day, zone, digest: draft.digest })),
       ).toEqual([409, "time.draft-changed"]);
+      expect(
+        yield* failure(
+          desk.accept(people.browser, { day: "2027-03-16", zone, digest: saved.digest }),
+        ),
+      ).toEqual([409, "time.draft-changed"]);
+      expect(
+        yield* failure(
+          desk.accept(people.browser, { day, zone: "Asia/Tokyo", digest: saved.digest }),
+        ),
+      ).toEqual([409, "time.window-changed"]);
       for (const who of [people.terminal, people.pea, people.forwarded, people.client])
-        expect(yield* failure(desk.accept(who, { day, digest: saved.digest }))).toEqual([
+        expect(yield* failure(desk.accept(who, { day, zone, digest: saved.digest }))).toEqual([
           403,
           "time.browser-only",
         ]);
 
       const { acceptance, state } = yield* desk.accept(people.browser, {
         day,
+        zone,
         digest: saved.digest,
       });
       expect(state.acceptance?.acceptanceId).toBe(acceptance.acceptanceId);
@@ -335,11 +426,11 @@ effectTest(
         { day, hours: 0.25, activity: "general", category: "internal-meetings" },
         { day, hours: 0.5, activity: "pm", line: "line-8", detail: "Call" },
       ]);
+      expect(acceptance.keys).toEqual([revit.key, mail.key, added]);
       for (const entry of acceptance.payload) timeLogEntrySchema.parse(entry);
       expect(acceptance.corrections).toEqual({ added: 1, removed: 0, changed: 2 });
       expect(acceptance.replaces).toBeNull();
-      // Accepting the same revision again is the same acceptance.
-      const again = yield* desk.accept(people.browser, { day, digest: saved.digest });
+      const again = yield* desk.accept(people.browser, { day, zone, digest: saved.digest });
       expect(again.acceptance.acceptanceId).toBe(acceptance.acceptanceId);
 
       // Proposing is a second explicit act through the real adapter. No gateway: nothing leaves.
@@ -347,8 +438,9 @@ effectTest(
       const confirm = {
         acceptanceId: acceptance.acceptanceId,
         day,
+        zone,
         payloadDigest: acceptance.payloadDigest,
-        index: 0,
+        entry: revit.key,
         person: "person-1",
         label: "Disposable Person",
         week: "2027-W11",
@@ -357,100 +449,253 @@ effectTest(
         503,
         "time.gateway-unset",
       ]);
-      expect(
-        yield* failure(desk.propose(people.browser, { ...confirm, payloadDigest: "f".repeat(64) })),
-      ).toEqual([409, "time.acceptance-changed"]);
-      expect(yield* failure(desk.propose(people.browser, { ...confirm, index: 3 }))).toEqual([
-        409,
-        "time.acceptance-changed",
-      ]);
+      for (const [change, problem] of [
+        [{ payloadDigest: "f".repeat(64) }, "time.acceptance-changed"],
+        [{ entry: newTimeEntryKey() }, "time.acceptance-changed"],
+        [{ zone: "Asia/Tokyo" }, "time.window-changed"],
+        [{ acceptanceId: randomUUID() }, "time.acceptance-replaced"],
+      ] as const)
+        expect(yield* failure(desk.propose(people.browser, { ...confirm, ...change }))).toEqual([
+          409,
+          problem,
+        ]);
       for (const who of [people.terminal, people.pea, people.forwarded])
         expect(
-          yield* failure(desk.inspect(who, { acceptanceId: acceptance.acceptanceId })),
+          yield* failure(desk.inspect(who, { acceptanceId: acceptance.acceptanceId, zone })),
         ).toEqual([403, "time.browser-only"]);
 
-      // Outbox: reserve commits before the call, once per entry, rechecking the stored bytes.
-      const key = (n: number) => `pe:time:${acceptance.acceptanceId}#${n}`;
-      const steps = yield* authority.tx("test.outbox", (tx) => [
-        reserveOutbox(tx, { ...confirm, payloadDigest: "f".repeat(64) }, key(0), 1),
-        reserveOutbox(tx, { ...confirm, day: "2027-03-16" }, key(0), 1),
-        reserveOutbox(tx, { ...confirm, index: 3 }, key(3), 1),
-        reserveOutbox(tx, { ...confirm, acceptanceId: randomUUID() }, key(0), 1),
-        reserveOutbox(tx, confirm, key(0), 2),
-        reserveOutbox(tx, confirm, key(0) + "-again", 3),
-        reserveOutbox(tx, { ...confirm, index: 1 }, key(1), 4),
-        finishOutbox(tx, key(0), { state: "proposed", proposalId: "proposal-9" }, 5),
-        finishOutbox(tx, key(0), { state: "refused" }, 6),
-        finishOutbox(tx, key(1), { state: "ambiguous" }, 7),
-        reserveOutbox(tx, { ...confirm, index: 1 }, key(1) + "-retry", 8),
-        finishOutbox(tx, "missing", { state: "refused" }, 9),
+      // Delivery ledger: one row per send of one logical entry, committed before the call, only
+      // for the current exact acceptance of the stored draft in its own zone.
+      const [args0, args1, args2] = acceptance.payload;
+      const base: Reservation = { ...confirm, attempt: 1 };
+      const key = (entry: string, attempt: number) => `pe:time:${day}:${entry}#${attempt}@test`;
+      const ask = (over: Partial<Reservation>, args = args0, k = key(revit.key, 1), now = 1) =>
+        [{ ...base, ...over }, args, k, now] as const;
+      const steps = yield* authority.tx("test.delivery", (tx) => [
+        reserveDelivery(tx, ...ask({ payloadDigest: "f".repeat(64) })),
+        reserveDelivery(tx, ...ask({ day: "2027-03-16" })),
+        reserveDelivery(tx, ...ask({ zone: "Asia/Tokyo" })),
+        reserveDelivery(tx, ...ask({ entry: newTimeEntryKey() })),
+        reserveDelivery(tx, ...ask({}, args1)),
+        reserveDelivery(tx, ...ask({ acceptanceId: randomUUID() })),
+        reserveDelivery(tx, ...ask({ attempt: 2 })),
+        reserveDelivery(tx, ...ask({}, args0, key(revit.key, 1), 2)),
+        reserveDelivery(tx, ...ask({}, args0, key(revit.key, 1) + "x", 3)),
+        reserveDelivery(tx, ...ask({ entry: mail.key }, args1, key(mail.key, 1), 4)),
+        finishDelivery(tx, key(revit.key, 1), { state: "proposed", proposalId: "proposal-9" }, 5),
+        finishDelivery(tx, key(revit.key, 1), { state: "refused" }, 6),
+        finishDelivery(tx, key(mail.key, 1), { state: "ambiguous" }, 7),
+        reserveDelivery(tx, ...ask({ entry: mail.key, attempt: 2 }, args1, key(mail.key, 2), 8)),
+        // Only a refusal opens a next attempt, under a new key.
+        reserveDelivery(tx, ...ask({ entry: added }, args2, key(added, 1), 9)),
+        finishDelivery(tx, key(added, 1), { state: "refused" }, 10),
+        reserveDelivery(tx, ...ask({ entry: added }, args2, key(added, 9), 11)),
+        reserveDelivery(tx, ...ask({ entry: added, attempt: 2 }, args2, key(added, 2), 12)),
+        finishDelivery(tx, key(added, 2), { state: "ambiguous" }, 13),
+        finishDelivery(tx, "missing", { state: "refused" }, 14),
       ]);
       expect(steps).toEqual([
         "changed",
         "changed",
-        "index",
+        "window-changed",
+        "entry",
+        "entry",
         "not-current",
+        "held",
         "reserved",
-        "reserved-already",
+        "held",
         "reserved",
         "finished",
         "finished-already",
         "finished",
-        "reserved-already",
+        "held",
+        "reserved",
+        "finished",
+        "held",
+        "reserved",
+        "finished",
         "missing",
       ]);
-      // A lookup is offered only for an uncertain row, by the person in the browser, and only
-      // through a configured gateway. These refuse before any network call.
-      const ask = (index: number) => ({ acceptanceId: acceptance.acceptanceId, index });
-      expect(yield* failure(desk.status(people.browser, ask(0)))).toEqual([
+      // A lookup names one uncertain send by its key, in the browser, through a gateway.
+      const look = (k: string) => ({ key: k, zone });
+      expect(yield* failure(desk.status(people.browser, look(key(revit.key, 1))))).toEqual([
         409,
         "time.reservation-settled",
       ]);
-      expect(yield* failure(desk.status(people.browser, ask(2)))).toEqual([
+      expect(yield* failure(desk.status(people.browser, look(key(added, 1))))).toEqual([
+        409,
+        "time.reservation-settled",
+      ]);
+      expect(yield* failure(desk.status(people.browser, look("pe:time:nothing")))).toEqual([
         404,
         "time.no-reservation",
       ]);
-      expect(yield* failure(unset.status(people.browser, ask(1)))).toEqual([
+      expect(yield* failure(unset.status(people.browser, look(key(mail.key, 1))))).toEqual([
         503,
         "time.gateway-unset",
       ]);
       for (const who of [people.terminal, people.pea, people.forwarded])
-        expect(yield* failure(desk.status(who, ask(1)))).toEqual([403, "time.browser-only"]);
+        expect(yield* failure(desk.status(who, look(key(mail.key, 1))))).toEqual([
+          403,
+          "time.browser-only",
+        ]);
       // A receipt found by the row's own key settles it as proposed, once. Nothing re-opens a send.
       const receipts = yield* authority.tx("test.receipt", (tx) => [
-        reconcileOutbox(tx, key(0), "other", 11),
-        reconcileOutbox(tx, key(1), "proposal-10", 12),
-        reconcileOutbox(tx, key(1), "proposal-11", 13),
-        reconcileOutbox(tx, "missing", "proposal-12", 14),
-        reserveOutbox(tx, { ...confirm, index: 1 }, key(1) + "-after-check", 15),
+        reconcileDelivery(tx, key(revit.key, 1), "other", 21),
+        reconcileDelivery(tx, key(mail.key, 1), "proposal-10", 22),
+        reconcileDelivery(tx, key(mail.key, 1), "proposal-11", 23),
+        reconcileDelivery(tx, "missing", "proposal-12", 24),
+        nextAttempt(tx, day, mail.key),
       ]);
-      expect(receipts).toEqual(["settled", "reconciled", "settled", "missing", "reserved-already"]);
-      const outbox = (yield* desk.day(people.browser, { day, zone })).outbox;
-      expect(outbox.map((row) => [row.index, row.state, row.proposalId, row.finishedAt])).toEqual([
-        [0, "proposed", "proposal-9", 5],
-        [1, "proposed", "proposal-10", 12],
+      expect(receipts).toEqual(["settled", "reconciled", "settled", "missing", "held"]);
+      const sends = () =>
+        desk
+          .day(people.browser, { day, zone })
+          .pipe(
+            Effect.map((s) =>
+              s.deliveries.map((row) => [row.entry, row.attempt, row.state, row.proposalId]),
+            ),
+          );
+      const ledger = [
+        [revit.key, 1, "proposed", "proposal-9"],
+        [mail.key, 1, "proposed", "proposal-10"],
+        [added, 1, "refused", null],
+        [added, 2, "ambiguous", null],
+      ];
+      expect(yield* sends()).toEqual(ledger);
+
+      // S1: untick the context, save and accept again. No sent argument changed. Every send stays
+      // visible and checkable, and none of the three entries can be proposed again.
+      const unticked = (yield* desk.save(people.browser, {
+        ...edits,
+        baseDigest: saved.digest,
+        contextIds: [],
+        entries: edits.entries.map((e) => ({
+          ...e,
+          basis: e.basis.filter((b) => b !== contextId),
+        })),
+      })).draft!;
+      const second = yield* desk.accept(people.browser, { day, zone, digest: unticked.digest });
+      expect(second.acceptance.replaces).toBe(acceptance.acceptanceId);
+      expect(second.acceptance.payloadDigest).toBe(acceptance.payloadDigest);
+      expect(yield* sends()).toEqual(ledger);
+      const confirm2 = {
+        ...confirm,
+        acceptanceId: second.acceptance.acceptanceId,
+        payloadDigest: second.acceptance.payloadDigest,
+      };
+      for (const entry of [revit.key, mail.key, added])
+        expect(yield* failure(desk.propose(people.browser, { ...confirm2, entry }))).toEqual([
+          409,
+          "time.entry-held",
+        ]);
+      expect(
+        yield* authority.tx("test.replay", (tx) =>
+          reserveDelivery(tx, { ...confirm2, attempt: 2 }, args0, key(revit.key, 2), 30),
+        ),
+      ).toBe("held");
+      expect(yield* failure(desk.status(people.browser, look(key(added, 2))))).not.toEqual([
+        404,
+        "time.no-reservation",
       ]);
+      // The old acceptance can no longer reserve anything.
+      expect(
+        yield* authority.tx("test.replaced", (tx) =>
+          reserveDelivery(tx, base, args0, key(revit.key, 2), 31),
+        ),
+      ).toBe("not-current");
+
+      // A sent entry may move but never change or leave. An equal new row is its own entry.
+      const sentEdits = { ...edits, baseDigest: unticked.digest, contextIds: [] };
+      const current = unticked.entries.map(strip);
+      for (const entries of [
+        [{ ...current[0], hours: 0.5 }, current[1], current[2]],
+        [current[0], current[2]],
+      ])
+        expect(yield* failure(desk.save(people.browser, { ...sentEdits, entries }))).toEqual([
+          409,
+          "time.entry-held",
+        ]);
+      const twin = { ...current[1], key: newTimeEntryKey(), basis: [] };
+      const reordered = (yield* desk.save(people.browser, {
+        ...sentEdits,
+        entries: [current[2], twin, current[1], current[0]],
+      })).draft!;
+      const third = yield* desk.accept(people.browser, { day, zone, digest: reordered.digest });
+      expect(third.acceptance.keys).toEqual([added, twin.key, mail.key, revit.key]);
+      expect(third.acceptance.payload[1]).toEqual(third.acceptance.payload[2]);
+      const confirm3 = {
+        ...confirm,
+        acceptanceId: third.acceptance.acceptanceId,
+        payloadDigest: third.acceptance.payloadDigest,
+      };
+      // L1: another tab saves after this acceptance. The stale acceptance cannot send.
+      const moved = (yield* desk.save(people.browser, {
+        ...sentEdits,
+        baseDigest: reordered.digest,
+        entries: [current[2], { ...twin, detail: "Typed elsewhere" }, current[1], current[0]],
+      })).draft!;
+      expect(
+        yield* failure(desk.propose(people.browser, { ...confirm3, entry: twin.key })),
+      ).toEqual([409, "time.draft-changed"]);
+      expect(
+        yield* failure(desk.inspect(people.browser, { acceptanceId: confirm3.acceptanceId, zone })),
+      ).toEqual([409, "time.draft-changed"]);
+      expect(
+        yield* authority.tx("test.stale", (tx) =>
+          reserveDelivery(
+            tx,
+            { ...confirm3, entry: twin.key, attempt: 1 },
+            args1,
+            key(twin.key, 1),
+            40,
+          ),
+        ),
+      ).toBe("changed");
+      // Accepted again, the equal row reserves under its own key beside the sent one.
+      const fourth = yield* desk.accept(people.browser, { day, zone, digest: moved.digest });
+      const twinArgs = { ...args1, detail: "Typed elsewhere" };
+      expect(
+        yield* authority.tx("test.twin", (tx) => [
+          reserveDelivery(
+            tx,
+            {
+              ...confirm,
+              acceptanceId: fourth.acceptance.acceptanceId,
+              payloadDigest: fourth.acceptance.payloadDigest,
+              entry: twin.key,
+              attempt: 1,
+            },
+            twinArgs,
+            key(twin.key, 1),
+            41,
+          ),
+          finishDelivery(tx, key(twin.key, 1), { state: "refused" }, 42),
+        ]),
+      ).toEqual(["reserved", "finished"]);
+
+      // A rebuild keeps every sent entry exactly, with its key, and the context selection. Their
+      // measured time is not drafted again; the unsent twin is replaced like any edit.
+      const reticked = (yield* desk.save(people.browser, {
+        ...sentEdits,
+        baseDigest: moved.digest,
+        contextIds: [contextId],
+        entries: [current[2], current[1], current[0]],
+      })).draft!;
+      const rebuilt = (yield* desk.draft(people.browser, { day, zone, replace: reticked.digest }))
+        .draft!;
+      expect(rebuilt.contextIds).toEqual([contextId]);
+      const fields = (e: Edit) => [e.key, e.hours, e.activity, e.line, e.category, e.detail];
+      expect(rebuilt.entries.map(fields)).toEqual(reticked.entries.map(fields));
+      expect(yield* sends()).toEqual([...ledger, [twin.key, 1, "refused", null]]);
       expect(
         yield* authority.read((db) => readAcceptance(db, acceptance.acceptanceId)?.payload),
       ).toEqual(acceptance.payload);
 
-      // A newer acceptance replaces the old one, which can no longer be reserved.
-      const resaved = (yield* desk.save(people.browser, {
-        ...edits,
-        baseDigest: saved.digest,
-        entries: edits.entries.slice(0, 2),
-      })).draft!;
-      const second = yield* desk.accept(people.browser, { day, digest: resaved.digest });
-      expect(second.acceptance.replaces).toBe(acceptance.acceptanceId);
-      expect(second.state.outbox).toEqual([]);
+      // A date the zone skipped is refused before any read.
       expect(
-        yield* authority.tx("test.replaced", (tx) =>
-          reserveOutbox(tx, { ...confirm, index: 2 }, key(2), 10),
-        ),
-      ).toBe("not-current");
-      expect((yield* authority.read((db) => readOutbox(db, acceptance.acceptanceId))).length).toBe(
-        2,
-      );
+        yield* failure(desk.draft(people.browser, { day: "2011-12-30", zone: "Pacific/Apia" })),
+      ).toEqual([422, "time.day-skipped"]);
 
       // Private words stay in private namespaces. Titles never leave the recorder.
       const sql = new DatabaseSync(file, { readOnly: true });
@@ -486,6 +731,23 @@ effectTest(
     }),
 );
 
+effectTest("a busy day through the real recorder drafts in full (review-1 L5)", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(window.toMs + 3_600_000);
+    const { history, desk } = yield* open();
+    const sample = record(history);
+    for (let i = 0; i < 150; i++)
+      sample(i / 6, (i + 1) / 6, "foreground", i % 2 ? "Mail" : "Revit");
+    const built = (yield* desk.draft(people.browser, { day, zone })).draft!;
+    expect(built.entries.map((e) => e.measured?.app)).toEqual(["Revit", "Mail"]);
+    const listed = built.evidence.apps.reduce((sum, app) => sum + app.ms, 0);
+    expect(listed).toBe(built.evidence.foregroundMs);
+    // The recorder counts from one line to the next of the same app; each switch leaves its
+    // five-second gap unknown. 150 segments, 5 s each.
+    expect(listed).toBe(150 * 5000);
+  }),
+);
+
 effectTest("caps evict the oldest drafts and an undecodable row stays unread", () =>
   Effect.gen(function* () {
     const { authority, desk } = yield* open();
@@ -498,7 +760,8 @@ effectTest("caps evict the oldest drafts and an undecodable row stays unread", (
       createdAt: 1,
       updatedAt: 1,
       evidence: {
-        ...window,
+        fromMs: window.fromMs,
+        toMs: window.toMs,
         asOfMs: window.toMs,
         trayCutoffMs: window.toMs,
         version: "b".repeat(64),
@@ -510,6 +773,8 @@ effectTest("caps evict the oldest drafts and an undecodable row stays unread", (
         syncs: 0,
         activity: "retained-only" as const,
         hostFacts: "retained-only" as const,
+        apps: [],
+        otherAppsMs: 0,
       },
       entries: [],
       contextIds: [],

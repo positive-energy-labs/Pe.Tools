@@ -1,12 +1,16 @@
 /**
  * The time draft beside the activity band. The Host builds the draft from its own read of the
  * recorder, never from this view's copy, and binds every save and the acceptance to the stored
- * revision this view shows. Nothing here reaches Pea, a provider or The Current: accepting releases
- * entries locally, and proposing to The Current is a second, per-entry act.
+ * revision and zone this view shows. Nothing here reaches Pea, a provider or The Current: accepting
+ * releases entries locally, and proposing to The Current is a second, per-entry act. Every send
+ * stays listed with its exact fields, recipient and key, whatever the draft says later.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { z } from "zod";
 import {
+  activityMarkId,
+  isTimeHours,
+  newTimeEntryKey,
   timeAcceptResultSchema,
   timeActivitySchema,
   timeCategorySchema,
@@ -19,11 +23,13 @@ import {
   type TimeAcceptance,
   type TimeContextItem,
   type TimeDayState,
+  type TimeDelivery,
   type TimeDestination,
+  type TimeDraft,
   type TimeDraftEntry,
-  type TimeOutboxRow,
+  type TimeLogEntry,
 } from "@pe/host-contracts/agent";
-import { Button, Empty, Input, OutcomeLine, Switcher } from "@pe/ui/write";
+import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
 import { peClient } from "#/host/pe-client";
 
 type Row = z.output<typeof shellActivity.data>["rows"][number];
@@ -46,6 +52,7 @@ type DraftReading =
       };
     }
   | { readonly state: "refused" };
+type Ready = Extract<DraftReading, { state: "ready" }>["answer"];
 
 export interface ActivityDraftProps {
   readonly window: DraftWindow;
@@ -123,23 +130,24 @@ type Edit = Omit<TimeDraftEntry, "hours" | "measured"> & {
 const toEdit = (entry: TimeDraftEntry): Edit => ({ ...entry, hours: String(entry.hours) });
 const hoursOf = (text: string) => {
   const value = Number(text);
-  return text.trim() !== "" &&
-    Number.isFinite(value) &&
-    value > 0 &&
-    value <= 24 &&
-    Math.abs(value * 100 - Math.round(value * 100)) < 1e-6
-    ? value
-    : null;
+  return text.trim() !== "" && isTimeHours(value) ? value : null;
 };
-const newKey = () =>
-  "e" +
-  Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join("");
+const hundredthMs = 36_000;
+const msOfHours = (hours: number) => Math.round(hours * 100) * hundredthMs;
 
-/** A measured length, never rounded up. */
-function lengthOf(ms: number) {
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 1) return `${Math.floor(ms / 1000)} s`;
-  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+/** A measured length, exactly: hours, minutes, seconds and any milliseconds. */
+function exact(ms: number) {
+  const seconds = Math.floor(ms / 1000);
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  const rest = ms % 1000;
+  const parts = [
+    h > 0 ? `${h} h` : "",
+    h > 0 || m > 0 ? `${m} min` : "",
+    `${s}${rest ? "." + String(rest).padStart(3, "0") : ""} s`,
+  ];
+  return parts.filter(Boolean).join(" ");
 }
 const clock = (ms: number, zone: string) =>
   new Date(ms).toLocaleTimeString("en-GB", {
@@ -155,40 +163,37 @@ const filed = (entry: Edit) =>
   (entry.line === null) !== (entry.category === null) &&
   (entry.line === null || /^\S{1,128}$/.test(entry.line));
 /** Refusals after which this view no longer shows the stored draft. */
-const outdatedCodes = new Set(["time.draft-changed", "time.acceptance-replaced"]);
-
-function daysOf(window: DraftWindow) {
-  const start = Date.parse(window.day + "T00:00:00Z");
-  return Array.from({ length: window.days }, (_, i) =>
-    new Date(start + i * 86_400_000).toISOString().slice(0, 10),
-  );
-}
+const outdatedCodes = new Set([
+  "time.draft-changed",
+  "time.acceptance-replaced",
+  "time.window-changed",
+]);
+const uncertain = (row: TimeDelivery) => row.state === "proposing" || row.state === "ambiguous";
+/** Entries with a send under way, uncertain or received: never changed or sent again here. */
+const heldKeys = (deliveries: readonly TimeDelivery[]) =>
+  new Set(deliveries.filter((row) => row.state !== "refused").map((row) => row.entry));
 
 export function ActivityDraft({ window, reading: given, selected, select }: ActivityDraftProps) {
+  // A draft is one local day. A longer band window picks no day here: the route owns selection.
+  if (window.days !== 1)
+    return (
+      <p className="text-ink-2" data-time-draft="">
+        Show a single day in the band to draft its time.
+      </p>
+    );
   // Evidence from another window (a day or zone change still in flight) is no evidence here.
-  const reading: DraftReading =
+  const reading =
     given.state === "ready" &&
-    (given.answer.window.fromMs !== window.fromMs ||
-      given.answer.window.toMs !== window.toMs ||
-      given.answer.window.zone !== window.zone)
-      ? { state: "reading" }
-      : given;
-  const days = daysOf(window);
-  const [picked, setPicked] = useState(window.day);
-  const day = days.includes(picked) ? picked : window.day;
+    given.answer.window.fromMs === window.fromMs &&
+    given.answer.window.toMs === window.toMs &&
+    given.answer.window.zone === window.zone
+      ? given.answer
+      : null;
   return (
-    <div className="grid gap-3" data-time-draft={day}>
-      {days.length > 1 && (
-        <Switcher
-          label="Day to draft"
-          value={day}
-          options={days.map((d) => ({ value: d, label: d.slice(5) }))}
-          onChange={setPicked}
-        />
-      )}
+    <div className="grid gap-3" data-time-draft={window.day}>
       <DayDraft
-        key={`${day}-${window.zone}`}
-        day={day}
+        key={`${window.day}-${window.zone}`}
+        day={window.day}
         zone={window.zone}
         reading={reading}
         selected={selected}
@@ -198,10 +203,38 @@ export function ActivityDraft({ window, reading: given, selected, select }: Acti
   );
 }
 
+/** Measured foreground per application inside [fromMs, toMs), from the band's own rows. */
+function foregroundByApp(rows: readonly Row[], fromMs: number, toMs: number) {
+  const apps = new Map<string, number>();
+  for (const row of rows) {
+    if (row.source !== "attention" || row.event.kind !== "foreground") continue;
+    const ms = Math.min(row.through, toMs) - Math.max(row.at, fromMs);
+    if (ms > 0) apps.set(row.event.app, (apps.get(row.event.app) ?? 0) + ms);
+  }
+  return apps;
+}
+
+/** Applications whose band measurement inside the draft's own window differs from what the draft
+ * was built from. Null when the band does not cover that window, so nothing is compared. */
+function driftOf(draft: TimeDraft, band: Ready | null) {
+  const { evidence } = draft;
+  if (!band || band.window.fromMs > evidence.fromMs || band.window.toMs < evidence.toMs)
+    return null;
+  const now = foregroundByApp(band.rows, evidence.fromMs, evidence.toMs);
+  const built = new Map(evidence.apps.map(({ app, ms }) => [app, ms]));
+  const names = new Set([...now.keys(), ...built.keys()]);
+  return [...names]
+    .map((app) => ({ app, drafted: built.get(app) ?? 0, band: now.get(app) ?? 0 }))
+    .filter(
+      ({ app, drafted, band: b }) => drafted !== b && (built.has(app) || !evidence.otherAppsMs),
+    );
+}
+
 function DayDraft(props: {
   day: string;
   zone: string;
-  reading: DraftReading;
+  /** The band's reading of this exact window, or null while it is not showing one. */
+  reading: Ready | null;
   selected: string | null;
   select: (mark: string | null) => void;
 }) {
@@ -212,7 +245,7 @@ function DayDraft(props: {
   const [included, setIncluded] = useState<string[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   // Once the Host says the stored draft moved on, nothing here may be saved or accepted until the
-  // person loads the current one.
+  // person loads the current one. Typed edits stay on screen until then.
   const [outdated, setOutdated] = useState(false);
 
   const adopt = (next: TimeDayState) => {
@@ -220,6 +253,16 @@ function DayDraft(props: {
     setState(next);
     setEdits(next.draft ? next.draft.entries.map(toEdit) : null);
     setIncluded(next.draft ? next.draft.contextIds : null);
+  };
+  /** A send or a lookup changes only the delivery list. Unsaved edits stay; if the draft or the
+   * acceptance moved on meanwhile, the view says so instead of replacing the editor. */
+  const merge = (next: TimeDayState) => {
+    setState((prev) => (prev ? { ...prev, deliveries: next.deliveries } : next));
+    if (
+      next.draft?.digest !== state?.draft?.digest ||
+      next.acceptance?.acceptanceId !== state?.acceptance?.acceptanceId
+    )
+      setOutdated(true);
   };
   useEffect(() => {
     const abort = new AbortController();
@@ -278,14 +321,14 @@ function DayDraft(props: {
       return setProblem({
         status: 0,
         code: "time.hours",
-        message: "Hours must be between 0.01 and 24, in hundredths.",
+        message: "Hours must be whole hundredths of an hour, from 0.01 to 24.",
       });
     void act(
       "save",
       () =>
         send(
           "time.draft.save",
-          { day, baseDigest: draft.digest, entries, contextIds: included ?? [] },
+          { day, zone, baseDigest: draft.digest, entries, contextIds: included ?? [] },
           timeDayStateSchema,
         ),
       adopt,
@@ -295,7 +338,7 @@ function DayDraft(props: {
     draft &&
     act(
       "accept",
-      () => send("time.accept", { day, digest: draft.digest }, timeAcceptResultSchema),
+      () => send("time.accept", { day, zone, digest: draft.digest }, timeAcceptResultSchema),
       ({ state: next }) => adopt(next),
     );
 
@@ -308,7 +351,13 @@ function DayDraft(props: {
       </p>
     );
 
-  const evidenceVersion = props.reading.state === "ready" ? props.reading.answer.version : null;
+  // A draft built for another zone covers other instants: shown, never edited or sent here.
+  const elsewhere = draft !== null && draft.zone !== zone;
+  const band =
+    draft && !elsewhere && props.reading && props.reading.window.zone === zone
+      ? props.reading
+      : null;
+  const held = heldKeys(state.deliveries);
   const incomplete = edits?.some((entry) => !filed(entry)) ?? false;
   const totalHours = (edits ?? []).reduce((sum, entry) => sum + (hoursOf(entry.hours) ?? 0), 0);
   const acceptance = state.acceptance;
@@ -317,6 +366,13 @@ function DayDraft(props: {
     setEdits(
       (list) => list?.map((entry) => (entry.key === key ? { ...entry, ...change } : entry)) ?? null,
     );
+  const move = (index: number, by: -1 | 1) =>
+    setEdits((list) => {
+      if (!list || !list[index + by]) return list;
+      const next = [...list];
+      [next[index], next[index + by]] = [next[index + by]!, next[index]!];
+      return next;
+    });
 
   return (
     <div className="grid gap-3" data-draft-revision={draft?.revision ?? 0}>
@@ -342,11 +398,19 @@ function DayDraft(props: {
           <Evidence
             draft={draft}
             zone={zone}
-            bandVersion={evidenceVersion}
+            band={band}
             busy={busy === "draft"}
             dirty={dirty || outdated}
             rebuild={() => void build(draft.digest)}
           />
+          {elsewhere && (
+            <p data-tone="caution" data-time-elsewhere={draft.zone}>
+              This draft was built for <strong>{draft.zone}</strong>, whose {day} runs from{" "}
+              {clock(draft.evidence.fromMs, zone)} to {clock(draft.evidence.toMs, zone)} here. Go
+              back to {draft.zone} to edit, accept or propose it, or rebuild it for {zone}. A
+              rebuild keeps every entry already sent.
+            </p>
+          )}
           <table className="w-full border-collapse" data-time-entries={edits?.length ?? 0}>
             <thead className="text-ink-2">
               <tr>
@@ -355,16 +419,26 @@ function DayDraft(props: {
               </tr>
             </thead>
             <tbody>
-              {(edits ?? []).map((entry, index) => (
+              {(edits ?? []).map((entry, index, list) => (
                 <EntryRow
                   key={entry.key}
                   entry={entry}
                   saved={saved.find((s) => s.key === entry.key)}
                   context={state.context}
                   selected={props.selected}
-                  select={props.reading.state === "ready" ? props.select : null}
+                  band={band}
                   index={index}
+                  count={list.length}
+                  locked={
+                    elsewhere
+                      ? "Built for another time zone"
+                      : held.has(entry.key)
+                        ? "Sent to The Current. Change it there."
+                        : null
+                  }
+                  select={props.select}
                   update={(change) => update(entry.key, change)}
+                  move={(by) => move(index, by)}
                   remove={() =>
                     setEdits((list) => list?.filter((e) => e.key !== entry.key) ?? null)
                   }
@@ -376,11 +450,12 @@ function DayDraft(props: {
             <Button
               kind="quiet"
               label="Add an entry"
+              refusal={elsewhere ? "Built for another time zone" : null}
               onPress={() =>
                 setEdits((list) => [
                   ...(list ?? []),
                   {
-                    key: newKey(),
+                    key: newTimeEntryKey(),
                     hours: "",
                     activity: null,
                     line: null,
@@ -397,7 +472,15 @@ function DayDraft(props: {
               kind="framed"
               label="Save edits"
               busy={busy === "save"}
-              refusal={outdated ? "Load the current draft first" : dirty ? null : "Nothing to save"}
+              refusal={
+                outdated
+                  ? "Load the current draft first"
+                  : elsewhere
+                    ? "Built for another time zone"
+                    : dirty
+                      ? null
+                      : "Nothing to save"
+              }
               onPress={save}
             />
             <Button
@@ -410,6 +493,7 @@ function DayDraft(props: {
           <Context
             items={state.context}
             included={included ?? []}
+            locked={elsewhere}
             toggle={(id, on) =>
               setIncluded((list) =>
                 on ? [...(list ?? []), id] : (list ?? []).filter((x) => x !== id),
@@ -430,15 +514,17 @@ function DayDraft(props: {
                 refusal={
                   outdated
                     ? "Load the current draft first"
-                    : dirty
-                      ? "Save your edits first"
-                      : !edits?.length
-                        ? "Add at least one entry"
-                        : incomplete
-                          ? "Every entry needs an activity and a line or a category"
-                          : current
-                            ? "This revision is already accepted"
-                            : null
+                    : elsewhere
+                      ? "Built for another time zone"
+                      : dirty
+                        ? "Save your edits first"
+                        : !edits?.length
+                          ? "Add at least one entry"
+                          : incomplete
+                            ? "Every entry needs an activity and a line or a category"
+                            : current
+                              ? "This revision is already accepted"
+                              : null
                 }
                 onPress={() => void accept()}
               />
@@ -465,13 +551,20 @@ function DayDraft(props: {
       )}
       {acceptance && !outdated && (
         <Accepted
+          key={acceptance.acceptanceId}
           acceptance={acceptance}
-          current={!!current}
-          outbox={state.outbox}
+          current={!!current && !elsewhere}
+          held={held}
           zone={zone}
-          adopt={adopt}
+          merge={merge}
         />
       )}
+      <Sent
+        key={acceptance?.acceptanceId ?? "none"}
+        deliveries={state.deliveries}
+        zone={zone}
+        merge={merge}
+      />
     </div>
   );
 }
@@ -484,21 +577,31 @@ function Refusal({ problem }: { problem: Problem }) {
   );
 }
 
+function reasonOf({ ms, drafted }: { ms: number; drafted: number }) {
+  if (drafted === 0)
+    return ms < hundredthMs ? "under 0.01 h, too short for an entry" : "beyond the 64th entry";
+  return drafted >= msOfHours(24) ? "past 24 h, the most one entry holds" : "rounded down";
+}
+
 function Evidence(p: {
-  draft: NonNullable<TimeDayState["draft"]>;
+  draft: TimeDraft;
   zone: string;
-  bandVersion: string | null;
+  band: Ready | null;
   busy: boolean;
   dirty: boolean;
   rebuild: () => void;
 }) {
   const { evidence } = p.draft;
-  const differs = p.bandVersion !== null && p.bandVersion !== evidence.version;
+  const measuredMs = evidence.apps.reduce((sum, app) => sum + app.ms, 0) + evidence.otherAppsMs;
+  const draftedMs = evidence.apps.reduce((sum, app) => sum + app.drafted, 0);
+  const left = evidence.apps.filter((app) => app.ms > app.drafted);
+  const drift = driftOf(p.draft, p.band);
   return (
     <div className="grid gap-1" data-time-evidence={evidence.version}>
       <p>
-        Revision <span className="font-mono">{p.draft.revision}</span> · built from the read
-        observed to <span className="font-mono">{clock(evidence.asOfMs, p.zone)}</span>
+        Revision <span className="font-mono">{p.draft.revision}</span> · built for{" "}
+        <span className="font-mono">{p.draft.zone}</span> from the read observed to{" "}
+        <span className="font-mono">{clock(evidence.asOfMs, p.zone)}</span>
         {evidence.truncated && " (the day is not over)"}
         {evidence.trayCutoffMs < evidence.toMs && (
           <>
@@ -510,23 +613,60 @@ function Evidence(p: {
         )}{" "}
         · version <span className="font-mono">{short(evidence.version)}</span>
       </p>
+      <p className="text-ink-2" data-time-allocation={measuredMs - draftedMs}>
+        Measured foreground <span className="font-mono">{exact(measuredMs)}</span>; the drafted
+        entries claim <span className="font-mono">{exact(draftedMs)}</span>. Each entry is rounded
+        down to whole hundredths of an hour (36 s), so none claims more than was measured.
+        {measuredMs > draftedMs && (
+          <>
+            {" "}
+            Unallocated <span className="font-mono">{exact(measuredMs - draftedMs)}</span>:
+          </>
+        )}
+      </p>
+      {left.length > 0 && (
+        <ul className="text-ink-2" data-time-unallocated={left.length}>
+          {left.slice(0, 12).map((app) => (
+            <li key={app.app}>
+              {app.app} <span className="font-mono">{exact(app.ms - app.drafted)}</span> of{" "}
+              <span className="font-mono">{exact(app.ms)}</span>, {reasonOf(app)}
+            </li>
+          ))}
+          {left.length > 12 && <li>and {left.length - 12} more applications</li>}
+          {evidence.otherAppsMs > 0 && (
+            <li>
+              Applications beyond the 512 listed{" "}
+              <span className="font-mono">{exact(evidence.otherAppsMs)}</span>
+            </li>
+          )}
+        </ul>
+      )}
       <p className="text-ink-2">
-        Not in any entry: unknown <span className="font-mono">{lengthOf(evidence.unknownMs)}</span>{" "}
-        · conflicting <span className="font-mono">{lengthOf(evidence.conflictMs)}</span> · idle or
-        locked <span className="font-mono">{lengthOf(evidence.excludedMs)}</span>
+        Not in any entry: unknown <span className="font-mono">{exact(evidence.unknownMs)}</span> ·
+        conflicting <span className="font-mono">{exact(evidence.conflictMs)}</span> · idle or locked{" "}
+        <span className="font-mono">{exact(evidence.excludedMs)}</span>
         {evidence.activity === "evicted" && " · older activity was evicted"}
         {evidence.hostFacts === "gap" && " · Host facts have a gap"}
       </p>
-      {differs && (
-        <p data-tone="caution" data-time-stale="">
-          The band shows a different reading than this draft was built from.
-        </p>
+      {drift && drift.length > 0 && (
+        <div data-tone="caution" data-time-stale={drift.length}>
+          The band now measures different foreground time in this draft's window:
+          <ul>
+            {drift.slice(0, 6).map(({ app, drafted, band }) => (
+              <li key={app}>
+                {app}: band <span className="font-mono">{exact(band)}</span>, this draft{" "}
+                <span className="font-mono">{exact(drafted)}</span>
+              </li>
+            ))}
+          </ul>
+          Rebuild to draft from the current measurement.
+        </div>
       )}
       <span>
         <Button
           kind="quiet"
           label="Rebuild from activity"
-          hint="Read the recorder again and replace this draft. Edits are discarded."
+          hint="Read the recorder again and replace this draft. Unsent edits are discarded; entries already sent and the context selection are kept."
           busy={p.busy}
           refusal={p.dirty ? "Save or discard your edits first" : null}
           onPress={p.rebuild}
@@ -541,29 +681,54 @@ function EntryRow(p: {
   saved: Edit | undefined;
   context: readonly TimeContextItem[];
   selected: string | null;
-  /** Null while the band is not showing this day's reading. */
-  select: ((mark: string | null) => void) | null;
+  /** The band's reading of this draft's window, or null. */
+  band: Ready | null;
   index: number;
+  count: number;
+  /** Why this entry cannot change here, or null. */
+  locked: string | null;
+  select: (mark: string | null) => void;
   update: (change: Partial<Edit>) => void;
+  move: (by: -1 | 1) => void;
   remove: () => void;
 }) {
-  const { entry, saved } = p;
+  const { entry, saved, locked } = p;
   // Bold is unsaved local state: any field that differs from the stored revision.
   const staged = (field: keyof Edit) =>
     !saved || JSON.stringify(saved[field]) !== JSON.stringify(entry[field])
       ? { "data-staged": "human" }
       : {};
-  const evidence = entry.basis.filter((id) => !p.context.some((item) => item.id === id));
   const cited = p.context.filter((item) => entry.basis.includes(item.id));
+  // Only marks the band shows now, for this entry's own application: never a stale timestamp.
+  const marks = useMemo(() => {
+    const app = entry.measured?.app;
+    if (!p.band || !app) return [];
+    const shown = new Set(
+      p.band.rows
+        .filter(
+          (row) =>
+            row.source === "attention" && row.event.kind === "foreground" && row.event.app === app,
+        )
+        .map(activityMarkId),
+    );
+    return entry.basis.filter((id) => shown.has(id));
+  }, [p.band, entry.basis, entry.measured]);
   const hours = hoursOf(entry.hours);
+  const n = p.index + 1;
+  const off = locked !== null;
   return (
-    <tr data-time-entry={entry.key} className="border-t border-line-2 align-top">
+    <tr
+      data-time-entry={entry.key}
+      data-time-locked={off ? "" : undefined}
+      className="border-t border-line-2 align-top"
+    >
       <td className="w-[6rem] py-1 pr-2">
         <Input
-          aria-label={`Hours, entry ${p.index + 1}`}
+          aria-label={`Hours, entry ${n}`}
           inputMode="decimal"
           className="font-mono"
           value={entry.hours}
+          readOnly={off}
           aria-invalid={hours === null || undefined}
           {...staged("hours")}
           onChange={(e) => p.update({ hours: e.currentTarget.value })}
@@ -573,8 +738,9 @@ function EntryRow(p: {
         <div className="flex flex-wrap gap-1">
           <select
             data-control
-            aria-label={`Activity, entry ${p.index + 1}`}
+            aria-label={`Activity, entry ${n}`}
             value={entry.activity ?? ""}
+            disabled={off}
             {...staged("activity")}
             onChange={(e) =>
               p.update({
@@ -591,9 +757,10 @@ function EntryRow(p: {
           </select>
           <span className="w-[9rem]">
             <Input
-              aria-label={`Line, entry ${p.index + 1}`}
+              aria-label={`Line, entry ${n}`}
               placeholder="Line id"
               value={entry.line ?? ""}
+              readOnly={off}
               {...staged("line")}
               onChange={(e) =>
                 p.update({ line: e.currentTarget.value.trim() ? e.currentTarget.value : null })
@@ -602,8 +769,9 @@ function EntryRow(p: {
           </span>
           <select
             data-control
-            aria-label={`Category, entry ${p.index + 1}`}
+            aria-label={`Category, entry ${n}`}
             value={entry.category ?? ""}
+            disabled={off}
             {...staged("category")}
             onChange={(e) =>
               p.update({
@@ -620,8 +788,9 @@ function EntryRow(p: {
           </select>
           <select
             data-control
-            aria-label={`Unbilled reason, entry ${p.index + 1}`}
+            aria-label={`Unbilled reason, entry ${n}`}
             value={entry.unbilledReason ?? ""}
+            disabled={off}
             {...staged("unbilledReason")}
             onChange={(e) =>
               p.update({
@@ -636,18 +805,40 @@ function EntryRow(p: {
               </option>
             ))}
           </select>
-          <Button kind="quiet" label={`Remove entry ${p.index + 1}`} onPress={p.remove}>
+          <Button
+            kind="quiet"
+            label={`Move entry ${n} up`}
+            refusal={p.index === 0 ? "Already first" : null}
+            onPress={() => p.move(-1)}
+          >
+            ↑
+          </Button>
+          <Button
+            kind="quiet"
+            label={`Move entry ${n} down`}
+            refusal={p.index === p.count - 1 ? "Already last" : null}
+            onPress={() => p.move(1)}
+          >
+            ↓
+          </Button>
+          <Button kind="quiet" label={`Remove entry ${n}`} refusal={locked} onPress={p.remove}>
             Remove
           </Button>
         </div>
         <Input
-          aria-label={`Detail, entry ${p.index + 1}`}
+          aria-label={`Detail, entry ${n}`}
           placeholder="What a client could read"
           maxLength={500}
           value={entry.detail}
+          readOnly={off}
           {...staged("detail")}
           onChange={(e) => p.update({ detail: e.currentTarget.value })}
         />
+        {locked && (
+          <p className="text-ink-2" data-time-lock-reason="">
+            {locked}
+          </p>
+        )}
         {entry.line !== null && entry.category !== null && (
           <p data-tone="caution">The Current takes a line or a category, not both.</p>
         )}
@@ -658,18 +849,26 @@ function EntryRow(p: {
           {entry.measured ? (
             <>
               Measured {entry.measured.app} in the foreground for{" "}
-              <span className="font-mono">{lengthOf(entry.measured.ms)}</span>
-              {evidence.length > 0 && (
+              <span className="font-mono" data-time-measured={entry.measured.ms}>
+                {exact(entry.measured.ms)}
+              </span>
+              {hours !== null && (
+                <>
+                  ; {hours.toFixed(2)} h is{" "}
+                  <span className="font-mono">{exact(msOfHours(hours))}</span>
+                </>
+              )}
+              {entry.basis.length > 0 && (
                 <>
                   {" "}
-                  · <EvidenceLink marks={evidence} selected={p.selected} select={p.select} />
+                  · <EvidenceLink marks={marks} selected={p.selected} select={p.select} />
                 </>
               )}
             </>
           ) : (
-            "Added by you; no measured time."
+            "No measured time: added by you or restored from its send."
           )}
-          {cited.length > 0 && ` · context: ${cited.map((item) => item.label).join(", ")}`}
+          {cited.length > 0 && ` · cites: ${cited.map((item) => item.label).join(", ")}`}
         </p>
       </td>
     </tr>
@@ -679,17 +878,17 @@ function EntryRow(p: {
 function EvidenceLink(p: {
   marks: readonly string[];
   selected: string | null;
-  select: ((mark: string | null) => void) | null;
+  select: (mark: string | null) => void;
 }) {
   const at = p.selected ? p.marks.indexOf(p.selected) : -1;
-  const next = p.marks[(at + 1) % p.marks.length]!;
+  const next = p.marks[(at + 1) % Math.max(1, p.marks.length)];
   return (
     <Button
       kind="quiet"
       label={`Show in band (${at + 1 > 0 ? `${at + 1} of ` : ""}${p.marks.length})`}
       hint="Select this entry's attention intervals in the band, one at a time"
-      refusal={p.select ? null : "The band is still reading this day"}
-      onPress={() => p.select?.(next)}
+      refusal={next ? null : "The band is not showing this entry's intervals"}
+      onPress={() => next && p.select(next)}
     />
   );
 }
@@ -697,18 +896,22 @@ function EvidenceLink(p: {
 function Context(p: {
   items: readonly TimeContextItem[];
   included: readonly string[];
+  locked: boolean;
   toggle: (id: string, on: boolean) => void;
 }) {
   if (!p.items.length)
     return (
       <p className="text-ink-2" data-time-context={0}>
-        No context staged for this day. Ask Pea in chat to stage mail, calendar or meeting context;
-        it lands here for you to review.
+        No context staged for this day. Ask Pea in chat to stage mail, calendar or meeting notes;
+        they land here for you to review.
       </p>
     );
   return (
     <fieldset className="grid gap-1" data-time-context={p.items.length}>
-      <legend>Staged context · tick what may inform this draft</legend>
+      <legend>
+        Staged notes · for your reference. Tick what entries may cite; nothing reads them to draft
+        entries.
+      </legend>
       {p.items.map((item) => {
         const on = p.included.includes(item.id);
         return (
@@ -716,6 +919,7 @@ function Context(p: {
             <input
               type="checkbox"
               checked={on}
+              disabled={p.locked}
               onChange={(e) => p.toggle(item.id, e.currentTarget.checked)}
             />
             <span className="grid min-w-0">
@@ -733,19 +937,35 @@ function Context(p: {
   );
 }
 
-function Accepted(p: {
-  acceptance: TimeAcceptance;
-  current: boolean;
-  outbox: readonly TimeOutboxRow[];
-  zone: string;
-  adopt: (state: TimeDayState) => void;
-}) {
-  const { acceptance } = p;
-  const [destination, setDestination] = useState<TimeDestination | null>(null);
+/** Every argument The Current receives, by its own name, exactly as sent. */
+function Fields({ args }: { args: TimeLogEntry }) {
+  const field = (name: string, value: ReactNode) => (
+    <span>
+      <span className="text-ink-2">{name}</span> <span className="font-mono">{value}</span>
+    </span>
+  );
+  return (
+    <span className="flex flex-wrap gap-x-3" data-time-fields="">
+      {field("day", args.day)}
+      {field("hours", args.hours.toFixed(2))}
+      {field("activity", `${args.activity} (${activityWords[args.activity]})`)}
+      {args.line !== undefined && field("line", args.line)}
+      {args.category !== undefined &&
+        field("category", `${args.category} (${categoryWords[args.category]})`)}
+      {field("detail", args.detail === undefined ? "none" : JSON.stringify(args.detail))}
+      {field(
+        "unbilled reason",
+        args.unbilledReason === undefined
+          ? "none (billed)"
+          : `${args.unbilledReason} (${unbilledWords[args.unbilledReason]})`,
+      )}
+    </span>
+  );
+}
+
+function useRun() {
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  /** Entries whose lookup by key found nothing or could not check, in this view only. */
-  const [unknown, setUnknown] = useState<readonly number[]>([]);
   const run = async <T,>(label: string, go: () => Promise<Answer<T>>, then: (v: T) => void) => {
     setBusy(label);
     setProblem(null);
@@ -759,7 +979,21 @@ function Accepted(p: {
       setBusy(null);
     }
   };
+  return { problem, busy, run };
+}
+
+function Accepted(p: {
+  acceptance: TimeAcceptance;
+  current: boolean;
+  held: ReadonlySet<string>;
+  zone: string;
+  merge: (state: TimeDayState) => void;
+}) {
+  const { acceptance } = p;
+  const [destination, setDestination] = useState<TimeDestination | null>(null);
+  const { problem, busy, run } = useRun();
   const { added, removed, changed } = acceptance.corrections;
+  const open = acceptance.keys.filter((key) => !p.held.has(key)).length;
   return (
     <section
       className="grid gap-2 border-t border-line-2 pt-2"
@@ -779,78 +1013,52 @@ function Accepted(p: {
         </p>
       )}
       <ol className="grid gap-1">
-        {acceptance.payload.map((entry, index) => {
-          const row = p.outbox.find((r) => r.index === index);
+        {acceptance.payload.map((args, index) => {
+          const key = acceptance.keys[index]!;
+          const sent = p.held.has(key);
           return (
-            <li
-              key={index}
-              className="flex flex-wrap items-baseline gap-2"
-              data-time-accepted={index}
-            >
-              <span className="font-mono">{entry.hours.toFixed(2)} h</span>
-              <span>{activityWords[entry.activity]}</span>
-              <span className="text-ink-2">
-                {entry.line ?? (entry.category ? categoryWords[entry.category] : "")}
-              </span>
-              <span className="min-w-0 wrap-anywhere">{entry.detail}</span>
-              <Delivery row={row} unknown={unknown.includes(index)} />
-              {(row?.state === "proposing" || row?.state === "ambiguous") && (
-                <Button
-                  kind="quiet"
-                  label={`Check status of entry ${index + 1}`}
-                  hint="Looks the proposal up in The Current by its own key. Never sends it again."
-                  busy={busy === `status-${index}`}
-                  onPress={() =>
-                    void run(
-                      `status-${index}`,
-                      () =>
-                        send(
-                          "time.propose.status",
-                          { acceptanceId: acceptance.acceptanceId, index },
-                          timeProposeStatusResultSchema,
-                        ),
-                      ({ receipt, state }) => {
-                        setUnknown((list) =>
-                          receipt.state === "ambiguous"
-                            ? [...list.filter((i) => i !== index), index]
-                            : list.filter((i) => i !== index),
-                        );
-                        p.adopt(state);
-                      },
-                    )
-                  }
-                />
-              )}
-              {destination && !row && p.current && (
-                <Button
-                  kind="framed"
-                  label={`Propose entry ${index + 1} to ${destination.label}`}
-                  busy={busy === `propose-${index}`}
-                  onPress={() =>
-                    void run(
-                      `propose-${index}`,
-                      () =>
-                        send(
-                          "time.propose",
-                          {
-                            acceptanceId: acceptance.acceptanceId,
-                            day: acceptance.day,
-                            payloadDigest: acceptance.payloadDigest,
-                            index,
-                            ...destination,
-                          },
-                          timeProposeResultSchema,
-                        ),
-                      ({ state }) => p.adopt(state),
-                    )
-                  }
-                />
+            <li key={key} className="grid gap-1" data-time-accepted={key}>
+              <Fields args={args} />
+              {sent ? (
+                <span className="text-ink-2" data-time-sent="">
+                  Already sent to The Current; see Sent below. Never sent again from here.
+                </span>
+              ) : (
+                destination &&
+                p.current && (
+                  <span>
+                    <Button
+                      kind="framed"
+                      label={`Propose entry ${index + 1} to ${destination.label}`}
+                      busy={busy === `propose-${key}`}
+                      onPress={() =>
+                        void run(
+                          `propose-${key}`,
+                          () =>
+                            send(
+                              "time.propose",
+                              {
+                                acceptanceId: acceptance.acceptanceId,
+                                day: acceptance.day,
+                                zone: p.zone,
+                                payloadDigest: acceptance.payloadDigest,
+                                entry: key,
+                                ...destination,
+                              },
+                              timeProposeResultSchema,
+                            ),
+                          ({ state }) => p.merge(state),
+                        )
+                      }
+                    />
+                  </span>
+                )
               )}
             </li>
           );
         })}
       </ol>
-      {p.current && !destination && (
+      {p.current && !destination && open > 0 && (
         <span>
           <Button
             kind="quiet"
@@ -863,7 +1071,7 @@ function Accepted(p: {
                 () =>
                   send(
                     "time.propose.inspect",
-                    { acceptanceId: acceptance.acceptanceId },
+                    { acceptanceId: acceptance.acceptanceId, zone: p.zone },
                     timeProposeInspectResultSchema,
                   ),
                 ({ destination: found }) => setDestination(found),
@@ -885,33 +1093,91 @@ function Accepted(p: {
   );
 }
 
+/** Every send for this day, whatever the draft or acceptance now says: exact fields, recipient,
+ * key and receipt. A lookup uses the send's own key and never sends it again. */
+function Sent(p: {
+  deliveries: readonly TimeDelivery[];
+  zone: string;
+  merge: (state: TimeDayState) => void;
+}) {
+  const { problem, busy, run } = useRun();
+  /** Sends whose lookup found nothing or could not check, in this view only. */
+  const [unknown, setUnknown] = useState<readonly string[]>([]);
+  if (!p.deliveries.length) return null;
+  return (
+    <section
+      className="grid gap-2 border-t border-line-2 pt-2"
+      data-time-deliveries={p.deliveries.length}
+    >
+      <h3>Sent to The Current</h3>
+      <ol className="grid gap-2">
+        {p.deliveries.map((row) => (
+          <li key={row.key} className="grid gap-1" data-time-delivery={row.key}>
+            <Fields args={row.args} />
+            <span className="text-ink-2">
+              To <strong>{row.label}</strong> (<span className="font-mono">{row.person}</span>),
+              week <span className="font-mono">{row.week}</span> · attempt{" "}
+              <span className="font-mono">{row.attempt}</span> · key{" "}
+              <span className="font-mono">{row.key}</span> · sent{" "}
+              <span className="font-mono">{clock(row.reservedAt, p.zone)}</span>
+            </span>
+            <Delivery row={row} unknown={unknown.includes(row.key)} />
+            {uncertain(row) && (
+              <span>
+                <Button
+                  kind="quiet"
+                  label={`Check status of ${row.args.hours.toFixed(2)} h sent at ${clock(row.reservedAt, p.zone)}`}
+                  hint="Looks the proposal up in The Current by its own key. Never sends it again."
+                  busy={busy === row.key}
+                  onPress={() =>
+                    void run(
+                      row.key,
+                      () =>
+                        send(
+                          "time.propose.status",
+                          { key: row.key, zone: p.zone },
+                          timeProposeStatusResultSchema,
+                        ),
+                      ({ receipt, state }) => {
+                        setUnknown((list) =>
+                          receipt.state === "ambiguous"
+                            ? [...list.filter((k) => k !== row.key), row.key]
+                            : list.filter((k) => k !== row.key),
+                        );
+                        p.merge(state);
+                      },
+                    )
+                  }
+                />
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {problem && <Refusal problem={problem} />}
+    </section>
+  );
+}
+
 /** Receipt or unknown, never a verdict: whether the hours are posted is decided in The Current. */
-function Delivery({
-  row,
-  unknown,
-}: {
-  row: TimeOutboxRow | undefined;
-  unknown: boolean;
-}): ReactNode {
-  if (!row) return null;
-  const words: Record<TimeOutboxRow["state"], string> = {
+function Delivery({ row, unknown }: { row: TimeDelivery; unknown: boolean }): ReactNode {
+  const words: Record<TimeDelivery["state"], string> = {
     proposing:
       "Sending now, or the Host stopped while sending. Unknown whether The Current received it.",
     proposed:
       "Received by The Current. Its decision is there; nothing here says whether the hours are posted.",
     ambiguous: "Unknown whether The Current received it.",
-    refused: "The Current refused this proposal. It holds nothing for this entry.",
+    refused: "The Current refused this proposal. It holds nothing for this send.",
   };
-  const uncertain = row.state === "proposing" || row.state === "ambiguous";
   return (
     <span
       data-time-outbox={row.state}
       data-time-receipt={row.state === "proposed" ? "received" : unknown ? "unknown" : "unchecked"}
-      data-tone={uncertain ? "caution" : undefined}
+      data-tone={uncertain(row) ? "caution" : undefined}
     >
       {words[row.state]}
       {row.proposalId && <span className="font-mono"> {row.proposalId}</span>}
-      {uncertain &&
+      {uncertain(row) &&
         (unknown
           ? " Not found by its key, or The Current could not be checked. That does not prove it never arrived. It will not be sent again from here: look for it in The Current, or enter it there yourself."
           : " It will not be sent again. Check status looks it up by its key.")}

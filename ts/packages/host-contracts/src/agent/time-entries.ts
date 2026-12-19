@@ -37,12 +37,11 @@ const zone = z
       return false;
     }
   }, "Expected a canonical IANA time zone");
-// Hundredths of an hour, never finer: the draft keeps what was measured without inventing precision.
-const hours = z
-  .number()
-  .positive()
-  .max(24)
-  .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-6, "At most 0.01 h");
+/** Whole hundredths of an hour, exactly: 0.01 to 24. A value finer than that is refused, never
+ * rounded, so the hours shown are the hours sent. */
+export const isTimeHours = (value: number) =>
+  Number.isFinite(value) && value >= 0.01 && value <= 24 && Math.round(value * 100) / 100 === value;
+const hours = z.number().refine(isTimeHours, "Whole hundredths of an hour, 0.01 to 24");
 // No transformation: The Current receives the line exactly as typed, a single token.
 const line = z.string().regex(/^\S{1,128}$/, "One line id, no spaces");
 const detail = z.string().max(500);
@@ -67,9 +66,16 @@ export const timeLogEntrySchema = z
     message: "A line or a category, not both",
   });
 
+/** A logical entry's own identity: random, kept through edits, reorder, context changes, rebuild
+ * and restart, and never derived from its contents, so two intentionally equal rows stay two. */
+const entryKey = z.string().regex(/^e[0-9a-z]{16}$/, "An entry key");
+export const newTimeEntryKey = () =>
+  "e" +
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => (b % 36).toString(36)).join("");
+
 /** What the person edits. `measured` is Host provenance: a save cannot set or change it. */
 const editable = {
-  key: z.string().regex(/^e[0-9a-z]{1,24}$/),
+  key: entryKey,
   hours,
   activity: timeActivitySchema.nullable(),
   line: line.nullable(),
@@ -100,6 +106,12 @@ export const timeEvidenceSchema = z.strictObject({
   syncs: z.int().nonnegative(),
   activity: z.enum(["retained-only", "evicted"]),
   hostFacts: z.enum(["retained-only", "gap"]),
+  /** Measured foreground per application, largest first, and what the Host's first entries claim
+   * for it. Each entry is rounded down to whole hundredths of an hour; an application under
+   * 0.01 h, beyond the 64th or past 24 h keeps the rest here, unallocated and visible. */
+  apps: z.array(z.strictObject({ app: z.string().min(1).max(128), ms, drafted: ms })).max(512),
+  /** Foreground of applications beyond the 512 listed. */
+  otherAppsMs: ms,
 });
 
 export const timeDraftSchema = z.strictObject({
@@ -139,22 +151,29 @@ export const timeContextItemSchema = z.strictObject({
   from: z.strictObject({ thread: z.string().min(1), turn: z.string().min(1) }),
 });
 
-export const timeAcceptanceSchema = z.strictObject({
-  acceptanceId: z.uuid(),
-  day,
-  zone,
-  revision: z.int().positive(),
-  draftDigest: digest,
-  payload: z.array(timeLogEntrySchema).min(1).max(64),
-  payloadDigest: digest,
-  acceptedAt: ms,
-  corrections: z.strictObject({
-    added: z.int().nonnegative(),
-    removed: z.int().nonnegative(),
-    changed: z.int().nonnegative(),
-  }),
-  replaces: z.uuid().nullable(),
-});
+export const timeAcceptanceSchema = z
+  .strictObject({
+    acceptanceId: z.uuid(),
+    day,
+    zone,
+    revision: z.int().positive(),
+    draftDigest: digest,
+    payload: z.array(timeLogEntrySchema).min(1).max(64),
+    /** The entry key of each payload item, in order. */
+    keys: z.array(entryKey).min(1).max(64),
+    payloadDigest: digest,
+    acceptedAt: ms,
+    corrections: z.strictObject({
+      added: z.int().nonnegative(),
+      removed: z.int().nonnegative(),
+      changed: z.int().nonnegative(),
+    }),
+    replaces: z.uuid().nullable(),
+  })
+  .refine(
+    ({ keys, payload }) => keys.length === payload.length && new Set(keys).size === keys.length,
+    "One distinct entry key per accepted entry",
+  );
 
 /** Where The Current would put a proposal, as the delivery adapter read it live. */
 export const timeDestinationSchema = z.strictObject({
@@ -175,13 +194,21 @@ export const timeReceiptSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("proposed"), proposalId: z.string().min(1).max(256) }),
   z.strictObject({ state: z.literal("ambiguous") }),
 ]);
-/** One reservation per accepted entry, written before any external call and never re-sent. */
-export const timeOutboxRowSchema = z.strictObject({
-  key: z.string().min(1).max(256),
-  acceptanceId: z.uuid(),
+/** The Current's proposal key: `pe:time:<day>:<entry>#<attempt>@<args digest>`. */
+const deliveryKey = z.string().regex(/^[A-Za-z0-9:._#@-]{1,128}$/);
+/** One send of one logical entry, written before any external call and never re-sent. Complete on
+ * its own: the exact arguments, recipient and key stay readable for lookup after the draft or the
+ * acceptance changes, so an entry's delivery history never depends on the editable draft. While a
+ * row is proposing, ambiguous or proposed it blocks every further send of that entry; only a
+ * refusal (The Current holds nothing) opens a next attempt. */
+export const timeDeliverySchema = z.strictObject({
+  key: deliveryKey,
   day,
-  payloadDigest: digest,
-  index: z.int().nonnegative().max(63),
+  entry: entryKey,
+  attempt: z.int().positive().max(9999),
+  args: timeLogEntrySchema,
+  /** Provenance only: the acceptance this send was confirmed from. */
+  acceptanceId: z.uuid(),
   ...timeDestinationSchema.shape,
   state: z.enum(["proposing", "proposed", "ambiguous", "refused"]),
   proposalId: z.string().min(1).max(256).nullable(),
@@ -193,11 +220,12 @@ export const timeDayRequestSchema = z.strictObject({ day, zone });
 export const timeDraftRequestSchema = z.strictObject({ day, zone, replace: digest.optional() });
 export const timeDraftSaveSchema = z.strictObject({
   day,
+  zone,
   baseDigest: digest,
   entries: z.array(timeDraftEntryInputSchema).max(64),
   contextIds: z.array(z.uuid()).max(40),
 });
-export const timeAcceptRequestSchema = z.strictObject({ day, digest });
+export const timeAcceptRequestSchema = z.strictObject({ day, zone, digest });
 export const timeDayStateSchema = z.strictObject({
   day,
   zone,
@@ -205,15 +233,15 @@ export const timeDayStateSchema = z.strictObject({
   draft: timeDraftSchema.nullable(),
   context: z.array(timeContextItemSchema).max(512),
   acceptance: timeAcceptanceSchema.nullable(),
-  /** Reservations for the current acceptance, in entry order. */
-  outbox: z.array(timeOutboxRowSchema).max(64),
+  /** Every send for this day, oldest first, whatever the draft or acceptance now says. */
+  deliveries: z.array(timeDeliverySchema).max(4096),
 });
 export const timeAcceptResultSchema = z.strictObject({
   state: timeDayStateSchema,
   acceptance: timeAcceptanceSchema,
 });
 
-export const timeProposeInspectSchema = z.strictObject({ acceptanceId: z.uuid() });
+export const timeProposeInspectSchema = z.strictObject({ acceptanceId: z.uuid(), zone });
 export const timeProposeInspectResultSchema = z.strictObject({
   destination: timeDestinationSchema,
   acceptance: timeAcceptanceSchema,
@@ -222,14 +250,13 @@ export const timeProposeInspectResultSchema = z.strictObject({
 export const timeProposeSchema = z.strictObject({
   acceptanceId: z.uuid(),
   day,
+  zone,
   payloadDigest: digest,
-  index: z.int().nonnegative().max(63),
+  entry: entryKey,
   ...timeDestinationSchema.shape,
 });
-export const timeProposeStatusSchema = z.strictObject({
-  acceptanceId: z.uuid(),
-  index: z.int().nonnegative().max(63),
-});
+/** A lookup names the send by its own key, independent of any later draft or acceptance. */
+export const timeProposeStatusSchema = z.strictObject({ key: deliveryKey, zone });
 export const timeProposeResultSchema = z.strictObject({
   outcome: timeOutcomeSchema,
   state: timeDayStateSchema,
@@ -275,5 +302,5 @@ export type TimeAcceptance = z.output<typeof timeAcceptanceSchema>;
 export type TimeDayState = z.output<typeof timeDayStateSchema>;
 export type TimeDestination = z.output<typeof timeDestinationSchema>;
 export type TimeOutcome = z.output<typeof timeOutcomeSchema>;
-export type TimeOutboxRow = z.output<typeof timeOutboxRowSchema>;
+export type TimeDelivery = z.output<typeof timeDeliverySchema>;
 export type TimeReceipt = z.output<typeof timeReceiptSchema>;
