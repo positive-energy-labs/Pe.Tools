@@ -226,19 +226,20 @@ const runInputSchema = z.object({
 });
 type RunInput = z.infer<typeof runInputSchema>;
 
-function createCapabilityTool<S extends z.ZodType<{ key?: string; input?: unknown }>>(
-  tool: Omit<McpTool<S>, "prepare" | "execute"> & {
-    execute: (input: z.infer<S>, context: McpToolContext, plan: CapabilityPlan) => Promise<unknown>;
-  },
-): McpTool<S> {
+function createCapabilityTool<S extends z.ZodType<{ key?: string; input?: unknown }>>({
+  execute,
+  ...tool
+}: Omit<McpTool<S>, "prepare"> & {
+  execute: (input: z.infer<S>, context: McpToolContext, plan: CapabilityPlan) => Promise<unknown>;
+}): McpTool<S> {
   const prepare = (input: z.infer<S>) => {
     const plan = planCapability(input);
     return {
       mcpOutput: plan.mcpOutput,
-      run: (context: McpToolContext) => tool.execute(input, context, plan),
+      run: (context: McpToolContext) => execute(input, context, plan),
     };
   };
-  return { ...tool, prepare, execute: (input, context) => prepare(input).run(context) };
+  return { ...tool, prepare };
 }
 
 // MCP tools require an object at the top level; the two strict arms still validate separately.

@@ -26,7 +26,7 @@ export interface McpToolContext {
   readonly host: PeaToolHost;
 }
 
-/** MCP-bound tool: id + description + zod input + execute. The server maps results to MCP content. */
+/** A tool exposes only prepared calls so the server always receives their output policy. */
 export type McpTool<S extends z.ZodType = z.ZodType> = {
   id: string;
   description: string;
@@ -36,14 +36,18 @@ export type McpTool<S extends z.ZodType = z.ZodType> = {
     readonly mcpOutput?: "activity-inline-only";
     readonly run: (context: McpToolContext) => Promise<unknown>;
   };
-  execute: (input: z.infer<S>, context: McpToolContext) => Promise<unknown>;
   /** Optional model-facing rewrite of a result (text + media parts become MCP content blocks). */
   toModelOutput?: (output: unknown) => unknown;
 };
 
-export const createTool = <S extends z.ZodType>(tool: Omit<McpTool<S>, "prepare">): McpTool<S> => ({
+export const createTool = <S extends z.ZodType>({
+  execute,
+  ...tool
+}: Omit<McpTool<S>, "prepare"> & {
+  execute: (input: z.infer<S>, context: McpToolContext) => Promise<unknown>;
+}): McpTool<S> => ({
   ...tool,
-  prepare: (input) => ({ run: (context) => tool.execute(input, context) }),
+  prepare: (input) => ({ run: (context) => execute(input, context) }),
 });
 
 /** Out of process (`pea` CLI, stdio MCP): this process's own caller context rides every host call. */
