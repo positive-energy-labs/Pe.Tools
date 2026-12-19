@@ -2,13 +2,17 @@ import {
   type CallPolicy,
   type Command,
   type Routes,
-  shellActivity,
   callPolicies,
   capabilityPrincipals,
 } from "@pe/host-contracts/agent";
 import { type CatalogAxes, type CatalogLink, nativeAxes } from "@pe/host-contracts/agent/catalog";
 import { commandCatalogAxes } from "@pe/host-contracts/agent/command-axes";
-import { type HttpRead, type PeRouteId, httpRoutes } from "@pe/host-contracts/agent/pe-api";
+import {
+  type HttpRead,
+  type PeRouteId,
+  builtInReads,
+  httpRoutes,
+} from "@pe/host-contracts/agent/pe-api";
 import type { LocalCatalog } from "@pe/host-contracts/agent/semantic-actions";
 import { statelessReadRequest } from "@pe/host-contracts/agent/value";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
@@ -60,12 +64,13 @@ export function createPeCatalog<const Extra extends HttpReads>(
   const transport = definePeRouteApi(routes);
   const opEntry = (op: HostOperationDefinition) =>
     nativeEntry(op, productPolicies[op.key] ?? callPolicies[op.key]);
-  if (Object.hasOwn(reads.inputs, shellActivity.key))
-    throw Error(`Product cannot declare built-in read '${shellActivity.key}'`);
-  const valueReadInput = namedReadInput({
-    [shellActivity.key]: shellActivity.input,
-    ...reads.inputs,
-  });
+  const inputs: Record<string, z.ZodType> = {};
+  for (const read of builtInReads) {
+    if (Object.hasOwn(reads.inputs, read.key))
+      throw Error(`Product cannot declare built-in read '${read.key}'`);
+    inputs[read.key] = read.input;
+  }
+  const valueReadInput = namedReadInput({ ...inputs, ...reads.inputs });
   const routeAxes = hostRouteAxes(
     [
       ...hostOpCatalog.filter((op) => !local.some((local) => local.key === op.key)).map(opEntry),
@@ -94,7 +99,11 @@ export function createPeCatalog<const Extra extends HttpReads>(
                         ? { finds: ["shell.activity", "time entries", "timesheet"] }
                         : {}),
                       description: discovery.namedReads
-                        ? [discovery.description, shellActivity.help, reads.help]
+                        ? [
+                            discovery.description,
+                            ...builtInReads.map((read) => read.help),
+                            reads.help,
+                          ]
                             .filter(Boolean)
                             .join(" ")
                         : discovery.description,

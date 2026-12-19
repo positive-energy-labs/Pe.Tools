@@ -31,12 +31,20 @@ export type McpTool<S extends z.ZodType = z.ZodType> = {
   id: string;
   description: string;
   inputSchema: S;
+  /** Bind the output policy before session admission, without exposing it in the tool schema. */
+  prepare: (input: z.infer<S>) => {
+    readonly mcpOutput?: "activity-inline-only";
+    readonly run: (context: McpToolContext) => Promise<unknown>;
+  };
   execute: (input: z.infer<S>, context: McpToolContext) => Promise<unknown>;
   /** Optional model-facing rewrite of a result (text + media parts become MCP content blocks). */
   toModelOutput?: (output: unknown) => unknown;
 };
 
-export const createTool = <S extends z.ZodType>(tool: McpTool<S>): McpTool<S> => tool;
+export const createTool = <S extends z.ZodType>(tool: Omit<McpTool<S>, "prepare">): McpTool<S> => ({
+  ...tool,
+  prepare: (input) => ({ run: (context) => tool.execute(input, context) }),
+});
 
 /** Out of process (`pea` CLI, stdio MCP): this process's own caller context rides every host call. */
 export const processToolHost = (hostBaseUrl?: string, signal?: AbortSignal): PeaToolHost => {

@@ -120,6 +120,7 @@ const row = z.discriminatedUnion("source", [
 
 export const shellActivity = {
   key: "shell.activity",
+  mcpOutput: "activity-inline-only",
   help: "For today's or yesterday's time entries across apps and documents use shell.activity (local desktop or terminal only, unavailable in provider turns, no Revit needed). Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Evidence stops at asOfMs. Only attention rows partition time. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
   input: z
     .strictObject({ ...range, after: cursor.optional() })
