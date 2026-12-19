@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { z } from "zod";
-import { win32 } from "node:path";
+import { relative } from "node:path";
 import { sdkInstallationSchema, type Consumed } from "@pe/host-contracts/agent";
 import { bootstrapAlignmentSchema, bootstrapBlockers } from "@pe/host-contracts/pe-api";
 import {
@@ -8,13 +8,12 @@ import {
   bootstrapInstallArgv,
   bootstrapVerifyArgv,
   sessionListArgv,
-  type BootstrapResult,
   type SessionListResult,
 } from "@pe/host-contracts/pe-revit-contract";
 import { Refused, type ActionJournal, type Command, type Writer } from "@pe/host-core";
 import { requireHuman } from "./gateway-catalog.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { sdkEnvelope } from "./local/sdk-cli-step.ts";
+import { bootstrapEvidence, sdkEnvelope, type SdkCliLaunchConfig } from "./local/sdk-cli-step.ts";
 
 const bootstrapRefused = (message: string, problem = "bootstrap.refused", status = 409) =>
   new Refused({ problem, status, message });
@@ -25,45 +24,17 @@ const toBootstrapRefused = (error: unknown): Refused =>
     : bootstrapRefused(error instanceof Error ? error.message : String(error));
 
 /** The SDK owns its installation directory; never reproduce its filenames or infer a destination. */
-async function readBootstrapInstallation(
-  year: string,
-  config: DesktopHostConfigValue = resolveDesktopHostConfig(),
-) {
+async function readBootstrapInstallation(year: string, config: SdkCliLaunchConfig, root?: string) {
+  const argv = bootstrapVerifyArgv({ year, root });
   // effect-edge: island, phase 5
-  const observed = await Effect.runPromise(
-    sdkEnvelope<BootstrapResult>(config, bootstrapVerifyArgv({ year }), "2 minutes"),
-  );
-  if (observed.binary.informationalVersion?.split("+")[0] !== GENERATED_FROM)
+  const observed = await Effect.runPromise(sdkEnvelope(config, argv, "2 minutes"));
+  const evidence = bootstrapEvidence(argv, observed);
+  if (!evidence || evidence.kind === "rejected")
     throw bootstrapRefused(
-      `The answering SDK is not this host's pinned ${GENERATED_FROM}; installation refused.`,
+      observed.diagnostics.map((d) => d.detail).join("; ") ||
+        "The pinned SDK could not verify the bootstrap destination; installation refused.",
     );
-  const result = observed.result;
-  const action = result?.actions?.[0];
-  if (
-    ![0, 3].includes(observed.exitCode) ||
-    observed.diagnostics.length ||
-    result?.verb !== "verify" ||
-    result.years.length !== 1 ||
-    result.years[0] !== Number(year) ||
-    result.actions.length !== 1 ||
-    action?.year !== Number(year) ||
-    action.op !== "check" ||
-    !["ok", "missing", "differs"].includes(action.status) ||
-    !win32.isAbsolute(action.dest) ||
-    !win32.isAbsolute(result.addinsBase)
-  )
-    throw bootstrapRefused(
-      "The SDK's exact bootstrap installation destination is unavailable; installation refused.",
-    );
-  const directory = win32.dirname(action.dest);
-  if (
-    win32.basename(directory) !== year ||
-    win32.normalize(win32.dirname(directory)).toLowerCase() !==
-      win32.normalize(result.addinsBase).toLowerCase()
-  )
-    throw bootstrapRefused(
-      "The SDK bootstrap installation destination does not match the chosen year; installation refused.",
-    );
+  const { directory } = evidence;
   return sdkInstallationSchema.parse({
     year,
     directory,
@@ -75,9 +46,7 @@ async function readBootstrapInstallation(
   });
 }
 
-async function readBootstrapIdle(
-  config: DesktopHostConfigValue = resolveDesktopHostConfig(),
-): Promise<true> {
+async function readBootstrapIdle(config: SdkCliLaunchConfig): Promise<true> {
   // effect-edge: island, phase 5
   const census = await Effect.runPromise(
     sdkEnvelope<SessionListResult>(config, sessionListArgv({ all: true }), "2 minutes"),
@@ -104,9 +73,10 @@ const preparedBootstrap = z.strictObject({
 export type BootstrapInput = z.infer<typeof bootstrapAlignmentSchema>;
 export type PreparedBootstrap = z.infer<typeof preparedBootstrap>;
 
-/** The engine re-reads both typed probes at the final checkpoint; the domain does not compare them. */
+/** Only the composition root can direct the CLI to a disposable root. The request never supplies it. */
 export const bootstrapExecutor = (
-  config: DesktopHostConfigValue = resolveDesktopHostConfig(),
+  config: SdkCliLaunchConfig = resolveDesktopHostConfig(),
+  root?: string,
 ): Command<BootstrapInput, PreparedBootstrap> => ({
   key: "machine.bootstrap",
   bind: (input) =>
@@ -116,7 +86,7 @@ export const bootstrapExecutor = (
           `Confirm this host's pinned SDK ${GENERATED_FROM}, not ${input.confirmedVersion}.`,
         );
       const installation = yield* Effect.tryPromise({
-        try: () => readBootstrapInstallation(input.year, config),
+        try: () => readBootstrapInstallation(input.year, config, root),
         catch: toBootstrapRefused,
       });
       yield* Effect.tryPromise({
@@ -142,46 +112,40 @@ export const bootstrapExecutor = (
   run: (prepared, step) =>
     Effect.gen(function* () {
       const { year, sdkVersion } = prepared;
-      const installed = yield* step.contributed({
-        kind: "pe-revit-cli",
-        key: "machine.bootstrap.install",
-        input: { argv: bootstrapInstallArgv({ year }), limit: "2 minutes" },
-      });
-      if (installed.outcome.kind !== "succeeded") {
-        return yield* bootstrapRefused(
-          installed.outcome.kind === "cancelled"
-            ? "Bootstrap installation was cancelled."
-            : installed.outcome.message,
-        );
-      }
-      const verified = yield* step.contributed({
-        kind: "pe-revit-cli",
-        key: "machine.bootstrap.verify",
-        input: { argv: bootstrapVerifyArgv({ year }), limit: "2 minutes" },
-      });
-      if (verified.outcome.kind !== "succeeded") {
-        return yield* bootstrapRefused(
-          verified.outcome.kind === "cancelled"
-            ? "Bootstrap verification was cancelled."
-            : verified.outcome.message,
-        );
-      }
-      const result = (verified.outcome.result as { readonly result?: BootstrapResult } | null)
-        ?.result;
-      if (
-        !result ||
-        result.years.length !== 1 ||
-        result.years[0] !== Number(year) ||
-        !result.actions.length ||
-        result.actions.some((action) => action.year !== Number(year) || action.status !== "ok")
-      )
-        return yield* bootstrapRefused("Bootstrap verification failed; inspect the SDK envelope.");
+      const execute = (verb: "install" | "verify") =>
+        Effect.gen(function* () {
+          const argv =
+            verb === "install"
+              ? bootstrapInstallArgv({ year, root })
+              : bootstrapVerifyArgv({ year, root });
+          const { outcome } = yield* step.contributed({
+            kind: "pe-revit-cli",
+            key: `machine.bootstrap.${verb}`,
+            input: { argv, limit: "2 minutes" },
+          });
+          if (outcome.kind !== "succeeded")
+            return yield* bootstrapRefused(
+              outcome.kind === "cancelled" ? `Bootstrap ${verb} was cancelled.` : outcome.message,
+            );
+          const evidence = bootstrapEvidence(argv, outcome.result);
+          if (
+            evidence?.kind !== "ok" ||
+            relative(prepared.installation.directory, evidence.directory) ||
+            evidence.binary.sha256 !== prepared.installation.image.sha256
+          )
+            return yield* bootstrapRefused(
+              `Bootstrap ${verb} did not confirm the bound installation.`,
+            );
+          return outcome.result;
+        });
+      const installed = yield* execute("install");
+      const verified = yield* execute("verify");
       return {
         result: {
           year,
           sdkVersion,
-          installed: installed.outcome.result,
-          verified: verified.outcome.result,
+          installed,
+          verified,
         },
       };
     }),
