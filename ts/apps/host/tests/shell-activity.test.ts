@@ -48,11 +48,10 @@ const processId = { pid: 18, processStartMs: fromMs - 20000 };
 const app = { ...processId, kind: "foreground", app: "Revit", title };
 const target = { key: local1, fence: basis(1).fence };
 
-test("activity requires terminal issuance even for an identical CLI caller", async ({
-  onTestFinished,
-}) => {
+test("the Host uses the live Tray cutoff and checks CLI issuance", async ({ onTestFinished }) => {
   const host = await bootSpaceHost({
     stateRoot: mkdtempSync(join(tmpdir(), "pe-terminal-")),
+    recordActivity: true,
     doc: target.key,
     fence: target.fence,
     sessions: false,
@@ -65,7 +64,9 @@ test("activity requires terminal issuance even for an identical CLI caller", asy
   const other = mintContext({ kind: "human", via: "cli" });
   const terminal = writeTerminalContext(host.stateDir, resolveDesktopHostConfig().serviceName);
   const path = "/pe/reads/value";
-  const body = { read: shellActivity.key, args: window };
+  const toMs = Date.now();
+  const args = { fromMs: toMs - 10000, toMs };
+  const body = { read: shellActivity.key, args };
   const read = () =>
     contextFetch(host.baseUrl + path, {
       method: "POST",
@@ -74,9 +75,18 @@ test("activity requires terminal issuance even for an identical CLI caller", asy
     });
   try {
     await adoptTerminalContext();
+    const sample = tray(host.activity!, args.fromMs);
+    const foreground = { ...app, processStartMs: args.fromMs - 1000 };
+    sample(0, foreground);
+    sample(5000, foreground);
+    sample(10000, foreground, 5000);
     const local = await read();
     expect(local.status).toBe(200);
-    expect(shellActivity.data.parse((await local.json()).value)).toMatchObject(window);
+    expect(shellActivity.data.parse((await local.json()).value)).toMatchObject({
+      ...args,
+      asOfMs: toMs,
+      coverage: { trayCutoffMs: toMs - 5000, foregroundMs: 5000, unknownMs: 5000 },
+    });
     const ordinary = await host.http(path, body, other);
     expect(ordinary.status).toBe(403);
     expect(ordinary.text).toContain("activity.local-only");
@@ -90,7 +100,7 @@ test("activity requires terminal issuance even for an identical CLI caller", asy
   await retired.body?.cancel();
 });
 
-function tray(history: ActivityHistory) {
+function tray(history: ActivityHistory, startMs = fromMs) {
   let sequence = 0;
   const session = randomUUID();
   return (
@@ -103,10 +113,10 @@ function tray(history: ActivityHistory) {
         source: "tray",
         session,
         sequence: ++sequence,
-        at: fromMs + ms,
+        at: startMs + ms,
         event:
           event.kind === "foreground" || event.kind === "idle"
-            ? { ...event, lastInputMs: fromMs + lastInput }
+            ? { ...event, lastInputMs: startMs + lastInput }
             : event,
       }),
     );
