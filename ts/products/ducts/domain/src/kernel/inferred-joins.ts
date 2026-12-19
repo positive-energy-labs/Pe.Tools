@@ -50,13 +50,21 @@ export const isAligned = (port: {
 
 /** The walk, its explanations and the inbox all evaluate the same measured ports. */
 export function autoJoinRule(criteria: DuctsCriteriaLayer = {}, searchedIn?: number | null) {
-  const { autoJoinGapIn: gap = DUCTS_DEFAULT_CRITERIA.autoJoinGapIn } = criteria;
+  const {
+    autoJoinGapIn: gap = DUCTS_DEFAULT_CRITERIA.autoJoinGapIn,
+    maxLateralOffsetIn: lateral = DUCTS_DEFAULT_CRITERIA.maxLateralOffsetIn,
+  } = criteria;
   const ref = `auto-join gap ${gap} in exceeds capture search box ${searchedIn} in`;
   return {
+    // C# leaves lateralIn null only without an outward axis, where facing is unknown too.
     accepts: (port: Near["ports"][number] | JoinCandidate) =>
-      port.partnerVacant && isOpposed(port.facingDot) && port.gapIn <= gap,
-    note: `default ≤${gap} in`,
-    requirement: `default auto-join requires vacant opposed ports within ${gap} in`,
+      port.partnerVacant &&
+      isOpposed(port.facingDot) &&
+      port.gapIn <= gap &&
+      port.lateralIn != null &&
+      port.lateralIn <= lateral,
+    note: `default ≤${gap} in, lateral ≤${lateral} in`,
+    requirement: `default auto-join requires vacant opposed ports within ${gap} in and lateral offset within ${lateral} in`,
     searchBoundExceeded:
       searchedIn != null && gap > searchedIn
         ? {

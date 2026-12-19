@@ -5,6 +5,7 @@ export const CRITERION_WORDS: Record<keyof DuctsCriteriaValues, string> = {
   velocityLimitFpm: "velocity limit",
   terminalDropInWg: "default terminal drop",
   autoJoinGapIn: "auto-join gap",
+  maxLateralOffsetIn: "maximum lateral offset",
   healBoxIn: "heal box",
   splitPolicy: "split policy",
   allowanceInWg: "allowance",

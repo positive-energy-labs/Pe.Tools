@@ -99,6 +99,7 @@ const criteria = {
   ),
   terminalDropInWg: scalar(pressure, 0.03),
   autoJoinGapIn: scalar(inches, 3),
+  maxLateralOffsetIn: scalar(inches, 1),
   healBoxIn: scalar(inches, 36),
   splitPolicy: scalar(
     {

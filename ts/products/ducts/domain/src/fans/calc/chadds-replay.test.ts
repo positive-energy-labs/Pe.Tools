@@ -1041,7 +1041,8 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
     const firm = {
       ...FIRM_SEED,
       version: `replay-${gapIn}`,
-      criteria: { ...FIRM_SEED.criteria, autoJoinGapIn: gapIn },
+      // FR-1 sits 2.575 in off axis: the lateral limit is lifted so this replay varies the gap alone.
+      criteria: { ...FIRM_SEED.criteria, autoJoinGapIn: gapIn, maxLateralOffsetIn: 3 },
     };
     const inputs = resolveInputs({
       snapshot: cap,
