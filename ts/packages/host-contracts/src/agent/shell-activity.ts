@@ -12,7 +12,12 @@ import { workKeySchema } from "./route-state.ts";
 const ms = z.int().nonnegative().max(8_640_000_000_000_000);
 const range = { fromMs: ms, toMs: ms };
 const version = z.string().regex(/^[a-f0-9]{64}$/);
-const cursor = z.strictObject({ version, asOfMs: ms, offset: z.int().positive() });
+const cursor = z
+  .strictObject({ version, asOfMs: ms, trayCutoffMs: ms, offset: z.int().positive() })
+  .refine(
+    ({ trayCutoffMs, asOfMs }) => trayCutoffMs <= asOfMs,
+    "Tray cutoff exceeds observation time",
+  );
 export const activityLifetimeSchema = z.tuple([
   openFenceSchema.unwrap().shape.incarnationId,
   openFenceSchema.unwrap().shape.openId,
@@ -31,8 +36,8 @@ const observation = { at: ms, id: z.string().min(1) };
 const fact = { at: ms, seq: z.int().positive() };
 const receipt = { ...fact, id: z.string().min(1), revision: z.int().positive() };
 
-// Only attention is additive. Tray spans can overlap. Through stops at the observation
-// horizon, where unknown never asserts that the recorder is still running.
+// Only attention is additive. Tray spans can overlap and stop at trayCutoffMs.
+// Attention continues as unknown through asOfMs, including during reading pauses.
 const row = z.discriminatedUnion("source", [
   z.strictObject({
     source: z.literal("tray"),
@@ -121,7 +126,7 @@ const row = z.discriminatedUnion("source", [
 export const shellActivity = {
   key: "shell.activity",
   mcpOutput: "activity-inline-only",
-  help: "For today's or yesterday's time entries across apps and documents use shell.activity (local desktop or terminal only, unavailable in provider turns, no Revit needed). Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Evidence stops at asOfMs. Only attention rows partition time. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
+  help: "For today's or yesterday's time entries across apps and documents use shell.activity (local desktop or terminal only, no Revit needed). Provider credentials alone do not grant access. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
   input: z
     .strictObject({ ...range, after: cursor.optional() })
     .refine(({ fromMs, toMs }) => fromMs < toMs, "fromMs must precede toMs"),
@@ -132,6 +137,7 @@ export const shellActivity = {
     next: cursor.nullable(),
     rows: z.array(row).max(100),
     coverage: z.strictObject({
+      trayCutoffMs: ms,
       totalRows: z.int().nonnegative(),
       truncated: z.boolean(),
       activity: z.enum(["retained-only", "evicted"]),

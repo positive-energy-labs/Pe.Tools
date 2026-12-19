@@ -9,6 +9,7 @@ import { get } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Cookies } from "effect/http";
 import { exited, wait } from "./owned-runtime.ts";
 
 const p3 = process.env.T3CODE_PE_DIR;
@@ -60,7 +61,8 @@ const { spool, basis, local1, local2, lifetime } =
 const { importSyncSpool } = await import("../../apps/host/src/sync-handoff.ts");
 const { adoptTerminalContext, discoverHostBaseUrl } =
   await import("../../packages/product-catalog/src/node/host-config.ts");
-const { shellActivity } = await import("@pe/host-contracts/agent");
+const { contextFetch } = await import("../../packages/runtime/src/invocation-context.ts");
+const { documentKeySchema, shellActivity } = await import("@pe/host-contracts/agent");
 const clientModules = createRequire(resolve("../../packages/mcps/package.json"));
 const { Client, StreamableHTTPClientTransport } = clientModules("@modelcontextprotocol/client");
 const { StdioClientTransport } = clientModules("@modelcontextprotocol/client/stdio");
@@ -82,6 +84,9 @@ const spills = () =>
     .sort();
 const fromMs = Date.UTC(2026, 1, 1, 10);
 const args = { fromMs, toMs: fromMs + 60000 };
+const denseKey = documentKeySchema.parse(
+  String.raw`doc:C:\Projects\2026\North\Campus\Buildings\A\Design\BIM\MEP\機械\Model.rvt`,
+);
 const ps = { pid: 17, processStartMs: fromMs - 30000 };
 const session = randomUUID();
 const db = openPeDb(dbFile);
@@ -131,11 +136,11 @@ try {
     recorder.observe({
       source: "revit",
       at,
-      target: { key: local1, fence: basis(1).fence },
+      target: { key: denseKey, fence: basis(1).fence },
       event: { kind: "view", viewId: String(1 + i) },
       ...ps,
     });
-  // Fits the 16k row budget but the enclosing MCP text must escape its quotes again.
+  // Under 16k as row JSON, over 20k once MCP text escapes the quotes again.
   recorder.observe({
     source: "revit",
     at: at + 1,
@@ -300,8 +305,8 @@ try {
     ["Revit", "Mail"],
   );
   assert(!JSON.stringify(answer).includes('"title"'));
-  const post = async (headers: Record<string, string>, body: unknown = input) => {
-    const res = await fetch(base + "/pe/reads/value", {
+  const post = async (headers: Record<string, string>, body: unknown = input, send = fetch) => {
+    const res = await send(base + "/pe/reads/value", {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
@@ -317,12 +322,26 @@ try {
   };
   denied(await post({}));
   console.log("anonymous refused", 403);
-  const navigate = (path: string) =>
-    new Promise<string>((resolve, reject) =>
+  await adoptTerminalContext();
+  const localCli = await post({}, input, contextFetch);
+  assert.deepEqual(localCli.data.value, answer);
+  const forwarded = { "x-forwarded-for": "192.0.2.1" };
+  const browserHeaders = { origin: base, "x-pe-runtime-service": cfg.serviceName };
+  const fromBrowser = await post(browserHeaders, input, contextFetch);
+  denied(fromBrowser);
+  assert.equal(fromBrowser.problem, "context.unknown");
+
+  // Keep the cookie jar confined to this disposable Host.
+  let cookies = Cookies.empty;
+  const client = () => ({ cookie: Cookies.toCookieHeader(cookies) });
+  const navigate = (path: string, extra: Record<string, string> = {}) =>
+    new Promise<{ status: number | undefined; issued: boolean }>((resolve, reject) =>
       get(
         base + path,
         {
           headers: {
+            ...client(),
+            ...extra,
             accept: "text/html",
             "sec-fetch-site": "none",
             "sec-fetch-mode": "navigate",
@@ -331,37 +350,62 @@ try {
         },
         (r) => {
           r.resume();
-          resolve((r.headers["set-cookie"] ?? []).map((s) => s.split(";")[0]).join("; "));
+          const issued = Cookies.fromSetCookie(r.headers["set-cookie"] ?? []);
+          cookies = Cookies.merge(cookies, issued);
+          resolve({ status: r.statusCode, issued: !Cookies.isEmpty(issued) });
         },
       ).on("error", reject),
     );
-  const sessionCookie = await wait(
-    async () => (await navigate("/pe/sign-in")) || undefined,
+  assert.deepEqual(await navigate("/find"), { status: 200, issued: true });
+  const browser = { ...client(), ...browserHeaders };
+  assert.deepEqual((await post(browser)).data.value, answer);
+
+  // Start fresh with just a p3 owner session, then change transport in the same session.
+  cookies = Cookies.empty;
+  await wait(
+    async () => (await navigate("/pe/sign-in")).issued || undefined,
     "p3 auth binding",
     30000,
   );
-  const browserCookie = await navigate("/find");
-  assert(browserCookie);
-  const browser = { origin: base, "x-pe-runtime-service": cfg.serviceName, cookie: browserCookie };
-  const local = await post(browser);
-  assert.equal(local.status, 200);
-  assert.deepEqual(local.data.value, answer);
   {
-    const remote = { cookie: sessionCookie, "x-forwarded-for": "192.0.2.1" };
-    const control = await post(remote, { read: "host.resource", args: { kind: "host-status" } });
+    const control = await post(
+      { ...client(), ...forwarded },
+      { read: "host.resource", args: { kind: "host-status" } },
+    );
     console.log("authenticated forwarded owner control", control.status);
     assert.equal(control.status, 200);
+    denied(await post(client()));
+    denied(await post({ ...client(), ...forwarded }));
+    const mixed = await post(client(), input, contextFetch);
+    denied(mixed);
+    assert.equal(mixed.problem, "activity.local-only");
+    console.log("terminal with verified p3 owner", mixed.status, mixed.problem);
+    const forwardedTerminal = await post({ ...client(), ...forwarded }, input, contextFetch);
+    denied(forwardedTerminal);
+    assert.equal(forwardedTerminal.problem, "context.unknown");
+    console.log(
+      "terminal admitted alone and refused with browser headers, another principal or forwarding",
+    );
+
+    assert.deepEqual(await navigate("/find", forwarded), { status: 200, issued: false });
+    denied(await post({ ...client(), ...browserHeaders }));
+    assert.deepEqual(await navigate("/find"), { status: 200, issued: true });
+    const direct = { ...client(), ...browserHeaders };
+    const remote = { ...direct, ...forwarded };
+    const local = await post(direct);
+    assert.equal(local.status, 200);
+    assert.deepEqual(local.data.value, answer);
     const refusedOwner = await post(remote);
     denied(refusedOwner);
     console.log("forwarded owner activity refusal", refusedOwner.status, refusedOwner.problem);
     assert.equal(refusedOwner.problem, "activity.local-only");
     assert.match(JSON.stringify(refusedOwner.data), /local desktop/);
-    denied(await post({ cookie: sessionCookie }));
-    const both = await Promise.all([post(remote), post(browser), post(remote), post(browser)]);
+    assert.match(JSON.stringify(refusedOwner.data), /trusts processes on this machine/);
+    const both = await Promise.all([post(remote), post(direct), post(remote), post(direct)]);
     for (const i of [0, 2]) denied(both[i]);
     for (const i of [1, 3]) assert.deepEqual(both[i].data.value, answer);
     console.log(
-      "owner session without local context refused, concurrent remote/local decisions",
+      "only direct navigation issued a cookie, concurrent forwarded/direct decisions",
       both.map((r) => r.status),
     );
   }
@@ -386,10 +430,6 @@ try {
   } finally {
     await external.close();
   }
-  await adoptTerminalContext();
-  assert(process.env.PE_CONTEXT);
-  const localCli = await post({ "x-pe-context": process.env.PE_CONTEXT });
-  assert.deepEqual(localCli.data.value, answer);
   const pea = new Client({ name: "disposable-owner", version: "1" });
   try {
     await pea.connect(
@@ -400,11 +440,14 @@ try {
         cwd: process.cwd(),
       }),
     );
+    let largestReadBytes = 0;
     const tool = async (name: string, args: unknown) => {
       const result = await pea.callTool({ name, arguments: args });
       const text = result.content[0].text;
       check(text);
-      assert(!result.isError);
+      if (name === "pe_read")
+        largestReadBytes = Math.max(largestReadBytes, Buffer.byteLength(JSON.stringify(result)));
+      assert(!result.isError, text.startsWith("activity.size") ? "unexpected activity.size" : name);
       const json = JSON.parse(text);
       console.log("tool", name, "chars", text.length, "spill", !!json.spilled);
       if (json.spilled) {
@@ -459,29 +502,43 @@ try {
       if (version) assert.equal(page.version, version);
       version = page.version;
       for (const r of page.rows)
-        if (r.source === "revit" && r.event.kind === "view") views.push(r.event.viewId);
+        if (r.source === "revit" && r.event.kind === "view") {
+          assert.equal(r.target.key, denseKey);
+          views.push(r.event.viewId);
+        }
       after = page.next;
     } while (after);
     assert.deepEqual(
       views,
       Array.from({ length: 600 }, (_, i) => String(i + 1)),
     );
-    console.log("600 equal-time views in retained order through MCP, zero time attributed");
+    const minimumHeadroomBytes = 3000;
+    console.log(
+      "600 ordered Windows-path views, zero time attributed, largest MCP bytes",
+      largestReadBytes,
+    );
+    assert(largestReadBytes <= 20_000 - minimumHeadroomBytes);
 
     const oversize = { read: arm, args: { fromMs: dense.toMs, toMs: dense.toMs + 1 } };
     const malformed = { read: arm, args: { ...args, [marker + "x".repeat(22000)]: true } };
-    // Both would exceed the inline limit. Confirm this independently at the HTTP door.
-    for (const body of [oversize, malformed]) {
-      const direct = await fetch(base + "/pe/reads/value", {
-        method: "POST",
-        headers: { "content-type": "application/json", ...browser },
-        body: JSON.stringify(body),
-      });
-      assert.equal(direct.status, body === oversize ? 200 : 400);
-      const directText = await direct.text();
-      assert(directText.includes(marker) && !directText.includes(title));
-      assert(Buffer.byteLength(JSON.stringify(directText)) > 20000);
-    }
+    // Refuse the single escaped row at the reader. MCP must also suppress large Host diagnostics.
+    const rejected = await post(browser, oversize);
+    assert.equal(rejected.status, 413);
+    assert.equal(rejected.data.error.details.problem, "activity.size");
+    console.log(
+      "single escaped observation refused by Host",
+      rejected.status,
+      rejected.data.error.details.problem,
+    );
+    const direct = await fetch(base + "/pe/reads/value", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...browser },
+      body: JSON.stringify(malformed),
+    });
+    assert.equal(direct.status, 400);
+    const directText = await direct.text();
+    assert(directText.includes(marker) && !directText.includes(title));
+    assert(Buffer.byteLength(JSON.stringify(directText)) > 20000);
     for (const name of ["pe_read", "pe_do"]) {
       for (const body of [oversize, malformed]) {
         for (const input of [body, JSON.stringify(body)]) {
@@ -498,7 +555,7 @@ try {
     }
     assert.deepEqual(spills(), beforeReads);
     console.log(
-      "escaped envelope and oversized diagnostic refused without files or excerpts, both tool and input forms",
+      "oversized observation and diagnostic refused without files or excerpts, both tool and input forms",
     );
   } finally {
     await pea.close();
