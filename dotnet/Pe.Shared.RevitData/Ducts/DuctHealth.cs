@@ -26,6 +26,10 @@ public static class DuctHealth {
     /// <summary>A duct shorter than this is a stub, ft (3 in).</summary>
     private const double StubFt = 0.25;
 
+    /// <summary>True when Revit reports the connector physically connected, even if its peer ref could not be resolved.</summary>
+    private static bool IsPhysicallyConnected(DuctConnector c) =>
+        c.ConnectedTo is not null || c.IsConnected == true;
+
     public static DuctHealthTolerances Tolerances(DuctSnapshotSelector? selector) =>
         new(selector?.CandidateBoxIn ?? CandidateBoxIn);
 
@@ -58,7 +62,7 @@ public static class DuctHealth {
 
         foreach (var e in own) {
             if (!e.IsCap)
-                foreach (var c in e.Connectors.Where(c => c.ConnectedTo is null)) {
+                foreach (var c in e.Connectors.Where(c => !IsPhysicallyConnected(c))) {
                     if (!measure) {
                         Add(DuctIssueKind.OpenEnd, e, c.Index, c.Point,
                             e.Node?.Kind == DuctNodeKind.Terminal ? "terminal not connected" : "nothing attached");
@@ -109,7 +113,7 @@ public static class DuctHealth {
         foreach (var n in parts) {
             if (n.Kind is not (DuctNodeKind.Accessory or DuctNodeKind.Fitting) || n.Connectors.Count != 2) continue;
             var (p, q) = (n.Connectors[0], n.Connectors[1]);
-            if (p.ConnectedTo is not null || q.ConnectedTo is not null || p.Point.Length != 3 || q.Point.Length != 3) continue;
+            if (IsPhysicallyConnected(p) || IsPhysicallyConnected(q) || p.Point.Length != 3 || q.Point.Length != 3) continue;
             var e = El.Of(n);
             if (AxisOf(e, p) is not { } pa || AxisOf(e, q) is not { } qa || Dot(pa, qa) > -AlongCos) continue;
             var cls = ClassOf(p.Classification) ?? ClassOf(q.Classification);
@@ -174,7 +178,7 @@ public static class DuctHealth {
                 axialIn = axialFt * 12;
                 lateralIn = Norm(Add(displacement, a, -axialFt)) * 12;
             }
-            var partnerVacant = c.ConnectedTo is null;
+            var partnerVacant = !IsPhysicallyConnected(c);
             var cappedBy = c.ConnectedTo is { } to && caps.Contains(to.ElementId) ? to.ElementId : (long?)null;
             ports.Add(new DuctNearPort(e.Id, c.Index, gapIn, facing, axialIn, lateralIn, partnerVacant, cappedBy));
         }
@@ -183,7 +187,7 @@ public static class DuctHealth {
         var sides = Sides(segments);
         var faces = new List<DuctNearFace>();
         if (axis is { } axisOut) {
-            var open = nearby.SelectMany(e => e.Connectors.Where(c => c.ConnectedTo is null && c.Point.Length == 3)
+            var open = nearby.SelectMany(e => e.Connectors.Where(c => !IsPhysicallyConnected(c) && c.Point.Length == 3)
                 .Select(c => new OpenPort(e, c, AxisOf(e, c)))).ToList();
             // An open port within the box is already a port candidate; its mouth is not landed on twice (ts `taken`).
             var taken = new HashSet<(long, int)>(open.Where(o => Dist(port.Point, o.Connector.Point) * 12 <= tolerances.CandidateBoxIn)

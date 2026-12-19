@@ -16,6 +16,14 @@ export type Near = NonNullable<DuctSnapshot["issues"][number]["near"]>;
 export const OPPOSED_COS = 0.9;
 /** The most an aligned partner may sit off the open end's axis, in. */
 export const ALIGNED_LATERAL_IN = 0.5;
+/** Small negative axial tolerance for aligned ports, in (mirrors former C# axialFt >= -1e-6 ft). */
+export const ALIGNED_AXIAL_EPS_IN = 12e-6;
+
+/** True when Revit reports the connector physically connected, even if its peer ref could not be resolved. */
+export const isConnectorConnected = (c: {
+  connectedTo?: unknown;
+  isConnected?: boolean | null;
+}): boolean => c.connectedTo != null || c.isConnected === true;
 
 export const isOpposed = (facingDot: number | null | undefined): boolean =>
   facingDot != null && facingDot <= -OPPOSED_COS;
@@ -27,7 +35,7 @@ export const isAligned = (port: {
 }): boolean =>
   isOpposed(port.facingDot) &&
   port.axialIn != null &&
-  port.axialIn >= -1e-6 &&
+  port.axialIn >= -ALIGNED_AXIAL_EPS_IN &&
   port.lateralIn != null &&
   port.lateralIn <= ALIGNED_LATERAL_IN;
 
@@ -113,7 +121,7 @@ export function candidatesOf(
   const out: JoinCandidate[] = [];
   for (const p of near?.ports ?? []) {
     const c = port(g, p.elementId, p.connector);
-    if (!c || c.connectedTo || c.point.length !== 3) continue;
+    if (!c || isConnectorConnected(c) || !p.partnerVacant || c.point.length !== 3) continue;
     const k = connectorKey(p.elementId, p.connector);
     const [a, b] =
       from.id < p.elementId || (from.id === p.elementId && from.index < p.connector)
@@ -151,7 +159,7 @@ export function candidatesOf(
         facingDot: f.facingDot ?? null,
         axialIn: null,
         lateralIn: null,
-        partnerVacant: !c.connectedTo,
+        partnerVacant: !isConnectorConnected(c),
         crossing: differ(from.cls, classOf(c.classification)),
         opposed: isOpposed(f.facingDot),
         aligned: false,

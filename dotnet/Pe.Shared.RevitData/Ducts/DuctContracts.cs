@@ -385,6 +385,8 @@ public sealed record DuctRef(long ElementId, int Connector);
 ///     gives no frame and in snapshots taken before they were read.
 ///     IsPrimary and IsSecondary are a duct fitting's MEPConnectorInfo flags (by family convention a tee's run legs);
 ///     null on any other element and in snapshots taken before they were read.
+///     IsConnected is Revit's native Connector.IsConnected physical state (null on snapshots taken before it was read);
+///     true with a null ConnectedTo means Revit reports the port connected to an unresolved or non-End/Curve peer.
 /// </summary>
 public sealed record DuctConnector(
     int Index,
@@ -403,7 +405,8 @@ public sealed record DuctConnector(
     double[]? Facing = null,
     double[]? WidthAxis = null,
     bool? IsPrimary = null,
-    bool? IsSecondary = null);
+    bool? IsSecondary = null,
+    bool? IsConnected = null);
 
 /// <summary>One stated or reported value with its unit and provenance.</summary>
 public sealed record DuctFact(string Key, double? Value, string? Text, string Unit, DuctProvenance Provenance);
@@ -525,8 +528,9 @@ public sealed record DuctNear(
 ///     GapIn: centre to centre, in. FacingDot: cosine of the two outward axes (null when either is unknown).
 ///     AxialIn: signed distance along this open end's outward axis, in (positive ahead, negative behind/overlapping;
 ///     null when this end's outward axis is unknown). LateralIn: nonnegative perpendicular distance off this open
-///     end's outward axis, in (null when this end's outward axis is unknown). PartnerVacant: true when the partner
-///     connector has nothing connected in Revit (a physical fact needed when the partner sits in bounded context).
+///     end's outward axis, in (null when this end's outward axis is unknown). PartnerVacant: true only when the partner
+///     connector is physically unconnected in Revit (IsConnected != true and ConnectedTo == null); a connected port
+///     with an unresolved peer reports false and is excluded from auto-join.
 ///     CappedBy: the end cap occupying this connector (a fact of the model); a heal there replaces the cap with a transition.
 /// </summary>
 public sealed record DuctNearPort(

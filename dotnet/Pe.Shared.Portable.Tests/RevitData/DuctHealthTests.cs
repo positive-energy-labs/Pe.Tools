@@ -16,9 +16,9 @@ namespace Pe.Shared.Tests.RevitData;
 public sealed class DuctHealthTests {
     private static readonly DuctHealthTolerances Defaults = DuctHealth.Tolerances(null);
 
-    private static DuctConnector Port(int index, double[] at, long? to = null, int toPort = 0, string? cls = "SupplyAir", double[]? facing = null, double d = 8) =>
+    private static DuctConnector Port(int index, double[] at, long? to = null, int toPort = 0, string? cls = "SupplyAir", double[]? facing = null, double d = 8, bool? isConnected = null) =>
         new(index, "end", at, DuctShape.Round, $"{d}\"ø", d, null, null, null, "bidirectional", cls,
-            to is { } id ? new DuctRef(id, toPort) : null, Facing: facing);
+            to is { } id ? new DuctRef(id, toPort) : null, Facing: facing, IsConnected: isConnected);
 
     private static DuctNode Node(long id, DuctNodeKind kind, double[] at, IReadOnlyList<DuctConnector> ports, params DuctFact[] facts) =>
         new(id, kind, kind.ToString(), "Fam", "Type", null, null, at, null, "SA 1", "Supply Air", ports, facts, $"u{id}");
@@ -101,6 +101,20 @@ public sealed class DuctHealthTests {
 
         var tight = DuctHealth.Assess([fc4, fr1], [], new DuctHealthTolerances(3));
         Assert.That(tight.Single(i => i.Id == "open-end:6034271:3").Near!.Ports, Is.Empty, "3.954 in exceeds a 3 in search box");
+    }
+
+    [Test]
+    public void A_connected_connector_with_unresolved_peer_is_not_vacant_and_not_an_open_end() {
+        const double gap = 2.0 / 12;
+        var left = Duct(10, [0, 0, 0], [5, 0, 0], Port(0, [0, 0, 0], isConnected: false), Port(1, [5, 0, 0], isConnected: false));
+        // Native Revit reported IsConnected == true, while ConnectedTo filtering yielded null.
+        var unresolved = Duct(11, [5 + gap, 0, 0], [10, 0, 0], Port(0, [5 + gap, 0, 0], to: null, isConnected: true), Port(1, [10, 0, 0], isConnected: false));
+
+        var issues = DuctHealth.Assess([], [left, unresolved], Defaults);
+
+        Assert.That(issues.Select(i => i.Id), Does.Not.Contain("open-end:11:0"));
+        var mate = issues.Single(i => i.Id == "open-end:10:1").Near!.Ports.Single(p => p.ElementId == 11 && p.Connector == 0);
+        Assert.That(mate.PartnerVacant, Is.False, "connected port with unresolved peer must never claim vacant");
     }
 
     [Test]

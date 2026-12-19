@@ -2,6 +2,7 @@ import {
   classOf,
   connectorKey,
   isAligned,
+  isConnectorConnected,
   segmentClass,
   type ConnectorPairRuling,
   type Element,
@@ -88,7 +89,7 @@ export function proposeHeals(
         "accept"
     )
       continue;
-    if (c.connectedTo) {
+    if (isConnectorConnected(c)) {
       // An occupied mouth is offered only with an explicit fitting change, never as a join. A cap
       // there is removed for a transition (MUAS-1's intake 2.63 in from louver plenum 14106988's
       // capped end, cap 14107111); any other occupant needs a tee.

@@ -164,3 +164,16 @@ it("candidates rank nearest first and an accepted pair moves to the front", () =
     [2, false],
   ]);
 });
+
+it("preserves the -1e-6 ft (-12e-6 in) axial alignment tolerance and excludes unresolved connected peers", () => {
+  expect(isAligned({ facingDot: -1, axialIn: -0.000006, lateralIn: 0 })).toBe(true);
+  expect(isAligned({ facingDot: -1, axialIn: -0.000012, lateralIn: 0 })).toBe(true);
+  expect(isAligned({ facingDot: -1, axialIn: -0.00002, lateralIn: 0 })).toBe(false);
+
+  const a = duct(1, [0, 0, 0], [10, 0, 0]);
+  const b = duct(2, [10.03, 0, 0], [20, 0, 0]);
+  b.connectors[0] = { ...b.connectors[0]!, isConnected: true };
+  // Even if connectedTo is null, native isConnected: true (and partnerVacant: false) excludes it from vacant candidates.
+  expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, false)]), graph(a, b))).toEqual([]);
+  expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, true)]), graph(a, b))).toEqual([]);
+});

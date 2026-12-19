@@ -69,7 +69,9 @@ import {
 import { assumedFanFlows, type AssumedFlow } from "./assumed-flow.ts";
 import type { FansDocument } from "@pe/ducts-contract/fans/fans";
 import { criteriaCellOf, type DuctsInputs, type Resolved } from "@pe/ducts-contract/duct-inputs";
-import { canonicalRouteInput, resolveValue } from "@pe/host-contracts/agent";
+import { resolveValue } from "@pe/host-contracts/agent";
+import { captureIdentity, hashCanonical } from "../../capture-identity.ts";
+export { canonicalCapture, captureIdentity } from "../../capture-identity.ts";
 import { coverageOf } from "../../calc/coverage.ts";
 import { observed, PROPOSED_KEY, sourced, terminalCfmOf } from "../../calc/inputs.ts";
 import type {
@@ -96,6 +98,8 @@ export type { CalcSnapshot } from "../../input-snapshot.ts";
 export interface PricingInput {
   terminalFlowNote?: string;
   snapshot: CalcSnapshot;
+  /** Optional precomputed `captureIdentity(snapshot)` shared across a single immutable batch. */
+  captureDigest?: string;
   grids: Grids;
   /** Everything the engine prices from, resolved by the host (`resolveInputs`); the engine defaults nothing. */
   inputs: DuctsInputs;
@@ -127,43 +131,12 @@ const fnv = (text: string) => {
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
   return h.toString(16).padStart(8, "0");
 };
-const fnv64 = (text: string) => {
-  let h = 0xcbf29ce484222325n;
-  for (let i = 0; i < text.length; i++)
-    h = ((h ^ BigInt(text.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn;
-  return h.toString(16).padStart(16, "0");
-};
 const fanKey = (f: FanPortRef) => `${f.unitId}:${f.portIndex}`;
 /** Set where a leg is created; `Pricer.evidence` replaces it once the leg is priced. */
 const PENDING: LegEvidence = { kind: "unpriced", issueId: "" };
 
-/**
- * Canonical capture projection for content identity: strips volatile read-timing fields
- * (`document.readAt`, `document.elapsedMs`, `walk.elapsedMs`, `parameterCohorts[*].basis`)
- * while preserving all model geometry, physical measurements, search bounds, and omissions.
- */
-export function canonicalCapture(snapshot: CalcSnapshot): unknown {
-  const { readAt: _readAt, elapsedMs: _docElapsedMs, ...doc } = snapshot.document;
-  const walk = snapshot.walk
-    ? (({ elapsedMs: _walkElapsedMs, ...rest }) => rest)(snapshot.walk)
-    : undefined;
-  const parameterCohorts = snapshot.parameterCohorts?.map(
-    ({ basis: _cohortBasis, ...cohort }) => cohort,
-  );
-  return {
-    ...snapshot,
-    document: doc,
-    ...(snapshot.walk !== undefined ? { walk } : {}),
-    ...(snapshot.parameterCohorts !== undefined ? { parameterCohorts } : {}),
-  };
-}
-
-/** Deterministic content hash of unchanged canonical capture bytes (blind to read time, key order, and criteria). */
-export const captureIdentity = (snapshot: CalcSnapshot): string =>
-  fnv64(canonicalRouteInput(canonicalCapture(snapshot)));
-
-const basisOf = (snapshot: CalcSnapshot, rest: object) =>
-  `${CALC_ENGINE_VERSION}:${fnv64(canonicalRouteInput([canonicalCapture(snapshot), CALC_ENGINE_VERSION, rest]))}`;
+const basisOf = (captureDigest: string, rest: object) =>
+  `${CALC_ENGINE_VERSION}:${hashCanonical([captureDigest, CALC_ENGINE_VERSION, rest])}`;
 const round = (n: number) => +n.toFixed(6);
 const terminalDropCriterion = criteriaCellOf("terminalDropInWg");
 
@@ -1989,14 +1962,15 @@ function buildCalcPass(
       .map((l) => note("merge", `merge ${g.name(l.elementId)} branch loss: ${l.lossSource.ref}`)),
   ];
   const paths = [...supplyPaths, ...returnPaths];
-  const basis = basisOf(input.snapshot, [input.fan, inlet, input.inputs, input.assumeServedFlow]);
-  const network = basisOf(input.snapshot, [input.inputs, input.roster]);
+  const captureDigest = input.captureDigest ?? captureIdentity(input.snapshot);
+  const basis = basisOf(captureDigest, [input.fan, inlet, input.inputs, input.assumeServedFlow]);
+  const network = basisOf(captureDigest, [input.inputs, input.roster]);
   // ENCOUNTERS: every other fan this fan's air meets; a tie-in's static is the host's own calc (H5).
   const self = fanKey(input.fan);
   const buildHost = (host: FanPortRef): HostCalc => {
     // H5 consumes the known claim only; a host's heal preview cannot supply required pressure.
     const calc = buildCalcPass(
-      { ...input, fan: host, dependents: [...(input.dependents ?? []), self] },
+      { ...input, captureDigest, fan: host, dependents: [...(input.dependents ?? []), self] },
       false,
       hosts,
     );
@@ -2183,10 +2157,16 @@ function issueOf(
 
 /** Reuse exactly the same flow/pricing rules for known and continued heal walks. */
 export function buildCalc(input: BuildCalcInput): Calc {
+  // Compute canonical capture digest once per call/batch (never cached across in-place mutations)
+  // and share it across known, assumed, and recursive host passes.
+  const withDigest =
+    input.captureDigest != null
+      ? input
+      : { ...input, captureDigest: captureIdentity(input.snapshot) };
   // Share known host claims across both passes; cycle checks precede reuse, and caller maps stay read-only.
-  const hosts = new Map(input.hosts);
-  const known = buildCalcPass(input, false, hosts);
-  const assumed = buildCalcPass(input, true, hosts);
+  const hosts = new Map(withDigest.hosts);
+  const known = buildCalcPass(withDigest, false, hosts);
+  const assumed = buildCalcPass(withDigest, true, hosts);
   known.assumed = assumed.assumed;
   known.totals.supply.assumedInWg = assumed.totals.supply.worstPath;
   known.totals.return.assumedInWg = assumed.totals.return.worstPath;
@@ -2264,12 +2244,28 @@ export function buildChain(input: BuildChainInput): Chain {
     );
     path = pricer.paths(w, flows, input.direction, [w.ends[at]!])[0]!;
   }
+  const searchOmissionId = w.searchBoundExceeded
+    ? pricer.block({
+        kind: "open-end",
+        elementId: input.start.elementId,
+        ...(input.start.connector == null ? {} : { connector: input.start.connector }),
+        effectInWg: null,
+        detail: `auto-join gap ${w.searchBoundExceeded.requestedIn} in exceeds capture search box ${w.searchBoundExceeded.searchedIn} in; partners beyond ${w.searchBoundExceeded.searchedIn} in were not searched`,
+        closer: {
+          kind: "default",
+          note: `re-read with candidateBoxIn >= ${w.searchBoundExceeded.requestedIn} in, or lower autoJoinGapIn to <= ${w.searchBoundExceeded.searchedIn} in`,
+        },
+      })
+    : null;
+  if (path && searchOmissionId && !path.blockerIds.includes(searchOmissionId))
+    path = { ...path, blockerIds: [...path.blockerIds, searchOmissionId] };
   pricer.evidence();
   const legs: Record<string, Leg> = {};
   for (const id of path?.legIds ?? []) legs[id] = pricer.legs[id]!;
+  const captureDigest = input.captureDigest ?? captureIdentity(input.snapshot);
   return {
     engineVersion: CALC_ENGINE_VERSION,
-    basis: basisOf(input.snapshot, [
+    basis: basisOf(captureDigest, [
       input.start,
       input.end,
       input.direction,
@@ -2280,12 +2276,25 @@ export function buildChain(input: BuildChainInput): Chain {
     direction: input.direction,
     path,
     legs,
-    blockers: [...pricer.blockers.values()].filter((b) => !path || path.blockerIds.includes(b.id)),
-    notes: [...pricer.autoJoinNotes].map((text) => ({
-      kind: "auto-join" as const,
-      text,
-      value: null,
-    })),
+    blockers: [...pricer.blockers.values()].filter(
+      (b) => !path || path.blockerIds.includes(b.id) || b.id === searchOmissionId,
+    ),
+    notes: [
+      ...[...pricer.autoJoinNotes].map((text) => ({
+        kind: "auto-join" as const,
+        text,
+        value: null,
+      })),
+      ...(w.searchBoundExceeded
+        ? [
+            {
+              kind: "auto-join" as const,
+              text: `auto-join gap ${w.searchBoundExceeded.requestedIn} in exceeds capture search box ${w.searchBoundExceeded.searchedIn} in; partners beyond ${w.searchBoundExceeded.searchedIn} in were not searched`,
+              value: w.searchBoundExceeded.searchedIn,
+            },
+          ]
+        : []),
+    ],
     fittings: path ? pricer.fittingsOn([path]) : [...pricer.fittings.values()],
     walkedElementIds: [...w.depth.keys()].sort((a, b) => a - b),
   };

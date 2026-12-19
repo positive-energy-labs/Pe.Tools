@@ -19,7 +19,7 @@ const DuctGroup = (v: DuctsSnapshotWalk.Res.DuctGroup) => ({
   rootIds: set(v.rootIds),
   classifications: set(v.classifications),
   systemNames: set(v.systemNames),
-  issueIds: set(v.issueIds),
+  issueIds: set(v.issueIds.filter((id) => !id.startsWith("loop:"))),
 });
 const DuctRef = (v: DuctsSnapshotWalk.Res.DuctRef) => ({
   ...pick(v, "elementId", "connector"),
@@ -43,6 +43,7 @@ const DuctConnector = (v: DuctsSnapshotWalk.Res.DuctConnector) => ({
     "widthAxis",
     "isPrimary",
     "isSecondary",
+    "isConnected",
   ),
   connectedTo: v.connectedTo == null ? v.connectedTo : DuctRef(v.connectedTo),
 });

@@ -8,7 +8,7 @@ import { rosterInputs } from "../../roster-inputs.ts";
 import { suggestRoster } from "../../roster.ts";
 import { resolveInputs } from "../../calc/inputs.ts";
 import { encounterRulings } from "../../calc/inputs.ts";
-import { buildCalc } from "./build.ts";
+import { buildCalc, captureIdentity } from "./build.ts";
 export function networkCalcs(
   snapshot: DuctSnapshot,
   grids: Grids,
@@ -30,9 +30,11 @@ export function networkCalcs(
   // One calc per roster port, each on this read's network and inputs, the way the fans read builds
   // one. ponytail: every port is priced on every read; price only the opened systems' ports if a
   // document-wide read measures slow.
+  const captureDigest = captureIdentity(snapshot);
   const calcs = ports.map((fan) =>
     buildCalc({
       snapshot,
+      captureDigest,
       grids,
       inputs,
       roster: ports,

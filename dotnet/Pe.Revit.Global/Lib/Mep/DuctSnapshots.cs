@@ -823,7 +823,8 @@ public static class DuctSnapshots {
             frame is null ? null : V(frame.BasisZ),
             frame is not null && shape is DuctShape.Rectangular or DuctShape.Oval ? V(frame.BasisX) : null,
             info?.IsPrimary,
-            info?.IsSecondary);
+            info?.IsSecondary,
+            c.IsConnected);
     }
 
     private static double ReportedConnectorFlow(Connector c) {

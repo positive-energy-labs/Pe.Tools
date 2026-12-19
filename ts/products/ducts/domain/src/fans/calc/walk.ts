@@ -18,10 +18,10 @@ import {
   classOf,
   connectorKey,
   isAutoJoinPort,
+  isConnectorConnected,
   nearOf,
   type ConnectorPairRuling,
   type Element,
-  type JoinCandidate,
   type Near,
 } from "../../kernel/inferred-joins.ts";
 import type { Blocker, EndRuling, FanPortRef, HealProposal, PathEnd, Side } from "./types.ts";
@@ -255,16 +255,23 @@ const reachedPort = (
       ? "inlet"
       : undefined;
 
-/** Nearest measured neighbour of an open end, occupied or vacant, port or duct body, in what the graph holds. */
+/** Nearest measured neighbour of an open end, occupied or vacant, port or duct body, including partners outside this read. */
 function nearestOf(near: Near | undefined, g: Graph, withinIn: number) {
   const choices: { label: string; gapIn: number; state: string }[] = [];
   for (const p of near?.ports ?? []) {
-    const c = g.byId.get(p.elementId)?.connectors.find((x) => x.index === p.connector);
+    const el = g.byId.get(p.elementId);
+    const c = el?.connectors.find((x) => x.index === p.connector);
     if (c)
       choices.push({
         label: g.name(p.elementId),
         gapIn: p.gapIn,
-        state: c.connectedTo ? "occupied" : "vacant",
+        state: isConnectorConnected(c) ? "occupied" : "vacant",
+      });
+    else if (!el)
+      choices.push({
+        label: `element ${p.elementId}:${p.connector} (outside this read)`,
+        gapIn: p.gapIn,
+        state: `${p.partnerVacant ? "vacant" : "occupied"}, unavailable outside this read`,
       });
   }
   for (const body of near?.bodies ?? [])
@@ -273,6 +280,12 @@ function nearestOf(near: Near | undefined, g: Graph, withinIn: number) {
         label: `${g.name(body.segmentId)} (its body)`,
         gapIn: body.gapIn,
         state: "occupied surface (no vacant port)",
+      });
+    else
+      choices.push({
+        label: `segment ${body.segmentId} (its body, outside this read)`,
+        gapIn: body.gapIn,
+        state: "occupied surface, unavailable outside this read",
       });
   return choices.filter((c) => c.gapIn <= withinIn).sort((x, y) => x.gapIn - y.gapIn)[0];
 }
@@ -292,7 +305,7 @@ export const mintBlocker = (g: Graph, b: Omit<Blocker, "id">, causedBy?: string)
   };
 };
 
-const offsetSummary = (c: Pick<JoinCandidate, "axialIn" | "lateralIn">) => {
+const offsetSummary = (c: { axialIn?: number | null; lateralIn?: number | null }) => {
   if (c.axialIn == null && c.lateralIn == null) return "";
   if (c.axialIn != null && c.axialIn < -1e-6)
     return ` (axial ${c.axialIn.toFixed(3)} in overlap, lateral ${(c.lateralIn ?? 0).toFixed(3)} in)`;
@@ -445,6 +458,20 @@ export function walkFrom(
       );
       return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [id]);
     }
+    if (c.isConnected === true) {
+      const id = block(
+        {
+          kind: "open-end",
+          elementId: st.el.id,
+          connector: c.index,
+          effectInWg: null,
+          detail: `this end is connected in Revit to a peer this read could not resolve`,
+          closer: { kind: "default", note: "inspect this connection in Revit" },
+        },
+        st.causedBy,
+      );
+      return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [id]);
+    }
     const effectivePort =
       !classOf(c.classification) && st.cls ? { ...c, classification: st.cls } : c;
     const open = {
@@ -503,7 +530,7 @@ export function walkFrom(
       for (const k of rawCandidates) {
         if (!k.crossing || k.toConnector == null || rejected(k.pair)) continue;
         const port = g.byId.get(k.toElement)?.connectors.find((p) => p.index === k.toConnector);
-        if (!port || port.connectedTo) continue;
+        if (!port || isConnectorConnected(port)) continue;
         const d = Math.hypot(...port.point.map((v, i) => v - c.point[i]!)) * 12;
         if (d <= searchIn && (!pick || d < pick.d)) pick = { k, port, d };
       }
@@ -522,11 +549,22 @@ export function walkFrom(
         },
       };
     })();
+    // A measured partner outside the walked graph (e.g. inside C#'s 36 in health radius but past the
+    // 18 in walk candidate half-box) cannot be entered; if it is closer than any in-graph auto-join,
+    // do not silently skip over it — report it as unavailable and preserve the hold below.
+    const externalEligible = (measured?.ports ?? [])
+      .filter((p) => !g.byId.has(p.elementId) && isAutoJoinPort(p, autoJoinGapIn))
+      .sort(
+        (x, y) => x.gapIn - y.gapIn || x.elementId - y.elementId || x.connector - y.connector,
+      )[0];
     const accepted = proposal && rulingFor(proposal.pair, opts.rulings ?? []) === "accept";
     // R-B: the blocker the known pass raises at this end, which an assumed heal's consequences cite.
     const cause = `${best ? "inferred-join" : "open-end"}:${st.el.id}:${c.index}`;
     const sameAuto = proposal && auto?.pair.every((p) => proposal.pair.includes(p));
-    const follow = accepted && !sameAuto ? undefined : auto;
+    const autoShadowedByExternal = Boolean(
+      externalEligible && auto && externalEligible.gapIn < auto.gapIn,
+    );
+    const follow = accepted && !sameAuto ? undefined : autoShadowedByExternal ? undefined : auto;
     if (follow) {
       const targetPort = g.byId
         .get(follow.toElement)!
@@ -600,6 +638,20 @@ export function walkFrom(
       );
       return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [id]);
     }
+    if (externalEligible && (!best || externalEligible.gapIn < best.gapIn)) {
+      const id = block(
+        {
+          kind: "open-end",
+          elementId: st.el.id,
+          connector: c.index,
+          effectInWg: null,
+          detail: `this end faces measured partner element ${externalEligible.elementId}:${externalEligible.connector} at ${externalEligible.gapIn.toFixed(3)} in${offsetSummary(externalEligible)}, vacant, opposed, but that element is unavailable outside this read`,
+          closer: { kind: "default", note: "re-read with the partner element in scope" },
+        },
+        st.causedBy,
+      );
+      return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [id]);
+    }
     if (best) {
       // The target is occupied (a capped end) or a duct side: never healed silently (W0-A rule 2).
       const seg = g.byId.get(best.toElement);
@@ -626,7 +678,7 @@ export function walkFrom(
             ? `this end faces ${g.name(best.toElement)}, already capped: face gap ${best.gapIn.toFixed(3)} in, connector gap ${gapNative!.toFixed(3)} in`
             : best.toConnector == null
               ? `this end lands on ${g.name(best.toElement)} (its body) at face gap ${best.gapIn.toFixed(3)} in, occupied surface (no vacant port)`
-              : `this end's nearest candidate is ${g.name(best.toElement)} at ${gapNative!.toFixed(3)} in${offsetSummary(best)}, ${port?.connectedTo ? "occupied" : "vacant"}, ${best.opposed ? "opposed" : "sideways or facing unknown"}; default auto-join requires vacant opposed ports within ${autoJoinGapIn} in`,
+              : `this end's nearest candidate is ${g.name(best.toElement)} at ${gapNative!.toFixed(3)} in${offsetSummary(best)}, ${port && isConnectorConnected(port) ? "occupied" : "vacant"}, ${best.opposed ? "opposed" : "sideways or facing unknown"}; default auto-join requires vacant opposed ports within ${autoJoinGapIn} in`,
           ...(proposal ? { proposal } : {}),
           closer: {
             kind: "heal",
