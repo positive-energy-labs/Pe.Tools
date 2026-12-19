@@ -365,6 +365,45 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
       expect(later.json.provenance.observationId).toBe(observations[2]);
       expect(withoutTimings(later.json.answer)).not.toEqual(withoutTimings(got.json.answer));
       expect(offline.wire.count(), "Revit closed: no exchange").toBe(0);
+
+      // Local History is private: a caller who may not keep it gets none of it, on any door.
+      const point = await offline.http("/pe/history", { kind: "captured", document: DOC }, human);
+      expect(point.status, point.text).toBe(200);
+      const fork = await offline.http(
+        "/pe/alternatives",
+        { document: DOC, point: point.json.id, name: "A", pins: [] },
+        human,
+      );
+      expect(fork.status, fork.text).toBe(200);
+      const kindsFor = async (caller: ReturnType<typeof mintContext>) => {
+        const res = await offline.http(
+          "/pe/reads/value",
+          { read: "shell.timeline", args: { document: DOC } },
+          caller,
+        );
+        expect(res.status, res.text).toBe(200);
+        return (res.json.value.events as Array<{ kind: string }>).map((e) => e.kind);
+      };
+      const design = ["history-point", "alternative-fork", "alternative-adopted", "crossing-pin"];
+      // Positive control: a person here sees the design history beside the syncs.
+      expect(await kindsFor(human)).toEqual(
+        expect.arrayContaining(["history-point", "alternative-fork", "document-sync"]),
+      );
+      const anonymous = mintContext({ kind: "anonymous" });
+      try {
+        const kinds = await kindsFor(anonymous);
+        expect(kinds.filter((kind) => design.includes(kind))).toEqual([]);
+        expect(kinds).toContain("document-sync");
+        for (const [key, request] of [
+          ["decision.compare", { document: DOC, left: { kind: "live" }, right: { kind: "live" } }],
+          ["document.sync.impact", { document: DOC, before: syncs[0], after: syncs[1] }],
+        ] as const) {
+          const res = await offline.http("/call", { key, request }, anonymous);
+          expect([res.status, res.json.error?.code], res.text).toEqual([403, "history.local-only"]);
+        }
+      } finally {
+        retireContext(anonymous);
+      }
     } finally {
       await offline.close();
     }
