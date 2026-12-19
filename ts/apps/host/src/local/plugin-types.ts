@@ -31,6 +31,8 @@ export interface T3McpSession {
   readonly ancestors: ReadonlyArray<T3RunRef>;
   /** Who initiated this turn. Only `owner` retains Pea write authority; `client` stays read-only; `guest` is refused. */
   readonly initiatingRole: PersonRole;
+  /** p3 attests the initiating owner for this live call only. Says nothing about who can read the thread. */
+  readonly initiatingLocalOwner?: true;
 }
 
 export type T3RunLifecycleEvent =

@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import { PE_MCP_PATH } from "@pe/host-contracts/contracts";
 import {
   PrincipalVerifier,
   type PersonRole,
@@ -31,6 +32,8 @@ const BEARER = /^Bearer\s+(\S+)$/i;
 function isPersonRole(value: unknown): value is PersonRole {
   return value === "owner" || value === "client" || value === "guest";
 }
+
+const isId = (value: unknown) => typeof value === "string" && value.trim().length > 0;
 
 function headersFromRequest(
   request: Request,
@@ -132,9 +135,25 @@ export function desktopPrincipalVerifierLayer(
             return { kind: "rejected" };
           }
           const resolved = session.success;
-          if (!isPersonRole(resolved.initiatingRole)) {
+          if (
+            !isPersonRole(resolved.initiatingRole) ||
+            !isId(resolved.thread) ||
+            (resolved.turn !== null && !isId(resolved.turn)) ||
+            typeof resolved.stopRequested !== "boolean" ||
+            !Array.isArray(resolved.ancestors) ||
+            !resolved.ancestors.every((a) => isId(a?.thread) && isId(a?.turn))
+          ) {
             return { kind: "rejected" };
           }
+          // A bearer can also reach ordinary HTTP routes. Only a provider MCP POST can
+          // carry p3's per-call attestation beyond the desktop verifier.
+          const attested =
+            request.method === "POST" &&
+            new URL(request.url).pathname === PE_MCP_PATH &&
+            resolved.initiatingLocalOwner === true &&
+            resolved.initiatingRole === "owner" &&
+            resolved.turn !== null &&
+            resolved.stopRequested === false;
           return {
             kind: "agent",
             thread: resolved.thread,
@@ -142,6 +161,7 @@ export function desktopPrincipalVerifierLayer(
             stopRequested: resolved.stopRequested,
             ancestors: resolved.ancestors.map((a) => ({ thread: a.thread, turn: a.turn })),
             initiator: resolved.initiatingRole,
+            ...(attested ? { initiatingLocalOwner: true as const } : {}),
           };
         }
 

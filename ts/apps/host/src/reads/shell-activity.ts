@@ -252,9 +252,13 @@ export const shellActivityRead = (runtime: DesktopReadRuntime) =>
     output: shellActivity.data,
     admit: Effect.gen(function* () {
       const identity = yield* RequestIdentity;
-      // T3's owner role includes remote administrative pairings. A local engine hop
-      // cannot attest where its turn was initiated, even with a verified run ID.
-      if (identity.localOwner !== true || identity.readOnly !== false)
+      // An attested turn can still publish its answers and later replies to shared
+      // history. Only the local human surfaces have a private destination today.
+      if (
+        identity.caller.kind !== "human" ||
+        identity.localOwner !== true ||
+        identity.readOnly !== false
+      )
         return yield* new Refused({
           problem: "activity.local-only",
           status: 403,

@@ -101,8 +101,9 @@ export const identify: (
           );
         const run = runRef({ thread: verified.thread, turn: verified.turn });
         const ancestors = verified.ancestors.map(runRef);
-        yield* (yield* RunRegistry).open(run, ancestors, verified.stopRequested);
-        return identity(
+        const registry = yield* RunRegistry;
+        yield* registry.open(run, ancestors, verified.stopRequested);
+        const active = identity(
           requestId,
           {
             kind: "pea",
@@ -113,6 +114,16 @@ export const identify: (
           },
           false,
         );
+        // A Stop or end already observed by this Host wins over an older session reading.
+        // Preserve ordinary read access on refusal. Never attach origin to Caller or Writer.
+        if (
+          verified.initiatingLocalOwner !== true ||
+          verified.stopRequested !== false ||
+          via !== "local" ||
+          (yield* Effect.result(registry.assertRunAdmission(active.caller)))._tag === "Failure"
+        )
+          return active;
+        return Object.freeze({ ...active, localOwner: true as const });
       }
 
       default:

@@ -96,7 +96,18 @@ const callIdentity = (
     engineCallId && caller.kind === "pea" && caller.run
       ? Object.freeze({ ...caller, run: Object.freeze({ ...caller.run, engineCallId }) })
       : caller;
-  return Object.freeze({ requestId: hop.requestId, caller: named, readOnly: hop.readOnly });
+  const localOwner =
+    hop.localOwner === true &&
+    hop.readOnly === false &&
+    caller.kind === "pea" &&
+    caller.run?.thread === caller.thread &&
+    !!caller.run.turn;
+  return Object.freeze({
+    requestId: hop.requestId,
+    caller: named,
+    readOnly: hop.readOnly,
+    ...(localOwner ? { localOwner: true as const } : {}),
+  });
 };
 
 function createMcpDoor(

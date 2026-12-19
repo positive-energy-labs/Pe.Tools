@@ -417,10 +417,42 @@ describe("identify + writer: every principal, fail-closed", () => {
     }),
   );
 
+  effectTest("only the current attested owner call carries origin, and Stop wins", () =>
+    Effect.gen(function* () {
+      const host = yield* bootCore("id-agent-origin");
+      const attested = { initiatingLocalOwner: true } as const;
+      const ownerCall = agent("owner", "live", attested);
+      const first = yield* identified(host, ownerCall);
+      expect(first.localOwner).toBe(true);
+      expect(first.caller).not.toHaveProperty("localOwner");
+      expect(yield* minted(host, first)).not.toHaveProperty("localOwner");
+      for (const next of [
+        agent("owner", "live"),
+        agent("owner", null, attested),
+        agent("client", "live", attested),
+        agent("owner", "live", { initiatingLocalOwner: "true" as unknown as true }),
+      ])
+        expect((yield* identified(host, next)).localOwner).toBeUndefined();
+      expect((yield* identified(host, ownerCall, "tailnet")).localOwner).toBeUndefined();
+      expect((yield* identified(host, ownerCall)).localOwner).toBe(true);
+      const registry = Context.get(host.ctx, RunRegistry);
+      yield* registry.apply({ type: "ended", reason: "completed", thread: "th-1", turn: "live" });
+      expect((yield* identified(host, ownerCall)).localOwner).toBeUndefined();
+      const root = { thread: "parent", turn: "original" };
+      yield* registry.apply({ type: "stop-requested", ...root });
+      const child = agent("owner", "child", { ...attested, ancestors: [root] });
+      expect((yield* identified(host, child)).localOwner).toBeUndefined();
+    }),
+  );
+
   effectTest("agent owner: Stop already asked at verify opens the run stopped", () =>
     Effect.gen(function* () {
       const host = yield* bootCore("id-agent-stopped");
-      const stopped = yield* identified(host, agent("owner", "tu-1", { stopRequested: true }));
+      const stopped = yield* identified(
+        host,
+        agent("owner", "tu-1", { stopRequested: true, initiatingLocalOwner: true }),
+      );
+      expect(stopped.localOwner).toBeUndefined();
       expect(stopped.readOnly).toBe(false);
       expect(yield* problemOf(minted(host, stopped))).toBe("409 run.stopped");
     }),

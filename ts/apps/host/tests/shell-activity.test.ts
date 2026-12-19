@@ -314,7 +314,7 @@ effectTest(
 );
 
 effectTest(
-  "a read-only, remote or unverified caller cannot join an owner's evaluation, even on a reused thread",
+  "read-only callers, remote owners and even attested owner turns cannot join a local human's private evaluation",
   () =>
     Effect.gen(function* () {
       const { read, connect, ctx } = yield* open();
@@ -333,8 +333,15 @@ effectTest(
         identify({ ...agent, initiator: "client" }, randomUUID(), "local"),
         identify({ kind: "absent" }, randomUUID(), "local"),
       ]).pipe(Effect.provide(ctx));
+      const localTurn = yield* identify(
+        { ...agent, initiator: "owner", initiatingLocalOwner: true },
+        randomUUID(),
+        "local",
+      ).pipe(Effect.provide(ctx));
+      expect(localTurn.localOwner).toBe(true);
       const callers: RequestIdentityValue[] = [
         ...ids,
+        localTurn,
         { ...owner, readOnly: true },
         { ...owner, localOwner: undefined },
         {

@@ -237,6 +237,8 @@ export type Verified =
       readonly ancestors: ReadonlyArray<AgentRunRef>;
       /** The person whose turn this is. An agent never holds more authority than this role. */
       readonly initiator: PersonRole;
+      /** Server-attested origin on this call. Never inferred from role or the engine connection. */
+      readonly initiatingLocalOwner?: true;
     };
 export type RunLifecycle =
   | ({ readonly type: "stop-requested" } & AgentRunRef)
@@ -271,8 +273,9 @@ export class HostConfig extends Context.Service<
 /* ── 7. HostContributions: what a shell adds ──────────────────────────────────────────────── */
 /** Value carried by `RequestIdentity`: who crossed the door, under which request, and whether writes are forbidden. */
 export interface RequestIdentityValue {
-  /** Host-issued terminal context or direct loopback browser cookie. Proves local access only.
-   * Other processes under this OS account can use it. Agent shell exclusion is cooperative. */
+  /** For a human, a Host-issued terminal context or direct loopback browser cookie proves
+   * local OS access only. Agent shell exclusion is cooperative. For Pea, this call's
+   * server-attested origin on a live owner turn. Neither proves a private destination. */
   readonly localOwner?: true;
   readonly requestId: string;
   readonly caller: Caller;
