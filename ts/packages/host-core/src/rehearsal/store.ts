@@ -2,9 +2,8 @@
  * `RehearsalOutcomes` (ADR 0075, J9): what native rehearsals learned, durable in pe.db `kv`.
  *
  * - One row per run id (the primary key refuses a second, different row for one run); an index per
- *   alternative revision in record order. The row is the outcome as ingest spelled it; the bare
- *   created set is its one private column, its own row (`trialElements`), so nothing that reads or
- *   serves a run row can carry it.
+ *   alternative revision in record order. Only build admission reads the placement input stored
+ *   with the outcome. The bare created set stays in its own row (`trialElements`).
  * - The run first, its region after: a run is durable (its standing, its created elements) before
  *   any byte of its region is published, so a crash never loses an incident. The region attaches
  *   only to a `confirmed` run, only once the capture is stored with `origin: rehearsal` of this exact
@@ -24,7 +23,9 @@
  *
  * Portable: no Node module.
  */
-import { canonicalRouteInput } from "@pe/host-contracts/agent";
+import { canonicalRouteInput, placementIntentJsonSchema } from "@pe/host-contracts/agent";
+import type { RehearsalNativeRun } from "@pe/host-contracts/generated";
+import { z } from "zod";
 import { and, desc, eq, gt, lt } from "drizzle-orm";
 import { Clock, Context, Effect, Layer, Option } from "effect";
 import { historyKv } from "../history/schema.ts";
@@ -55,6 +56,18 @@ const NS_PIN = "rehearsal_pin";
 const NS_CREATED = "rehearsal_created";
 const NS_INCIDENT = "rehearsal_incident";
 const SEQ_KEY = "record";
+
+/** Fully specified at admission, including the native ConvertDraft default. */
+export const rehearsedPlacementSchema = z.strictObject({
+  level: z.string().refine((level) => level.trim().length > 0),
+  intentJson: placementIntentJsonSchema.nullable(),
+  convertDraft: z.boolean(),
+}) satisfies z.ZodType<Required<RehearsalNativeRun.Req.PlacementRehearsalRecipe>>;
+export type RehearsedPlacement = z.infer<typeof rehearsedPlacementSchema>;
+interface StoredRehearsal {
+  readonly run: RehearsalRun;
+  readonly placement: RehearsedPlacement | null;
+}
 
 /** A run as recorded, before the store stamps its order; its region attaches afterwards. */
 export type RehearsalRecord = Omit<
@@ -93,6 +106,7 @@ export class RehearsalOutcomes extends Context.Service<
     readonly record: (
       run: RehearsalRecord,
       created: TrialElements,
+      placement?: RehearsedPlacement | null,
     ) => Effect.Effect<RehearsalRecorded, Refused>;
     /** Names a confirmed run's stored region capture; once, and only with that capture. */
     readonly attachRegion: (
@@ -100,6 +114,7 @@ export class RehearsalOutcomes extends Context.Service<
       observationId: string,
     ) => Effect.Effect<RehearsalRun, Refused>;
     readonly get: (run: string) => Effect.Effect<Option.Option<RehearsalRun>, Refused>;
+    readonly forBuild: (run: string) => Effect.Effect<Option.Option<StoredRehearsal>, Refused>;
     /** The run's private created set, bare: only `trial.ts` reads it, to re-spell an answer. */
     readonly trialElements: (run: string) => Effect.Effect<Option.Option<TrialElements>, Refused>;
     readonly ofRevision: (
@@ -147,13 +162,23 @@ const recipeConflict = (
 /** A run row as stored: its region is its own row, written once the capture is stored. */
 const storedRunSchema = rehearsalRunBaseSchema
   .omit({ observationId: true })
+  .extend({ placement: rehearsedPlacementSchema.nullable() })
   .superRefine(checkSavedFileInvariant);
-const runOf = (db: CoreDb, run: string): RehearsalRun | undefined => {
+const storedRun = (db: CoreDb, run: string): StoredRehearsal | undefined => {
   const value = readKv(db, NS_RUN, run);
   if (value === undefined) return undefined;
-  const row = storedRunSchema.parse(JSON.parse(value));
-  return { ...row, observationId: readKv(db, NS_REGION, run) ?? null };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+  const parsed = storedRunSchema.safeParse(raw);
+  if (!parsed.success || parsed.data.run !== run) return undefined;
+  const { placement, ...row } = parsed.data;
+  return { run: { ...row, observationId: readKv(db, NS_REGION, run) ?? null }, placement };
 };
+const runOf = (db: CoreDb, run: string) => storedRun(db, run)?.run;
 const createdOf = (db: CoreDb, run: string): TrialElements | undefined => {
   const value = readKv(db, NS_CREATED, run);
   return value === undefined ? undefined : trialElementsSchema.parse(JSON.parse(value));
@@ -196,12 +221,13 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
   const record = Effect.fn("RehearsalOutcomes.record")(function* (
     run: RehearsalRecord,
     created: TrialElements,
+    placement: RehearsedPlacement | null = null,
   ): Effect.fn.Return<RehearsalRecorded, Refused> {
     const fence = yield* authority.fence.pipe(Effect.mapError(unavailable("Authority fence")));
     if (!fence.open) return yield* refused("rehearsal.fenced", 409, fence.reason);
     const recordedMs = yield* Clock.currentTimeMillis;
     const normalized: NormalizedRehearsalRecord = { ...run, savedFile: run.savedFile ?? null };
-    const valid = storedRunSchema.safeParse({ ...normalized, seq: 1, recordedMs });
+    const valid = storedRunSchema.safeParse({ ...normalized, placement, seq: 1, recordedMs });
     const validCreated = trialElementsSchema.safeParse(created);
     if (!valid.success || !validCreated.success)
       return yield* refused(
@@ -214,18 +240,19 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
         const pinned = readKv(tx, NS_PIN, altKey(normalized.alternative)) ?? null;
         const mismatch = recipeConflict(pinned, normalized);
         const kept = mismatch ? offRecipe(normalized, mismatch) : normalized;
-        const existing = runOf(tx, normalized.run);
+        const existing = storedRun(tx, normalized.run);
         if (existing)
-          return sameRecord(kept, created, existing, createdOf(tx, normalized.run))
-            ? { kind: "stored" as const, row: existing, mismatch }
+          return canonicalRouteInput(placement) === canonicalRouteInput(existing.placement) &&
+            sameRecord(kept, created, existing.run, createdOf(tx, normalized.run))
+            ? { kind: "stored" as const, row: existing.run, mismatch }
             : { kind: "conflict" as const };
         const seq = Number(readKv(tx, NS_SEQ, SEQ_KEY) ?? 0) + 1;
-        const row = { ...valid.data, ...kept, seq };
+        const row = { ...kept, seq, recordedMs };
         // Only a run that opened a rehearsal group ran its recipe: one that opened nothing pins nothing.
         const pins = pinned === null && normalized.restoration.opened;
         tx.insert(historyKv)
           .values([
-            { ns: NS_RUN, key: normalized.run, value: JSON.stringify(row) },
+            { ns: NS_RUN, key: normalized.run, value: JSON.stringify({ ...row, placement }) },
             { ns: NS_CREATED, key: normalized.run, value: JSON.stringify(validCreated.data) },
             {
               ns: NS_ALT,
@@ -309,13 +336,21 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
   const get = (run: string) =>
     read("Rehearsal lookup failed", (db) => Option.fromUndefinedOr(runOf(db, run)));
 
+  const forBuild = (run: string) =>
+    read("Rehearsal lookup failed", (db) => {
+      const saved = storedRun(db, run);
+      if (!saved) return Option.none<StoredRehearsal>();
+      const pinned = readKv(db, NS_PIN, altKey(saved.run.alternative));
+      return Option.some(pinned === saved.run.recipeSha256 ? saved : { ...saved, placement: null });
+    });
+
   const trialElements = (run: string) =>
     read("Rehearsal lookup failed", (db) => Option.fromUndefinedOr(createdOf(db, run)));
 
   const ofRevision = (alternative: RehearsalAlternative) =>
-    read("Rehearsal lookup failed", (db): RevisionRehearsals => {
+    read("Rehearsal lookup failed", (db): RevisionRehearsals | Refused => {
       const head = altHead(alternative);
-      const runs = db
+      const index = db
         .select({ value: historyKv.value })
         .from(historyKv)
         .where(
@@ -326,15 +361,27 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
           ),
         )
         .orderBy(desc(historyKv.key))
-        .all()
-        .flatMap(({ value }) => {
-          const row = runOf(db, value);
-          return row ? [row] : [];
-        });
+        .all();
+      // A broken index entry must never promote an older rehearsal to current.
+      const runs: RehearsalRun[] = [];
+      for (const { value } of index) {
+        const run = runOf(db, value);
+        if (!run || altKey(run.alternative) !== altKey(alternative))
+          return refused(
+            "rehearsal.unavailable",
+            503,
+            "Rehearsal history has an unreadable or unrelated run.",
+          );
+        runs.push(run);
+      }
       const recipeSha256 = readKv(db, NS_PIN, altKey(alternative)) ?? null;
       const rehearsal = runs.find((r) => r.state === "confirmed") ?? null;
       return { alternative, recipeSha256, rehearsal, runs };
-    });
+    }).pipe(
+      Effect.flatMap((result) =>
+        result instanceof Refused ? Effect.fail(result) : Effect.succeed(result),
+      ),
+    );
 
   const recordIncident = Effect.fn("RehearsalOutcomes.recordIncident")(function* (
     incident: RehearsalBindingIncidentRecord,
@@ -394,6 +441,7 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
     record,
     attachRegion,
     get,
+    forBuild,
     trialElements,
     ofRevision,
     recordIncident,

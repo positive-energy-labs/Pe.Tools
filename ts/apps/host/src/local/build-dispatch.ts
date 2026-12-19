@@ -1,7 +1,5 @@
 import {
-  documentKeySchema,
   placementBuildInputSchema,
-  placementIntentJsonSchema,
   sameGeneration,
   type BuildReceipt,
   type DocumentActTarget,
@@ -18,10 +16,14 @@ import {
   SpaceObservations,
   type BuildAttempt,
   type SpaceObservationRecord,
-  type RehearsedRecipe,
 } from "@pe/host-core";
 import { DesignAlternatives } from "@pe/host-core/history";
-import { notReality, RehearsalOutcomes, type RehearsalRun } from "@pe/host-core/rehearsal";
+import {
+  notReality,
+  RehearsalOutcomes,
+  type RehearsalRun,
+  type RehearsedPlacement,
+} from "@pe/host-core/rehearsal";
 import { stepResult } from "@pe/host-internal/product-command";
 import { Effect, Option } from "effect";
 import { z } from "zod";
@@ -63,7 +65,7 @@ function ownDesign({
 
 /** A build citing a rehearsal builds exactly its recipe: the caller names no design and no draft of
  * its own, and the action must be one the recipe rehearsed. */
-function fromRecipe(input: Input, recipe: RehearsedRecipe["placement"]): Design | string {
+function fromRecipe(input: Input, recipe: RehearsedPlacement): Design | string {
   const own = (
     ["level", "intentJson", "expectedTerminalIds", "expectedGeneration"] as const
   ).filter((k) => input[k] != null);
@@ -207,12 +209,12 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
           }
           if (alternative) yield* current(alternatives, act.key, alternative);
           let rehearsal: RehearsalRun | null = null;
-          let recipe: RehearsedRecipe | null = null;
+          let recipe: RehearsedPlacement | null = null;
           if (rehearsalRunId) {
-            const found = yield* rehearsals.get(rehearsalRunId);
+            const found = yield* rehearsals.forBuild(rehearsalRunId);
             if (Option.isNone(found))
               return yield* refuse("rehearsal.unknown", "Unknown placement rehearsal.");
-            rehearsal = found.value;
+            rehearsal = found.value.run;
             if (rehearsal.document !== act.key)
               return yield* refuse(
                 "selection.document-mismatch",
@@ -238,14 +240,14 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
                 "The rehearsal did not confirm restoration.",
               );
             yield* current(alternatives, act.key, rehearsal.alternative);
-            recipe = Option.getOrNull(yield* receipts.recipe(rehearsal.run));
-            if (!recipe || recipe.recipeSha256 !== rehearsal.recipeSha256)
+            recipe = found.value.placement;
+            if (!recipe)
               return yield* refuse(
                 "rehearsal.recipe-unknown",
                 "The host does not hold the placement recipe this rehearsal ran.",
               );
           }
-          const design = recipe ? fromRecipe(input, recipe.placement) : ownDesign(input);
+          const design = recipe ? fromRecipe(input, recipe) : ownDesign(input);
           if (typeof design === "string")
             return yield* refuse(
               recipe ? "build.rehearsed-design" : "build.input",
@@ -253,7 +255,7 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
               recipe ? 409 : 400,
             );
           const pin =
-            rehearsal && recipe?.placement.intentJson === null && recipe.placement.convertDraft
+            rehearsal && recipe?.intentJson === null && recipe.convertDraft
               ? yield* rehearsedDraft(receipts, act.key, rehearsal)
               : {};
           const request: PlacementBuild.Req.Request = {
@@ -306,42 +308,3 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
     },
   );
 });
-
-/**
- * Keep the placement recipe a rehearsal ran, for the build that cites it (`fromRecipe`).
- * Departure: the rehearsal dispatch and its run row belong to the rehearsal track, and the row keeps
- * only Revit's digest of the recipe. Build owns this copy, taken at the one door every
- * `rehearsal.run` passes (`call-route.ts`) from the request the host sent and the run it answered.
- * A run whose copy was never kept refuses every build that cites it (`rehearsal.recipe-unknown`).
- */
-/** The placement recipe inside a `rehearsal.run` request the rehearsal dispatch already decoded
- * against the catalog; this reads only that member, and no other kind carries one. */
-const placementRecipeOf = z.object({
-  kind: z.literal("placement-commit"),
-  placement: z
-    .object({
-      level: z.string(),
-      intentJson: placementIntentJsonSchema.nullish(),
-      convertDraft: z.boolean().nullish(),
-    })
-    .nullish(),
-});
-
-export const rememberRehearsedRecipe = (
-  request: unknown,
-  answer: { readonly run: string; readonly recipeSha256: string; readonly documentKey: string },
-) =>
-  Effect.gen(function* () {
-    const parsed = placementRecipeOf.safeParse(request);
-    if (!parsed.success || !parsed.data.placement) return;
-    const { level, intentJson, convertDraft } = parsed.data.placement;
-    const document = documentKeySchema.safeParse(answer.documentKey);
-    if (!document.success) return;
-    yield* (yield* BuildReceipts).rememberRecipe({
-      run: answer.run,
-      document: document.data,
-      recipeSha256: answer.recipeSha256,
-      // C# PlacementRehearsalRecipe: ConvertDraft defaults to true.
-      placement: { level, intentJson: intentJson ?? null, convertDraft: convertDraft ?? true },
-    });
-  });

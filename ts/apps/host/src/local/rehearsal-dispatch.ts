@@ -20,7 +20,7 @@
  * A rehearsal keeps durable evidence and may start a background Revit: read-only and non-local
  * callers (Pages included) are refused before Revit sees anything.
  */
-import { placementIntentJsonSchema, type ExecutionTarget } from "@pe/host-contracts/agent";
+import type { ExecutionTarget } from "@pe/host-contracts/agent";
 import type { RehearsalNativeRun } from "@pe/host-contracts/generated";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
 import { Refused, RequestIdentity, RevitFleet, RevitRead, resolveRoster } from "@pe/host-core";
@@ -30,6 +30,7 @@ import {
   ingestRehearsalOutcome,
   keptAnswer,
   rehearsalSha256Schema,
+  rehearsedPlacementSchema,
   revisionInputs,
   type AdmittedRehearsal,
 } from "@pe/host-core/rehearsal";
@@ -122,17 +123,18 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   if (!parsed.success)
     return yield* refused("read.invalid", 400, `rehearsal.run: ${z.prettifyError(parsed.error)}`);
   const { alternative, run, recipeSha256, placement } = parsed.data;
-  // One absence rule for a placement intent (`placementIntentJsonSchema`, C# `ValidateIntentPresence`):
-  // a blank one is refused here, before Revit or the kept recipe can read it as "no solve".
-  if (
-    placement?.intentJson != null &&
-    !placementIntentJsonSchema.safeParse(placement.intentJson).success
-  )
-    return yield* refused(
-      "read.invalid",
-      400,
-      "rehearsal.run: placement.intentJson is blank; omit it for no solve, or pass intent JSON.",
-    );
+  // Resolve the C# PlacementRehearsalRecipe defaults once, before either execution path.
+  const design = rehearsedPlacementSchema.nullable().safeParse(
+    parsed.data.kind === "placement-commit"
+      ? {
+          level: placement?.level,
+          intentJson: placement?.intentJson ?? null,
+          convertDraft: placement?.convertDraft ?? true,
+        }
+      : null,
+  );
+  if (!design.success)
+    return yield* refused("read.invalid", 400, `rehearsal.run: ${z.prettifyError(design.error)}`);
   if (!alternative)
     return yield* refused(
       "rehearsal.unbound",
@@ -168,12 +170,17 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
       "No connected Revit session holds the requested document",
     );
 
-  const bound = { ...parsed.data, run: run ?? crypto.randomUUID() };
+  const bound = {
+    ...parsed.data,
+    run: run ?? crypto.randomUUID(),
+    ...(design.data && { placement: design.data }),
+  };
   const sessionAdmitted: AdmittedRehearsal = {
     run: bound.run,
     document: open.act.key,
     alternative,
     recipeSha256: normalizedRecipe,
+    placement: design.data,
     execution: { kind: "session", openingFence: open.act.fence },
     inputs,
   };
@@ -205,12 +212,9 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
         ? first.recipeSha256.toLowerCase()
         : null);
     const workerAdmitted: AdmittedRehearsal = {
-      run: bound.run,
-      document: open.act.key,
-      alternative,
+      ...sessionAdmitted,
       recipeSha256: workerRecipe,
       execution: { kind: "worker", savedFile },
-      inputs,
     };
     const kept = yield* ingestRehearsalOutcome(workerAdmitted, workerOutcome);
     return keptAnswer(kept);
