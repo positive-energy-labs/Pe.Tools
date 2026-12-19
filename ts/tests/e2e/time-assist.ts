@@ -23,7 +23,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createServer, type IncomingMessage } from "node:https";
+import type { IncomingMessage } from "node:http";
+import { createServer } from "node:https";
 import { once } from "node:events";
 import { dirname, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -170,39 +171,36 @@ execFileSync(
   { stdio: "ignore" },
 );
 const model = "claude-s4-proof";
-type Mode = "answer" | "bad-basis" | "over-claim" | "hold";
+type Mode = "answer" | "unsent-note" | "billing" | "hold";
 let mode: Mode = "answer";
 type Seen = { body: string; closed: boolean };
 const seen: Seen[] = [];
 let release: (() => void) | undefined;
 const held = () => new Promise<void>((r) => (release = r));
 const inputOf = (prompt: string) => JSON.parse(prompt.slice(prompt.indexOf("INPUT:\n") + 7));
+/** The stand-in processor fills fields by entry ref; it never names time. */
 function answerFor(prompt: string, kind: Mode) {
   const input = inputOf(prompt);
-  type I = { id: string; app: string; fromMs: number; throughMs: number };
-  const of = (app: string) => (input.intervals as I[]).filter((i) => i.app === app);
-  const hours = (list: I[]) =>
-    Math.floor(list.reduce((s, i) => s + i.throughMs - i.fromMs, 0) / 36_000) / 100;
-  const revit = of("Revit");
-  const mail = of("Mail");
+  const ref = (app: string) =>
+    (input.entries as { entry: string; app: string }[]).find((e) => e.app === app)!.entry;
   const entries = [
     {
-      hours: kind === "over-claim" ? Math.round(hours(revit) * 100 + 1) / 100 : hours(revit),
+      entry: ref("Revit"),
       activity: "m-design",
       line: "4410",
       category: null,
       detail: "Duct layout " + answerMarker,
       unbilledReason: null,
-      basis: [...revit.map((i) => i.id), ...input.context.map((c: { id: string }) => c.id)],
+      notes: input.notes.map((n: { id: string }) => n.id),
     },
     {
-      hours: hours(mail),
+      entry: ref("Mail"),
       activity: "coordination",
       line: null,
       category: "internal-meetings",
       detail: "Coordination mail",
-      unbilledReason: null,
-      basis: kind === "bad-basis" ? ["attention:1"] : mail.map((i) => i.id),
+      unbilledReason: kind === "billing" ? "contract" : null,
+      notes: kind === "unsent-note" ? [randomUUID()] : [],
     },
   ];
   return {
@@ -401,11 +399,11 @@ try {
     };
   };
   /** A Host call as this page makes it: the person's own local browser. */
-  const asPage = (page: BrowserPage, path: string, body: unknown) =>
+  const asPage = (page: BrowserPage, path: string, body: unknown, method = "POST") =>
     page.evaluate(
-      async (args: { path: string; body: string; service: string }) => {
+      async (args: { path: string; body: string; service: string; method: string }) => {
         const res = await fetch(args.path, {
-          method: "POST",
+          method: args.method,
           headers: { "content-type": "application/json", "x-pe-runtime-service": args.service },
           body: args.body,
         });
@@ -415,7 +413,7 @@ try {
           text: await res.text(),
         };
       },
-      { path, body: JSON.stringify(body), service: cfg.serviceName },
+      { path, body: JSON.stringify(body), service: cfg.serviceName, method },
     ) as Promise<{ status: number; code: string | null; text: string }>;
   // p3 answered null for under a second after fresh records were written (S4.md); the drive waits
   // for the Host's own check to report the new state instead of guessing a delay.
@@ -481,7 +479,7 @@ try {
     await one.press({ role: "button", name: /^Accept / });
     await until("accepted", async () => (await dayState()).acceptance?.revision === 2);
     await shot(page, "absent-accepted.png");
-    verdict.absent = { option: "none", acceptance: (await dayState()).acceptance?.payload };
+    verdict.absent = { option: "none", acceptance: (await dayState()).acceptance?.entries };
     assert.equal(seen.length, 0, "no request reached the receiver");
   } else {
     // The person selects one context item for this revision and saves it.
@@ -523,6 +521,7 @@ try {
     assert.equal(seen.length, 0);
 
     // One approved send.
+    const local = (await dayState()).draft!;
     await one.press("[data-time-assist-approve]");
     assert.equal(await drafting(page), null);
     await one.press({ role: "button", name: "Draft with the private processor" });
@@ -539,15 +538,26 @@ try {
     assert.equal(payload.messages.length, 1);
     const prompt: string = payload.messages[0].content;
     assert(prompt.includes(tickedMarker), "the selected context was sent");
-    for (const absentText of [untickedMarker, title, "drive-thread", "drive-turn"])
+    for (const absentText of [
+      untickedMarker,
+      title,
+      "drive-thread",
+      "drive-turn",
+      "attention:",
+      ...local.entries.map((e) => e.key),
+    ])
       assert(!prompt.includes(absentText), `prompt carries ${absentText.slice(0, 16)}`);
     const sent = inputOf(prompt);
     assert.deepEqual(
-      sent.intervals.map((i: { app: string }) => i.app),
-      ["Revit", "Mail", "Revit"],
+      sent.entries,
+      local.entries.map((e, i) => ({
+        entry: `entry-${i + 1}`,
+        app: e.measured!.app,
+        measuredMs: e.measured!.ms,
+      })),
     );
     assert.deepEqual(
-      sent.context.map((c: { id: string }) => c.id),
+      sent.notes.map((c: { id: string }) => c.id),
       [tickedId],
     );
     assert.equal(
@@ -563,18 +573,24 @@ try {
     assert.equal(assisted.assist?.endpointOrigin, endpointOrigin);
     assert.deepEqual(assisted.assist?.contextIds, [tickedId]);
     assert.equal(assisted.assist?.inputDigest, hash("sha256", prompt));
+    // Fields filled; keys, hours and recorded time exactly the Host's.
     assert.deepEqual(
-      assisted.entries.map((e) => [e.hours, e.activity, e.line, e.category, e.measured]),
+      assisted.entries.map((e) => [e.key, e.hours, e.measured]),
+      local.entries.map((e) => [e.key, e.hours, e.measured]),
+    );
+    assert.deepEqual(
+      assisted.entries.map((e) => [e.hours, e.activity, e.line, e.category, e.measured?.app]),
       [
-        [0.91, "m-design", "4410", null, { ms: 3_290_000, app: "Revit" }],
-        [0.19, "coordination", null, "internal-meetings", { ms: 715_000, app: "Mail" }],
+        [0.91, "m-design", "4410", null, "Revit"],
+        [0.19, "coordination", null, "internal-meetings", "Mail"],
       ],
     );
+    assert.deepEqual(
+      assisted.entries.map((e) => e.notes),
+      [[tickedId], []],
+    );
+    assert.deepEqual(assisted.assist?.filled, local.entries.map((e) => e.key));
     assert.deepEqual(assisted.contextIds, [tickedId]);
-    assert.deepEqual([assisted.assist?.sentMs, assisted.assist?.reviewOnly], [0, []]);
-    // The note is cited by the entry, but the Host's own first version records intervals only.
-    assert(assisted.entries[0].basis.includes(tickedId));
-    assert(assisted.initial.every((e) => e.basis.every((id) => id.startsWith("attention:"))));
     verdict.assisted = {
       revision: assisted.revision,
       assist: assisted.assist,
@@ -592,10 +608,10 @@ try {
     await until("accepted", async () => (await dayState()).acceptance?.revision === 4);
     const acceptance = (await dayState()).acceptance!;
     assert.deepEqual(acceptance.corrections, { added: 0, removed: 0, changed: 1 });
-    assert.equal(acceptance.payload[0].detail, revitEntry.detail);
+    assert.equal(acceptance.entries[0]!.args.detail, revitEntry.detail);
     verdict.acceptance = {
       revision: acceptance.revision,
-      payload: acceptance.payload,
+      entries: acceptance.entries,
       corrections: acceptance.corrections,
     };
     assert.equal(seen.length, 1, "accepting sent nothing");
@@ -628,12 +644,12 @@ try {
     });
     await shot(page, "4-changed.png", "[data-time-assist]");
 
-    // An answer citing evidence that was never sent is refused whole; the draft stays.
-    mode = "bad-basis";
+    // An answer citing a note that was never sent is refused whole; the draft stays.
+    mode = "unsent-note";
     await one.press("[data-time-assist-approve]");
     await one.press({ role: "button", name: "Draft with the private processor" });
     assert.equal(
-      await until("bad basis refused", () => assistRefusal(page)),
+      await until("unsent note refused", () => assistRefusal(page)),
       "time.assist-invalid",
     );
     assert.equal(seen.length, 2);
@@ -644,14 +660,14 @@ try {
       ),
       "The processor's answer did not fit the draft rules. Nothing was drafted.",
     );
-    // So is one that claims more than its cited intervals measured.
-    mode = "over-claim";
+    // So is one that breaks a billing rule The Current enforces (no unbilled reason on a category).
+    mode = "billing";
     await one.press("[data-time-assist-approve]");
     await one.press({ role: "button", name: "Draft with the private processor" });
-    await until("over-claim sent", async () => seen.length === 3);
+    await until("billing answer sent", async () => seen.length === 3);
     assert.equal(
       await until(
-        "over-claim refused",
+        "billing answer refused",
         async () => (await assistRefusal(page)) === "time.assist-invalid" && "ok",
       ),
       "ok",
@@ -671,19 +687,29 @@ try {
     assert.equal((await dayState()).draft!.revision, 4);
     await shot(page, "6-cancelled.png", "[data-time-assist]");
 
-    // A save in another tab while the processor works wins; the late answer is discarded.
-    const other = await open();
-    const two = act(other);
-    await one.front();
+    // A save that lands while the processor works wins; the late answer is discarded. The save is
+    // the person's own browser request on the real route. A second headless tab could not take
+    // keyboard focus here (gesture blocked: focus, hit body), so the drive does not type into one.
     await one.press("[data-time-assist-approve]");
     await one.press({ role: "button", name: "Draft with the private processor" });
     await until("second held request", async () => seen.length === 5);
-    await two.front();
-    await two.fill(field(revitEntry.key, "Detail"), "Saved meanwhile");
-    await two.press({ role: "button", name: "Save edits" });
-    await until("tab 2 revision 5", async () => (await revisionOf(other)) === 5);
+    const before = (await dayState()).draft!;
+    const meanwhile = await asPage(
+      page,
+      "/pe/time/draft",
+      {
+        day,
+        zone,
+        baseDigest: before.digest,
+        entries: before.entries.map(({ measured: _measured, ...entry }, i) =>
+          i === 0 ? { ...entry, detail: "Saved meanwhile" } : entry,
+        ),
+        contextIds: before.contextIds,
+      },
+      "PUT",
+    );
+    assert.equal(meanwhile.status, 200, meanwhile.text);
     release?.();
-    await one.front();
     assert.equal(
       await until("late answer refused", () => assistRefusal(page)),
       "time.draft-changed",
@@ -691,7 +717,6 @@ try {
     const kept = (await dayState()).draft!;
     assert.equal(kept.revision, 5);
     assert.equal(kept.entries[0].detail, "Saved meanwhile");
-    await other.close();
 
     // A draft built in another zone is never a basis here: the panel holds, and the Host refuses.
     const elsewhere = await open("America/New_York");
