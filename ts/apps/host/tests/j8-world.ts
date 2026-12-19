@@ -1,8 +1,8 @@
 /**
- * The J8 world (MAP J8), shared by the real-host proof (`j8-alternative-space.test.ts`) and the
- * browser journey's seed (`scripts/j8-seed.ts`): one host duct and one fan seen through two link
- * placements (east at identity, west shifted 30 ft), plus the J8 proposals — move the east fan into
- * the aisle at x = 14, replace the duct with a run at x = 24 and add a pipe that crosses it.
+ * The J8 world (MAP J8) for the browser journey's seed (`scripts/j8-seed.ts`): one host duct and
+ * one fan seen through two link placements (east at identity, west shifted 30 ft), plus the J8
+ * proposals — move the east fan into the aisle at x = 14, replace the duct with a run at x = 24 and
+ * add a pipe that crosses it.
  */
 import { encodeSolidBoxChunk, IDENTITY } from "./space-fixtures.ts";
 import {
