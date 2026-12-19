@@ -1,8 +1,8 @@
 /**
  * Immutable Space observations (model-knowledge J4 offline store). The host owns them in authority:
  * `historyKv` rows name a canonical manifest held in the durable `BlobStore`, and the manifest names
- * every retained input byte. Bytes land before references: a failed or cancelled publication can
- * leave unreferenced bytes, never a row that names missing or partial input. The disposable
+ * the retained geometry in SQLite. Batched chunks stay pending until the observation commits.
+ * A failed or cancelled publication cannot expose a partial observation. The disposable
  * `HeavyReadCache` (`HEAVY_READ_KINDS.spaceScene`) never feeds this store.
  *
  * Every capture carries one `basisId`: the SHA-256 of its canonical `EvidenceBasis` (the host basis
@@ -35,6 +35,7 @@ import {
   spaceSearchSchema,
 } from "./snapshot-wire.ts";
 import { sourceObservationSchema, sourceReadingOf, sourceSchema } from "./sources.ts";
+import { abandonGeometry, readGeometry, retainGeometry, stageGeometry } from "./geometry.ts";
 
 export const SPACE_OBSERVATION_SCHEMA = "pe.space-observation/1";
 
@@ -259,7 +260,7 @@ export interface SpaceCapture {
 }
 export interface Published {
   readonly record: SpaceObservationRecord;
-  /** False when this exact observation was already stored: nothing was overwritten. */
+  /** False for an existing observation, even when republishing repaired its payloads. */
   readonly created: boolean;
 }
 
@@ -289,6 +290,7 @@ export class SpaceObservations extends Context.Service<
     readonly readVerifiedObservation: (
       observationId: string,
     ) => Effect.Effect<Option.Option<VerifiedSpaceObservation>, Refused>;
+    /** File-backed manifest or scene. Geometry is verified with the owning observation. */
     readonly readVerifiedBlob: (
       sha256: Sha256,
       expectedSizeBytes?: number,
@@ -391,6 +393,7 @@ export const makeSpaceObservations: Effect.Effect<
 
   const publish = Effect.fn("SpaceObservations.publish")(function* (
     capture: SpaceCapture,
+    writer: string,
   ): Effect.fn.Return<Published, Refused> {
     const before = yield* fenceOf;
     if (!before.open) return yield* refused("space.fenced", 409, before.reason);
@@ -398,7 +401,7 @@ export const makeSpaceObservations: Effect.Effect<
     if (!parsed.success) return yield* refused("space.invalid", 400, z.prettifyError(parsed.error));
     const manifest = parsed.data;
 
-    // Lengths first (cheap, before any write); digests are the store's own hash of what landed.
+    // Check lengths before writing. Each batch hashes a private copy of its incoming bytes.
     const expected = new Map(manifest.chunks.map((c) => [c.sha256 as string, c.sizeBytes]));
     const lengths = (sizes: Iterable<number>) => [...sizes].sort((a, b) => a - b).join(",");
     if (lengths(expected.values()) !== lengths(capture.chunks.map((b) => b.byteLength)))
@@ -412,13 +415,7 @@ export const makeSpaceObservations: Effect.Effect<
       blobs
         .put(bytes, true)
         .pipe(Effect.mapError(unavailable("Space observation bytes could not be stored")));
-    const landed = yield* Effect.forEach(capture.chunks, put, { concurrency: 4 });
-    const supplied = new Set<string>();
-    for (const ref of landed) {
-      if (expected.get(ref.sha256) !== ref.sizeBytes || supplied.has(ref.sha256))
-        return yield* refused("space.invalid", 400, `Chunk ${ref.sha256} is not in the manifest`);
-      supplied.add(ref.sha256);
-    }
+    yield* stageGeometry(authority, writer, capture.chunks, expected);
     if (manifest.scene) {
       const scene = yield* put(capture.scene!);
       if (scene.sha256 !== manifest.scene.sha256)
@@ -442,6 +439,7 @@ export const makeSpaceObservations: Effect.Effect<
     const basisId = evidenceBasisIdOf(manifest);
     return yield* authority
       .tx("space.observation.publish", (tx): Published => {
+        retainGeometry(tx, writer);
         const existing = recordOf(tx, observationId);
         if (existing) return { record: existing, created: false };
         const commitSeq = Number(readKv(tx, NS_SEQ, SEQ_KEY) ?? 0) + 1;
@@ -549,8 +547,9 @@ export const makeSpaceObservations: Effect.Effect<
     const distinct = [...new Map(manifest.chunks.map((c) => [c.sha256, c.sizeBytes]))];
     const bytes = new Map<string, Uint8Array>();
     const gaps: SpaceObservationGap[] = [];
-    for (const [sha, size] of distinct) {
-      const blob = yield* readVerifiedBlob(sha, size);
+    const geometry = yield* readGeometry(authority, distinct);
+    for (const [sha] of distinct) {
+      const blob = geometry.get(sha)!;
       if (blob.kind === "verified") bytes.set(sha, blob.bytes);
       else gaps.push(gap("chunk", sha, blob.kind));
     }
@@ -573,7 +572,13 @@ export const makeSpaceObservations: Effect.Effect<
   });
 
   return SpaceObservations.of({
-    publish,
+    publish: (capture) =>
+      Effect.suspend(() => {
+        const writer = crypto.randomUUID();
+        return publish(capture, writer).pipe(
+          Effect.onError(() => abandonGeometry(authority, writer)),
+        );
+      }),
     getById,
     getByBasis,
     getByBasisId,

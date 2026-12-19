@@ -15,7 +15,6 @@ import {
   spaceObservationsLayer,
   writer,
   type Command,
-  type Sha256,
   type VerifiedSpaceObservation,
 } from "@pe/host-core";
 import {
@@ -28,6 +27,7 @@ import {
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { createCasStore } from "@pe/host-internal/cas";
 import { closeSharedPeDb, openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { eq } from "drizzle-orm";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, test } from "vite-plus/test";
@@ -342,8 +342,22 @@ effectTest(
     Effect.gen(function* () {
       const root = spaceRoot();
       const capture = captureOf(7, "2026-12-16T10:00:00.000Z");
+      const { geometryChunk, pendingGeometry } = peDbSchema;
       const published = yield* lifetime(root, (ctx) =>
-        Context.get(ctx, SpaceObservations).publish(capture),
+        Effect.gen(function* () {
+          const result = yield* Context.get(ctx, SpaceObservations).publish(capture);
+          // A second publication died after staging bytes, before publishing a manifest.
+          const stale = bytes("abandoned payload");
+          const sha = sha256Hex(stale);
+          yield* Context.get(ctx, AuthorityDb).tx("interrupted geometry batch", (tx) => {
+            tx.insert(geometryChunk)
+              .values({ sha, bytes: stale })
+              .returning({ sha: geometryChunk.sha })
+              .all();
+            tx.insert(pendingGeometry).values({ sha, writer: "interrupted" }).returning().all();
+          });
+          return result;
+        }),
       );
       expect(published.created).toBe(true);
       expect(published.record.basisId).toMatch(/^[0-9a-f]{64}$/);
@@ -351,6 +365,11 @@ effectTest(
       yield* lifetime(root, (ctx) =>
         Effect.gen(function* () {
           const store = Context.get(ctx, SpaceObservations);
+          const db = Context.get(ctx, AuthorityDb);
+          expect(yield* db.read((tx) => tx.select().from(pendingGeometry).all())).toEqual([]);
+          expect(
+            yield* db.read((tx) => tx.select({ sha: geometryChunk.sha }).from(geometryChunk).all()),
+          ).toHaveLength(2);
           const read = verified(yield* store.readVerifiedObservation(id));
           expect(read.manifest).toEqual(capture.manifest);
           expect(read.chunks.map((c) => new TextDecoder().decode(c.bytes))).toEqual([
@@ -389,12 +408,15 @@ effectTest(
           expect(yield* store.readVerifiedObservation(unknown)).toEqual(Option.none());
 
           // Same length, different bytes: only the digest can tell.
-          const wall = authorityPath(root, sha256Hex(wallMesh));
-          const original = readFileSync(wall);
-          const flipped = Buffer.from(original);
+          const wall = sha256Hex(wallMesh);
+          const flipped = Buffer.from(wallMesh);
           flipped[0] = flipped[0]! ^ 0xff;
-          writeFileSync(wall, flipped);
-          expect(statSize(wall)).toBe(original.byteLength);
+          const chunks = peDbSchema.geometryChunk;
+          const db = Context.get(ctx, AuthorityDb);
+          const changed = yield* db.tx("damage chunk", (tx) =>
+            tx.update(chunks).set({ bytes: flipped }).where(eq(chunks.sha, wall)).returning().get(),
+          );
+          expect(changed?.bytes.byteLength).toBe(wallMesh.byteLength);
           expect(
             Option.getOrThrow(yield* store.readVerifiedObservation(record.observationId)),
           ).toEqual({
@@ -409,10 +431,20 @@ effectTest(
               },
             ],
           });
-          expect(yield* store.readVerifiedBlob(sha256Hex(wallMesh) as Sha256)).toEqual({
-            kind: "corrupt",
-          });
-          writeFileSync(wall, original);
+          const repair = () => store.publish(captureOf(7, "2026-12-16T10:00:00.000Z"));
+          expect(yield* repair()).toEqual({ record, created: false });
+          verified(yield* store.readVerifiedObservation(record.observationId));
+          yield* db.tx("lose chunk", (tx) =>
+            tx.delete(chunks).where(eq(chunks.sha, wall)).returning().all(),
+          );
+          const missing = Option.getOrThrow(
+            yield* store.readVerifiedObservation(record.observationId),
+          );
+          expect(missing.kind === "gap" && missing.gaps).toMatchObject([
+            { role: "chunk", sha256: wall, reason: "missing" },
+          ]);
+          expect(yield* repair()).toEqual({ record, created: false });
+          verified(yield* store.readVerifiedObservation(record.observationId));
           unlinkSync(authorityPath(root, sha256Hex(scenePsc1)));
           // A lost picture is scoped to the picture: verified geometry still replays.
           expect(
@@ -498,8 +530,14 @@ effectTest(
             }
             const exit = yield* Fiber.await(fiber);
             expect(Exit.isSuccess(exit)).toBe(false);
-            // Retained input bytes may remain unreferenced; no row names them.
-            expect(existsSync(authorityPath(root, sha256Hex(ductMesh)))).toBe(true);
+            expect(existsSync(authorityPath(root, sha256Hex(ductMesh)))).toBe(false);
+            const db = Context.get(ctx, AuthorityDb);
+            expect(
+              yield* db.read((tx) => tx.select().from(peDbSchema.geometryChunk).all()),
+            ).toEqual([]);
+            expect(
+              yield* db.read((tx) => tx.select().from(peDbSchema.pendingGeometry).all()),
+            ).toEqual([]);
             expect(yield* kvRows(ctx)).toEqual([]);
           }),
         ).pipe(Effect.ensuring(Effect.sync(() => closeSharedPeDb(join(root, "pe.db")))));
@@ -634,5 +672,3 @@ effectTest(
       rmSync(root, { recursive: true, force: true });
     }),
 );
-
-const statSize = (path: string) => readFileSync(path).byteLength;
