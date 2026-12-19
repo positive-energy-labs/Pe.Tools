@@ -435,18 +435,13 @@ async function bootLiveHost(options: {
 
 /**
  * What a real `ducts.snapshot.roster` answers for a walk-shaped snapshot (`DuctSnapshots` roster branch): units and
- * terminals, no segments, and evidence that measured no element (its opening and store only).
+ * terminals, no segments, and evidence that measured no element (its opening only).
  */
 const rosterOf = <T extends typeof ductSliceSnapshot>(walk: T) => ({
   ...walk,
   nodes: walk.nodes.filter((node) => node.kind === "equipment" || node.kind === "terminal"),
   segments: [],
-  evidence: walk.evidence && {
-    ...walk.evidence,
-    roots: { origins: [], seeds: [], systems: [], cohorts: [], walk: false, continue: false },
-    facts: [],
-    digest: "2".repeat(64),
-  },
+  evidence: walk.evidence && { ...walk.evidence, facts: [] },
 });
 
 describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
@@ -1616,10 +1611,11 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           target: { key: DOC_KEY, fence: DOC_FENCE, changeRevision: 1, source: DOC_KEY },
         },
       ]);
-      // The write carries the native evidence of every read its proposal decided from, verbatim (raze MAP R4). This
-      // store-only ruling decides from the slot roster and the roster snapshot, one native answer with one digest, so
-      // it is sent once. Native code, not the host, judges it; this witnesses forwarding only.
-      expect(planExpects).toEqual([{ reads: [rosterOf(ductsSnapshot).evidence] }]);
+      // The write carries the native evidence of every read its proposal decided from, verbatim. This store-only
+      // ruling decides from the slot roster and the roster snapshot, so the one roster answer is sent for each read.
+      // Native code, not the host, judges it; this witnesses forwarding only.
+      const roster = rosterOf(ductsSnapshot).evidence;
+      expect(planExpects).toEqual([{ reads: [roster, roster] }]);
     } finally {
       retireContext(humanContext);
       await host.close();

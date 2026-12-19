@@ -445,12 +445,11 @@ public static class DuctSnapshots {
     }
 
     /// <summary>
-    ///     The `from` walk's one expansion rule, shared with the duct evidence scope (<see cref="DuctEvidenceModel" />) so a
-    ///     read and a write door can never walk differently. An air terminal is an end, whatever else its ports touch.
+    ///     The `from` walk's one expansion rule. An air terminal is an end, whatever else its ports touch.
     ///     Multiport equipment is reached, not expanded: its air-stream pairing is unknown, and passing through all-to-all
     ///     leaked MUAS-1's walk into most of Chadds (W0-A, 1470 elements). Two-port inline gear passes.
     /// </summary>
-    internal static bool PassesThrough(Element owner, IReadOnlyCollection<Connector> ports) =>
+    private static bool PassesThrough(Element owner, IReadOnlyCollection<Connector> ports) =>
         CategoryOf(owner) switch {
             BuiltInCategory.OST_DuctTerminal => false,
             BuiltInCategory.OST_MechanicalEquipment => ports.Count <= 2,
