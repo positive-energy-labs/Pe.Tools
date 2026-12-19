@@ -91,10 +91,25 @@ public static class DuctApplier {
         }
     }
 
+    /// <summary>Every element the request writes, by write kind: what the guard covers, with their one-hop inputs.</summary>
+    internal static (string Kind, IEnumerable<long> Ids)[] Targets(DuctApplyRequest request) => [
+        ("fitting", (request.Fittings ?? []).Select(w => w.Id)), ("component", (request.Components ?? []).Select(w => w.Id)),
+        ("terminal", (request.Terminals ?? []).Select(w => w.Id)), ("equipment", (request.Equipment ?? []).Select(w => w.Id)),
+        ("terminal-flow", (request.TerminalFlows ?? []).Select(w => w.Id)), ("equipment-flow", (request.EquipmentFlows ?? []).Select(w => w.Id))
+    ];
+
     public static DuctApplyResult Apply(Document doc, DuctApplyRequest request, bool preview) {
         // Request slot overrides win over C# defaults; stored slots are write receipts only.
         var (blob, read, replacement) = ReadStoreState(doc, reportReplacement: preview);
         var stored = read.Value;
+        // The guard first, plan and apply alike: any difference from what the proposal read refuses every write and
+        // the store before anything is planned. The checks below (store revision and bytes, shared types) still run.
+        var targets = Targets(request);
+        if (DuctWriteGuards.Refusal(doc, request.Expect, targets.SelectMany(t => t.Ids), inputs: true) is { } guard) {
+            var refused = targets.SelectMany(t => t.Ids.Select(id => new Item(id, t.Kind, null).Refuse(guard))).ToList();
+            refused.Add(new Item(null, "store", stored is null ? "absent" : $"revision {stored.WorkRevision}").Refuse(guard));
+            return Result(preview, refused, null, stored?.WorkRevision ?? 0);
+        }
         var slots = (request.Slots ?? new DuctParameterSlotOverrides()).Resolve();
         var schemas = new Dictionary<Guid, Schema?> {
             [SpecificCoefficient] = Schema(SpecificCoefficient),

@@ -44,8 +44,8 @@ public sealed class DuctStoreOverlayReadbackTests {
             var request = new DuctApplyRequest(null, [], [], [], [], [], [],
                 new DuctLossStore { Version = DuctLossStore.CurrentVersion, WorkRevision = 3, Roles = new() { [roleTarget.UniqueId] = new DuctRoleRecord("passive", now) } },
                 new DuctStoreDeletes { Verdicts = ["drop:2"], Instances = [Key(101)] });
-            var plan = DuctApplier.Apply(document, request, true);
-            var applied = DuctApplier.Apply(document, request, false);
+            var plan = ObservedDuctWrites.Apply(document, request, true);
+            var applied = ObservedDuctWrites.Apply(document, request, false);
             foreach (var result in new[] { plan, applied })
                 Assert.Multiple(() => {
                     Assert.That(result.Writes.Where(w => w.Kind is "verdict" or "role" or "slot" || w.Kind.StartsWith("store-")).Select(w => (w.Kind, w.Key ?? w.UniqueId, w.Before, w.After)),
@@ -75,7 +75,7 @@ public sealed class DuctStoreOverlayReadbackTests {
             });
 
             // A retained ruling request can still reach the native door with the current revision.
-            var repeated = DuctApplier.Apply(document, request with {
+            var repeated = ObservedDuctWrites.Apply(document, request with {
                 Store = request.Store with { WorkRevision = next.WorkRevision }
             }, true);
             Assert.That(repeated.Writes.Select(w => (w.Kind, w.Outcome, w.After)),

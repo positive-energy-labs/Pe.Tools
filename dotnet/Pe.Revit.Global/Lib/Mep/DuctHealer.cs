@@ -50,6 +50,7 @@ public static class DuctHealer {
         OperationScope? scope = null,
         CancellationToken cancellationToken = default
     ) {
+        if (Guard(doc, request) is { } guard) return RefusedPreviewResult(request, guard) with { PreviewOnly = preview };
         if (preview) {
             var execution = Rehearse(doc, request, new RehearsalRunSpec(
                 Name: "ducts.heal.preview",
@@ -115,6 +116,14 @@ public static class DuctHealer {
     internal static string ComputeRecipeSha(DuctHealRequest request) =>
         RehearsalIdentityRules.ComputeRecipeSha256(new RehearsalRunRequest(RehearsalRecipeKind.DuctHeal, DuctHeal: request));
 
+    /// <summary>
+    ///     The write guard (<see cref="DuctWriteGuards" />) over every element an item names, before any group runs. A
+    ///     heal decides from those ends alone, so their neighbours are not required. <see cref="Rehearse" /> is not
+    ///     guarded: it always rolls back, and its recipe callers own their own evidence.
+    /// </summary>
+    internal static string? Guard(Document doc, DuctHealRequest request) =>
+        DuctWriteGuards.Refusal(doc, request.Expect, TargetElementIds(request), inputs: false);
+
     internal static IReadOnlyList<long> TargetElementIds(DuctHealRequest request) =>
         request.Groups.SelectMany(g => g.Items)
             .SelectMany(i => new[] { i.End, i.Other })
@@ -131,7 +140,7 @@ public static class DuctHealer {
             items.Count(i => i.Outcome == "refused")));
     }
 
-    private static DuctHealResult RefusedPreviewResult(DuctHealRequest request, string reason) {
+    internal static DuctHealResult RefusedPreviewResult(DuctHealRequest request, string reason) {
         var groups = request.Groups.Select(g => new DuctHealGroupOutcome(
             g.Group,
             "refused",

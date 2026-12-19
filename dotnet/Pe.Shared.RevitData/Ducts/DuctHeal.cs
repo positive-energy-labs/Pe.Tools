@@ -8,8 +8,12 @@ namespace Pe.Shared.RevitData.Ducts;
 // back an item that fails. `ducts.heal.preview` runs every group and rolls all of it back; a real heal commits
 // one transaction per group.
 
-/// <summary>Groups are the approved systems; each group is one transaction on apply.</summary>
-public sealed record DuctHealRequest(IReadOnlyList<DuctHealGroup> Groups);
+/// <summary>
+///     Groups are the approved systems; each group is one transaction on apply. Expect is what the proposal read
+///     (<see cref="DuctWriteExpect" />): `ducts.heal` and `ducts.heal.preview` refuse without it or on any difference. A
+///     rehearsal recipe, which always rolls back, may omit it.
+/// </summary>
+public sealed record DuctHealRequest(IReadOnlyList<DuctHealGroup> Groups, DuctWriteExpect? Expect = null);
 
 /// <summary>Group is the route's group id (`g&lt;lowest element id&gt;`), a label only: the items name the geometry.</summary>
 public sealed record DuctHealGroup(string Group, IReadOnlyList<DuctHealItem> Items);

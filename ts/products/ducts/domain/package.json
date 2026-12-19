@@ -60,6 +60,7 @@
     "./words": "./src/words.ts",
     "./work-subject": "./src/work-subject.ts",
     "./write-evidence": "./src/write-evidence.ts",
+    "./write-expect": "./src/write-expect.ts",
     "./test-fixture": "./src/test-fixture.ts",
     "./test-inputs": "./src/test-inputs.ts",
     "./health.fixture": "./src/health.fixture.ts",

@@ -3,6 +3,7 @@ using Autodesk.Revit.DB.ExternalService;
 using Autodesk.Revit.DB.Mechanical;
 using Pe.Shared.RevitData.Ducts;
 using System.Globalization;
+using System.Text;
 using DuctShape = Pe.Shared.RevitData.Ducts.DuctShape;
 
 namespace Pe.Revit.Global.Lib.Mep;
@@ -56,8 +57,9 @@ public static class DuctSnapshots {
 
     private static DuctSnapshotData SnapshotCore(Document doc, DuctParameterSlotOverrides? overrides, string? labelParameter, DuctSnapshotSelector? selector, bool metadataOnly, Func<Connector, IEnumerable<Connector>> peers, Action<MechanicalSystem, string>? beforeSeedRead = null) {
         // Request slot overrides win over C# defaults; stored slots are write receipts only.
-        var (_, read, replacement) = DuctApplier.ReadStoreState(doc);
+        var (blob, read, replacement) = DuctApplier.ReadStoreState(doc);
         var (store, storeError) = read;
+        var storeState = DuctWriteState.Store(blob.Raw);
         var slots = (overrides ?? new DuctParameterSlotOverrides()).Resolve();
         var clock = Stopwatch.StartNew();
         var readAt = DateTimeOffset.UtcNow;
@@ -131,7 +133,8 @@ public static class DuctSnapshots {
                 AirflowCandidates(RawOf(DuctNodeKind.Equipment), ungrouped),
                 Walk: walk,
                 Tolerances: tolerances,
-                ParameterCohorts: Cohorts(doc, RawOf(DuctNodeKind.Equipment), slots, readAt), StoreReplacement: replacement);
+                ParameterCohorts: Cohorts(doc, RawOf(DuctNodeKind.Equipment), slots, readAt), StoreReplacement: replacement,
+                StoreState: storeState);
         }
 
         List<DuctSegment> segments;
@@ -150,7 +153,7 @@ public static class DuctSnapshots {
             nodes.AddRange(InlineParts(reader, nodes, segments, null));
             terminalElements = members.Where(e => CategoryOf(e) == BuiltInCategory.OST_DuctTerminal).ToList();
             equipment = members.Where(e => CategoryOf(e) == BuiltInCategory.OST_MechanicalEquipment).ToList();
-            systems = named.Select(RevitSystem).ToList();
+            systems = named.Select(m => RevitSystem(m) with { UniqueId = m.UniqueId, State = TargetState(m, schemas) }).ToList();
         } else {
             segments = Of(BuiltInCategory.OST_DuctCurves).Concat(Of(BuiltInCategory.OST_FlexDuctCurves))
                 .OfType<MEPCurve>().Select(c => Segment(doc, c, network) with { PhaseCreated = PhaseOf(c, true, phaseNames), PhaseDemolished = PhaseOf(c, false, phaseNames) }).ToList();
@@ -192,7 +195,8 @@ public static class DuctSnapshots {
             AirflowCandidates(equipment, rootedBy),
             Tolerances: tolerances,
             Reach: reach,
-            ParameterCohorts: Cohorts(doc, equipment, slots, readAt), StoreReplacement: replacement);
+            ParameterCohorts: Cohorts(doc, equipment, slots, readAt), StoreReplacement: replacement,
+            StoreState: storeState);
     }
 
     /// <summary>
@@ -441,7 +445,8 @@ public static class DuctSnapshots {
         if (category is BuiltInCategory.OST_DuctCurves or BuiltInCategory.OST_FlexDuctCurves) {
             if (e is MEPCurve curve)
                 segments.Add(Segment(r.Doc, curve, r.Network) with {
-                    PhaseCreated = PhaseOf(curve, true, r.PhaseNames), PhaseDemolished = PhaseOf(curve, false, r.PhaseNames), Reason = reason
+                    PhaseCreated = PhaseOf(curve, true, r.PhaseNames), PhaseDemolished = PhaseOf(curve, false, r.PhaseNames), Reason = reason,
+                    State = TargetState(curve, r.Schemas)
                 });
             return;
         }
@@ -454,7 +459,8 @@ public static class DuctSnapshots {
         };
         if (kind is not { } k) return;
         nodes.Add(Node(e, k, r.Slots, r.Schemas, r.Network, r.LabelParameter) with {
-            PhaseCreated = PhaseOf(e, true, r.PhaseNames), PhaseDemolished = PhaseOf(e, false, r.PhaseNames), Reason = reason
+            PhaseCreated = PhaseOf(e, true, r.PhaseNames), PhaseDemolished = PhaseOf(e, false, r.PhaseNames), Reason = reason,
+            State = TargetState(e, r.Schemas)
         });
     }
 
@@ -561,7 +567,7 @@ public static class DuctSnapshots {
             sections);
     }
 
-    private static Dictionary<Guid, Schema?> LossSchemas() {
+    internal static Dictionary<Guid, Schema?> LossSchemas() {
         var service = ExternalServiceRegistry.GetService(ExternalServices.BuiltInExternalServices.DuctFittingAndAccessoryPressureDropService);
         return LossServers.Keys.ToDictionary(id => id,
             id => Try(() => (service?.GetServer(id) as IDuctFittingAndAccessoryPressureDropServer)?.GetDataSchema()));
@@ -646,6 +652,86 @@ public static class DuctSnapshots {
             // The host's own insulation thickness; the separate DuctInsulation element is on the exclusion list.
             InsulationIn: Inches(curve, BuiltInParameter.RBS_REFERENCE_INSULATION_THICKNESS) is > 0 and var insulation ? insulation : null);
     }
+
+    /// <summary>
+    ///     The measured state a duct write's expectation names (<see cref="DuctWriteState" />): the snapshot stamps it on
+    ///     every element of a bounded read, and the native guard (<see cref="DuctWriteGuards" />) measures it again here.
+    ///     Only what a person or a write sets: Revit's computed flows, velocities and pressure drops are read-only
+    ///     parameters or connector readings and stay out, so a recalculation elsewhere never stales a target.
+    /// </summary>
+    internal static string TargetState(Element e, Dictionary<Guid, Schema?> schemas) {
+        var place = new StringBuilder($"type={e.GetTypeId().Value()};level={e.LevelId.Value()}");
+        switch (e.Location) {
+            case LocationPoint lp:
+                place.Append(";at=").Append(Coords(P(lp.Point))).Append(";rot=").Append(Raw(Try(() => (double?)lp.Rotation)));
+                break;
+            case LocationCurve when e is FlexDuct flex:
+                place.Append(";points=").Append(string.Join("|", flex.Points.Select(pt => Coords(P(pt)))));
+                break;
+            case LocationCurve { Curve: { } curve }:
+                place.Append(";ends=").Append(Coords(P(curve.GetEndPoint(0)))).Append('|').Append(Coords(P(curve.GetEndPoint(1))));
+                break;
+            default:
+                if (e is not MechanicalSystem) place.Append(";box=").Append(Coords(Where(e)));
+                break;
+        }
+        if (e is FamilyInstance fi) place.Append($";flip={fi.HandFlipped}/{fi.FacingFlipped}/{fi.Mirrored}");
+        if (e is MechanicalSystem system)
+            place.Append($";base={Try(() => system.BaseEquipment?.Id.Value())}:{Try(() => system.BaseEquipmentConnector?.Id)}");
+
+        var ports = new StringBuilder();
+        foreach (var c in HvacConnectors(e).OrderBy(c => c.Id)) {
+            var frame = Try(() => c.CoordinateSystem);
+            ports.Append($"{c.Id}:{c.ConnectorType}@{Coords(P(c.Origin))}/{c.Shape}/")
+                .Append(c.Shape == ConnectorProfileType.Round ? Raw(R(c.Radius * 24, 4)) : $"{Raw(R(c.Width * 12, 4))}x{Raw(R(c.Height * 12, 4))}")
+                .Append('/').Append(frame is null ? "" : $"{Coords(V(frame.BasisZ))}>{Coords(V(frame.BasisX))}")
+                .Append('/').Append(Try(() => c.DuctSystemType.ToString()))
+                .Append("/to=").Append(string.Join("|", Peers(c).Select(o => $"{o.Owner.Id.Value()}:{o.Id}").OrderBy(k => k, StringComparer.Ordinal)))
+                .Append(';');
+        }
+
+        var loss = new StringBuilder();
+        if (e.get_Parameter(BuiltInParameter.RBS_DUCT_FITTING_LOSS_METHOD_SERVER_PARAM) is { } server) {
+            var read = Loss(e, schemas);
+            loss.Append($"server={server.AsString()};").Append(string.Join(";", read.Fields.Select(kv => $"{kv.Key}={kv.Value}")));
+        }
+        if (CategoryOf(e) == BuiltInCategory.OST_DuctTerminal && HvacConnectors(e).FirstOrDefault() is { } port)
+            loss.Append($";assigned={Raw(Try(() => (double?)port.AssignedPressureDrop))}/{Try(() => port.AssignedDuctLossMethod.ToString())}");
+
+        return DuctWriteState.Compose(place.ToString(), ports.ToString(), loss.ToString(), EditableValues(e));
+    }
+
+    /// <summary>Every editable parameter with a value, instance (`i`) and type (`t`), by id, raw storage value.</summary>
+    private static string EditableValues(Element e) {
+        var values = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        void Add(string scope, Element? owner) {
+            if (owner is null) return;
+            foreach (Parameter p in owner.Parameters) {
+                if (Try(() => (bool?)(p.IsReadOnly || !p.HasValue)) is not false) continue;
+                var value = Try(() => p.StorageType switch {
+                    StorageType.Double => Raw(p.AsDouble()),
+                    StorageType.Integer => p.AsInteger().ToString(CultureInfo.InvariantCulture),
+                    StorageType.String => p.AsString() ?? "",
+                    StorageType.ElementId => p.AsElementId().Value().ToString(CultureInfo.InvariantCulture),
+                    _ => null
+                });
+                if (value is not null) values[$"{scope}{p.Id.Value()}"] = value;
+            }
+        }
+        Add("i", e);
+        Add("t", e.Document.GetElement(e.GetTypeId()));
+        return string.Join(";", values.Select(kv => $"{kv.Key}={kv.Value}"));
+    }
+
+    /// <summary>The elements a connector of this one physically touches, in a walk category: a write's one-hop decision inputs.</summary>
+    internal static IEnumerable<long> Neighbours(Element e) =>
+        HvacConnectors(e).SelectMany(c => Try(() => Peers(c).ToList()) ?? [])
+            .Select(peer => peer.Owner).Where(Walkable).Select(owner => owner.Id.Value())
+            .Where(id => id != e.Id.Value()).Distinct();
+
+    private static string Coords(double[] xyz) => string.Join(",", xyz.Select(v => Raw(v)));
+
+    private static string Raw(double? value) => value is { } v ? v.ToString("R", CultureInfo.InvariantCulture) : "";
 
     private static DuctNodeKind Fitting(Element e) =>
         (e as FamilyInstance)?.MEPModel is MechanicalFitting { PartType: PartType.Cap } ? DuctNodeKind.Cap : DuctNodeKind.Fitting;

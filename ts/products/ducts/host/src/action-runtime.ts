@@ -23,6 +23,7 @@ import {
   openProductDocument,
   productDecode,
   productRefusal,
+  productTry,
   productWorkWrite,
   readProductWork,
   stepResult,
@@ -40,6 +41,7 @@ import { resolveFirm } from "@pe/host-internal/firm-file";
 import type { DuctsApply } from "@pe/host-contracts/generated";
 import { rulingsRequest } from "@pe/ducts-domain/rulings";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
+import { ductWriteExpect, unmeasured } from "@pe/ducts-domain/write-expect";
 
 export type DuctActionDependencies = Pick<HostOffers, "files" | "cache" | "documentMark">;
 type ReadResult<A> = Effect.Effect<A, Refused, FeedDeps | RequestIdentity>;
@@ -81,6 +83,8 @@ export interface DuctAction {
     cells?: readonly (readonly [string, string])[];
     subjects?: Record<string, string>;
     nothingToWrite?: boolean;
+    /** Every element and system the request writes: each must carry a measured state in the expectation. */
+    written?: readonly number[];
     labels?: Record<string, string>;
     claim?: { basis: string; requiredEspInWg: number };
   }>;
@@ -279,7 +283,16 @@ export function ductActionBody(
             deps,
             appliedAt,
           });
-          const request = z.record(z.string(), z.unknown()).parse(p.input);
+          // The write guard's expectation (raze MAP R4): the states this read measured, plus any written
+          // element the read did not reach, read now. Revit compares them again before it writes anything.
+          const missing = unmeasured([snapshot], p.written ?? []);
+          const reads = missing.length
+            ? [snapshot, yield* read({ kind: "ids", ids: missing })]
+            : [snapshot];
+          const expect = yield* productTry("ducts.expect", () =>
+            ductWriteExpect(reads, { key: ctx.mark.key, source: ctx.mark.source }),
+          );
+          const request = z.record(z.string(), z.unknown()).parse({ ...p.input, expect });
           const cells = (p.cells ?? []).map(([field, subject]): [string, string] => [
             field,
             subject,

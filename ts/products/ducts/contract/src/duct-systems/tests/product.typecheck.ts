@@ -35,12 +35,15 @@ type SameKeys<A, B> = [keyof A] extends [keyof B]
 type Slots = NonNullable<DuctsApplyInput["slots"]>;
 type Deletes = NonNullable<DuctsApplyInput["storeDeletes"]>;
 type Pin<T extends true> = T;
-export type RequestMirror = Pin<SameKeys<DuctsApplyInput, DuctsApply.Req.Request>>;
+// `expect` is the write guard's evidence (raze MAP R4): the action runtime composes it from the read for
+// every duct write, so a proposal body never carries it.
+type Proposal = Omit<DuctsApply.Req.Request, "expect">;
+export type RequestMirror = Pin<SameKeys<DuctsApplyInput, Proposal>>;
 export type SlotMirror = Pin<SameKeys<Slots, DuctsApply.Req.DuctParameterSlotOverrides>>;
 export type SlotKeys = Pin<SameKeys<Slots, Record<(typeof DUCT_PARAMETER_KEYS)[number], unknown>>>;
 export type DeleteMirror = Pin<SameKeys<Deletes, DuctsApply.Req.DuctStoreDeletes>>;
 // @ts-expect-error A request field the C# request lacks is refused.
-export type DriftedMirror = Pin<SameKeys<DuctsApplyInput & { noise: 1 }, DuctsApply.Req.Request>>;
+export type DriftedMirror = Pin<SameKeys<DuctsApplyInput & { noise: 1 }, Proposal>>;
 
 /*
  * Staging reads the declared cell families through `families`, which the hand list it replaced had

@@ -43,7 +43,7 @@ public sealed class DuctHealWorksharingProofTests {
             var request = new DuctHealRequest([
                 new DuctHealGroup("ring", [new DuctHealItem("cap", DuctHealKind.Cap, DuctHealPinnedProofTests.Key(end), null)])
             ]);
-            var result = DuctHealer.Heal(doc, request, true).Groups.Single();
+            var result = ObservedDuctWrites.Heal(doc, request, true).Groups.Single();
             var after = WorksharingUtils.GetCheckoutStatus(doc, duct);
             TestContext.Out.WriteLine($"preview: {result.Outcome} / item {result.Items.Single().Outcome} {result.Items.Single().Reason}");
             TestContext.Out.WriteLine($"duct {duct.Value()} checkout before {before}, after {after}; modified {doc.IsModified}");

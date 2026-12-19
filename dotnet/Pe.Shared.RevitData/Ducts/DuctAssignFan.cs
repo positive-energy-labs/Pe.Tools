@@ -8,8 +8,12 @@ namespace Pe.Shared.RevitData.Ducts;
 // has no such check: a unit of another system becomes the base). `ducts.assign-fan.preview` runs the write and its read
 // back and rolls it back.
 
-/// <summary>SystemId is the MechanicalSystem; UnitId the mechanical equipment to make its base equipment.</summary>
-public sealed record DuctAssignFanRequest(long SystemId, long UnitId);
+/// <summary>
+///     SystemId is the MechanicalSystem; UnitId the mechanical equipment to make its base equipment. Expect is what the
+///     proposal read (<see cref="DuctWriteExpect" />): `ducts.assign-fan` and its preview refuse without it or on any
+///     difference. A rehearsal recipe, which always rolls back, may omit it.
+/// </summary>
+public sealed record DuctAssignFanRequest(long SystemId, long UnitId, DuctWriteExpect? Expect = null);
 
 /// <summary>
 ///     Outcome: planned (preview), assigned, refused (Reason says why; nothing changed). Connector is the

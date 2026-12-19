@@ -1474,6 +1474,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         fence?: { incarnationId?: string; openId?: string; keyEpoch?: number };
       } | null;
     }> = [];
+    const planExpects: unknown[] = [];
 
     const host = await bootLiveHost({
       exchange: (_sessionId, request) => {
@@ -1499,6 +1500,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         }
         if (opKey === "ducts.apply.plan") {
           planDispatches.push({ key: opKey, target: body.target ?? null });
+          planExpects.push((body.body ?? body.request)?.expect);
           // Strict guard mirroring real Revit 2026: refuse ducts.apply.plan if fence.openId is missing!
           if (!body.target?.fence?.openId) {
             return jsonReply(
@@ -1596,6 +1598,17 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         {
           key: "ducts.apply.plan",
           target: { key: DOC_KEY, fence: DOC_FENCE, changeRevision: 1, source: DOC_KEY },
+        },
+      ]);
+      // The write guard's evidence (raze MAP R4) is the read the plan derived from: its document,
+      // store fingerprint and every measured element and system state, verbatim.
+      expect(planExpects).toEqual([
+        {
+          document: { key: DOC_KEY, source: DOC_KEY },
+          store: "absent",
+          targets: [...ductsSnapshot.nodes, ...ductsSnapshot.segments, ...ductsSnapshot.systems]
+            .map(({ id, uniqueId, state }) => ({ id, uniqueId, state }))
+            .sort((a, b) => a.id - b.id),
         },
       ]);
     } finally {

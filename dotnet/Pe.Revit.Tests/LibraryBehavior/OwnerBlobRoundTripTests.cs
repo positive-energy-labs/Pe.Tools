@@ -405,7 +405,7 @@ public sealed class OwnerBlobRoundTripTests {
                 Roles = new() { [target.UniqueId] = new DuctRoleRecord("passive", DateTimeOffset.UnixEpoch) }
             });
 
-            var preview = DuctApplier.Apply(document, request, true);
+            var preview = ObservedDuctWrites.Apply(document, request, true);
             Assert.Multiple(() => {
                 Assert.That(preview.Replacement, Is.EqualTo(replacement));
                 Assert.That(DuctApplier.ReadStore(document).Store, Is.Null);
@@ -414,12 +414,12 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(File.Exists(backup), Is.False);
             });
 
-            Assert.That(DuctApplier.Apply(document, request, false).Writes.Single(w => w.Kind == "store").Reason,
+            Assert.That(ObservedDuctWrites.Apply(document, request, false).Writes.Single(w => w.Kind == "store").Reason,
                 Does.Contain("Preview before"));
             var changed = raw.Replace("\"fan\"", "\"passive\"");
             Plant(document, changed);
             var sealedRequest = request with { Replacement = preview.Replacement };
-            Assert.That(DuctApplier.Apply(document, sealedRequest, false).Writes.Single(w => w.Kind == "store").Outcome, Is.EqualTo("refused"));
+            Assert.That(ObservedDuctWrites.Apply(document, sealedRequest, false).Writes.Single(w => w.Kind == "store").Outcome, Is.EqualTo("refused"));
             Assert.That(Raw(document, owner), Is.EqualTo(changed));
             Assert.That(Directory.GetFileSystemEntries(state), Is.Empty);
             Plant(document, raw);
@@ -433,7 +433,7 @@ public sealed class OwnerBlobRoundTripTests {
 
             foreach (var retry in new[] { false, true }) {
                 if (retry) Plant(document, raw);
-                var result = DuctApplier.Apply(document, sealedRequest, false);
+                var result = ObservedDuctWrites.Apply(document, sealedRequest, false);
                 Assert.Multiple(() => {
                     Assert.That(result.Writes.Single(w => w.Kind == "store").Outcome, Is.EqualTo("written"));
                     var role = result.Writes.Single(w => w.Kind == "role");
@@ -447,8 +447,8 @@ public sealed class OwnerBlobRoundTripTests {
             try {
                 Plant(other, raw);
                 var otherRequest = request with { Store = new DuctLossStore() };
-                var otherPreview = DuctApplier.Apply(other, otherRequest, true);
-                var applied = DuctApplier.Apply(other, otherRequest with { Replacement = otherPreview.Replacement }, false);
+                var otherPreview = ObservedDuctWrites.Apply(other, otherRequest, true);
+                var applied = ObservedDuctWrites.Apply(other, otherRequest with { Replacement = otherPreview.Replacement }, false);
                 Assert.That(applied.Writes.Single(w => w.Kind == "store").Outcome, Is.EqualTo("written"));
                 Assert.That(Directory.GetFiles(recovery), Is.EqualTo(new[] { backup }));
             } finally {
@@ -548,7 +548,7 @@ public sealed class OwnerBlobRoundTripTests {
                 using var isolated = new OwnerBlobRecoveryFixture();
                 var request = new DuctApplyRequest(null, [], [], [], [], [], [], new DuctLossStore());
                 foreach (var preview in new[] { true, false }) {
-                    var result = DuctApplier.Apply(document, request, preview);
+                    var result = ObservedDuctWrites.Apply(document, request, preview);
                     Assert.That(result.Replacement, Is.Null);
                     var store = result.Writes.Single(write => write.Kind == "store");
                     Assert.That(store.Outcome, Is.EqualTo("refused"));

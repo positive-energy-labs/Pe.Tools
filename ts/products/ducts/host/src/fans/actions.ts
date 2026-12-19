@@ -302,6 +302,15 @@ const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPr
     // Every cell the declared `writes` lands, so a retirement finds its element with no list here.
     subjects: Object.fromEntries(staged.map(([, k]) => [k, String(workElementId(snapshot, k))])),
     input: scoped as unknown as Record<string, unknown>,
+    // DuctApplier guards these and their one-hop neighbours; the neighbours come from the walk the cells read.
+    written: [
+      ...scoped.fittings,
+      ...scoped.terminals,
+      ...scoped.components,
+      ...scoped.equipment,
+      ...scoped.terminalFlows,
+      ...scoped.equipmentFlows,
+    ].map((row) => row.id),
     // The required ESP has no Work cell (R1): a complete claim's equipment rows are a write on their own.
     // D9: only what this apply sends counts; a staged /duct-systems cell is not a fans write.
     nothingToWrite:

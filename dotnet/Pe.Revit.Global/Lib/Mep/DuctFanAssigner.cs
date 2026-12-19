@@ -28,6 +28,7 @@ public static class DuctFanAssigner {
         OperationScope? scope = null,
         CancellationToken cancellationToken = default
     ) {
+        if (Guard(doc, request) is { } guard) return RefusedResult(doc, request, preview, guard);
         if (preview) {
             var execution = Rehearse(doc, request, new RehearsalRunSpec(
                 Name: "ducts.assign-fan.preview",
@@ -40,12 +41,8 @@ public static class DuctFanAssigner {
                 throw new OperationCanceledException(execution.Outcome.Reason, cancellationToken);
             if (execution.Outcome.State == RehearsalState.Incident)
                 throw new InvalidOperationException(execution.Outcome.Reason ?? "Fan assignment preview restoration was uncertain.");
-            if (execution.Outcome.State == RehearsalState.Refused) {
-                var sys = doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem;
-                var sysBefore = sys is null ? null : DuctSnapshots.RevitSystem(sys);
-                return new DuctAssignFanResult(true, request.SystemId, request.UnitId, "refused",
-                    execution.Outcome.Reason ?? "Rehearsal refused by legality gate.", null, null, sysBefore, null);
-            }
+            if (execution.Outcome.State == RehearsalState.Refused)
+                return RefusedResult(doc, request, true, execution.Outcome.Reason ?? "Rehearsal refused by legality gate.");
             return execution.Value!;
         }
 
@@ -84,6 +81,20 @@ public static class DuctFanAssigner {
                 var region = captureRegion?.Invoke(ctx, result);
                 return new RehearsalReadings<DuctAssignFanResult>(result, systems, region);
             });
+    }
+
+    /// <summary>
+    ///     The write guard (<see cref="DuctWriteGuards" />) over the system and the unit, before any transaction. The
+    ///     assignment decides from their own state (base equipment, the unit's joined ports). <see cref="Rehearse" /> is
+    ///     not guarded: it always rolls back.
+    /// </summary>
+    internal static string? Guard(Document doc, DuctAssignFanRequest request) =>
+        DuctWriteGuards.Refusal(doc, request.Expect, [request.SystemId, request.UnitId], inputs: false);
+
+    internal static DuctAssignFanResult RefusedResult(Document doc, DuctAssignFanRequest request, bool preview, string reason) {
+        var system = doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem;
+        return new DuctAssignFanResult(preview, request.SystemId, request.UnitId, "refused", reason, null, null,
+            system is null ? null : DuctSnapshots.RevitSystem(system), null);
     }
 
     internal static string ComputeRecipeSha(DuctAssignFanRequest request) =>
