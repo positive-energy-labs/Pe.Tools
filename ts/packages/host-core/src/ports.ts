@@ -272,7 +272,7 @@ export class HostConfig extends Context.Service<
 /** Value carried by `RequestIdentity`: who crossed the door, under which request, and whether writes are forbidden. */
 export interface RequestIdentityValue {
   /** Host-issued terminal context or direct loopback browser cookie. Proves local access only.
-   * Other processes under this OS account can use it. Agent shell exclusion is cooperative. */
+   * Browser trust spans the machine. Agent shell exclusion is cooperative (ADR 0017). */
   readonly localOwner?: true;
   readonly requestId: string;
   readonly caller: Caller;

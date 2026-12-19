@@ -379,6 +379,7 @@ try {
     const mixed = await post(client(), input, contextFetch);
     denied(mixed);
     assert.equal(mixed.problem, "activity.local-only");
+    console.log("terminal with verified p3 owner", mixed.status, mixed.problem);
     const forwardedTerminal = await post({ ...client(), ...forwarded }, input, contextFetch);
     denied(forwardedTerminal);
     assert.equal(forwardedTerminal.problem, "context.unknown");
@@ -399,6 +400,7 @@ try {
     console.log("forwarded owner activity refusal", refusedOwner.status, refusedOwner.problem);
     assert.equal(refusedOwner.problem, "activity.local-only");
     assert.match(JSON.stringify(refusedOwner.data), /local desktop/);
+    assert.match(JSON.stringify(refusedOwner.data), /trusts processes on this machine/);
     const both = await Promise.all([post(remote), post(direct), post(remote), post(direct)]);
     for (const i of [0, 2]) denied(both[i]);
     for (const i of [1, 3]) assert.deepEqual(both[i].data.value, answer);
