@@ -5,7 +5,7 @@ import { credentialRegistry, diagnosticSecrets, reveal } from "@pe/host-contract
 import { expect, test } from "vite-plus/test";
 import { admitScript } from "../src/gateway-catalog.ts";
 import {
-  contextOf,
+  contextCallerOf,
   loadOffItsPage,
   mintContext,
   mintPageDoor,
@@ -45,31 +45,32 @@ test("an opaque browser needs a minted Page load and can act only through its Pa
   );
 });
 
-test("overlapping Page doors and caller contexts have independent credential slots", () => {
+test("overlapping Page doors and terminal contexts have independent credential slots", () => {
   const door = mintPageDoor(page);
   const raw = reveal(door.token);
   const otherPage = "page:@ductkit/pages/other";
   const otherDoor = mintPageDoor(otherPage);
   const otherRaw = reveal(otherDoor.token);
-  const cli = mintContext({ kind: "human", via: "cli" });
-  const local = mintContext({ kind: "human", via: "local" });
+  const terminal = mintContext({ kind: "human", via: "cli" });
+  const terminalRaw = reveal(terminal);
+  const otherTerminal = mintContext({ kind: "human", via: "local" });
   try {
-    expect(contextOf(raw)).toEqual({ caller: { kind: "page", page } });
+    expect(contextCallerOf(raw)).toEqual({ kind: "page", page });
     expect(admitScript(door.caller, { key: docKey, fence }, "/actions", false)).toEqual([
       { kind: "document", key: docKey },
     ]);
-    expect(contextOf(reveal(cli))).toEqual({ caller: { kind: "human", via: "cli" } });
-    expect(contextOf(reveal(local))).toEqual({ caller: { kind: "human", via: "local" } });
+    expect(contextCallerOf(terminalRaw)).toEqual({ kind: "human", via: "cli" });
+    expect(contextCallerOf(reveal(otherTerminal))).toEqual({ kind: "human", via: "local" });
     door.retire();
     expect(credentialRegistry.find(raw)).toBeUndefined();
-    expect(contextOf(otherRaw)).toEqual({ caller: { kind: "page", page: otherPage } });
+    expect(contextCallerOf(otherRaw)).toEqual({ kind: "page", page: otherPage });
   } finally {
     door.retire();
     otherDoor.retire();
-    retireContext(cli);
-    retireContext(local);
+    retireContext(terminal);
+    retireContext(otherTerminal);
   }
-  expect(contextOf(raw)).toBeUndefined();
+  expect(contextCallerOf(raw)).toBeUndefined();
 });
 
 test("Page loads stay live together until their exact 24-hour expiry", () => {
