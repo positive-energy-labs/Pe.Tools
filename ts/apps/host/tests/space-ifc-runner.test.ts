@@ -10,6 +10,7 @@ import {
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Effect, Layer, Queue, Scope, Stream } from "effect";
@@ -46,8 +47,8 @@ import {
 import { captureLogs } from "./effect-test.ts";
 import { settle } from "./settle.ts";
 
-const DOC = "host-ifc-live-doc";
-const LINK_DOC = "ifc-link-doc";
+const DOC = documentKeySchema.parse("host-ifc-live-doc");
+const LINK_DOC = documentKeySchema.parse("ifc-link-doc");
 const LINK_UID = "link-ifc-rot-1";
 const OPEN_FENCE = { incarnationId: "inc-ifc-1", openId: "open-ifc-1", keyEpoch: 1 };
 const LINK_FENCE = { incarnationId: "inc-ifc-2", openId: "open-ifc-2", keyEpoch: 1 };
@@ -645,7 +646,9 @@ async function bootInstalledHostGraph(opts: {
     }
   };
 
-  const runInHost = <A, E>(eff: Effect.Effect<A, E, any>) =>
+  type HostRunEnv = Layer.Success<typeof hostLayer> | RequestIdentity;
+
+  const runInHost = <A, E>(eff: Effect.Effect<A, E, HostRunEnv>) =>
     settle(
       Effect.gen(function* () {
         const fleet = yield* RevitFleet;
@@ -743,7 +746,9 @@ describe("single-world direct-IFC product path (ordinary answerSpace, zero fabri
       onSceneCall: (body, stateDir) => nextSceneHandler(body, stateDir),
     });
 
-    const runInHost = <A, E>(eff: Effect.Effect<A, E, any>) =>
+    type BootedRunEnv = Layer.Success<ReturnType<typeof desktopHostLayer>> | RequestIdentity;
+
+    const runInHost = <A, E>(eff: Effect.Effect<A, E, BootedRunEnv>) =>
       settle(
         Effect.gen(function* () {
           const fleet = yield* RevitFleet;
@@ -1102,7 +1107,9 @@ describe("single-world direct-IFC product path (ordinary answerSpace, zero fabri
       onSceneCall: () => ({}),
     });
 
-    const runInHost = <A, E>(eff: Effect.Effect<A, E, any>) =>
+    type BootedCancelEnv = Layer.Success<ReturnType<typeof desktopHostLayer>> | RequestIdentity;
+
+    const runInHost = <A, E>(eff: Effect.Effect<A, E, BootedCancelEnv>) =>
       settle(
         Effect.gen(function* () {
           const fleet = yield* RevitFleet;
