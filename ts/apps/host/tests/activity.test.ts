@@ -40,9 +40,95 @@ const foreground = {
   title: privateTitle,
 };
 let sequence = 0;
-const line = (ms: number, event: object = foreground) =>
-  JSON.stringify({ source: "tray", session, sequence: ++sequence, at: start + ms, event });
+const line = (ms: number, event: Record<string, unknown> = foreground, lastInput = ms) =>
+  JSON.stringify({
+    source: "tray",
+    session,
+    sequence: ++sequence,
+    at: start + ms,
+    event:
+      event.kind === "foreground" || event.kind === "idle"
+        ? { ...event, lastInputMs: start + lastInput }
+        : event,
+  });
 const dbPath = () => join(mkdtempSync(join(tmpdir(), "pe-attention-")), "pe.db");
+
+test("the entire idle interval is excluded across foreground switches, including the unsettled tail", () => {
+  const db = openPeDb(dbPath());
+  try {
+    const history = new ActivityHistory(db);
+    const lastInput = 4250;
+    history.line(line(0));
+    for (let ms = 5000; ms <= 300000; ms += 5000) {
+      const event =
+        ms >= 120000 && ms < 220000 ? { ...foreground, app: "Outlook", pid: 654 } : foreground;
+      history.line(line(ms, event, lastInput));
+    }
+    const spans = () =>
+      readActivity(db.db, 0, Infinity).map(
+        (row) => row.source === "tray" && [row.event.kind, row.at - start, row.through - start],
+      );
+    expect(spans()).toEqual([["foreground", 0, lastInput]]);
+    history.line(line(305000, { kind: "idle" }, lastInput));
+    history.line(line(310000, { kind: "idle" }, lastInput));
+    history.line(line(315000));
+    expect(spans()).toEqual([
+      ["foreground", 0, lastInput],
+      ["idle", lastInput, 310000],
+      ["foreground", 315000, 315000],
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+test("idle backdating stops at the last break in observation, even across database reopen", () => {
+  const path = dbPath();
+  const first = openPeDb(path);
+  try {
+    const history = new ActivityHistory(first);
+    history.line(line(0));
+    history.line(line(5000, foreground, 3500));
+    history.line(line(280000, foreground, 3500)); // sleep
+    history.line(line(285000, foreground, 3500));
+    sequence++; // a missing frame
+    history.line(line(290000, foreground, 3500));
+    history.line(line(295000, foreground, 3500));
+    history.line(line(300000, foreground, 3500));
+    history.line(line(305000, { kind: "idle" }, 3500));
+    history.line(line(310000, { kind: "locked" }));
+    history.line(line(315000, { kind: "idle" }, 3500));
+    history.line(line(320000, { kind: "stop" }));
+    history.line(line(325000, { kind: "idle" }, 3500));
+  } finally {
+    first.close();
+  }
+  const db = openPeDb(path);
+  try {
+    const history = new ActivityHistory(db);
+    history.line(line(330000, { kind: "idle" }, 3500));
+    history.line(line(335000, foreground, 332000));
+    history.line(line(340000, foreground, 338000));
+    history.line(line(345000, foreground, 338000));
+    history.line(line(350000, { kind: "stop" }));
+    const rows = readActivity(db.db, 0, Infinity);
+    expect(
+      rows.map(
+        (row) => row.source === "tray" && [row.event.kind, row.at - start, row.through - start],
+      ),
+    ).toEqual([
+      ["foreground", 0, 3500],
+      ["idle", 290000, 305000],
+      ["locked", 310000, 310000],
+      ["idle", 315000, 315000],
+      ["idle", 325000, 325000],
+      ["idle", 330000, 330000],
+      ["foreground", 335000, 338000],
+    ]);
+  } finally {
+    db.close();
+  }
+});
 
 test("only consecutive observations extend attention, even across a database reopen", () => {
   const path = dbPath();
@@ -82,7 +168,7 @@ test("only consecutive observations extend attention, even across a database reo
       ["foreground", 0, 5000, "ended"],
       ["idle", 10000, 10000, "ended"],
       ["locked", 15000, 15000, "ended"],
-      ["foreground", 20000, 21000, "ended"],
+      ["foreground", 20000, 20000, "ended"],
       ["foreground", 31000, 31000, "unknown"],
       ["foreground", 60000, 60000, "unknown"],
       ["foreground", 62000, 62000, "unknown"],
@@ -199,49 +285,72 @@ effectTest(
       );
       if (!sessionId) throw Error("Missing session");
       const incarnationId = randomUUID();
-      yield* ports.controls.revit.addSession({
-        sessionId,
-        sdkSessionId: null,
-        year: 2025,
-        buildStamp: build,
-        process: {
-          id: processId,
-          startUtcUnixMs: processStartUtcUnixMs,
-          instanceId: incarnationId,
-        },
-        selector: { lane: "installed", serviceName: "host", installedRoot: null, sourceRoot: null },
-      });
+      const second = { pid: processId + 1, instance: randomUUID() };
+      const secondSession = yield* Effect.promise(() =>
+        computeBridgeSessionId({ processId: second.pid, processStartUtcUnixMs }),
+      );
+      if (!secondSession) throw Error("Missing second session");
+      for (const [id, pid, instance] of [
+        [sessionId, processId, incarnationId],
+        [secondSession, second.pid, second.instance],
+      ] as const)
+        yield* ports.controls.revit.addSession({
+          sessionId: id,
+          sdkSessionId: null,
+          year: 2025,
+          buildStamp: build,
+          process: {
+            id: pid,
+            startUtcUnixMs: processStartUtcUnixMs,
+            instanceId: instance,
+          },
+          selector: {
+            lane: "installed",
+            serviceName: "host",
+            installedRoot: null,
+            sourceRoot: null,
+          },
+        });
       yield* fleet.events.pipe(
-        Stream.filter((e) => e.type === "roster" && e.roster.sessions.length === 1),
+        Stream.filter((e) => e.type === "roster" && e.roster.sessions.length === 2),
         Stream.runHead,
       );
-      const layer = Layer.mergeAll(
-        Layer.succeedContext(ctx),
-        NodeHttpServer.layerHttpServices,
-        Layer.succeed(ReceiptExport, telemetry),
-        Layer.succeed(RequestIdentity, {
-          requestId: randomUUID(),
-          caller: { kind: "human", via: "local" },
-          readOnly: false,
-        }),
-      );
-      const http = yield* HttpRouter.toHttpEffect(
-        nativeReceiptsRoute(observations).pipe(Layer.provide(layer)),
-      );
-      const handler = yield* NodeHttpServer.makeHandler(http, { scope: yield* Effect.scope }).pipe(
-        Effect.provide(layer),
-      );
-      const host = yield* listen(createServer(handler));
-      const send = async (ms: number, event: object, instance = incarnationId) => {
+      const serve = (anonymous: boolean) =>
+        Effect.gen(function* () {
+          const layer = Layer.mergeAll(
+            Layer.succeedContext(ctx),
+            NodeHttpServer.layerHttpServices,
+            Layer.succeed(ReceiptExport, telemetry),
+            Layer.succeed(RequestIdentity, {
+              requestId: randomUUID(),
+              caller: anonymous ? { kind: "anonymous" } : { kind: "human", via: "local" },
+              readOnly: anonymous,
+            }),
+          );
+          const http = yield* HttpRouter.toHttpEffect(
+            nativeReceiptsRoute(observations).pipe(Layer.provide(layer)),
+          );
+          const handler = yield* NodeHttpServer.makeHandler(http, {
+            scope: yield* Effect.scope,
+          }).pipe(Effect.provide(layer));
+          return yield* listen(createServer(handler));
+        });
+      const host = yield* serve(false);
+      const anonymous = yield* serve(true);
+      const send = async (
+        ms: number,
+        event: object,
+        { pid = processId, instance = incarnationId, url = host } = {},
+      ) => {
         const target = {
           key: "doc:sample",
           fence: { incarnationId: instance, openId: "open", keyEpoch: 1 },
         };
-        const answer = await fetch(host + "/api/revit/observations", {
+        const answer = await fetch(url + "/api/revit/observations", {
           method: "POST",
           headers: { [HOST_RUNTIME_SERVICE_HEADER]: "host", "content-type": "application/json" },
           body: JSON.stringify({
-            processId,
+            processId: pid,
             processStartUtcUnixMs,
             buildStamp: build,
             observation: { source: "revit", at: start + ms, target, event },
@@ -256,7 +365,8 @@ effectTest(
         expect(await send(5010, { kind: "active" })).toBe(204);
         expect(await send(5020, { kind: "view", viewId: "42" })).toBe(204);
         expect(await send(5030, { kind: "saved", saveAs: true })).toBe(204);
-        expect(await send(5040, { kind: "closed" }, randomUUID())).toBe(409);
+        expect(await send(5035, { kind: "saved", saveAs: false }, { url: anonymous })).toBe(403);
+        expect(await send(5040, { kind: "closed" }, { instance: randomUUID() })).toBe(409);
         expect(await send(5050, { kind: "closed", title: privateTitle })).toBe(400);
         expect(await send(5060, { kind: "closed" })).toBe(204);
         replies.write("activity " + line(5100, { kind: "stop" }) + "\n");
@@ -267,11 +377,39 @@ effectTest(
         expect(await send(5600, { kind: "view", viewId: "44" })).toBe(204);
         replies.write("activity " + line(5700, { ...foreground, title: "" }) + "\n");
         expect(await send(5250, { kind: "view", viewId: "45" })).toBe(204); // delayed from pause
+        const switchTo = (
+          ms: number,
+          pid: number,
+          processStartMs = processStartUtcUnixMs,
+          app = "Revit",
+        ) =>
+          replies.write(
+            "activity " + line(ms, { ...foreground, app, pid, processStartMs, title: "" }) + "\n",
+          );
+        switchTo(5800, 654, processStartUtcUnixMs, "Outlook");
+        expect(await send(5810, { kind: "active" })).toBe(204);
+        expect(await send(5820, { kind: "saved", saveAs: false })).toBe(204);
+        switchTo(5900, processId, processStartUtcUnixMs + 1);
+        expect(await send(5910, { kind: "view", viewId: "46" })).toBe(204);
+        switchTo(6000, second.pid);
+        expect(await send(6010, { kind: "active" })).toBe(204);
+        expect(await send(6020, { kind: "view", viewId: "47" }, second)).toBe(204);
+        switchTo(6100, processId);
+        expect(await send(6110, { kind: "active" }, second)).toBe(204);
+        expect(await send(6120, { kind: "active" })).toBe(204);
+        expect(
+          readActivity(db.db, start + 5800, Infinity)
+            .filter((r) => r.source === "revit")
+            .map((r) => [r.pid, r.at - start]),
+        ).toEqual([
+          [second.pid, 6020],
+          [processId, 6120],
+        ]);
         replies.write("revit 321 1234567890123 0\n");
         await expect.poll(() => received.length).toBe(1);
         expect(received[0].event).toBe("revit_process_exit");
         expect(JSON.stringify(received)).not.toContain("Private planning");
-        const rows = readActivity(db.db, 0, Infinity);
+        const rows = readActivity(db.db, 0, start + 5800);
         expect(rows.map((row) => row.event.kind)).toEqual([
           "foreground",
           "active",
@@ -297,7 +435,7 @@ effectTest(
         expect(privateRows).toHaveLength(1);
         expect(JSON.parse(privateRows[0].value).event.title).toBe(privateTitle);
         const events = facts.read(0).entries;
-        expect(events.map((e) => Date.parse(e.at) - start)).toEqual([5030, 5060]);
+        expect(events.map((e) => Date.parse(e.at) - start)).toEqual([5030, 5060, 5820]);
         expect(events.map((e) => e.event)).toMatchObject([
           { kind: "document-saved", saveAs: true },
           {
@@ -305,6 +443,7 @@ effectTest(
             action: "document-closed",
             lifetime: JSON.stringify([incarnationId, "open"]),
           },
+          { kind: "document-saved", saveAs: false },
         ]);
         expect(JSON.stringify(events)).not.toContain("Private planning");
       });

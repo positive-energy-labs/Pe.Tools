@@ -23,6 +23,8 @@ internal sealed class ActivityRecorder : IDisposable {
     private readonly CancellationToken _stop;
     private Guid _session;
     private long _sequence;
+    private uint? _lastInputTick;
+    private long _lastInputMs;
     private bool _recording;
     private bool _locked;
     private bool _disposed;
@@ -105,7 +107,8 @@ internal sealed class ActivityRecorder : IDisposable {
     private void Sample() {
         if (!_recording || _stop.IsCancellationRequested || _disposed) return;
         try {
-            Emit(Observe());
+            var at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            Emit(Observe(at), at);
         } catch (Exception e) when (e is Win32Exception or InvalidOperationException or ArgumentException
                                              or NotSupportedException or System.Security.SecurityException) {
             // Foreground processes and windows can disappear between any two system calls.
@@ -113,7 +116,7 @@ internal sealed class ActivityRecorder : IDisposable {
         }
     }
 
-    private object Observe() {
+    private object Observe(long at) {
         if (_locked) return new { kind = "locked" };
         // At launch a lock notification may already have passed. Never sample through a secure desktop.
         var desktop = OpenInputDesktop(0, false, 1); // DESKTOP_READOBJECTS
@@ -127,7 +130,14 @@ internal sealed class ActivityRecorder : IDisposable {
 
         var last = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
         if (!GetLastInputInfo(ref last)) return new { kind = "gap" };
-        if (unchecked((uint)Environment.TickCount - last.Tick) >= IdleMs) return new { kind = "idle" };
+        var age = unchecked((uint)Environment.TickCount - last.Tick);
+        // Reuse the UTC translation of an unchanged input tick. Sampling jitter between
+        // the two clocks must never look like a fresh input during a break.
+        if (_lastInputTick != last.Tick || _lastInputMs > at) {
+            _lastInputTick = last.Tick;
+            _lastInputMs = at - age;
+        }
+        if (age >= IdleMs) return new { kind = "idle", lastInputMs = _lastInputMs };
         var window = GetForegroundWindow();
         if (window == 0 || GetWindowThreadProcessId(window, out var pid) == 0 || pid <= 0)
             return new { kind = "gap" };
@@ -139,14 +149,15 @@ internal sealed class ActivityRecorder : IDisposable {
         if (window != GetForegroundWindow() || GetWindowThreadProcessId(window, out var current) == 0 || current != pid)
             return new { kind = "gap" };
         return new {
-            kind = "foreground", app = app[..Math.Min(app.Length, 128)], pid, processStartMs = start, title = title.ToString()
+            kind = "foreground", lastInputMs = _lastInputMs,
+            app = app[..Math.Min(app.Length, 128)], pid, processStartMs = start, title = title.ToString()
         };
     }
 
-    private void Emit(object value) {
+    private void Emit(object value, long? sampledAt = null) {
         var json = JsonSerializer.Serialize(new {
             source = "tray", session = _session, sequence = ++_sequence,
-            at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), @event = value
+            at = sampledAt ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), @event = value
         });
         _lines.Writer.TryWrite("activity " + json);
     }

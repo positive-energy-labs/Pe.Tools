@@ -27,7 +27,9 @@ const sample = z.strictObject({
   sequence: z.int().positive(),
   at: stamp,
   event: z.discriminatedUnion("kind", [
-    ...state.options,
+    foreground.extend({ lastInputMs: stamp }),
+    z.strictObject({ kind: z.literal("idle"), lastInputMs: stamp }),
+    z.strictObject({ kind: z.literal("locked") }),
     z.strictObject({ kind: z.literal("stop") }),
     z.strictObject({ kind: z.literal("gap") }),
   ]),
@@ -87,10 +89,20 @@ const same = (left: Span["event"], right: Span["event"]) =>
       left.title === right.title
     : left.kind === right.kind;
 
-/** Installed Host only. An unfinished span is stored as unknown on every sample, so even an
- * abrupt exit cannot turn the next boot into evidence about the intervening hours. */
+type Current = {
+  session: string;
+  sequence: number;
+  sampledAt: number;
+  since: number;
+  event: Span["event"];
+  idleFloor: number;
+  stored?: { key: string; row: Span };
+};
+
+/** The current window can outlive the last input by minutes. Only persist the supported
+ * portion. A crash, pause or lock then needs no retrospective edit to undo guessed work. */
 export class ActivityHistory {
-  #current?: { key: string; row: Span; sequence: number };
+  #current?: Current;
 
   constructor(
     private readonly db: PeDb,
@@ -119,44 +131,59 @@ export class ActivityHistory {
     const previous = this.#current;
     if (input.source === "revit") {
       if (
-        previous?.row.event.kind !== "foreground" ||
-        at < previous.row.at ||
-        at > previous.row.through + maxGapMs
+        previous?.event.kind !== "foreground" ||
+        previous.event.pid !== input.pid ||
+        previous.event.processStartMs !== input.processStartMs ||
+        at < previous.since ||
+        at > previous.sampledAt + maxGapMs
       )
         return;
       this.db.transaction("activity.focus", (tx) => append(tx, input, this.limit));
       return;
     }
-    const { event, sequence, session, source } = input;
-    const contiguous =
+    const { event: observed, sequence, session, source } = input;
+    const prior =
       previous &&
-      previous.row.session === input.session &&
+      previous.session === session &&
       sequence === previous.sequence + 1 &&
-      at >= previous.row.through &&
-      at - previous.row.through <= maxGapMs;
-    if (!contiguous || event.kind === "gap") this.disconnect();
-    if (event.kind === "gap") return;
-    if (event.kind === "stop") {
+      at >= previous.sampledAt &&
+      at - previous.sampledAt <= maxGapMs
+        ? previous
+        : undefined;
+    if (observed.kind === "gap") return this.disconnect();
+    if (observed.kind === "stop") {
       this.disconnect();
-      if (contiguous)
+      const last = prior?.stored;
+      if (last)
         this.db.transaction("activity.stop", (tx) =>
-          update(tx, previous.key, { ...previous.row, through: at, end: "ended" }),
+          update(tx, last.key, { ...last.row, end: "ended" }),
         );
       return;
     }
-    this.#current = this.db.transaction("activity.sample", (tx) => {
-      if (contiguous) {
-        if (same(previous.row.event, event)) {
-          const row = { ...previous.row, through: at };
-          if (update(tx, previous.key, row)) return { key: previous.key, row, sequence };
-        } else {
-          // The switch occurred somewhere between samples. Never charge that interval to either app.
-          update(tx, previous.key, { ...previous.row, end: "ended" });
-        }
-      }
-      const row: Span = { source, session, at, event, through: at, end: "unknown" };
-      return { key: append(tx, row, this.limit), row, sequence };
-    });
+    const { lastInputMs, ...event } =
+      observed.kind === "locked" ? { ...observed, lastInputMs: at } : observed;
+    if (lastInputMs > at) return this.disconnect();
+    const continuing = prior && same(prior.event, event);
+    // Keep this boundary across title/app switches, never across a lock, missed sample or restart.
+    const idleFloor =
+      prior?.event.kind === "foreground" ? Math.max(prior.idleFloor, lastInputMs) : at;
+    const since = continuing ? prior.since : event.kind === "idle" ? idleFloor : at;
+    const through = event.kind === "foreground" ? lastInputMs : at;
+    const current: Current = { session, sequence, sampledAt: at, event, since, idleFloor };
+    const last = prior?.stored;
+    if (continuing && last && through <= last.row.through) {
+      current.stored = last;
+    } else if (last || through >= since) {
+      current.stored = this.db.transaction("activity.sample", (tx) => {
+        if (!continuing && last) update(tx, last.key, { ...last.row, end: "ended" });
+        // A foreground switch with no subsequent input can fall entirely inside an idle break.
+        if (through < since) return;
+        const row: Span = { source, session, at: since, event, through, end: "unknown" };
+        if (continuing && last && update(tx, last.key, row)) return { key: last.key, row };
+        return { key: append(tx, row, this.limit), row };
+      });
+    }
+    this.#current = current;
   }
 }
 
