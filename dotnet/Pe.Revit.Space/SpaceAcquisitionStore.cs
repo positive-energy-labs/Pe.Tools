@@ -448,6 +448,8 @@ internal static partial class SpaceAcquisitionStore {
 
     internal static (PrimRow[] Rows, Tri[] Triangles) Place(LocalGeometry local, int sourceIndex, Transform transform, bool includeCurves) {
         if (local.Rows.Length == 0) return ([], []);
+        if (transform.IsIdentity && (includeCurves || !local.Rows.Any(r => r.Kind == PrimKind.Curve2D)))
+            return (sourceIndex == 0 ? local.Rows : local.Rows.Select(r => r with { Source = sourceIndex }).ToArray(), local.Triangles);
         var triangles = new Triangle3[local.Triangles.Length];
         for (var i = 0; i < triangles.Length; i++) triangles[i] = local.Triangles[i].AsTriangle();
         var placed = FrameOf(transform).PlaceRows(local.Rows, triangles, sourceIndex, PlacementPrecision.PackedFloat32, includeCurves);

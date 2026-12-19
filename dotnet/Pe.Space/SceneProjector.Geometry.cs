@@ -40,38 +40,58 @@ public static partial class SceneProjector {
         return Enumerable.Range(0, members.Count).Where(i => Find(i) != main).Select(i => members[i].Id).Distinct().ToList();
     }
 
-    /// <summary>Single triangle proximity and crop test shared by live acquisition budgeting (<c>Pe.Revit.Space.Scene</c>)
-    /// and PSC1 emission (<see cref="Project" />).</summary>
+    /// <summary>Single triangle proximity, clip, budget, and stream-write pass shared by <c>Scene.Write</c>,
+    /// <see cref="Project" />, and <see cref="CountSurvivingTriangles{T}" />.</summary>
+    internal static (int Count, Aabb Bounds, bool Cropped, bool BudgetHit) EmitRow<T>(
+        PrimRow row, IReadOnlyList<T> triangles, int offset, int length,
+        Aabb? crop, Bvh<Triangle3>? proximity, SceneFocusIndex focusIndex, SceneFocusIndex runIndex,
+        bool hasRuns, double padding, bool isFocus, bool clip, int remainingBudget,
+        BinaryWriter? writer, Action check
+    ) where T : struct, ITriangle {
+        if (crop is { } region && !row.Box.Overlaps(region)) return (0, Aabb.Empty, true, false);
+        var cropped = clip && crop is { } clipBox && !BoxContains(clipBox, row.Box);
+        var containsMask = !isFocus && proximity is not null
+            ? ContainingBodyMask(row, triangles, offset, length, focusIndex) : null;
+        var count = 0;
+        var bounds = Aabb.Empty;
+        bool Take(Vector3 a, Vector3 b, Vector3 c) {
+            if (count >= remainingBudget) return false;
+            if (writer is not null) {
+                writer.Write(a.X); writer.Write(a.Y); writer.Write(a.Z);
+                writer.Write(b.X); writer.Write(b.Y); writer.Write(b.Z);
+                writer.Write(c.X); writer.Write(c.Y); writer.Write(c.Z);
+            }
+            bounds = bounds.Union(TriBox(a, b, c));
+            count++;
+            return true;
+        }
+        for (var i = 0; i < length; i++) {
+            if ((i & 255) == 0) check();
+            var t = triangles[offset + i].AsTriangle();
+            var pa = Triangle3.Pack(t.A); var pb = Triangle3.Pack(t.B); var pc = Triangle3.Pack(t.C);
+            var contains = containsMask is not null && containsMask[i];
+            if (!isFocus && !PassesContextProximity(pa, pb, pc, contains, proximity, runIndex, hasRuns, padding)) continue;
+            if (clip && crop is { } box) {
+                if (isFocus && !BoxContains(box, TriBox(pa, pb, pc))) cropped = true;
+                foreach (var c in ClipTriangle(pa, pb, pc, box))
+                    if (!Take(c.A, c.B, c.C)) return (count, bounds, cropped, true);
+            } else if (!Take(pa, pb, pc)) {
+                return (count, bounds, cropped, true);
+            }
+        }
+        return (count, bounds, cropped || count == 0, false);
+    }
+
     internal static int CountSurvivingTriangles<T>(
-        IReadOnlyList<PrimRow> rows,
-        IReadOnlyList<T> triangles,
-        Aabb? crop,
-        Bvh<Triangle3>? proximity,
-        SceneFocusIndex focusIndex,
-        SceneFocusIndex runIndex,
-        bool hasRuns,
-        double padding
+        IReadOnlyList<PrimRow> rows, IReadOnlyList<T> triangles, Aabb? crop, Bvh<Triangle3>? proximity,
+        SceneFocusIndex focusIndex, SceneFocusIndex runIndex, bool hasRuns, double padding
     ) where T : struct, ITriangle {
         var count = 0;
         var offset = 0;
         foreach (var row in rows) {
-            var end = offset + row.Triangles;
-            if (crop is null || row.Box.Overlaps(crop.Value)) {
-                var containsMask = proximity is not null
-                    ? ContainingBodyMask(row, triangles, offset, row.Triangles, focusIndex)
-                    : null;
-                for (var i = offset; i < end; i++) {
-                    var t = triangles[i].AsTriangle();
-                    var pa = Triangle3.Pack(t.A);
-                    var pb = Triangle3.Pack(t.B);
-                    var pc = Triangle3.Pack(t.C);
-                    var contains = containsMask is not null && containsMask[i - offset];
-                    if (!PassesContextProximity(pa, pb, pc, contains, proximity, runIndex, hasRuns, padding)) continue;
-                    if (proximity is null && crop is { } box && !TriBox(pa, pb, pc).Overlaps(box)) continue;
-                    count++;
-                }
-            }
-            offset = end;
+            count += EmitRow(row, triangles, offset, row.Triangles, crop, proximity, focusIndex, runIndex,
+                hasRuns, padding, isFocus: false, clip: proximity is null, int.MaxValue, null, static () => { }).Count;
+            offset += row.Triangles;
         }
         return count;
     }
@@ -167,7 +187,7 @@ public static partial class SceneProjector {
         Math.Min(a.X, Math.Min(b.X, c.X)), Math.Min(a.Y, Math.Min(b.Y, c.Y)), Math.Min(a.Z, Math.Min(b.Z, c.Z)),
         Math.Max(a.X, Math.Max(b.X, c.X)), Math.Max(a.Y, Math.Max(b.Y, c.Y)), Math.Max(a.Z, Math.Max(b.Z, c.Z)));
 
-    private static IEnumerable<(Vector3 A, Vector3 B, Vector3 C)> ClipTriangle(Vector3 a, Vector3 b, Vector3 c, Aabb bounds) {
+    internal static IEnumerable<(Vector3 A, Vector3 B, Vector3 C)> ClipTriangle(Vector3 a, Vector3 b, Vector3 c, Aabb bounds) {
         var box = TriBox(a, b, c);
         if (!box.Overlaps(bounds)) yield break;
         if (box.MinX >= bounds.MinX && box.MaxX <= bounds.MaxX

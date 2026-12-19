@@ -4,30 +4,12 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Space;
 
-/// <summary>Outcome of native spatial capture (<see cref="Scene.Capture" />).
-/// Carries immutable evidence (<see cref="Export" />) and a bounded <see cref="Artifact" /> receipt;
-/// NO unused PSC1 picture is drawn or retained during capture.</summary>
+/// <summary>Outcome of native spatial capture (<see cref="Scene.Capture" />).</summary>
 public sealed class SceneCaptureResult {
-    internal SceneCaptureResult(
-        SceneArtifact artifact, SpaceSnapshot.Export export, SceneReplayRequest replayRequest,
-        IReadOnlyDictionary<Placement, SceneSourceRead> sourceReads, SceneWork work, SceneCompleteness completeness,
-        IReadOnlyList<long> requestedElementIds, IReadOnlyList<SceneUnavailableElement> extraUnavailable,
-        GeometryCost? geometryCost, bool reused, SearchedRegion? searchedRegion
-    ) => (this.Artifact, this.Export, this.ReplayRequest, this.SourceReads, this.Work, this.Completeness,
-            this.RequestedElementIds, this.ExtraUnavailable, this.GeometryCost, this.Reused, this.SearchedRegion) =
-        (artifact, export, replayRequest, sourceReads, work, completeness, requestedElementIds, extraUnavailable, geometryCost, reused, searchedRegion);
-
+    internal SceneCaptureResult(SceneArtifact artifact, SpaceSnapshot.Export export, SceneWork work) => (this.Artifact, this.Export, this.Work) = (artifact, export, work);
     public SceneArtifact Artifact { get; }
     internal SpaceSnapshot.Export Export { get; }
-    internal SceneReplayRequest ReplayRequest { get; }
-    internal IReadOnlyDictionary<Placement, SceneSourceRead> SourceReads { get; }
     internal SceneWork Work { get; }
-    internal SceneCompleteness Completeness { get; }
-    internal IReadOnlyList<long> RequestedElementIds { get; }
-    internal IReadOnlyList<SceneUnavailableElement> ExtraUnavailable { get; }
-    internal GeometryCost? GeometryCost { get; }
-    internal bool Reused { get; }
-    internal SearchedRegion? SearchedRegion { get; }
 }
 
 /// <summary>Bounded native evidence capture for <c>revit.detail.space-scene</c>.
@@ -37,23 +19,11 @@ public static class Scene {
     /// and stages <c>snapshot.json</c> + chunks for every retainable capture outside a transaction.
     /// Does NOT project or encode a PSC1 picture.</summary>
     public static SceneCaptureResult Capture(
-        Document document,
-        SceneRequest request,
-        System.Threading.CancellationToken cancellationToken = default,
-        SpaceStaging? staging = null
-    ) => Capture(document, request, cancellationToken, staging, onRecorded: null);
-
-    internal static SceneCaptureResult Capture(
-        Document document,
-        SceneRequest request,
-        System.Threading.CancellationToken cancellationToken,
-        SpaceStaging? staging,
-        Action<ObservationKey>? onRecorded,
-        bool encodeChunks = true
+        Document document, SceneRequest request, System.Threading.CancellationToken cancellationToken = default, SpaceStaging? staging = null
     ) {
         if (request.YieldOnLimit || request.Resume is not null)
             throw new ArgumentException("Only a staged scene read can yield.");
-        return Read(document, request, cancellationToken, staging, onRecorded, new SceneAcquisition(), encodeChunks).Capture!;
+        return Read(document, request, cancellationToken, staging, null, new SceneAcquisition()).Capture!;
     }
 
     /// <summary>Single direct picture read: projects PSC1 directly in Revit into private staging (no snapshot or geometry chunks).</summary>
@@ -88,9 +58,9 @@ public static class Scene {
         }
     }
 
-    private static (SceneArtifact Artifact, SceneCaptureResult? Capture) Read(
+    private static (SceneArtifact Artifact, SceneCaptureResult? Capture, SceneMetadata? Metadata) Read(
         Document document, SceneRequest request, System.Threading.CancellationToken cancellationToken,
-        SpaceStaging? staging, Action<ObservationKey>? onRecorded, SceneAcquisition plan, bool encodeChunks = true
+        SpaceStaging? staging, Action<ObservationKey>? onRecorded, SceneAcquisition plan, Stream? vertices = null
     ) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         if (request.MaxTriangles is < SceneReplayRequest.MinTriangles or > SceneReplayRequest.MaxAllowedTriangles)
@@ -157,6 +127,14 @@ public static class Scene {
         var sessionHits = 0;
         var reads = plan.Reads;
         var prefix = new SpaceAcquisitionStore.ReplayPrefix();
+        var preloaded = request.Resume is null ? new Dictionary<(Placement, long), Element>() : null;
+        using var writer = vertices is not null ? new BinaryWriter(vertices, System.Text.Encoding.UTF8, leaveOpen: true) : null;
+        var sceneElements = writer is not null ? new List<SceneElement>() : null;
+        var focusOutcomes = writer is not null ? new List<FocusOutcome>() : null;
+        var writtenTris = 0;
+        var writtenBounds = Aabb.Empty;
+        var omitted = 0;
+        IReadOnlyList<long> detached = [];
         void Cut(Partition partition) {
             var r = reads[partition.Placement];
             reads[partition.Placement] = r with { CutByBound = r.CutByBound + 1 };
@@ -195,6 +173,66 @@ public static class Scene {
                 approx, catId, role, run, box));
         }
 
+        void RecordFocusOutcome(Partition p, Element e, bool emittedAny, bool cropped) {
+            var subject = new SubjectExclusion(p.DocumentKey, p.Placement, e.UniqueId);
+            if (!emittedAny || cropped) {
+                var reason = emittedAny
+                    ? "Focus element was partially cropped by the requested bounds."
+                    : "Focus element lay outside the requested bounds and was completely cropped.";
+                focusOutcomes!.Add(new FocusOutcome(subject, FocusOutcomeKind.Cropped, reason));
+                extraUnavailable.Add(new SceneUnavailableElement(e.Id.Value(), e.UniqueId, e.Category?.Name, reason));
+                p.Outcomes.Add(new Acquisition(p.Placement, e.UniqueId, AcquisitionOutcome.Partial, AcquisitionReason.Unsupported));
+            } else focusOutcomes!.Add(new FocusOutcome(subject, FocusOutcomeKind.Drawn));
+        }
+
+        void EmitPrimitive(Partition partition, Element element, Aabb bounds, SceneRun? run, SceneOrientedBox? box, bool isFocus) {
+            if (plan.Crop is { } region && !bounds.Overlaps(region)) {
+                if (isFocus) RecordFocusOutcome(partition, element, false, true);
+                return;
+            }
+            if (run is null && box is null) box = SceneProjector.OverviewBox(bounds);
+            if (run is null && box is { Frame: SceneBoxFrame.Bounds } && (!isFocus || overview))
+                extraUnavailable.Add(new SceneUnavailableElement(element.Id.Value(), element.UniqueId, element.Category?.Name,
+                    isFocus ? "Overview uses bounding box; native family geometry is not acquired." : "Overview uses bounding box; native geometry is not acquired."));
+            var repBounds = run is not null ? run.Bounds() : box!.Bounds();
+            if (isFocus) RecordFocusOutcome(partition, element, true, plan.Crop is { } clip && !SceneProjector.BoxContains(clip, repBounds));
+            var catId = element.Category?.Id.Value();
+            var row = new PrimRow(partition.Source, element.Id.Value(), element.UniqueId, element.Category?.Name ?? "<none>",
+                PrimKind.Element, repBounds, 0, HeightRole: HeightRoles.Of(catId, element is ImportInstance));
+            sceneElements!.Add(new SceneElement(partition.HandleFor(row), writtenTris * 3, 0, repBounds, isFocus,
+                catId, run is null ? SceneRepresentation.OrientedBox : SceneRepresentation.Run, run, box));
+            writtenBounds = writtenBounds.Union(repBounds);
+        }
+
+        void EmitMesh(Partition partition, Element element, SpaceAcquisitionStore.CapturedGeometry captured, bool isFocus) {
+            var emittedAny = false;
+            var cropped = false;
+            var catId = element.Category?.Id.Value();
+            var clip = isFocus ? request.Bounds is not null : plan.Proximity is null;
+            var offset = 0;
+            foreach (var row in captured.Rows) {
+                var (count, rowBounds, rowCropped, budgetHit) = SceneProjector.EmitRow(row, captured.Triangles, offset,
+                    row.Triangles, plan.Crop, plan.Proximity, plan.FocusIndex, plan.RunIndex, !plan.RunIndex.IsEmpty,
+                    effectivePadding, isFocus, clip, Math.Max(0, request.MaxTriangles - writtenTris), writer, budget.Check);
+                if (budgetHit) {
+                    if (isFocus) throw new ArgumentException("Selected mesh exceeds maxTriangles; narrow focus or raise the budget.");
+                    omitted++; plan.Limit ??= "output-budget"; Cut(partition);
+                    partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
+                }
+                if (rowCropped) cropped = true;
+                if (count > 0) {
+                    emittedAny = true;
+                    sceneElements!.Add(new SceneElement(partition.HandleFor(row), writtenTris * 3, count * 3, rowBounds,
+                        isFocus, catId, SceneRepresentation.Mesh, null));
+                    writtenBounds = writtenBounds.Union(rowBounds);
+                    writtenTris += count;
+                }
+                if (budgetHit) break;
+                offset += row.Triangles;
+            }
+            if (isFocus) RecordFocusOutcome(partition, element, emittedAny, cropped);
+        }
+
         var focusGeometryCalls = 0;
         void Plan() {
             plan.Levels = Timed("levels", () => Levels.Read(document, cancellationToken));
@@ -213,8 +251,10 @@ public static class Scene {
             void ResolveFocus(Partition source, string uid) {
                 var el = source.Doc.GetElement(uid);
                 if (el is null) {
-                    focusReadings.Add(new FocusReading(new SubjectExclusion(source.DocumentKey, source.Placement, uid), FocusReadingStatus.ConfirmedAbsent));
+                    var subject = new SubjectExclusion(source.DocumentKey, source.Placement, uid);
+                    focusReadings.Add(new FocusReading(subject, FocusReadingStatus.ConfirmedAbsent));
                     extraUnavailable.Add(new SceneUnavailableElement(0, uid, null, "Element is absent from this document."));
+                    focusOutcomes?.Add(new FocusOutcome(subject, FocusOutcomeKind.ConfirmedAbsent, "Requested focus subject was confirmed absent at this model state."));
                 } else AddFocusElement(source, el);
             }
 
@@ -246,9 +286,15 @@ public static class Scene {
                 var run = ReadRun(element, source.Transform);
                 if (run is not null) box = run.Bounds();
                 var searchBox = box.Expand(effectivePadding);
-                // Always plan axis-aligned search boxes so every partition searches the exact box recorded in its search.
-                plannedMembers.Add((element.Id.Value(), box, searchBox, searchBox.Corners()));
+                // Snapshot captures plan axis-aligned boxes matching SpaceSearch; direct pictures keep oriented run reach.
+                var reachCorners = request.Picture && run is not null
+                    ? SceneProjector.RunReachCorners(run, effectivePadding).Select(v => new XYZ(v.X, v.Y, v.Z)).ToArray()
+                    : searchBox.Corners();
+                plannedMembers.Add((element.Id.Value(), box, searchBox, reachCorners));
             }
+            detached = request.Bounds is null && writer is not null
+                ? SceneProjector.FindDetached(plannedMembers.Select(m => (m.Id, m.Box)).ToList(), effectivePadding)
+                : [];
             var plannedBound = request.Bounds ?? plannedMembers.Select(m => m.SearchBox).Aggregate(Aabb.Empty, SpatialBounds.Union);
             var plannedReach = request.Bounds is { } explicitPlan
                 ? new List<XYZ[]> { explicitPlan.Corners() }
@@ -270,6 +316,7 @@ public static class Scene {
             var focusMeshTris = new List<Triangle3>();
             var focusBoxes = new List<Aabb>();
             var focusRunBoxes = new List<Aabb>();
+            var focusEmits = writer is not null ? new List<(Partition Source, Element Element, Aabb Bounds, SceneRun? Run, SceneOrientedBox? Box, SpaceAcquisitionStore.CapturedGeometry? Mesh)>() : null;
             // 1. Acquire focus elements and record FocusReadings.
             var drawnFocusCount = 0;
             foreach (var (source, element) in resolvedFocusElements) {
@@ -280,6 +327,7 @@ public static class Scene {
                     focusReadings.Add(new FocusReading(subject, FocusReadingStatus.Present, source.SceneBounds(element)));
                     extraUnavailable.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name,
                         "Element has no supported visible scene representation."));
+                    focusOutcomes?.Add(new FocusOutcome(subject, FocusOutcomeKind.Failed, "Element has no supported visible scene representation."));
                     continue;
                 }
                 var bounds = source.SceneBounds(element);
@@ -291,6 +339,7 @@ public static class Scene {
                     focusSubjects.Add(subject);
                     focusBoxes.Add(repBounds);
                     focusRunBoxes.Add(repBounds);
+                    focusEmits?.Add((source, element, repBounds, run, null, null));
                     drawnFocusCount++;
                     continue;
                 }
@@ -301,6 +350,7 @@ public static class Scene {
                         focusReadings.Add(new FocusReading(subject, FocusReadingStatus.Present, frameBounds));
                         focusSubjects.Add(subject);
                         focusBoxes.Add(frameBounds);
+                        focusEmits?.Add((source, element, frameBounds, null, frame, null));
                         drawnFocusCount++;
                         continue;
                     }
@@ -308,6 +358,7 @@ public static class Scene {
                 if (overview) {
                     focusReadings.Add(new FocusReading(subject, FocusReadingStatus.Present, null));
                     extraUnavailable.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name, "Overview: no bounding box available."));
+                    focusOutcomes?.Add(new FocusOutcome(subject, FocusOutcomeKind.Failed, "Overview: no bounding box available."));
                     continue;
                 }
                 SpaceAcquisitionStore.CapturedGeometry captured;
@@ -318,6 +369,7 @@ public static class Scene {
                 if (captured.Rows.Length == 0) {
                     focusReadings.Add(new FocusReading(subject, FocusReadingStatus.Present, bounds));
                     extraUnavailable.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name, "No visible mesh was produced at Medium or Fine detail."));
+                    focusOutcomes?.Add(new FocusOutcome(subject, FocusOutcomeKind.Failed, "No visible mesh was produced at Medium or Fine detail."));
                     continue;
                 }
                 if (focusCount + captured.Triangles.Length > request.MaxTriangles)
@@ -330,6 +382,7 @@ public static class Scene {
                 }
                 focusReadings.Add(new FocusReading(subject, FocusReadingStatus.Present, elBox.MinX <= elBox.MaxX ? elBox : bounds));
                 focusSubjects.Add(subject);
+                focusEmits?.Add((source, element, elBox.MinX <= elBox.MaxX ? elBox : bounds ?? Aabb.Empty, null, null, captured));
                 foreach (var t in captured.Triangles) focusMeshTris.Add(t.AsTriangle());
                 drawnFocusCount++;
             }
@@ -357,6 +410,13 @@ public static class Scene {
                 ? Bvh<Triangle3>.Build(focusMeshTris.ToArray())
                 : null;
             plan.ProjectedTriangles = plan.FocusTriangles = focusCount;
+            if (focusEmits is not null) {
+                foreach (var f in focusEmits) {
+                    if (f.Mesh is not null) EmitMesh(f.Source, f.Element, f.Mesh, isFocus: true);
+                    else EmitPrimitive(f.Source, f.Element, f.Bounds, f.Run, f.Box, isFocus: true);
+                }
+                plan.ProjectedTriangles = writtenTris;
+            }
 
             // Inventory every loaded placement before spending context budget. Only ids and managed
             // values cross the yield, in collector order for overview and proximity order for meshes.
@@ -380,6 +440,7 @@ public static class Scene {
                             continue;
                         }
                         if (!overview) kept++;
+                        preloaded![(p.Placement, id)] = element;
                         members.Add(new(p.Placement, p.Source, id, element.UniqueId, bounds));
                     }
                     reads.Add(p.Placement, new SceneSourceRead(read.Counted, kept, read.Excluded, read.RejectedAfterLoad,
@@ -414,7 +475,9 @@ public static class Scene {
                 var member = cursor.Next(cancellationToken);
                 visited[member.Placement] = visited.GetValueOrDefault(member.Placement) + 1;
                 var partition = partitions[member.Placement];
-                var element = partition.Doc.GetElement(member.ElementId.ToElementId());
+                var element = preloaded is not null && preloaded.TryGetValue((member.Placement, member.ElementId), out var cachedEl)
+                    ? cachedEl
+                    : partition.Doc.GetElement(member.ElementId.ToElementId());
                 if (element is null || element.UniqueId != member.UniqueId)
                     throw new InvalidOperationException("Scene member changed. Start a new capture.");
                 if (overview) {
@@ -430,6 +493,7 @@ public static class Scene {
                     var r = reads[partition.Placement];
                     reads[partition.Placement] = r with { Kept = r.Kept + 1 };
                     RecordPrimitive(partition, element, ovBox, ovRun, null);
+                    if (writer is not null) EmitPrimitive(partition, element, ovBox, ovRun, null, isFocus: false);
                     if (ovHit) sessionHits++;
                     else budget.RecordSliceMiss(started, ovCached);
                     continue;
@@ -440,6 +504,10 @@ public static class Scene {
                     if (captured.Acquisition.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed) {
                         plan.Limit ??= "missing-geometry";
                         Cut(partition);
+                        omitted++;
+                    } else if (writer is not null) {
+                        EmitMesh(partition, element, captured, isFocus: false);
+                        plan.ProjectedTriangles = writtenTris;
                     } else {
                         plan.ProjectedTriangles += SceneProjector.CountSurvivingTriangles(captured.Rows, captured.Triangles,
                             crop, plan.Proximity, plan.FocusIndex, plan.RunIndex, !plan.RunIndex.IsEmpty, effectivePadding);
@@ -506,6 +574,11 @@ public static class Scene {
                 }
             }
 
+            if (writer is not null && sceneElements!.Count == 0)
+                throw limit is not null
+                    ? new InvalidOperationException($"Scene acquisition stopped ({limit}) before a representation could be published.")
+                    : new ArgumentException("No representation fits this scope and triangle budget.");
+
             // The ledger snapshot is needed only for a sealed capture. Do not copy all prior
             // tessellation identities into every progress report.
             if (yielding) world.Acquisition = null;
@@ -519,8 +592,8 @@ public static class Scene {
                 var remaining = world.Partitions.Where(p => cursor.RemainingAt(p.Placement) > 0)
                     .Select(p => new CoverageGap(p.Placement, null, CoverageReason.Deferred, cursor.RemainingAt(p.Placement)));
                 evidence = evidence with { Coverage = SpaceCoverage.CollapseDeferrals(evidence.Coverage.Concat(remaining)) };
-            } else {
-                export = Timed("snapshot", () => SpaceSnapshot.Build(world, evidence, levels, searches, focusReadings, encodeChunks));
+            } else if (staging is not null || writer is null) {
+                export = Timed("snapshot", () => SpaceSnapshot.Build(world, evidence, levels, searches, focusReadings));
                 stagingStart = clock.Elapsed.TotalMilliseconds;
             }
             if (export is not null && staging is not null && !document.IsModifiable) {
@@ -543,8 +616,24 @@ public static class Scene {
                 budget.Slice.LongestHoldMilliseconds, budget.Slice.CumulativeHoldMilliseconds, budget.Slice.HoldCount,
                 basisValidations, ledgerTouches, sessionHits);
 
-            var completeness = SceneCompleteness.From(evidence, deferred, plan.Limited, limit,
+            var completeness = SceneCompleteness.From(evidence, deferred, plan.Limited, limit, focusOutcomes,
                 exactDetail: detail != SpaceDetail.Outline);
+            if (writer is not null) {
+                var sceneSources = evidence.Sources.Select(src => {
+                    var p = world.Partitions.FirstOrDefault(part => part.Placement == src.Placement);
+                    var unread = world.Unread.FirstOrDefault(u => u.PlacementChainUniqueId == src.Placement.LinkUniqueId);
+                    return new SceneSource(src.Placement, src.DocumentKey ?? "", p?.LinkInstanceId ?? unread?.LinkInstanceId,
+                        src.ToHost, src.Availability, p?.Doc.Title ?? unread?.Name ?? "",
+                        p is not null && reads.TryGetValue(p.Placement, out var r) ? r : null,
+                        p is null ? null : PeDocumentIdentity.SourceOf(p.Doc).Value);
+                }).ToList();
+                return (null!, null, new SceneMetadata(SceneProjector.Format, evidence, crop ?? writtenBounds, writtenTris,
+                    sceneElements!, plan.RequestedIds, omitted, sceneSources,
+                    context == SceneContextRepresentation.None ? "focus" : "context",
+                    extraUnavailable, work, completeness, detached, levels) {
+                    RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = effectivePadding
+                });
+            }
             var totalElements = export?.Snapshot.Sources.Sum(s => s.Elements.Count) ?? world.Partitions.Sum(p => p.Captured.Count);
             var levelReceipt = new SceneLevelReceipt(
                 levels.Planes.Sum(p => p.Members.Count), levels.Planes.Count,
@@ -568,77 +657,25 @@ public static class Scene {
                     reads.GetValueOrDefault(o.Placement)?.Counted ?? 0, visited.GetValueOrDefault(o.Placement),
                     cursor.RemainingAt(o.Placement))).ToArray()
             };
-            if (export is null) return (artifact, null);
-            var replayRequest = new SceneReplayRequest(focusSubjects, requestedPadding, context, request.MaxTriangles, request.Bounds);
-            return (artifact, new SceneCaptureResult(artifact, export, replayRequest, reads, work, completeness,
-                plan.RequestedIds, extraUnavailable, evidence.GeometryCost, evidence.Reused, evidence.SearchedRegion));
+            if (export is null) return (artifact, null, null);
+            return (artifact, new SceneCaptureResult(artifact, export, work), null);
         } finally {
             apiHold.Dispose();
             oriented.Meshes.Entries.Clear();
         }
     }
 
-    /// <summary>Captures native evidence and projects through <see cref="SceneProjector" />: the direct picture read
-    /// (<see cref="WritePicture" />) and in-process Revit tests. Staged reads call <see cref="ReadSlice" />.</summary>
-    public static SceneMetadata Write(
-        Document document,
-        SceneRequest request,
-        Stream vertices,
-        System.Threading.CancellationToken cancellationToken = default,
-        SpaceStaging? staging = null
-    ) => Write(document, request, vertices, cancellationToken, staging, onRecorded: null);
+    /// <summary>Single-pass direct picture write: captures native evidence and emits PSC1 vertices directly
+    /// without staging snapshot/chunks or running a second projection pass (<see cref="WritePicture" /> and Revit tests).</summary>
+    public static SceneMetadata Write(Document document, SceneRequest request, Stream vertices,
+        System.Threading.CancellationToken cancellationToken = default, SpaceStaging? staging = null) =>
+        Write(document, request, vertices, cancellationToken, staging, onRecorded: null);
 
-    internal static SceneMetadata Write(
-        Document document,
-        SceneRequest request,
-        Stream vertices,
-        System.Threading.CancellationToken cancellationToken,
-        SpaceStaging? staging,
-        Action<ObservationKey>? onRecorded
-    ) {
-        var capture = Capture(document, request, cancellationToken, staging, onRecorded, encodeChunks: staging is not null);
-        var export = capture.Export;
-        IReadOnlyDictionary<string, DecodedGeometryChunk> decodedChunks;
-        if (export.InMemoryChunks is { } inMemory) {
-            decodedChunks = inMemory;
-        } else {
-            var decodedMap = new Dictionary<string, DecodedGeometryChunk>(export.Chunks.Count, StringComparer.OrdinalIgnoreCase);
-            foreach (var chunk in export.Chunks) {
-                if (SpaceGeometryChunkCodec.TryDecodeVerified(chunk.Bytes, chunk.Ref, out var decoded, out _) && decoded is not null)
-                    decodedMap[chunk.Ref.Sha256] = decoded;
-            }
-            decodedChunks = decodedMap;
-        }
-        var basis = export.Snapshot.Basis;
-        var detail = request.ContextRepresentation == SceneContextRepresentation.Overview ? SpaceDetail.Outline : SpaceDetail.Mesh;
-        var coverAsk = new CoverageAsk(
-            basis,
-            Aabb.Empty,
-            detail,
-            new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], detail != SpaceDetail.Outline),
-            Boxes: [],
-            AllowDisclosedOmissions: true);
-        var coverage = SpaceCoverage.Cover(basis, export.Snapshot.SearchedBoxes(), coverAsk).Covered!;
-        var projected = SceneProjector.Project(export.Snapshot, decodedChunks, capture.ReplayRequest, coverage, vertices, cancellationToken);
-        var m = projected.Metadata;
-        var sources = m.Sources.Select(s => capture.SourceReads.TryGetValue(s.Placement, out var r) ? s with { Read = r } : s).ToList();
-        var unavailable = capture.ExtraUnavailable.Concat(m.UnavailableElements).ToList();
-        var mergedCompleteness = capture.Completeness.Complete ? m.Completeness : capture.Completeness;
-        var evidence = m.Evidence with {
-            GeometryCost = capture.GeometryCost,
-            Reused = capture.Reused,
-            SearchedRegion = request.Bounds is not null && !request.FocusOnly && request.ContextRepresentation == SceneContextRepresentation.Meshes
-                ? capture.SearchedRegion
-                : null
-        };
-        return m with {
-            Evidence = evidence,
-            RequestedElementIds = capture.RequestedElementIds,
-            Sources = sources,
-            UnavailableElements = unavailable,
-            Work = capture.Work,
-            Completeness = mergedCompleteness
-        };
+    internal static SceneMetadata Write(Document document, SceneRequest request, Stream vertices,
+        System.Threading.CancellationToken cancellationToken, SpaceStaging? staging, Action<ObservationKey>? onRecorded) {
+        if (request.YieldOnLimit || request.Resume is not null)
+            throw new ArgumentException("Only a staged scene read can yield.");
+        return Read(document, request, cancellationToken, staging, onRecorded, new SceneAcquisition(), vertices).Metadata!;
     }
 
     internal static SceneRun? ReadRun(Element element, Transform transform) => Oriented.Run(element, transform);

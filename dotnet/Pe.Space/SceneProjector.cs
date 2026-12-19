@@ -270,76 +270,28 @@ public static partial class SceneProjector {
         void EmitMesh(PlacedSourceSnapshot src, PlacedElementRef el, PrimRow row, Triangle3[] source, bool isFocus) {
             FocusTracker? tracker = isFocus && trackerByKey.TryGetValue((src.Placement, el.SubjectUniqueId), out var t) ? t : null;
             var added = ProposalWorld.IsAddedShape(el);
-            if (crop is { } region && !row.Box.Overlaps(region)) {
-                if (tracker is not null) tracker.Cropped = true;
-                return;
+            var (count, bounds, cropped, budgetHit) = EmitRow(row, source, 0, source.Length, crop, proximity, focusIndex,
+                runIndex, focusRuns.Count > 0, effectivePadding, isFocus, clip: isFocus || proximity is null,
+                Math.Max(0, request.MaxTriangles - triangles), writer, cancellation.ThrowIfCancellationRequested);
+            if (budgetHit) {
+                if (isFocus) throw new ArgumentException("Selected mesh exceeds maxTriangles; narrow focus or raise the budget.");
+                // Proposed geometry is what an alternative's picture is about: draw it whole or refuse by edit id.
+                if (el.Proposal is { } proposal) throw new ProposalBudgetException([proposal]);
+                omitted++;
+                limit ??= "output-budget";
+                AddOmission(src.Placement, el.SubjectUniqueId, CoverageReason.Deferred);
+                acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
             }
-            if (tracker is not null && crop is { } clipBox && !BoxContains(clipBox, row.Box))
-                tracker.Cropped = true;
-
-            var containsMask = !isFocus && proximity is not null
-                ? ContainingBodyMask(row, source, 0, source.Length, focusIndex)
-                : null;
-            var kept = new List<Triangle3>(source.Length);
-            var bounds = Aabb.Empty;
-            var stopped = false;
-
-            for (var i = 0; i < source.Length; i++) {
-                if ((i & 255) == 0) cancellation.ThrowIfCancellationRequested();
-                var tri = source[i];
-                var pa = Triangle3.Pack(tri.A);
-                var pb = Triangle3.Pack(tri.B);
-                var pc = Triangle3.Pack(tri.C);
-                var contains = containsMask is not null && containsMask[i];
-                if (!isFocus && !PassesContextProximity(pa, pb, pc, contains, proximity, runIndex, focusRuns.Count > 0, effectivePadding))
-                    continue;
-
-                if ((isFocus || proximity is null) && crop is { } box) {
-                    var triBox = TriBox(pa, pb, pc);
-                    if (tracker is not null && !BoxContains(box, triBox)) tracker.Cropped = true;
-                    foreach (var clipped in ClipTriangle(pa, pb, pc, box)) {
-                        if (!Take(clipped.A, clipped.B, clipped.C)) break;
-                    }
-                } else if (!Take(pa, pb, pc)) {
-                    break;
-                }
-                if (stopped) break;
-            }
-
-            if (kept.Count == 0) {
-                if (tracker is not null) tracker.Cropped = true;
-                return;
-            }
+            if (tracker is not null && cropped) tracker.Cropped = true;
+            if (count == 0) return;
             if (tracker is not null) tracker.EmittedAny = true;
-            elements.Add(new SceneElement(HandleFor(src, row), triangles * 3, kept.Count * 3, bounds, isFocus,
+            elements.Add(new SceneElement(HandleFor(src, row), triangles * 3, count * 3, bounds, isFocus,
                 el.CategoryId, SceneRepresentation.Mesh, null));
-            foreach (var tri in kept) {
-                writer.Write((float)tri.A.X); writer.Write((float)tri.A.Y); writer.Write((float)tri.A.Z);
-                writer.Write((float)tri.B.X); writer.Write((float)tri.B.Y); writer.Write((float)tri.B.Z);
-                writer.Write((float)tri.C.X); writer.Write((float)tri.C.Y); writer.Write((float)tri.C.Z);
-            }
             writtenBounds = writtenBounds.Union(bounds);
-            triangles += kept.Count;
+            triangles += count;
             extractedElements++;
-            extractedTriangles += kept.Count;
+            extractedTriangles += count;
             if (!added) acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None));
-
-            bool Take(Vector3 a, Vector3 b, Vector3 c) {
-                if (triangles + kept.Count >= request.MaxTriangles) {
-                    if (isFocus) throw new ArgumentException("Selected mesh exceeds maxTriangles; narrow focus or raise the budget.");
-                    // Proposed geometry is what an alternative's picture is about: draw it whole or refuse by edit id.
-                    if (el.Proposal is { } proposal) throw new ProposalBudgetException([proposal]);
-                    omitted++;
-                    limit ??= "output-budget";
-                    AddOmission(src.Placement, el.SubjectUniqueId, CoverageReason.Deferred);
-                    acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
-                    stopped = true;
-                    return false;
-                }
-                kept.Add(Triangle3.FromPacked(a, b, c, row.Source));
-                bounds = bounds.Union(TriBox(a, b, c));
-                return true;
-            }
         }
 
         void EmitPrimitive(PlacedSourceSnapshot src, PlacedElementRef el, Aabb bounds, SceneRun? run, SceneOrientedBox? box, bool isFocus) {
@@ -586,7 +538,7 @@ public static partial class SceneProjector {
         return new SceneProjectionResult(metadata, omissions, focusOutcomes, truncated, completeness.LimitReason);
     }
 
-    private static bool BoxContains(Aabb outer, Aabb inner) {
+    internal static bool BoxContains(Aabb outer, Aabb inner) {
         const double eps = 1e-4;
         return inner.MinX >= outer.MinX - eps && inner.MaxX <= outer.MaxX + eps
             && inner.MinY >= outer.MinY - eps && inner.MaxY <= outer.MaxY + eps

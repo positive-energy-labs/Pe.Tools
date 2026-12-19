@@ -121,7 +121,11 @@ function primitiveOf(e: Psc1Metadata["elements"][number]): ScenePrimitive | unde
   return { kind: "run", bounds: e.bounds, run: r };
 }
 
-export function decodeScene(buffer: ArrayBuffer): { metadata: Psc1Metadata; meshes: SceneMeshes } {
+export function decodeScene(buffer: ArrayBuffer): {
+  metadata: Psc1Metadata;
+  metadataBytes: number;
+  meshes: SceneMeshes;
+} {
   const view = new DataView(buffer);
   if (buffer.byteLength < 8 || view.getUint32(0, true) !== MAGIC)
     throw Error("Not a PSC1 scene artifact");
@@ -207,6 +211,8 @@ export function decodeScene(buffer: ArrayBuffer): { metadata: Psc1Metadata; mesh
   if (nextVertex !== metadata.triangles * 3) throw Error("Incomplete element vertex ranges");
   return {
     metadata,
-    meshes: new SceneMeshes(new Float32Array(buffer, offset), metadata.bounds, instances),
+    metadataBytes: length,
+    // Copy only the vertex slice so the parsed metadata JSON prefix is not pinned in RAM.
+    meshes: new SceneMeshes(new Float32Array(buffer.slice(offset)), metadata.bounds, instances),
   };
 }

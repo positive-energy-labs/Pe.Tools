@@ -3,7 +3,7 @@
  * (`kind: "direct"`, single-read PSC1 into `HeavyReadCache`, matching main's picture path); History
  * points, proposed designs, crossings and Pea ask `space.query` (`kind: "query"`). Decoded scene
  * bytes are keyed strictly by the host-returned `PictureRef.id` SHA-256 in the bounded `sceneCache`
- * (512 MB / 32 scenes).
+ * (768 MB / 32 scenes).
  */
 import { useMemo, useSyncExternalStore } from "react";
 import type { DocumentBasisRef, DocumentKey } from "@pe/host-contracts/agent";
@@ -149,8 +149,13 @@ async function fetchScene(id: string, signal: AbortSignal): Promise<Decoded> {
     throw Error(`Scene ${id.slice(0, 8)} unavailable (${response.status}): its bytes are missing.`);
   const buffer = await response.arrayBuffer();
   signal.throwIfAborted();
-  const { metadata, meshes } = decodeScene(buffer);
-  return sceneCache.putDecoded(id, { metadata, positions: meshes.positions, meshes });
+  const { metadata, metadataBytes, meshes } = decodeScene(buffer);
+  return sceneCache.putDecoded(id, {
+    metadata,
+    metadataBytes,
+    positions: meshes.positions,
+    meshes,
+  });
 }
 
 async function retryWhileBusy<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
