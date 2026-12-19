@@ -52,7 +52,6 @@ export type WalkReading = NativeValue<"ducts.snapshot.walk"> &
   };
 
 const CHECK_OP = "revit.context.document-changes";
-const DEFAULT_AUTO_JOIN_GAP_IN = DUCTS_DEFAULT_CRITERIA.autoJoinGapIn;
 const DEFAULT_CANDIDATE_BOX_IN = DUCTS_DEFAULT_CRITERIA.healBoxIn;
 
 /** Health issues describe the model. Incomplete acquisition describes the reading itself. */
@@ -103,7 +102,6 @@ function normalizeSelector(selector: Selector): Record<string, unknown> {
         unitId: selector.unitId,
         portIndex: selector.portIndex ?? null,
         maxHops: selector.maxHops ?? null,
-        autoJoinGapIn: selector.autoJoinGapIn ?? DEFAULT_AUTO_JOIN_GAP_IN,
         candidateBoxIn: selector.candidateBoxIn ?? DEFAULT_CANDIDATE_BOX_IN,
       };
     case "systems":
@@ -123,8 +121,8 @@ function normalizeSelector(selector: Selector): Record<string, unknown> {
 
 /**
  * Canonical walk identity shared across Fans, Duct Systems, and core Ducts reads.
- * Normalizes default tolerances, empty/null slots, and sorted id sets so equivalent walks
- * from different product surfaces resolve to one cache slot.
+ * Normalizes default search bounds, empty/null slots, and sorted id sets so equivalent walks
+ * across engineering criteria and product surfaces resolve to one cache slot.
  */
 export function walkOwnerKey(request: WalkRequest): string {
   const op = request.selector.kind === "roster" ? "ducts.snapshot.roster" : "ducts.snapshot.walk";

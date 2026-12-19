@@ -83,15 +83,11 @@ it("auto-joins exactly 3 inches, records sheet input and leg provenance, and obe
     ),
   ).toBe(true);
   expect(chain.legs["2:0>1"]!.lossSource.ref).toContain("auto-joined");
-  // The auto-join gap is a read tolerance (C#): the graph is measured under 2 in.
-  const smaller = walkFrom(
-    graphOf(withHealth(snapshot, { autoJoinGapIn: 2 })),
-    snapshot.nodes[0]!,
-    0,
-    {
-      roster: [],
-    },
-  );
+  // The auto-join gap is a TypeScript design criterion: the same capture decides differently at 2 in.
+  const smaller = walkFrom(graphOf(calcSnapshot1), snapshot.nodes[0]!, 0, {
+    roster: [],
+    autoJoinGapIn: 2,
+  });
   expect([...smaller.blockers.values()].some((b) => b.kind === "inferred-join")).toBe(true);
   expect(smaller.autoJoins).toEqual([]);
   const rejected = walkFrom(graphOf(withHealth(snapshot)), snapshot.nodes[0]!, 0, {

@@ -1443,7 +1443,7 @@ it("R-SHARE + C3: a proposed transition in front of a shared plenum carries this
   // the tee's capped mouth 2.6 in away, opposed and aligned, as DuctHealth reports 14106988:1.
   const snap: CalcSnapshot = {
     ...snapshot([muas, erv, tap42, tee, cap, louver, grille20], [d11, d13, d14, d21]),
-    tolerances: { candidateBoxIn: 36, autoJoinGapIn: 1 },
+    tolerances: { candidateBoxIn: 36 },
     issues: [
       {
         id: "open-end:11:1",
@@ -1459,9 +1459,9 @@ it("R-SHARE + C3: a proposed transition in front of a shared plenum carries this
               connector: 0,
               gapIn: 2.6,
               facingDot: -1,
-              opposed: true,
-              aligned: true,
-              autoJoin: false,
+              axialIn: 2.6,
+              lateralIn: 0,
+              partnerVacant: false,
               cappedBy: 900,
             },
           ],

@@ -261,7 +261,7 @@ it("never caps an end Revit gives a flow: the air leaves there (Chadds EX 1 1162
   );
 });
 
-it("never caps an end C# marks auto-join toward a port outside the read (Chadds RA 37, live 2026-10-30)", () => {
+it("never caps an end facing a vacant opposed port within the 3 in heal limit outside the read (Chadds RA 37, live 2026-10-30)", () => {
   // 14517389:0 faced 14548688:1 at 0.012 in; 14663504:0 and 14663546:0 faced 14663834:1 and
   // 14663850:1 at 2.25 in. The partners sat outside the per-system read, so only C#'s `near` knew.
   const s = snap([duct(10, [0, 0, 0], [10, 0, 0]), duct(11, [20, 0, 0], [30, 0, 0])]);
@@ -272,9 +272,9 @@ it("never caps an end C# marks auto-join toward a port outside the read (Chadds 
         connector: 1,
         gapIn,
         facingDot: -1,
-        opposed: true,
-        aligned: gapIn < 1,
-        autoJoin: true,
+        axialIn: gapIn,
+        lateralIn: 0,
+        partnerVacant: true,
       },
     ],
   });

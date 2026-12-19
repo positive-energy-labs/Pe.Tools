@@ -3,6 +3,8 @@ export * from "./types.ts";
 export {
   buildCalc,
   buildChain,
+  canonicalCapture,
+  captureIdentity,
   type BuildCalcInput,
   type BuildChainInput,
   type PricingInput,

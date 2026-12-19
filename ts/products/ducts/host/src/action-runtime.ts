@@ -254,7 +254,6 @@ export function ductActionBody(
               selector.kind === "from"
                 ? {
                     ...selector,
-                    autoJoinGapIn: criteria.autoJoinGapIn.value,
                     candidateBoxIn: criteria.healBoxIn.value,
                   }
                 : selector

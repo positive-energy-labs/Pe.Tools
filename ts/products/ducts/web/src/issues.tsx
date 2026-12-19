@@ -79,12 +79,6 @@ export const ISSUE_KINDS: Record<IssueKind, IssueKindInfo> = {
     "Revit reports 2000 fpm or more on the segment.",
     4,
   ),
-  "near-miss": kind(
-    "near-miss",
-    "near miss",
-    "An open end with a vacant, opposed connector within the auto-join gap.",
-    5,
-  ),
   inline: kind(
     "inline",
     "inline part",

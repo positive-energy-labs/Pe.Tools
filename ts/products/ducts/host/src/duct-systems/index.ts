@@ -84,7 +84,6 @@ const network = defineRead(networkHandle, (args) =>
             selector: {
               kind: "from",
               unitId: port.unitId,
-              autoJoinGapIn: criteria.autoJoinGapIn.value,
               candidateBoxIn: criteria.healBoxIn.value,
             },
           });

@@ -134,14 +134,14 @@ const DuctNearPort = (v: DuctsSnapshotWalk.Res.DuctNearPort) => ({
     "connector",
     "gapIn",
     "facingDot",
-    "opposed",
-    "aligned",
-    "autoJoin",
+    "axialIn",
+    "lateralIn",
+    "partnerVacant",
     "cappedBy",
   ),
 });
 const DuctNearFace = (v: DuctsSnapshotWalk.Res.DuctNearFace) => ({
-  ...pick(v, "kind", "elementId", "connector", "gapIn", "facingDot", "opposed", "atFt", "point"),
+  ...pick(v, "kind", "elementId", "connector", "gapIn", "facingDot", "atFt", "point"),
 });
 const DuctNearBody = (v: DuctsSnapshotWalk.Res.DuctNearBody) => ({
   ...pick(v, "segmentId", "gapIn", "tapGapIn"),
@@ -234,7 +234,7 @@ const DuctWalk = (v: DuctsSnapshotWalk.Res.DuctWalk) => ({
   ...pick(v, "startId", "truncated"),
 });
 const DuctHealthTolerances = (v: DuctsSnapshotWalk.Res.DuctHealthTolerances) => ({
-  ...pick(v, "candidateBoxIn", "autoJoinGapIn"),
+  ...pick(v, "candidateBoxIn"),
 });
 const Response = (v: DuctsSnapshotWalk.Res.Response) => ({
   ...pick(v, "coordinateEncoding", "storeError", "storeReplacement"),

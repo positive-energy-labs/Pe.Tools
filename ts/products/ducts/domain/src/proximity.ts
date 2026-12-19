@@ -1061,9 +1061,9 @@ export function tolerate(
   });
   const regroup = <T extends { groupId?: string | null }>(e: T): T =>
     e.groupId == null ? e : { ...e, groupId: canon(e.groupId) };
-  // A joint drawn here answers the open end (and its near-miss) on each port it consumed.
+  // A joint drawn here answers the open end on each port it consumed.
   const answered = (issue: DuctSnapshot["issues"][number]) =>
-    (issue.kind === "open-end" || issue.kind === "near-miss") &&
+    issue.kind === "open-end" &&
     issue.connector != null &&
     consumed.has(key(issue.elementId, issue.connector));
   const issues = snapshot.issues.filter((i) => !answered(i));

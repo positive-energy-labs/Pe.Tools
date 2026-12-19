@@ -12,15 +12,6 @@ namespace Pe.Shared.RevitData.Ducts;
 public static class DuctHealth {
     /// <summary>An open end's neighbourhood, in either way of its connector. The sheet's and the `from` walk's default.</summary>
     public const double CandidateBoxIn = 36;
-    /// <summary>
-    ///     A vacant, opposed partner this close is a near miss, and the widest gap `ducts.heal` bridges: its spike PROVED
-    ///     a 3 in union and a 2.8 in extend and FALSIFIED a 13.7 in extend (DuctHealer.JoinGapIn reads this).
-    /// </summary>
-    public const double AutoJoinGapIn = 3.0;
-    /// <summary>Two outward axes with a cosine at or below minus this are opposed.</summary>
-    public const double OpposedCos = 0.9;
-    /// <summary>The most an aligned partner may sit off the end's axis, in.</summary>
-    public const double AlignedLateralIn = 0.5;
     /// <summary>ponytail: tuned by one case (Project A 14122436 short of cap 14107111, 1.6 in of air to the cap face).</summary>
     public const double FaceTolIn = 2;
     /// <summary>ponytail: one measured cap (Project A 14107111's face sits 1.0 in outboard of the duct end); caps carry no size.</summary>
@@ -36,13 +27,13 @@ public static class DuctHealth {
     private const double StubFt = 0.25;
 
     public static DuctHealthTolerances Tolerances(DuctSnapshotSelector? selector) =>
-        new(selector?.CandidateBoxIn ?? CandidateBoxIn, selector?.AutoJoinGapIn ?? AutoJoinGapIn);
+        new(selector?.CandidateBoxIn ?? CandidateBoxIn);
 
     /// <summary>
     ///     Every health finding on <paramref name="nodes" /> and <paramref name="segments" />. Context elements are
     ///     neighbours and joint partners only. Loops are the read's own cycles: a bounded read cannot see one it cut.
     ///     Without <paramref name="measure" /> (the `roster` and `ids` reads, which need no joint geometry) an open end
-    ///     carries no <see cref="DuctNear" /> and no near miss or inline part is found; every element-level finding is the same.
+    ///     carries no <see cref="DuctNear" /> and no inline part is found; every element-level finding is the same.
     /// </summary>
     public static IReadOnlyList<DuctIssue> Assess(
         IReadOnlyList<DuctNode> nodes,
@@ -76,9 +67,6 @@ public static class DuctHealth {
                     var near = Near(e, c, grid.Around(c.Point, box).Select(i => all[i]).ToList(), tolerances);
                     Add(DuctIssueKind.OpenEnd, e, c.Index, c.Point,
                         e.Node?.Kind == DuctNodeKind.Terminal ? "terminal not connected" : "nothing attached", near);
-                    if (near.Ports.FirstOrDefault(p => p.AutoJoin) is { } mate)
-                        Add(DuctIssueKind.NearMiss, e, c.Index, c.Point,
-                            $"vacant opposed {mate.ElementId}:{mate.Connector} is {mate.GapIn:0.###} in away (auto-join gap {tolerances.AutoJoinGapIn} in)");
                 }
             foreach (var c in e.Connectors) {
                 if (c.ConnectedTo is not { } to || !byId.TryGetValue(to.ElementId, out var peer)) continue;
@@ -178,16 +166,17 @@ public static class DuctHealth {
             if (!(gapIn <= tolerances.CandidateBoxIn)) continue;
             var b = AxisOf(e, c);
             double? facing = axis is { } a1 && b is { } b1 ? Dot(a1, b1) : null;
-            var aligned = false;
-            if (axis is { } a && b is not null && facing <= -OpposedCos) {
+            double? axialIn = null;
+            double? lateralIn = null;
+            if (axis is { } a) {
                 var displacement = Sub(c.Point, port.Point);
-                var axial = Dot(displacement, a);
-                var lateral = Norm(Add(displacement, a, -axial));
-                aligned = axial >= -1e-6 && lateral * 12 <= AlignedLateralIn;
+                var axialFt = Dot(displacement, a);
+                axialIn = axialFt * 12;
+                lateralIn = Norm(Add(displacement, a, -axialFt)) * 12;
             }
-            var auto = c.ConnectedTo is null && facing <= -OpposedCos && gapIn <= tolerances.AutoJoinGapIn;
+            var partnerVacant = c.ConnectedTo is null;
             var cappedBy = c.ConnectedTo is { } to && caps.Contains(to.ElementId) ? to.ElementId : (long?)null;
-            ports.Add(new DuctNearPort(e.Id, c.Index, gapIn, facing, facing <= -OpposedCos, aligned, auto, cappedBy));
+            ports.Add(new DuctNearPort(e.Id, c.Index, gapIn, facing, axialIn, lateralIn, partnerVacant, cappedBy));
         }
 
         var segments = nearby.Where(e => e.Segment is not null).ToList();
@@ -206,11 +195,11 @@ public static class DuctHealth {
                 if (face.Port is { } q) {
                     if (taken.Contains((q.Element.Id, q.Connector.Index))) continue;
                     double? qd = q.Axis is { } qa ? Dot(axisOut, qa) : null;
-                    faces.Add(new DuctNearFace("collar", q.Element.Id, q.Connector.Index, hit.D * 12, qd, qd <= -OpposedCos, null, null));
+                    faces.Add(new DuctNearFace("collar", q.Element.Id, q.Connector.Index, hit.D * 12, qd, null, null));
                     continue;
                 }
                 double? td = face.Side is not null ? null : Dot(axisOut, face.Normal!);
-                faces.Add(new DuctNearFace("tap", hit.Segment!.Id, null, hit.D * 12, td, td <= -OpposedCos, hit.At, hit.Point));
+                faces.Add(new DuctNearFace("tap", hit.Segment!.Id, null, hit.D * 12, td, hit.At, hit.Point));
             }
         }
 

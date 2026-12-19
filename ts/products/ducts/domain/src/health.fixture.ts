@@ -20,8 +20,8 @@ type Health = Pick<DuctSnapshot, "issues" | "tolerances">;
 type Input = {
   nodes: readonly unknown[];
   segments: readonly unknown[];
-  /** Overrides only; C# owns the defaults. */
-  tolerances?: { candidateBoxIn?: number; autoJoinGapIn?: number };
+  /** Search-bound overrides only; C# owns the default candidate box. */
+  tolerances?: { candidateBoxIn?: number };
 };
 
 const fnv = (text: string) => {

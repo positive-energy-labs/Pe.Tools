@@ -8,6 +8,7 @@
  * through the landing duct in both directions. An open end's neighbourhood is C#'s model health
  * (`snapshot.issues`, ducts LEDGER 2026-10-29): the walk reads it and decides, never measures.
  */
+import { DUCTS_DEFAULT_CRITERIA } from "@pe/ducts-contract/duct-inputs";
 import { isTap } from "../../kernel/fitting-facts.ts";
 import type { FanPort } from "../../roster.ts";
 import type { DuctSnapshot } from "../../types.ts";
@@ -16,9 +17,11 @@ import {
   candidatesOf,
   classOf,
   connectorKey,
+  isAutoJoinPort,
   nearOf,
   type ConnectorPairRuling,
   type Element,
+  type JoinCandidate,
   type Near,
 } from "../../kernel/inferred-joins.ts";
 import type { Blocker, EndRuling, FanPortRef, HealProposal, PathEnd, Side } from "./types.ts";
@@ -33,9 +36,8 @@ export interface Graph {
   byId: ReadonlyMap<number, Element>;
   /** Each open end's neighbourhood, measured by C# (model health, ducts LEDGER 2026-10-29). */
   near: ReadonlyMap<string, Near>;
-  /** The tolerances the neighbourhood was measured under (`snapshot.tolerances`, C#'s one home), in. */
+  /** The spatial search bound the neighbourhood was measured under (`snapshot.tolerances.candidateBoxIn`), in. */
   candidateBoxIn: number | null;
-  autoJoinGapIn: number | null;
   /** `elementLabeler`: every finding names elements this way, never by id (Manual D #5 defect 7). */
   name: (id: number) => string;
 }
@@ -50,7 +52,6 @@ export const graphOf = (
     byId: new Map(all.map((e) => [e.id, e])),
     near,
     candidateBoxIn: s.tolerances?.candidateBoxIn ?? null,
-    autoJoinGapIn: s.tolerances?.autoJoinGapIn ?? null,
     name: elementLabeler(s),
   };
 };
@@ -169,6 +170,8 @@ export interface Walk {
   heals: { proposal: HealProposal; state: number; out: number; cause?: string }[];
   /** Open ends a person ruled capped (R-CAP): neither ends nor blockers. */
   capped: { elementId: number; connector: number }[];
+  /** Set when the resolved `autoJoinGapIn` criterion exceeds C#'s captured `candidateBoxIn` search bound. */
+  searchBoundExceeded?: { requestedIn: number; searchedIn: number };
 }
 
 export interface WalkOptions {
@@ -178,6 +181,8 @@ export interface WalkOptions {
   assumeHeals?: boolean;
   /** Elements on another roster fan's network (`foreignOwners`); a tee or tap may not land on one (R-A). */
   owners?: ReadonlyMap<number, FanPort>;
+  /** Resolved auto-join gap threshold, in (owned by TypeScript criteria, never baked into C# capture). */
+  autoJoinGapIn?: number;
 }
 
 /**
@@ -287,6 +292,15 @@ export const mintBlocker = (g: Graph, b: Omit<Blocker, "id">, causedBy?: string)
   };
 };
 
+const offsetSummary = (c: Pick<JoinCandidate, "axialIn" | "lateralIn">) => {
+  if (c.axialIn == null && c.lateralIn == null) return "";
+  if (c.axialIn != null && c.axialIn < -1e-6)
+    return ` (axial ${c.axialIn.toFixed(3)} in overlap, lateral ${(c.lateralIn ?? 0).toFixed(3)} in)`;
+  if (c.lateralIn != null && c.lateralIn > 1e-6)
+    return ` (axial ${(c.axialIn ?? 0).toFixed(3)} in, lateral ${c.lateralIn.toFixed(3)} in)`;
+  return "";
+};
+
 export function walkFrom(
   g: Graph,
   unit: Element,
@@ -294,8 +308,13 @@ export function walkFrom(
   opts: WalkOptions,
 ): Walk {
   const rosterUnits = new Set(opts.roster.map((p) => p.unitId));
-  // The read's candidate box (C#, one home); a read without health measured no neighbourhood.
+  // The read's candidate box (C# search bound); a read without health measured no neighbourhood.
   const searchIn = g.candidateBoxIn ?? 0;
+  const autoJoinGapIn = opts.autoJoinGapIn ?? DUCTS_DEFAULT_CRITERIA.autoJoinGapIn;
+  const searchBoundExceeded =
+    g.candidateBoxIn != null && autoJoinGapIn > g.candidateBoxIn
+      ? { requestedIn: autoJoinGapIn, searchedIn: g.candidateBoxIn }
+      : undefined;
   const autoJoins: Walk["autoJoins"] = [];
   const heals: Walk["heals"] = [];
   const capped: Walk["capped"] = [];
@@ -466,9 +485,14 @@ export function walkFrom(
     const proposal = ranked.find((p) => !foreignOf(p));
     const rejected = (pair: readonly string[]) =>
       opts.rulings?.some((r) => r.verdict === "reject" && r.pair.every((p) => pair.includes(p)));
-    // C#'s near miss (vacant, opposed, within the read's auto-join gap); the sheet adds its rulings and air class.
+    // Decide auto-join in TypeScript from C#'s raw physical measurements and the resolved criterion.
     const auto = rawCandidates.find(
-      (k) => k.autoJoin && k.toConnector != null && !k.crossing && !rejected(k.pair),
+      (k) =>
+        k.kind === "end-to-end" &&
+        isAutoJoinPort(k, autoJoinGapIn) &&
+        k.toConnector != null &&
+        !k.crossing &&
+        !rejected(k.pair),
     );
     const cands = applyConnectorPairRulings(rawCandidates, opts.rulings ?? []);
     const best = cands[0] ?? rawCandidates.find((k) => !rejected(k.pair));
@@ -509,7 +533,7 @@ export function walkFrom(
         .connectors.find((p) => p.index === follow.toConnector)!;
       const gapIn = Math.hypot(...targetPort.point.map((v, i) => v - c.point[i]!)) * 12;
       if (auto === follow) {
-        const note = `auto-joined ${g.name(st.el.id)} to ${g.name(follow.toElement)} across ${gapIn.toFixed(3)} in, default \u2264${g.autoJoinGapIn} in`;
+        const note = `auto-joined ${g.name(st.el.id)} to ${g.name(follow.toElement)} across ${gapIn.toFixed(3)} in${offsetSummary(follow)}, default \u2264${autoJoinGapIn} in`;
         autoJoins.push({
           from: [st.el.id, c.index],
           to: [follow.toElement, follow.toConnector!],
@@ -602,7 +626,7 @@ export function walkFrom(
             ? `this end faces ${g.name(best.toElement)}, already capped: face gap ${best.gapIn.toFixed(3)} in, connector gap ${gapNative!.toFixed(3)} in`
             : best.toConnector == null
               ? `this end lands on ${g.name(best.toElement)} (its body) at face gap ${best.gapIn.toFixed(3)} in, occupied surface (no vacant port)`
-              : `this end's nearest candidate is ${g.name(best.toElement)} at ${gapNative!.toFixed(3)} in, ${port?.connectedTo ? "occupied" : "vacant"}, ${best.opposed ? "opposed" : "sideways or facing unknown"}; default auto-join requires vacant opposed ports within ${g.autoJoinGapIn} in`,
+              : `this end's nearest candidate is ${g.name(best.toElement)} at ${gapNative!.toFixed(3)} in${offsetSummary(best)}, ${port?.connectedTo ? "occupied" : "vacant"}, ${best.opposed ? "opposed" : "sideways or facing unknown"}; default auto-join requires vacant opposed ports within ${autoJoinGapIn} in`,
           ...(proposal ? { proposal } : {}),
           closer: {
             kind: "heal",
@@ -654,7 +678,17 @@ export function walkFrom(
     const s = queue.shift()!;
     for (const c of exits(states[s]!)) leave(s, c);
   }
-  return { states, ends, blockers, depth, rejoins, autoJoins, heals, capped };
+  return {
+    states,
+    ends,
+    blockers,
+    depth,
+    rejoins,
+    autoJoins,
+    heals,
+    capped,
+    ...(searchBoundExceeded ? { searchBoundExceeded } : {}),
+  };
 }
 
 /** Ancestor states of `s`, root first, root excluded. */

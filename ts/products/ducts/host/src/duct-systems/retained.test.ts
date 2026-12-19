@@ -32,6 +32,7 @@ import { fence, session } from "../../../../../packages/host-core/tests/journal-
 import { ductsRefresh } from "../action-runtime.ts";
 import { fanRoster, networkCalcsBody } from "../fans/index.ts";
 import { designLayers, ductsCoreReads } from "../index.ts";
+import { walkOwnerKey } from "../walk-owner.ts";
 import { ductSystemsCoreReads } from "./index.ts";
 
 const key = documentKeySchema.parse("ducts-project");
@@ -398,5 +399,20 @@ effectTest("an unrelated edit validates cleanly and reuses the walk with zero re
         verdict: "Unaffected",
       },
     });
+  }),
+);
+
+effectTest("walkOwnerKey normalizes default search bounds and excludes engineering criteria", () =>
+  Effect.sync(() => {
+    const bare = walkOwnerKey({ selector: { kind: "from", unitId: 6034271 } });
+    const explicit = walkOwnerKey({
+      selector: { kind: "from", unitId: 6034271, candidateBoxIn: 36 },
+    });
+    const wider = walkOwnerKey({
+      selector: { kind: "from", unitId: 6034271, candidateBoxIn: 48 },
+    });
+    expect(bare).toBe(explicit);
+    expect(wider).not.toBe(bare);
+    expect(bare).not.toContain("autoJoinGapIn");
   }),
 );

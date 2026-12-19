@@ -127,8 +127,7 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
   const design = ductsDesign(saved.ducts, saved.fans),
     work = workLayer(design, { ducts: saved.revision, fans: saved.fansRevision });
   const criteria = resolveCriteria(work, firmLayer(saved.firm, saved.settings));
-  const tolerances = {
-    autoJoinGapIn: criteria.autoJoinGapIn.value,
+  const searchBounds = {
     candidateBoxIn: criteria.healBoxIn.value,
   };
   const { flow } = yield* rosterInputsFor(request.target, saved),
@@ -137,12 +136,12 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
     ...(Object.keys(slots).length ? { slots } : {}),
     selector:
       request.mode === "fan"
-        ? { kind: "from" as const, unitId: request.unitId, ...tolerances }
+        ? { kind: "from" as const, unitId: request.unitId, ...searchBounds }
         : {
             kind: "from" as const,
             unitId: request.start.elementId,
             portIndex: request.start.connector,
-            ...tolerances,
+            ...searchBounds,
           },
   };
   const response = yield* acquireDuctWalk(request.target, acquisition, { role: "acquire" });
@@ -172,7 +171,7 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
         selector: {
           kind: "from",
           unitId,
-          ...tolerances,
+          ...searchBounds,
           ...(role === "beyond" ? { maxHops: 12 } : {}),
         },
       },

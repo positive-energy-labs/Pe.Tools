@@ -69,7 +69,7 @@ import {
 import { assumedFanFlows, type AssumedFlow } from "./assumed-flow.ts";
 import type { FansDocument } from "@pe/ducts-contract/fans/fans";
 import { criteriaCellOf, type DuctsInputs, type Resolved } from "@pe/ducts-contract/duct-inputs";
-import { resolveValue } from "@pe/host-contracts/agent";
+import { canonicalRouteInput, resolveValue } from "@pe/host-contracts/agent";
 import { coverageOf } from "../../calc/coverage.ts";
 import { observed, PROPOSED_KEY, sourced, terminalCfmOf } from "../../calc/inputs.ts";
 import type {
@@ -127,11 +127,43 @@ const fnv = (text: string) => {
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
   return h.toString(16).padStart(8, "0");
 };
+const fnv64 = (text: string) => {
+  let h = 0xcbf29ce484222325n;
+  for (let i = 0; i < text.length; i++)
+    h = ((h ^ BigInt(text.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn;
+  return h.toString(16).padStart(16, "0");
+};
 const fanKey = (f: FanPortRef) => `${f.unitId}:${f.portIndex}`;
 /** Set where a leg is created; `Pricer.evidence` replaces it once the leg is priced. */
 const PENDING: LegEvidence = { kind: "unpriced", issueId: "" };
+
+/**
+ * Canonical capture projection for content identity: strips volatile read-timing fields
+ * (`document.readAt`, `document.elapsedMs`, `walk.elapsedMs`, `parameterCohorts[*].basis`)
+ * while preserving all model geometry, physical measurements, search bounds, and omissions.
+ */
+export function canonicalCapture(snapshot: CalcSnapshot): unknown {
+  const { readAt: _readAt, elapsedMs: _docElapsedMs, ...doc } = snapshot.document;
+  const walk = snapshot.walk
+    ? (({ elapsedMs: _walkElapsedMs, ...rest }) => rest)(snapshot.walk)
+    : undefined;
+  const parameterCohorts = snapshot.parameterCohorts?.map(
+    ({ basis: _cohortBasis, ...cohort }) => cohort,
+  );
+  return {
+    ...snapshot,
+    document: doc,
+    ...(snapshot.walk !== undefined ? { walk } : {}),
+    ...(snapshot.parameterCohorts !== undefined ? { parameterCohorts } : {}),
+  };
+}
+
+/** Deterministic content hash of unchanged canonical capture bytes (blind to read time, key order, and criteria). */
+export const captureIdentity = (snapshot: CalcSnapshot): string =>
+  fnv64(canonicalRouteInput(canonicalCapture(snapshot)));
+
 const basisOf = (snapshot: CalcSnapshot, rest: object) =>
-  `${CALC_ENGINE_VERSION}:${fnv(JSON.stringify([snapshot.document.title, snapshot.document.readAt, CALC_ENGINE_VERSION, rest]))}`;
+  `${CALC_ENGINE_VERSION}:${fnv64(canonicalRouteInput([canonicalCapture(snapshot), CALC_ENGINE_VERSION, rest]))}`;
 const round = (n: number) => +n.toFixed(6);
 const terminalDropCriterion = criteriaCellOf("terminalDropInWg");
 
@@ -1643,12 +1675,14 @@ function buildCalcPass(
       : unit.connectors.length === 2
         ? unit.connectors.find((c) => c.index !== input.fan.portIndex)?.index
         : undefined;
+  const autoJoinGapIn = input.inputs.criteria.autoJoinGapIn.value;
   const opts = {
     roster: input.roster,
     rulings: input.inputs.rulings.joins,
     endRulings: input.inputs.rulings.ends,
     assumeHeals,
     owners: foreignOwners(g, input.roster, unit),
+    autoJoinGapIn,
   };
   const a = walkFrom(g, unit, input.fan.portIndex, opts);
   const b = pairedInlet == null ? null : walkFrom(g, unit, pairedInlet, opts);
@@ -1696,6 +1730,7 @@ function buildCalcPass(
           {
             rulings: opts.rulings,
             endRulings: opts.endRulings,
+            autoJoinGapIn,
           },
         )
       : new Map();
@@ -1978,6 +2013,13 @@ function buildCalcPass(
           : "absent"));
   const met = encountersOf(input.fan, paths, pricer.legs, input.encounterRulings);
   const gaps: CoverageGap[] = [];
+  const searchBoundExceeded = a.searchBoundExceeded ?? b?.searchBoundExceeded;
+  if (searchBoundExceeded)
+    gaps.push({
+      kind: "budget",
+      elementId: null,
+      ref: `auto-join gap ${searchBoundExceeded.requestedIn} in exceeds capture search box ${searchBoundExceeded.searchedIn} in`,
+    });
   const deadheads = new Map<string, string>();
   for (const m of met) {
     if (m.policy.static !== "host-calc") continue;
@@ -2184,6 +2226,7 @@ export function buildChain(input: BuildChainInput): Chain {
     rulings: input.inputs.rulings.joins,
     endRulings: input.inputs.rulings.ends,
     owners: foreignOwners(g, input.roster, start),
+    autoJoinGapIn: input.inputs.criteria.autoJoinGapIn.value,
   });
   for (const [id, b] of w.blockers) pricer.blockers.set(id, b);
   terminateMerges(w);

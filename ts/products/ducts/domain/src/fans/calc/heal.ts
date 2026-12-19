@@ -1,6 +1,7 @@
 import {
   classOf,
   connectorKey,
+  isAligned,
   segmentClass,
   type ConnectorPairRuling,
   type Element,
@@ -101,7 +102,7 @@ export function proposeHeals(
         port.diameterIn === c.diameterIn &&
         port.widthIn === c.widthIn &&
         port.heightIn === c.heightIn;
-      add("join", target, c.index, c.point, p.gapIn, !p.aligned || !sameSize);
+      add("join", target, c.index, c.point, p.gapIn, !isAligned(p) || !sameSize);
     }
   }
   for (const b of near?.bodies ?? []) {

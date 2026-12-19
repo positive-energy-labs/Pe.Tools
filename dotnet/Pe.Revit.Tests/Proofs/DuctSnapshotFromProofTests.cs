@@ -10,8 +10,8 @@ namespace Pe.Revit.Tests.Proofs;
 ///     A walk from one duct reaches the whole ring through the elbows, stops at the two open ends, and the 36 in
 ///     candidate box at each open end finds the duct across the gap. The output carries no groups. Model health (ducts
 ///     LEDGER 2026-10-29) is served by every selector, keyed by element and connector: each of the two ends at the 2 in
-///     gap is an open end and a near miss naming the other. `roster` and `ids` reads need no joint geometry and list
-///     their open ends unmeasured: no neighbourhood, no near miss.
+///     gap is an open end carrying raw signed axial/lateral measurements naming the other. `roster` and `ids` reads need
+///     no joint geometry and list their open ends unmeasured: no neighbourhood.
 /// </summary>
 [TestFixture]
 public sealed class DuctSnapshotFromProofTests {
@@ -49,14 +49,14 @@ public sealed class DuctSnapshotFromProofTests {
             Assert.Multiple(() => {
                 Assert.That(one.Issues.Select(i => i.ElementId).Distinct(), Is.EqualTo(new[] { left.Id.Value() }), "ids reports only its own elements");
                 Assert.That(GapEnd(one, left).Near, Is.Null, "ids measures no neighbourhood");
-                Assert.That(one.Issues.Where(i => i.Kind == DuctIssueKind.NearMiss), Is.Empty);
             });
             AssertGapHealth(DuctSnapshots.Snapshot(doc), left, right, "document");
-            // A read's tolerance moves the near miss: at a 1 in auto-join gap the 2 in gap is an open end, not a near miss.
-            var tight = DuctSnapshots.Snapshot(doc, selector: new DuctSnapshotSelector(DuctSelectorKind.From, UnitId: left.Id.Value(), AutoJoinGapIn: 1));
+            // CandidateBoxIn bounds the spatial search: a 1 in box excludes a 2 in partner while still returning an open end.
+            var tight = DuctSnapshots.Snapshot(doc, selector: new DuctSnapshotSelector(DuctSelectorKind.From, UnitId: left.Id.Value(), CandidateBoxIn: 1));
             Assert.Multiple(() => {
                 Assert.That(GapEnd(tight, left).Near, Is.Not.Null);
-                Assert.That(tight.Issues.Where(i => i.Kind == DuctIssueKind.NearMiss), Is.Empty);
+                Assert.That(GapEnd(tight, left).Near!.Ports, Is.Empty);
+                Assert.That(tight.Tolerances, Is.EqualTo(new DuctHealthTolerances(1)));
             });
         } finally {
             _ = doc.Close(false);
@@ -154,7 +154,6 @@ public sealed class DuctSnapshotFromProofTests {
                 Assert.That(roster.Nodes.Count(n => n.Kind == DuctNodeKind.Terminal), Is.EqualTo(1));
                 Assert.That(ends, Is.Not.Empty, "the unconnected terminal is an open end");
                 Assert.That(ends.All(i => i.Near is null), Is.True, "roster measures no neighbourhood");
-                Assert.That(roster.Issues.Where(i => i.Kind == DuctIssueKind.NearMiss), Is.Empty);
             });
         } finally {
             _ = doc.Close(false);
@@ -231,7 +230,7 @@ public sealed class DuctSnapshotFromProofTests {
         }
     }
 
-    /// <summary>The gap's two ends: each an open end with a near miss naming the other, keyed element:connector.</summary>
+    /// <summary>The gap's two ends: each an open end measuring the other, keyed element:connector.</summary>
     private static void AssertGapHealth(DuctSnapshotData snapshot, Element left, Element right, string selector) {
         var a = GapEnd(snapshot, left);
         var b = GapEnd(snapshot, right);
@@ -239,13 +238,13 @@ public sealed class DuctSnapshotFromProofTests {
             Assert.That(snapshot.Issues.Where(i => i.Kind == DuctIssueKind.OpenEnd).Select(i => i.Id),
                 Is.EquivalentTo(new[] { a.Id, b.Id }), $"{selector}: the ring is open only at the gap");
             Assert.That(a.Id, Is.EqualTo($"open-end:{left.Id.Value()}:{a.Connector}"), selector);
-            Assert.That(snapshot.Issues.Where(i => i.Kind == DuctIssueKind.NearMiss).Select(i => i.Id), Is.EquivalentTo(new[] {
-                $"near-miss:{left.Id.Value()}:{a.Connector}", $"near-miss:{right.Id.Value()}:{b.Connector}"
-            }), selector);
-            var mate = a.Near!.Ports.Single(p => p.AutoJoin);
-            Assert.That((mate.ElementId, mate.Connector), Is.EqualTo((right.Id.Value(), b.Connector!.Value)), selector);
+            var mate = a.Near!.Ports.Single(p => p.ElementId == right.Id.Value() && p.Connector == b.Connector!.Value);
             Assert.That(mate.GapIn, Is.EqualTo(2).Within(0.01), selector);
-            Assert.That(snapshot.Tolerances, Is.EqualTo(new DuctHealthTolerances(36, 3)), selector);
+            Assert.That(mate.FacingDot, Is.EqualTo(-1).Within(0.01), selector);
+            Assert.That(mate.AxialIn, Is.EqualTo(2).Within(0.01), selector);
+            Assert.That(mate.LateralIn, Is.EqualTo(0).Within(0.01), selector);
+            Assert.That(mate.PartnerVacant, Is.True, selector);
+            Assert.That(snapshot.Tolerances, Is.EqualTo(new DuctHealthTolerances(36)), selector);
         });
     }
 

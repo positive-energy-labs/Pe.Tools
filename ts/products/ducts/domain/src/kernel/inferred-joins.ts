@@ -1,9 +1,9 @@
 /**
  * Join candidates for one open connector, read from the snapshot's model health (ducts LEDGER
- * 2026-10-29: C# owns model health). The C# producer (`DuctHealth.cs`) measures each open end's
- * neighbourhood once, under the read's tolerances (`snapshot.tolerances`: the candidate box and the
- * auto-join gap, one home); this module only reads those measurements and applies a person's
- * rulings and the walk's air class. Nothing here measures geometry.
+ * 2026-10-29: C# owns raw physical measurement; TypeScript owns every engineering threshold).
+ * The C# producer (`DuctHealth.cs`) measures each open end's neighbourhood within `candidateBoxIn`
+ * once, emitting signed axial/lateral offsets and partner vacancy; this module derives geometric
+ * predicates (`isOpposed`, `isAligned`, `isAutoJoinPort`) and applies a person's rulings and air class.
  */
 import type { DuctSnapshot } from "../types.ts";
 
@@ -11,6 +11,35 @@ type Node = DuctSnapshot["nodes"][number];
 type Segment = DuctSnapshot["segments"][number];
 export type Element = Node | Segment;
 export type Near = NonNullable<DuctSnapshot["issues"][number]["near"]>;
+
+/** Two outward axes with a cosine at or below minus this are opposed. */
+export const OPPOSED_COS = 0.9;
+/** The most an aligned partner may sit off the open end's axis, in. */
+export const ALIGNED_LATERAL_IN = 0.5;
+
+export const isOpposed = (facingDot: number | null | undefined): boolean =>
+  facingDot != null && facingDot <= -OPPOSED_COS;
+
+export const isAligned = (port: {
+  facingDot?: number | null;
+  axialIn?: number | null;
+  lateralIn?: number | null;
+}): boolean =>
+  isOpposed(port.facingDot) &&
+  port.axialIn != null &&
+  port.axialIn >= -1e-6 &&
+  port.lateralIn != null &&
+  port.lateralIn <= ALIGNED_LATERAL_IN;
+
+/** Auto-join predicate owned in TypeScript against the resolved `autoJoinGapIn` criterion. */
+export const isAutoJoinPort = (
+  port: {
+    partnerVacant: boolean;
+    facingDot?: number | null;
+    gapIn: number;
+  },
+  autoJoinGapIn: number,
+): boolean => port.partnerVacant && isOpposed(port.facingDot) && port.gapIn <= autoJoinGapIn;
 
 export const connectorKey = (id: number, index: number) => `${id}:${index}`;
 /** An air classification as connectors spell it (`SupplyAir`); null when none or undefined. */
@@ -48,12 +77,18 @@ export interface JoinCandidate {
   gapIn: number;
   /** cos between the two outward axes (end-to-end, collar) or the axis and a capped end's normal (tap); null without an axis. */
   facingDot: number | null;
+  /** Signed axial offset along self's outward axis, in (positive ahead, negative behind/overlapping); null without an axis or on faces. */
+  axialIn: number | null;
+  /** Nonnegative perpendicular offset off self's outward axis, in; null without an axis or on faces. */
+  lateralIn: number | null;
+  /** Physical Revit connector state of the partner port (true when unconnected). */
+  partnerVacant: boolean;
   /** Whether the two sides state different air classifications; such a join needs an accept ruling. */
   crossing: boolean;
-  /** C#'s measure: the outward axes are opposed. */
+  /** Derived in TS from `facingDot <= -OPPOSED_COS`. */
   opposed: boolean;
-  /** C#'s near miss: vacant, opposed and within the read's auto-join gap. */
-  autoJoin: boolean;
+  /** Derived in TS from `isAligned`. */
+  aligned: boolean;
   atFt?: number;
   point?: number[];
   /** Set by `applyConnectorPairRulings`: a person accepted it. */
@@ -92,9 +127,12 @@ export function candidatesOf(
       pair: [a, b],
       gapIn: p.gapIn,
       facingDot: p.facingDot ?? null,
+      axialIn: p.axialIn ?? null,
+      lateralIn: p.lateralIn ?? null,
+      partnerVacant: p.partnerVacant,
       crossing: differ(from.cls, classOf(c.classification)),
-      opposed: p.opposed,
-      autoJoin: p.autoJoin,
+      opposed: isOpposed(p.facingDot),
+      aligned: isAligned(p),
     });
   }
   for (const f of near?.faces ?? []) {
@@ -111,9 +149,12 @@ export function candidatesOf(
         pair: pairOf(from.k, connectorKey(f.elementId, f.connector!)),
         gapIn: f.gapIn,
         facingDot: f.facingDot ?? null,
+        axialIn: null,
+        lateralIn: null,
+        partnerVacant: !c.connectedTo,
         crossing: differ(from.cls, classOf(c.classification)),
-        opposed: f.opposed,
-        autoJoin: false,
+        opposed: isOpposed(f.facingDot),
+        aligned: false,
       });
       continue;
     }
@@ -126,9 +167,12 @@ export function candidatesOf(
       pair: [from.k, String(f.elementId)],
       gapIn: f.gapIn,
       facingDot: f.facingDot ?? null,
+      axialIn: null,
+      lateralIn: null,
+      partnerVacant: false,
       crossing: differ(from.cls, segmentClass(target)),
-      opposed: f.opposed,
-      autoJoin: false,
+      opposed: isOpposed(f.facingDot),
+      aligned: false,
       atFt: f.atFt ?? undefined,
       point: f.point ?? undefined,
     });

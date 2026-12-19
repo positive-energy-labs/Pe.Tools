@@ -1,6 +1,7 @@
 /** Heal proposals only; the native op re-checks and post-checks. Model feet, limits inches. */
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import { isOpposed } from "./kernel/inferred-joins.ts";
 import { tolerate, topologyRulingsKey, verdictOf } from "./proximity.ts";
 import { subjectName } from "./words.ts";
 import { withStoredRulings } from "./rulings.ts";
@@ -126,10 +127,15 @@ function build(snapshot: DuctSnapshot, raw: DuctsDesign | null): HealPlan {
     ]),
   );
   // C# measures each open end against the whole document (DuctHealth `near`), so a partner outside a
+  // per-system read is still known; physical repair uses HEAL_JOIN_GAP_IN (independent of design rules).
   const facingOf = new Map(
     snapshot.issues.flatMap((i) => {
       const port =
-        i.kind === "open-end" && i.connector != null ? i.near?.ports.find((p) => p.autoJoin) : null;
+        i.kind === "open-end" && i.connector != null
+          ? i.near?.ports.find(
+              (p) => p.partnerVacant && isOpposed(p.facingDot) && p.gapIn <= HEAL_JOIN_GAP_IN,
+            )
+          : null;
       return port ? [[`${i.elementId}:${i.connector}` as string, port] as const] : [];
     }),
   );

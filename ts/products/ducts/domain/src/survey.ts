@@ -43,7 +43,7 @@ export interface Survey {
   inferred: InferredLink[];
 }
 
-const PERSON = new Set(["open-end", "near-miss", "no-terminal-flow"]);
+const PERSON = new Set(["open-end", "no-terminal-flow"]);
 
 /**
  * A group with no air mover (no root, or every root a passive unit) has no duct path to a

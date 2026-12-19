@@ -33,7 +33,7 @@ public sealed class DuctHealthTests {
     private static DuctFact Fact(string key, double value) => new(key, value, null, "", DuctProvenance.DesignerStated);
 
     [Test]
-    public void Two_collinear_ducts_two_inches_apart_are_open_ends_and_near_misses_keyed_by_connector() {
+    public void Two_collinear_ducts_two_inches_apart_are_measured_open_ends_keyed_by_connector() {
         // 10 -> | 2 in | <- 11, both open at the gap, the far ends open too.
         const double gap = 2.0 / 12;
         var left = Duct(10, [0, 0, 0], [5, 0, 0], Port(0, [0, 0, 0]), Port(1, [5, 0, 0]));
@@ -42,17 +42,19 @@ public sealed class DuctHealthTests {
         var issues = DuctHealth.Assess([], [left, right], Defaults);
 
         Assert.That(issues.Select(i => i.Id), Is.EquivalentTo(new[] {
-            "open-end:10:0", "open-end:10:1", "open-end:11:0", "open-end:11:1", "near-miss:10:1", "near-miss:11:0"
+            "open-end:10:0", "open-end:10:1", "open-end:11:0", "open-end:11:1"
         }));
         var end = issues.Single(i => i.Id == "open-end:10:1");
         Assert.Multiple(() => {
             Assert.That(end.ElementId, Is.EqualTo(10));
             Assert.That(end.Connector, Is.EqualTo(1));
-            var mate = end.Near!.Ports.Single(p => p.AutoJoin);
+            var mate = end.Near!.Ports.Single();
             Assert.That((mate.ElementId, mate.Connector), Is.EqualTo((11L, 0)));
             Assert.That(mate.GapIn, Is.EqualTo(2).Within(1e-9));
             Assert.That(mate.FacingDot, Is.EqualTo(-1).Within(1e-9));
-            Assert.That(mate.Aligned, Is.True);
+            Assert.That(mate.AxialIn, Is.EqualTo(2).Within(1e-9));
+            Assert.That(mate.LateralIn, Is.EqualTo(0).Within(1e-9));
+            Assert.That(mate.PartnerVacant, Is.True);
             // 11's far end is 5 ft away, outside the 36 in box.
             Assert.That(end.Near.Ports.Select(p => (p.ElementId, p.Connector)), Is.EquivalentTo(new[] { (11L, 0) }));
             Assert.That(end.Near.Bodies.Select(b => b.SegmentId), Is.EqualTo(new[] { 11L }));
@@ -72,21 +74,33 @@ public sealed class DuctHealthTests {
         var capped = end.Near!.Ports.Single(p => p.ElementId == 11 && p.Connector == 0);
         Assert.Multiple(() => {
             Assert.That(capped.CappedBy, Is.EqualTo(12));
-            Assert.That(capped.AutoJoin, Is.False, "an occupied connector is never an auto-join");
+            Assert.That(capped.PartnerVacant, Is.False, "an occupied connector is not vacant");
             Assert.That(end.Near.Ports.Where(p => p.ElementId != 11).All(p => p.CappedBy is null), Is.True);
         });
     }
 
     [Test]
-    public void The_auto_join_gap_is_a_read_tolerance() {
-        const double gap = 2.0 / 12;
-        var left = Duct(10, [0, 0, 0], [5, 0, 0], Port(0, [0, 0, 0]), Port(1, [5, 0, 0]));
-        var right = Duct(11, [5 + gap, 0, 0], [10, 0, 0], Port(0, [5 + gap, 0, 0]), Port(1, [10, 0, 0]));
+    public void Candidate_box_bounds_the_search_and_signed_axial_lateral_expose_overlap() {
+        // FC-4:3 faces -z; FR-1:4 sits 3.000 in behind FC-4:3 (+0.25 ft z) and 2.575 in off-axis.
+        var fc4 = Node(6034271, DuctNodeKind.Equipment, [286.4006, 599.0566, -9.4079], [
+            Port(3, [286.1649, 599.2923, -9.375], cls: "ReturnAir", facing: [0, 0, -1])
+        ]);
+        var fr1 = Node(6404729, DuctNodeKind.Equipment, [286.3167, 599.444, -9.6875], [
+            Port(4, [286.3167, 599.444, -9.125], cls: "ReturnAir", facing: [0, 0, 1])
+        ]);
 
-        var tight = DuctHealth.Assess([], [left, right], new DuctHealthTolerances(36, 1));
+        var wide = DuctHealth.Assess([fc4, fr1], [], new DuctHealthTolerances(36));
+        var mate = wide.Single(i => i.Id == "open-end:6034271:3").Near!.Ports.Single(p => p.ElementId == 6404729 && p.Connector == 4);
+        Assert.Multiple(() => {
+            Assert.That(mate.GapIn, Is.EqualTo(3.953742874796216).Within(1e-6));
+            Assert.That(mate.FacingDot, Is.EqualTo(-1).Within(1e-9));
+            Assert.That(mate.AxialIn, Is.EqualTo(-3.0).Within(1e-9), "negative axial exposes overlap behind inlet");
+            Assert.That(mate.LateralIn, Is.EqualTo(2.5752829622).Within(1e-6));
+            Assert.That(mate.PartnerVacant, Is.True);
+        });
 
-        Assert.That(tight.Where(i => i.Kind == DuctIssueKind.NearMiss), Is.Empty, "2 in is past a 1 in auto-join gap");
-        Assert.That(tight.Single(i => i.Id == "open-end:10:1").Near!.Ports.Single().AutoJoin, Is.False);
+        var tight = DuctHealth.Assess([fc4, fr1], [], new DuctHealthTolerances(3));
+        Assert.That(tight.Single(i => i.Id == "open-end:6034271:3").Near!.Ports, Is.Empty, "3.954 in exceeds a 3 in search box");
     }
 
     [Test]
@@ -214,11 +228,22 @@ public sealed class DuctHealthTests {
     public void A_bounded_read_measures_against_context_but_reports_only_its_own_elements() {
         const double gap = 2.0 / 12;
         var left = Duct(10, [0, 0, 0], [5, 0, 0], Port(0, [0, 0, 0]), Port(1, [5, 0, 0]));
-        var right = Duct(11, [5 + gap, 0, 0], [10, 0, 0], Port(0, [5 + gap, 0, 0]), Port(1, [10, 0, 0]));
+        var rightVacant = Duct(11, [5 + gap, 0, 0], [10, 0, 0], Port(0, [5 + gap, 0, 0]), Port(1, [10, 0, 0]));
+        var rightOccupied = Duct(12, [5 + gap, 0.25, 0], [10, 0.25, 0], Port(0, [5 + gap, 0.25, 0], to: 99), Port(1, [10, 0.25, 0]));
 
-        var issues = DuctHealth.Assess([], [left], Defaults, contextSegments: [right]);
+        var issues = DuctHealth.Assess([], [left], Defaults, contextSegments: [rightVacant, rightOccupied]);
 
-        Assert.That(issues.Select(i => i.Id), Is.EquivalentTo(new[] { "open-end:10:0", "open-end:10:1", "near-miss:10:1" }));
+        Assert.That(issues.Select(i => i.Id), Is.EquivalentTo(new[] { "open-end:10:0", "open-end:10:1" }));
+        var ports = issues.Single(i => i.Id == "open-end:10:1").Near!.Ports;
+        Assert.Multiple(() => {
+            var vacant = ports.Single(p => p.ElementId == 11 && p.Connector == 0);
+            Assert.That(vacant.PartnerVacant, Is.True);
+            Assert.That(vacant.AxialIn, Is.EqualTo(2).Within(1e-9));
+            Assert.That(vacant.LateralIn, Is.EqualTo(0).Within(1e-9));
+            var occupied = ports.Single(p => p.ElementId == 12 && p.Connector == 0);
+            Assert.That(occupied.PartnerVacant, Is.False);
+            Assert.That(occupied.LateralIn, Is.EqualTo(3).Within(1e-9));
+        });
     }
 
     [Test]
@@ -292,8 +317,7 @@ public sealed class DuctHealthTests {
             var graph = (JObject)value!;
             var t = graph["tolerances"] as JObject;
             var tolerances = new DuctHealthTolerances(
-                t?["candidateBoxIn"]?.Value<double>() ?? DuctHealth.CandidateBoxIn,
-                t?["autoJoinGapIn"]?.Value<double>() ?? DuctHealth.AutoJoinGapIn);
+                t?["candidateBoxIn"]?.Value<double>() ?? DuctHealth.CandidateBoxIn);
             var issues = DuctHealth.Assess(
                 graph["nodes"]!.ToObject<List<DuctNode>>(serializer)!,
                 graph["segments"]!.ToObject<List<DuctSegment>>(serializer)!,
@@ -308,5 +332,66 @@ public sealed class DuctHealthTests {
         Assert.That(File.Exists(output), $"missing {output}; run with PE_WRITE_FIXTURES=1");
         Assert.That(JToken.DeepEquals(JToken.Parse(File.ReadAllText(output)), result), Is.True,
             $"{output} drifted from DuctHealth; run with PE_WRITE_FIXTURES=1");
+    }
+
+    private static string DomainSrc([CallerFilePath] string source = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "..",
+            "ts", "products", "ducts", "domain", "src"));
+
+    /// <summary>
+    ///     Real Revit capture fixtures re-assessed by this C# producer (zero TS re-implementation).
+    ///     PE_WRITE_FIXTURES=1 rewrites their issues, tolerances, and indexed groups from DuctHealth.Assess.
+    /// </summary>
+    [Test]
+    public void Saved_real_captures_match_duct_health() {
+        var read = new JsonSerializerSettings {
+            ContractResolver = new DefaultContractResolver { NamingStrategy = new CamelCaseNamingStrategy { ProcessDictionaryKeys = false } },
+            Converters = [new StringEnumConverter(new CamelCaseNamingStrategy())]
+        };
+        var serializer = JsonSerializer.Create(read);
+        var write = JsonSerializer.Create(new JsonSerializerSettings {
+            NullValueHandling = NullValueHandling.Ignore,
+            ContractResolver = read.ContractResolver,
+            Converters = [new StringEnumConverter()]
+        });
+        var files = new[] {
+            Path.Combine(DomainSrc(), "fans", "calc", "fixtures", "chadds-fc4-extension.json"),
+            Path.Combine(DomainSrc(), "fans", "calc", "fixtures", "muas-real.json"),
+            Path.Combine(DomainSrc(), "fans", "calc", "fixtures", "muas-local-20261102.json"),
+            Path.Combine(DomainSrc(), "fixtures", "manual-d-20261102.json")
+        };
+        foreach (var path in files) {
+            Assert.That(File.Exists(path), $"missing {path}");
+            var root = JObject.Parse(File.ReadAllText(path));
+            var target = root["result"] as JObject ?? root;
+            var nodes = target["nodes"]!.ToObject<List<DuctNode>>(serializer)!;
+            var segments = target["segments"]!.ToObject<List<DuctSegment>>(serializer)!;
+            var groups = target["groups"]?.ToObject<List<DuctGroup>>(serializer) ?? [];
+            var tolerances = new DuctHealthTolerances(
+                target["tolerances"]?["candidateBoxIn"]?.Value<double>() ?? DuctHealth.CandidateBoxIn);
+            var issues = DuctHealth.Assess(nodes, segments, tolerances);
+            var expectedIssues = JArray.FromObject(issues, write);
+            var expectedTolerances = JObject.FromObject(tolerances, write);
+            var expectedGroups = groups.Count > 0 ? JArray.FromObject(DuctHealth.Index(groups, nodes, segments, issues), write) : null;
+            if (Environment.GetEnvironmentVariable("PE_WRITE_FIXTURES") == "1") {
+                target["issues"] = expectedIssues;
+                target["tolerances"] = expectedTolerances;
+                if (expectedGroups is not null) target["groups"] = expectedGroups;
+                var compact = JsonConvert.SerializeObject(root, new JsonSerializerSettings {
+                    Formatting = Formatting.None,
+                    StringEscapeHandling = StringEscapeHandling.EscapeNonAscii
+                });
+                File.WriteAllText(path, compact + "\n");
+            }
+            var saved = JObject.Parse(File.ReadAllText(path));
+            var savedTarget = saved["result"] as JObject ?? saved;
+            Assert.That(JToken.DeepEquals(savedTarget["issues"], expectedIssues), Is.True,
+                $"{path} issues drifted from DuctHealth; run with PE_WRITE_FIXTURES=1");
+            Assert.That(JToken.DeepEquals(savedTarget["tolerances"], expectedTolerances), Is.True,
+                $"{path} tolerances drifted from DuctHealth; run with PE_WRITE_FIXTURES=1");
+            if (expectedGroups is not null)
+                Assert.That(JToken.DeepEquals(savedTarget["groups"], expectedGroups), Is.True,
+                    $"{path} groups drifted from DuctHealth; run with PE_WRITE_FIXTURES=1");
+        }
     }
 }
