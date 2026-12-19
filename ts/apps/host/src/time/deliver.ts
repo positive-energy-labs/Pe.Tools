@@ -1,21 +1,21 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   canonicalRouteInput,
-  timeAcceptedDigestInput,
   timeActivitySchema,
   timeCategorySchema,
   timeDeliveryKeySchema,
   timeEntryKeySchema,
   timeLogEntrySchema,
   timeUnbilledSchema,
+  type timeProposeResultSchema,
+  type timeProposeStatusResultSchema,
   type TimeLogEntry,
-  type TimeOutcome,
-  type TimeReceipt,
 } from "@pe/host-contracts/agent";
 import { Refused, sha256Hex } from "@pe/host-core";
 import { openApertureMcp, withApertureMcp, type ApertureMcp } from "@pe/mcps/aperture";
 import { Effect } from "effect";
 import { z } from "zod";
+import { payloadDigestOf } from "./store.ts";
 
 const command = "time::log-entry";
 const receipt = "pi::proposal-receipt";
@@ -41,8 +41,8 @@ type Acceptance = {
 type Destination = { person: string; label: string; week: string };
 /** One send of one logical entry: its own key and attempt, never a list position. */
 type Confirmation = Destination & Omit<Acceptance, "entries"> & { entry: string; attempt: number };
-type Receipt = TimeReceipt;
-type Outcome = TimeOutcome;
+type Receipt = z.output<typeof timeProposeStatusResultSchema>["receipt"];
+type Outcome = z.output<typeof timeProposeResultSchema>["outcome"];
 
 /** The proposal key names the logical entry and its attempt, not an acceptance or a position, so
  * a new acceptance of the same entry can never mint a second key for it. The digest binds the
@@ -74,8 +74,7 @@ function acceptedCopy(input: Acceptance) {
     !result.success ||
     new Set(result.data.entries.map((e) => e.key)).size !== result.data.entries.length ||
     result.data.entries.some((e) => e.args.day !== result.data.day) ||
-    sha256Hex(canonicalRouteInput(timeAcceptedDigestInput(result.data.entries))) !==
-      result.data.payloadDigest
+    payloadDigestOf(result.data.entries) !== result.data.payloadDigest
   )
     refuse("time.acceptance-changed", "Review the accepted entries again before proposing.");
   return result.data;

@@ -9,7 +9,7 @@
  * caller can tell the person (the band) or refuse (a time draft) instead of showing the next day
  * under the date they asked for.
  */
-export interface CalendarWindow {
+interface CalendarWindow {
   readonly fromMs: number;
   readonly toMs: number;
   /** The local date the window actually starts on; differs from the asked day only if skipped. */

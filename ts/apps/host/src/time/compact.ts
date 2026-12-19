@@ -2,8 +2,8 @@ import {
   activityMarkId,
   newTimeEntryKey,
   type shellActivity,
+  type TimeDraft,
   type TimeDraftEntry,
-  type TimeEvidence,
 } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 
@@ -13,7 +13,7 @@ type Row = Page["rows"][number];
 export type ActivityAnswer = Omit<Page, "rows" | "next"> & { rows: Row[] };
 
 type AttentionKind = Extract<Row, { source: "attention" }>["event"]["kind"];
-export interface CompactInterval {
+interface CompactInterval {
   readonly id: string;
   readonly at: number;
   readonly through: number;
@@ -101,7 +101,7 @@ export interface Claim {
 
 export interface Allocation {
   readonly entries: TimeDraftEntry[];
-  readonly apps: TimeEvidence["apps"];
+  readonly apps: TimeDraft["evidence"]["apps"];
   readonly otherAppsMs: number;
 }
 
@@ -209,7 +209,7 @@ export function evidenceOf(
   answer: ActivityAnswer,
   compact: CompactActivity,
   { apps, otherAppsMs }: Allocation,
-): TimeEvidence {
+): TimeDraft["evidence"] {
   const { coverage } = answer;
   return {
     fromMs: answer.fromMs,

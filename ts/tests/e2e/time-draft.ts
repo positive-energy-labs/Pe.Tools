@@ -4,7 +4,7 @@
 // root. No provider, Revit or Tray. Needs T3's `/activity` route with this branch's draft pane
 // mounted in it.
 //   From ts, after `pnpm --filter @pe/host build:plugin` and the checkout web build:
-//   T3CODE_PE_DIR=<built p3> node --import jiti/register tests/e2e/time-draft.ts
+//   T3CODE_PE_DIR=<built p3> pnpm test:browser:time-draft
 // Without TIME_GATEWAY the Aperture gateway is off and proposing refuses before any call. With
 // TIME_GATEWAY=<loopback origin> (a disposable The Current behind it, e.g. the T2 desk-proof
 // harness) the person proposes two entries, loses one reply, accepts again without changing them,
