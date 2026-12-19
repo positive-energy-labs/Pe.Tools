@@ -248,8 +248,8 @@ export function ductActionBody(
               })
               .pipe(Effect.map((answer) => nativeResponseSchema(key).parse(answer.body)));
           // Every snapshot this proposal decides from, in order: the slot roster, the action's snapshot and every read
-          // `derive` makes (continuations, shared-type peers). The write carries all of their native evidence (raze MAP
-          // R4), so no decision read is dropped, and none is replaced by a later read.
+          // `derive` makes (continuations). The write carries all of their native evidence, so no decision read is
+          // dropped, and none is replaced by a later read.
           const decisionReads: DuctSnapshot[] = [];
           const recorded = <S extends DuctSnapshot>(snapshot: S): S => {
             decisionReads.push(snapshot);
@@ -289,8 +289,8 @@ export function ductActionBody(
             deps,
             appliedAt,
           });
-          // Native code derives on its own what the write depends on, measures it again and refuses before writing
-          // anything missing or different from these reads (DuctWritePreflight).
+          // Native code measures each element the write touches and refuses before writing one that differs from
+          // these reads (DuctWritePreflight).
           const expect = yield* productTry("ducts.expect", () => ductWriteExpect(decisionReads));
           const request = z.record(z.string(), z.unknown()).parse({ ...p.input, expect });
           const cells = (p.cells ?? []).map(([field, subject]): [string, string] => [

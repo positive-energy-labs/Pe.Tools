@@ -444,10 +444,7 @@ public static class DuctHealer {
     private static IEnumerable<Element> Neighbours(Element e) =>
         DuctSnapshots.HvacConnectors(e).Where(c => c.IsConnected).Select(Partner).OfType<Connector>().Select(c => c.Owner);
 
-    /// <summary>
-    ///     The one parse of an `elementId:connector` heal key, shared with the write guard (DuctWritePreflight.EndKey), so
-    ///     the connector a cap is placed on is the connector whose flow the guard measured.
-    /// </summary>
+    /// <summary>The one parse of an `elementId:connector` heal key.</summary>
     internal static DuctEnd? ParseEnd(string? key) {
         var parts = (key ?? "").Split(':');
         return parts.Length == 2 && long.TryParse(parts[0], out var id) && int.TryParse(parts[1], out var index)

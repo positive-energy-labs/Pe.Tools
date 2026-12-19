@@ -87,13 +87,11 @@ export const snapshot = snapshotOf({
     }),
   ),
   systems: [systemOf(900, { name: "SA", classification: "Supply Air" })],
-  // The native evidence a `from` read of the unit seals: one fact per element subject it measured.
+  // The native evidence a `from` read of the unit gives: one fact per element it measured.
   evidence: evidenceOf({
-    roots: { origins: [100], seeds: [], systems: [], cohorts: [], walk: true, continue: true },
     facts: [1, 2, 3, 4, 5, 6, 100].map((id) => ({
-      subject: `element:${id}`,
+      element: id,
       state: String(id).padStart(16, "0"),
     })),
-    digest: "1".repeat(64),
   }),
 });
