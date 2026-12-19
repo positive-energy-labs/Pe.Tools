@@ -16,7 +16,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { Button } from "@pe/ui/write";
 import { sendTime, type TimeProblem } from "#/work/time-door";
-import { exact, Refusal } from "./draft";
+import { Refusal } from "./draft";
 
 const providerWords: Record<TimeAssistDestination["provider"], string> = {
   "aperture-claude": "Claude through a separate Aperture gateway",
@@ -51,22 +51,10 @@ export function ProviderDraft(p: {
   const { assist } = p.draft;
   const provenance = assist && (
     <p className="text-ink-2" data-time-assist-provenance={assist.approvalId}>
-      Revision drafted by {providerWords[assist.provider]} · model{" "}
-      <span className="font-mono">{assist.model}</span> at{" "}
+      Fields of {assist.filled.length} measured entries drafted by {providerWords[assist.provider]}{" "}
+      · model <span className="font-mono">{assist.model}</span> at{" "}
       <span className="font-mono">{assist.endpointOrigin}</span> from {assist.contextIds.length}{" "}
-      selected context items
-      {assist.intervalsOmitted > 0 &&
-        ` · ${assist.intervalsOmitted} intervals were past the limit and could not be cited`}
-      {assist.sentMs > 0 && ` · ${exact(assist.sentMs)} already sent was not offered`}. Each entry's
-      hours are capped by the measured time it cites.
-      {assist.reviewOnly.length > 0 && (
-        <span data-tone="caution" data-time-assist-review={assist.reviewOnly.length}>
-          {" "}
-          An entry already sent no longer matches its recorded time, so none of this was offered and
-          it is yours to review:{" "}
-          {assist.reviewOnly.map(({ app, ms }) => `${app} ${exact(ms)}`).join(", ")}.
-        </span>
-      )}
+      included notes. Hours and recorded time are the Host's measurement.
     </p>
   );
   if (!destination) return provenance || null;
@@ -106,10 +94,12 @@ export function ProviderDraft(p: {
         <span className="font-mono">{clock(destination.expiresAtMs)}</span>
       </p>
       <p className="text-ink-2">
-        Sends this day's measured application time and intervals (no window titles) and the{" "}
-        {p.draft.contextIds.length} context items this revision selected, once. This computer's
-        administrator attests the gateway keeps nothing; Pe cannot check that. The answer replaces
-        this revision as a new draft you review; nothing is accepted or sent to The Current.
+        Sends, once, each measured entry's application and measured time, the day's totals per
+        application (no window titles) and the {p.draft.contextIds.length} notes this revision
+        includes. This computer's administrator attests the gateway keeps nothing; Pe cannot check
+        that. The answer fills activity, line or category, detail and notes of those entries as a
+        new revision you review. Hours, recorded time and entries already sent stay as they are;
+        nothing is accepted or sent to The Current.
       </p>
       <label className="flex items-start gap-2">
         <input

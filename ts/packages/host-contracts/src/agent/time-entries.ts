@@ -47,8 +47,8 @@ const line = z.string().regex(/^\S{1,128}$/, "One line id, no spaces");
 const detail = z.string().max(500);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const ms = z.int().nonnegative().max(8_640_000_000_000_000);
-/** A band mark (`activityMarkId`) or a staged context id. */
-const basisId = z.string().min(1).max(128);
+/** A band mark id (`activityMarkId`). */
+const markId = z.string().min(1).max(128);
 
 /** Exactly the arguments The Current's `time::log-entry` receives. Delivery sends these bytes.
  * An entry is billed to a line or filed under a category, never both or neither. */
@@ -63,17 +63,41 @@ export const timeLogEntrySchema = z
     unbilledReason: timeUnbilledSchema.optional(),
   })
   .refine((entry) => (entry.line === undefined) !== (entry.category === undefined), {
-    message: "A line or a category, not both",
+    message: "Every entry needs a line or a category, not both.",
+  })
+  // The Current files a category as non-billable and refuses any unbilled reason on it.
+  .refine((entry) => entry.category === undefined || entry.unbilledReason === undefined, {
+    message: "A category is never billed, so it takes no unbilled reason.",
+  })
+  .refine((entry) => entry.unbilledReason !== "other" || !!entry.detail?.trim(), {
+    message: "Describe the work when the unbilled reason is Other.",
   });
 
 /** A logical entry's own identity: random, kept through edits, reorder, context changes, rebuild
  * and restart, and never derived from its contents, so two intentionally equal rows stay two. */
-const entryKey = z.string().regex(/^e[0-9a-z]{16}$/, "An entry key");
+export const timeEntryKeySchema = z.string().regex(/^e[0-9a-z]{16}$/, "An entry key");
+const entryKey = timeEntryKeySchema;
 export const newTimeEntryKey = () =>
   "e" +
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => (b % 36).toString(36)).join("");
 
-/** What the person edits. `measured` is Host provenance: a save cannot set or change it. */
+/** A half-open span of instants, `[from, to)`, in epoch milliseconds. */
+const span = z.tuple([ms, ms]).refine(([from, to]) => from < to, "A span ends after it starts");
+/** Host provenance for an entry the Host drafted: every foreground moment of `app` inside `spans`
+ * is this entry's, and no other entry's. `spans` are the instants left after every entry already
+ * sent claimed its own, inside the window actually observed; `ms` is the foreground measured in
+ * them. `marks` name the band intervals that overlap them, the first 200 of `intervals`, chosen
+ * after allocation. A save can never set or change it; a send keeps it unchanged. */
+export const timeMeasuredSchema = z.strictObject({
+  app: z.string().min(1).max(128),
+  ms,
+  spans: z.array(span).min(1).max(64),
+  intervals: z.int().nonnegative(),
+  marks: z.array(markId).max(200),
+});
+export type TimeMeasured = z.output<typeof timeMeasuredSchema>;
+
+/** What the person edits. `notes` cite staged notes the person has included; nothing else. */
 const editable = {
   key: entryKey,
   hours,
@@ -82,12 +106,12 @@ const editable = {
   category: timeCategorySchema.nullable(),
   detail,
   unbilledReason: timeUnbilledSchema.nullable(),
-  basis: z.array(basisId).max(200),
+  notes: z.array(z.uuid()).max(40),
 };
 export const timeDraftEntryInputSchema = z.strictObject(editable);
 export const timeDraftEntrySchema = z.strictObject({
   ...editable,
-  measured: z.strictObject({ ms, app: z.string().min(1).max(128) }).nullable(),
+  measured: timeMeasuredSchema.nullable(),
 });
 
 /** The activity read a draft was built from. Durations come only from its attention partition. */
@@ -106,10 +130,22 @@ export const timeEvidenceSchema = z.strictObject({
   syncs: z.int().nonnegative(),
   activity: z.enum(["retained-only", "evicted"]),
   hostFacts: z.enum(["retained-only", "gap"]),
-  /** Measured foreground per application, largest first, and what the Host's first entries claim
-   * for it. Each entry is rounded down to whole hundredths of an hour; an application under
-   * 0.01 h, beyond the 64th or past 24 h keeps the rest here, unallocated and visible. */
-  apps: z.array(z.strictObject({ app: z.string().min(1).max(128), ms, drafted: ms })).max(512),
+  /** Per application, largest first: `ms` measured in the window, `held` the part inside spans
+   * that entries already sent claim, and `drafted` what the Host's new entries claim of the rest,
+   * each rounded down to whole hundredths of an hour. What is left (under 0.01 h, beyond the 64th
+   * entry, past 24 h) stays visible. `review` marks an application whose overlap with sent
+   * entries could not be determined: nothing of it is drafted, and the person reviews it. */
+  apps: z
+    .array(
+      z.strictObject({
+        app: z.string().min(1).max(128),
+        ms,
+        held: ms,
+        drafted: ms,
+        review: z.boolean(),
+      }),
+    )
+    .max(512),
   /** Foreground of applications beyond the 512 listed. */
   otherAppsMs: ms,
 });
@@ -138,15 +174,10 @@ export const timeDraftAssistSchema = z.strictObject({
   promptVersion: z.string().min(1).max(64),
   /** sha256 of the exact prompt sent. */
   inputDigest: digest,
-  /** Context ids the prompt carried: the stored selection of the revision the person approved. */
+  /** Notes the prompt carried: the stored selection of the revision the person approved. */
   contextIds: z.array(z.uuid()).max(40),
-  /** Foreground intervals beyond the prompt's bound; their time could not be cited. */
-  intervalsOmitted: z.int().nonnegative(),
-  /** Foreground already covered, interval by interval, by entries sent earlier; never offered. */
-  sentMs: ms,
-  /** Applications where an entry sent earlier covers time that no longer matches its recorded
-   * intervals. None of their time was offered: the person reviews it. */
-  reviewOnly: z.array(z.strictObject({ app: z.string().min(1).max(128), ms })).max(512),
+  /** Entries whose fields the processor filled. Keys, hours and recorded time stay the Host's. */
+  filled: z.array(entryKey).max(64),
 });
 
 export const timeDraftSchema = z.strictObject({
@@ -195,9 +226,19 @@ export const timeAcceptanceSchema = z
     zone,
     revision: z.int().positive(),
     draftDigest: digest,
-    payload: z.array(timeLogEntrySchema).min(1).max(64),
-    /** The entry key of each payload item, in order. */
-    keys: z.array(entryKey).min(1).max(64),
+    /** The accepted entries in order: each one's own key, The Current's exact arguments, and the
+     * Host's measurement, which a send keeps as its provenance. */
+    entries: z
+      .array(
+        z.strictObject({
+          key: entryKey,
+          args: timeLogEntrySchema,
+          measured: timeMeasuredSchema.nullable(),
+        }),
+      )
+      .min(1)
+      .max(64),
+    /** Digest of the ordered keys and arguments (`timeAcceptedDigestInput`). */
     payloadDigest: digest,
     acceptedAt: ms,
     corrections: z.strictObject({
@@ -208,9 +249,12 @@ export const timeAcceptanceSchema = z
     replaces: z.uuid().nullable(),
   })
   .refine(
-    ({ keys, payload }) => keys.length === payload.length && new Set(keys).size === keys.length,
+    ({ entries }) => new Set(entries.map((entry) => entry.key)).size === entries.length,
     "One distinct entry key per accepted entry",
   );
+/** What an acceptance's digest covers: the ordered keys and The Current's arguments. */
+export const timeAcceptedDigestInput = (entries: readonly { key: string; args: unknown }[]) =>
+  entries.map(({ key, args }) => ({ key, args }));
 
 /** Where The Current would put a proposal, as the delivery adapter read it live. */
 export const timeDestinationSchema = z.strictObject({
@@ -232,7 +276,8 @@ export const timeReceiptSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("ambiguous") }),
 ]);
 /** The Current's proposal key: `pe:time:<day>:<entry>#<attempt>@<args digest>`. */
-const deliveryKey = z.string().regex(/^[A-Za-z0-9:._#@-]{1,128}$/);
+export const timeDeliveryKeySchema = z.string().regex(/^[A-Za-z0-9:._#@-]{1,128}$/);
+const deliveryKey = timeDeliveryKeySchema;
 /** One send of one logical entry, written before any external call and never re-sent. Complete on
  * its own: the exact arguments, recipient and key stay readable for lookup after the draft or the
  * acceptance changes, so an entry's delivery history never depends on the editable draft. While a
@@ -244,6 +289,8 @@ export const timeDeliverySchema = z.strictObject({
   entry: entryKey,
   attempt: z.int().positive().max(9999),
   args: timeLogEntrySchema,
+  /** The accepted entry's measurement, unchanged: which recorded time this send claims. */
+  measured: timeMeasuredSchema.nullable(),
   /** Provenance only: the acceptance this send was confirmed from. */
   acceptanceId: z.uuid(),
   ...timeDestinationSchema.shape,

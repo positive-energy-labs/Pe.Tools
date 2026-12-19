@@ -15,6 +15,7 @@ import {
   timeActivitySchema,
   timeCategorySchema,
   timeDayStateSchema,
+  timeLogEntrySchema,
   timeProposeInspectResultSchema,
   timeProposeResultSchema,
   timeProposeStatusResultSchema,
@@ -105,7 +106,7 @@ const hundredthMs = 36_000;
 const msOfHours = (hours: number) => Math.round(hours * 100) * hundredthMs;
 
 /** A measured length, exactly: hours, minutes, seconds and any milliseconds. */
-export function exact(ms: number) {
+function exact(ms: number) {
   const seconds = Math.floor(ms / 1000);
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
@@ -126,11 +127,25 @@ const clock = (ms: number, zone: string) =>
     hourCycle: "h23",
   });
 const short = (digest: string) => digest.slice(0, 8);
-/** What The Current files: an activity, and a line (one token) or a category, never both. */
-const filed = (entry: Edit) =>
-  entry.activity !== null &&
-  (entry.line === null) !== (entry.category === null) &&
-  (entry.line === null || /^\S{1,128}$/.test(entry.line));
+/** Why The Current could not file this entry, by the contract's own rules, or null. */
+function fileProblem(day: string, entry: Edit) {
+  if (entry.activity === null) return "Every entry needs an activity.";
+  const parsed = timeLogEntrySchema.safeParse({
+    day,
+    hours: hoursOf(entry.hours) ?? Number.NaN,
+    activity: entry.activity,
+    ...(entry.line === null ? {} : { line: entry.line }),
+    ...(entry.category === null ? {} : { category: entry.category }),
+    ...(entry.detail === "" ? {} : { detail: entry.detail }),
+    ...(entry.unbilledReason === null ? {} : { unbilledReason: entry.unbilledReason }),
+  });
+  return parsed.success ? null : (parsed.error.issues[0]?.message ?? "Check this entry.");
+}
+/** What an entry's hours claim beyond its own measurement, or 0. */
+const excessOf = (entry: Edit) => {
+  const hours = hoursOf(entry.hours);
+  return entry.measured && hours !== null ? Math.max(0, msOfHours(hours) - entry.measured.ms) : 0;
+};
 /** Refusals after which this view no longer shows the stored draft. */
 const outdatedCodes = new Set([
   "time.draft-changed",
@@ -213,6 +228,8 @@ function DayDraft(props: {
   const [edits, setEdits] = useState<Edit[] | null>(null);
   const [included, setIncluded] = useState<string[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  /** The entry whose proposal is under way here: its row takes no edits until the answer. */
+  const [sending, setSending] = useState<string | null>(null);
   // Once the Host says the stored draft moved on, nothing here may be saved or accepted until the
   // person loads the current one. Typed edits stay on screen until then.
   const [outdated, setOutdated] = useState(false);
@@ -328,7 +345,16 @@ function DayDraft(props: {
       ? props.reading
       : null;
   const held = heldKeys(state.deliveries);
-  const incomplete = edits?.some((entry) => !filed(entry)) ?? false;
+  const incomplete = edits?.some((entry) => fileProblem(day, entry) !== null) ?? false;
+  // Stored entries this view has changed or removed without saving: never proposed as stored.
+  const changedKeys = new Set(
+    saved
+      .filter((stored) => {
+        const now = edits?.find((entry) => entry.key === stored.key);
+        return !now || JSON.stringify(now) !== JSON.stringify(stored);
+      })
+      .map((stored) => stored.key),
+  );
   const totalHours = (edits ?? []).reduce((sum, entry) => sum + (hoursOf(entry.hours) ?? 0), 0);
   const acceptance = state.acceptance;
   const current = acceptance && draft && acceptance.draftDigest === draft.digest;
@@ -367,6 +393,7 @@ function DayDraft(props: {
         <>
           <Evidence
             draft={draft}
+            edits={edits ?? []}
             zone={zone}
             band={band}
             busy={busy === "draft"}
@@ -410,6 +437,8 @@ function DayDraft(props: {
                 <EntryRow
                   key={entry.key}
                   entry={entry}
+                  day={day}
+                  window={draft.evidence}
                   saved={saved.find((s) => s.key === entry.key)}
                   context={state.context}
                   selected={props.selected}
@@ -419,9 +448,11 @@ function DayDraft(props: {
                   locked={
                     elsewhere
                       ? "Built for another time zone"
-                      : held.has(entry.key)
-                        ? "Sent to The Current. Change it there."
-                        : null
+                      : sending === entry.key
+                        ? "Being proposed to The Current now."
+                        : held.has(entry.key)
+                          ? "Sent to The Current. Change it there."
+                          : null
                   }
                   select={props.select}
                   update={(change) => update(entry.key, change)}
@@ -449,7 +480,7 @@ function DayDraft(props: {
                     category: null,
                     detail: "",
                     unbilledReason: null,
-                    basis: [],
+                    notes: [],
                     measured: null,
                   },
                 ])
@@ -481,11 +512,21 @@ function DayDraft(props: {
             items={state.context}
             included={included ?? []}
             locked={elsewhere}
-            toggle={(id, on) =>
+            toggle={(id, on) => {
               setIncluded((list) =>
                 on ? [...(list ?? []), id] : (list ?? []).filter((x) => x !== id),
-              )
-            }
+              );
+              // An excluded note can no longer be cited: its citations leave with it.
+              if (!on)
+                setEdits(
+                  (list) =>
+                    list?.map((entry) =>
+                      entry.notes.includes(id)
+                        ? { ...entry, notes: entry.notes.filter((x) => x !== id) }
+                        : entry,
+                    ) ?? null,
+                );
+            }}
           />
           <div className="grid gap-1" data-time-accept={current ? "current" : "open"}>
             <p className="text-ink-2">
@@ -508,7 +549,7 @@ function DayDraft(props: {
                         : !edits?.length
                           ? "Add at least one entry"
                           : incomplete
-                            ? "Every entry needs an activity and a line or a category"
+                            ? "Every entry needs an activity and a line or a category, as The Current files it"
                             : current
                               ? "This revision is already accepted"
                               : null
@@ -542,6 +583,8 @@ function DayDraft(props: {
           acceptance={acceptance}
           current={!!current && !elsewhere}
           held={held}
+          changed={changedKeys}
+          sending={setSending}
           zone={zone}
           merge={merge}
         />
@@ -566,14 +609,21 @@ export function Refusal({ problem }: { problem: TimeProblem }) {
   );
 }
 
-function reasonOf({ ms, drafted }: { ms: number; drafted: number }) {
+type AppEvidence = TimeDraft["evidence"]["apps"][number];
+function reasonOf({ ms, held, drafted, review }: AppEvidence) {
+  if (review)
+    return "left for your review: how much of it entries already sent cover could not be determined";
   if (drafted === 0)
-    return ms < hundredthMs ? "under 0.01 h, too short for an entry" : "beyond the 64th entry";
+    return ms - held < hundredthMs
+      ? "under 0.01 h, too short for an entry"
+      : "beyond the 64th entry";
   return drafted >= msOfHours(24) ? "past 24 h, the most one entry holds" : "rounded down";
 }
 
 function Evidence(p: {
   draft: TimeDraft;
+  /** The entries as this view shows them, saved or not. */
+  edits: readonly Edit[];
   zone: string;
   band: Ready | null;
   busy: boolean;
@@ -582,8 +632,16 @@ function Evidence(p: {
 }) {
   const { evidence } = p.draft;
   const measuredMs = evidence.apps.reduce((sum, app) => sum + app.ms, 0) + evidence.otherAppsMs;
+  const heldMs = evidence.apps.reduce((sum, app) => sum + app.held, 0);
   const draftedMs = evidence.apps.reduce((sum, app) => sum + app.drafted, 0);
-  const left = evidence.apps.filter((app) => app.ms > app.drafted);
+  const unallocatedMs = measuredMs - heldMs - draftedMs;
+  const left = evidence.apps.filter((app) => app.ms > app.held + app.drafted);
+  // What the entries claim now, as typed: the Host's floor is only where each new entry began.
+  const over = p.edits.filter((entry) => excessOf(entry) > 0);
+  const overMs = over.reduce((sum, entry) => sum + excessOf(entry), 0);
+  const unmeasuredMs = p.edits
+    .filter((entry) => !entry.measured)
+    .reduce((sum, entry) => sum + msOfHours(hoursOf(entry.hours) ?? 0), 0);
   const drift = driftOf(p.draft, p.band);
   return (
     <div className="grid gap-1" data-time-evidence={evidence.version}>
@@ -602,23 +660,30 @@ function Evidence(p: {
         )}{" "}
         · version <span className="font-mono">{short(evidence.version)}</span>
       </p>
-      <p className="text-ink-2" data-time-allocation={measuredMs - draftedMs}>
-        Measured foreground <span className="font-mono">{exact(measuredMs)}</span>; the drafted
-        entries claim <span className="font-mono">{exact(draftedMs)}</span>. Each entry is rounded
-        down to whole hundredths of an hour (36 s), so none claims more than was measured.
-        {measuredMs > draftedMs && (
+      <p className="text-ink-2" data-time-allocation={unallocatedMs} data-time-held={heldMs}>
+        Measured foreground in this window <span className="font-mono">{exact(measuredMs)}</span>.
+        {heldMs > 0 && (
           <>
             {" "}
-            Unallocated <span className="font-mono">{exact(measuredMs - draftedMs)}</span>:
+            Entries already sent cover <span className="font-mono">{exact(heldMs)}</span> of it.
+          </>
+        )}{" "}
+        The Host drafted <span className="font-mono">{exact(draftedMs)}</span>
+        {heldMs > 0 ? " of the rest" : ""}: each new entry starts rounded down to whole hundredths
+        of an hour (36 s).
+        {unallocatedMs > 0 && (
+          <>
+            {" "}
+            Unallocated <span className="font-mono">{exact(unallocatedMs)}</span>:
           </>
         )}
       </p>
       {left.length > 0 && (
         <ul className="text-ink-2" data-time-unallocated={left.length}>
           {left.slice(0, 12).map((app) => (
-            <li key={app.app}>
-              {app.app} <span className="font-mono">{exact(app.ms - app.drafted)}</span> of{" "}
-              <span className="font-mono">{exact(app.ms)}</span>, {reasonOf(app)}
+            <li key={app.app} data-time-review={app.review ? "" : undefined}>
+              {app.app} <span className="font-mono">{exact(app.ms - app.held - app.drafted)}</span>{" "}
+              of <span className="font-mono">{exact(app.ms)}</span>, {reasonOf(app)}
             </li>
           ))}
           {left.length > 12 && <li>and {left.length - 12} more applications</li>}
@@ -630,6 +695,23 @@ function Evidence(p: {
           )}
         </ul>
       )}
+      <p className={overMs > 0 ? undefined : "text-ink-2"} data-time-excess={overMs}>
+        {overMs > 0 ? (
+          <>
+            Your hours claim <span className="font-mono">{exact(overMs)}</span> more than was
+            measured, on {over.length} {over.length === 1 ? "entry" : "entries"}.
+          </>
+        ) : (
+          "No entry claims more than its own measurement."
+        )}
+        {unmeasuredMs > 0 && (
+          <>
+            {" "}
+            Entries without a measurement claim{" "}
+            <span className="font-mono">{exact(unmeasuredMs)}</span>.
+          </>
+        )}
+      </p>
       <p className="text-ink-2">
         Not in any entry: unknown <span className="font-mono">{exact(evidence.unknownMs)}</span> ·
         conflicting <span className="font-mono">{exact(evidence.conflictMs)}</span> · idle or locked{" "}
@@ -667,6 +749,9 @@ function Evidence(p: {
 
 function EntryRow(p: {
   entry: Edit;
+  day: string;
+  /** The draft's own window. */
+  window: { readonly fromMs: number; readonly toMs: number };
   saved: Edit | undefined;
   context: readonly TimeContextItem[];
   selected: string | null;
@@ -687,21 +772,32 @@ function EntryRow(p: {
     !saved || JSON.stringify(saved[field]) !== JSON.stringify(entry[field])
       ? { "data-staged": "human" }
       : {};
-  const cited = p.context.filter((item) => entry.basis.includes(item.id));
-  // Only marks the band shows now, for this entry's own application: never a stale timestamp.
+  const cited = p.context.filter((item) => entry.notes.includes(item.id));
+  // This entry's own intervals, as the Host allocated them, that the band shows now for its
+  // application: never another entry's, never a stale timestamp.
+  const measured = entry.measured;
   const marks = useMemo(() => {
-    const app = entry.measured?.app;
-    if (!p.band || !app) return [];
+    if (!p.band || !measured) return [];
     const shown = new Set(
       p.band.rows
         .filter(
           (row) =>
-            row.source === "attention" && row.event.kind === "foreground" && row.event.app === app,
+            row.source === "attention" &&
+            row.event.kind === "foreground" &&
+            row.event.app === measured.app,
         )
         .map(activityMarkId),
     );
-    return entry.basis.filter((id) => shown.has(id));
-  }, [p.band, entry.basis, entry.measured]);
+    return measured.marks.filter((id) => shown.has(id));
+  }, [p.band, measured]);
+  const elsewhere =
+    measured !== null &&
+    !measured.spans.some(([from, to]) => to > p.window.fromMs && from < p.window.toMs);
+  const excess = excessOf(entry);
+  const problem =
+    entry.activity !== null || entry.line !== null || entry.category !== null
+      ? fileProblem(p.day, entry)
+      : null;
   const hours = hoursOf(entry.hours);
   const n = p.index + 1;
   const off = locked !== null;
@@ -779,7 +875,8 @@ function EntryRow(p: {
             data-control
             aria-label={`Unbilled reason, entry ${n}`}
             value={entry.unbilledReason ?? ""}
-            disabled={off}
+            disabled={off || (entry.category !== null && entry.unbilledReason === null)}
+            title={entry.category !== null ? "A category is never billed" : undefined}
             {...staged("unbilledReason")}
             onChange={(e) =>
               p.update({
@@ -787,7 +884,7 @@ function EntryRow(p: {
               })
             }
           >
-            <option value="">Billed</option>
+            <option value="">No unbilled reason</option>
             {timeUnbilledSchema.options.map((value) => (
               <option key={value} value={value}>
                 Unbilled: {unbilledWords[value]}
@@ -828,29 +925,42 @@ function EntryRow(p: {
             {locked}
           </p>
         )}
-        {entry.line !== null && entry.category !== null && (
-          <p data-tone="caution">The Current takes a line or a category, not both.</p>
-        )}
-        {entry.line !== null && !/^\S{1,128}$/.test(entry.line) && (
-          <p data-tone="caution">A line id is one word, without spaces.</p>
+        {problem && (
+          <p data-tone="caution" data-time-entry-problem="">
+            {problem}
+          </p>
         )}
         <p className="text-ink-2">
-          {entry.measured ? (
+          {measured ? (
             <>
-              Measured {entry.measured.app} in the foreground for{" "}
-              <span className="font-mono" data-time-measured={entry.measured.ms}>
-                {exact(entry.measured.ms)}
+              Measured {measured.app} in the foreground for{" "}
+              <span className="font-mono" data-time-measured={measured.ms}>
+                {exact(measured.ms)}
               </span>
+              {elsewhere && (
+                <span data-time-measured-elsewhere=""> in another window, not this one</span>
+              )}
               {hours !== null && (
                 <>
                   ; {hours.toFixed(2)} h is{" "}
                   <span className="font-mono">{exact(msOfHours(hours))}</span>
                 </>
               )}
-              {entry.basis.length > 0 && (
+              {excess > 0 && (
+                <strong data-time-entry-excess={excess}>
+                  , {exact(excess)} more than measured
+                </strong>
+              )}
+              {measured.marks.length > 0 && !elsewhere && (
                 <>
                   {" "}
-                  · <EvidenceLink marks={marks} selected={p.selected} select={p.select} />
+                  ·{" "}
+                  <EvidenceLink
+                    marks={marks}
+                    total={measured.intervals}
+                    selected={p.selected}
+                    select={p.select}
+                  />
                 </>
               )}
             </>
@@ -866,6 +976,8 @@ function EntryRow(p: {
 
 function EvidenceLink(p: {
   marks: readonly string[];
+  /** Every interval this entry claims; links stop at the first 200. */
+  total: number;
   selected: string | null;
   select: (mark: string | null) => void;
 }) {
@@ -874,7 +986,7 @@ function EvidenceLink(p: {
   return (
     <Button
       kind="quiet"
-      label={`Show in band (${at + 1 > 0 ? `${at + 1} of ` : ""}${p.marks.length})`}
+      label={`Show in band (${at + 1 > 0 ? `${at + 1} of ` : ""}${p.marks.length}${p.total > p.marks.length ? `, first of ${p.total}` : ""})`}
       hint="Select this entry's attention intervals in the band, one at a time"
       refusal={next ? null : "The band is not showing this entry's intervals"}
       onPress={() => next && p.select(next)}
@@ -945,7 +1057,7 @@ function Fields({ args }: { args: TimeLogEntry }) {
       {field(
         "unbilled reason",
         args.unbilledReason === undefined
-          ? "none (billed)"
+          ? "none"
           : `${args.unbilledReason} (${unbilledWords[args.unbilledReason]})`,
       )}
     </span>
@@ -975,6 +1087,10 @@ function Accepted(p: {
   acceptance: TimeAcceptance;
   current: boolean;
   held: ReadonlySet<string>;
+  /** Stored entries with unsaved changes or removals in the editor. */
+  changed: ReadonlySet<string>;
+  /** Locks one entry's row while its proposal is under way. */
+  sending: (key: string | null) => void;
   zone: string;
   merge: (state: TimeDayState) => void;
 }) {
@@ -982,7 +1098,7 @@ function Accepted(p: {
   const [destination, setDestination] = useState<TimeDestination | null>(null);
   const { problem, busy, run } = useRun();
   const { added, removed, changed } = acceptance.corrections;
-  const open = acceptance.keys.filter((key) => !p.held.has(key)).length;
+  const open = acceptance.entries.filter(({ key }) => !p.held.has(key)).length;
   return (
     <section
       className="grid gap-2 border-t border-line-2 pt-2"
@@ -1002,8 +1118,7 @@ function Accepted(p: {
         </p>
       )}
       <ol className="grid gap-1">
-        {acceptance.payload.map((args, index) => {
-          const key = acceptance.keys[index]!;
+        {acceptance.entries.map(({ key, args }, index) => {
           const sent = p.held.has(key);
           return (
             <li key={key} className="grid gap-1" data-time-accepted={key}>
@@ -1020,7 +1135,13 @@ function Accepted(p: {
                       kind="framed"
                       label={`Propose entry ${index + 1} to ${destination.label}`}
                       busy={busy === `propose-${key}`}
-                      onPress={() =>
+                      refusal={
+                        p.changed.has(key)
+                          ? "This entry has unsaved changes. Save and accept again, or discard them, before proposing."
+                          : null
+                      }
+                      onPress={() => {
+                        p.sending(key);
                         void run(
                           `propose-${key}`,
                           () =>
@@ -1037,8 +1158,8 @@ function Accepted(p: {
                               timeProposeResultSchema,
                             ),
                           ({ state }) => p.merge(state),
-                        )
-                      }
+                        ).finally(() => p.sending(null));
+                      }}
                     />
                   </span>
                 )

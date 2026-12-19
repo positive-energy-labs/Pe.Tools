@@ -1,5 +1,17 @@
 import { isDeepStrictEqual } from "node:util";
-import { canonicalRouteInput } from "@pe/host-contracts/agent";
+import {
+  canonicalRouteInput,
+  timeAcceptedDigestInput,
+  timeActivitySchema,
+  timeCategorySchema,
+  timeDeliveryKeySchema,
+  timeEntryKeySchema,
+  timeLogEntrySchema,
+  timeUnbilledSchema,
+  type TimeLogEntry,
+  type TimeOutcome,
+  type TimeReceipt,
+} from "@pe/host-contracts/agent";
 import { Refused, sha256Hex } from "@pe/host-core";
 import { openApertureMcp, withApertureMcp, type ApertureMcp } from "@pe/mcps/aperture";
 import { Effect } from "effect";
@@ -7,68 +19,37 @@ import { z } from "zod";
 
 const command = "time::log-entry";
 const receipt = "pi::proposal-receipt";
-const activity = z.enum([
-  "pm",
-  "m-design",
-  "m-loads",
-  "e-design",
-  "p-design",
-  "coordination",
-  "qaqc",
-  "ca",
-  "general",
-]);
-const category = z.enum([
-  "leave-admin",
-  "training",
-  "internal-meetings",
-  "team-social",
-  "admin",
-  "business-dev",
-]);
-const unbilledReason = z.enum(["contract", "e-and-o", "pro-bono", "other"]);
 
-// Deliberately narrower than the command. No corrections, non-finite numbers or extra fields.
-// Decode a private copy before any await. No transformations, including trimming or rounding.
-const entry = z
-  .strictObject({
-    day: z.iso.date(),
-    hours: z.number().positive().max(24),
-    activity,
-    line: z.string().regex(/^\S+$/).optional(),
-    category: category.optional(),
-    detail: z.string().optional(),
-    unbilledReason: unbilledReason.optional(),
-  })
-  .refine((e) => (e.line === undefined) !== (e.category === undefined));
-const entryKey = z.string().regex(/^e[0-9a-z]{16}$/);
+// Local values decode through the contract's own schemas: no corrections, non-finite numbers,
+// extra fields, impossible billing pairs or rounding. Decode a private copy before any await.
+const entry = timeLogEntrySchema;
 const acceptance = z.object({
   acceptanceId: z.uuid(),
   day: z.iso.date(),
   payloadDigest: z.string().regex(/^[a-f0-9]{64}$/),
-  payload: z.array(entry).min(1).max(64),
-  keys: z.array(entryKey).min(1).max(64),
+  entries: z
+    .array(z.object({ key: timeEntryKeySchema, args: entry }))
+    .min(1)
+    .max(64),
 });
 type Acceptance = {
   acceptanceId: string;
   day: string;
   payloadDigest: string;
-  payload: readonly z.input<typeof entry>[];
-  keys: readonly string[];
+  entries: readonly { key: string; args: TimeLogEntry }[];
 };
 type Destination = { person: string; label: string; week: string };
 /** One send of one logical entry: its own key and attempt, never a list position. */
-type Confirmation = Destination &
-  Omit<Acceptance, "payload" | "keys"> & { entry: string; attempt: number };
-type Receipt = { state: "proposed"; proposalId: string } | { state: "ambiguous" };
-type Outcome = Receipt | { state: "refused" };
+type Confirmation = Destination & Omit<Acceptance, "entries"> & { entry: string; attempt: number };
+type Receipt = TimeReceipt;
+type Outcome = TimeOutcome;
 
 /** The proposal key names the logical entry and its attempt, not an acceptance or a position, so
  * a new acceptance of the same entry can never mint a second key for it. The digest binds the
  * exact arguments sent. */
 const keyOf = (
   { day, entry: logical, attempt }: { day: string; entry: string; attempt: number },
-  args: z.input<typeof entry>,
+  args: TimeLogEntry,
 ) => `pe:time:${day}:${logical}#${attempt}@${sha256Hex(canonicalRouteInput(args)).slice(0, 12)}`;
 
 /** The Host's ledger, on the caller's own fiber: no callback leaves it. */
@@ -77,7 +58,7 @@ type Outbox = {
    * while nothing blocks it, or refuse. */
   reserve: (
     confirmation: Confirmation,
-    args: z.output<typeof entry>,
+    args: TimeLogEntry,
     key: string,
   ) => Effect.Effect<void, Refused>;
   finish: (key: string, outcome: Outcome) => Effect.Effect<void, Refused>;
@@ -91,10 +72,10 @@ function acceptedCopy(input: Acceptance) {
   const result = acceptance.safeParse(input);
   if (
     !result.success ||
-    result.data.keys.length !== result.data.payload.length ||
-    new Set(result.data.keys).size !== result.data.keys.length ||
-    result.data.payload.some((e) => e.day !== result.data.day) ||
-    sha256Hex(canonicalRouteInput(result.data.payload)) !== result.data.payloadDigest
+    new Set(result.data.entries.map((e) => e.key)).size !== result.data.entries.length ||
+    result.data.entries.some((e) => e.args.day !== result.data.day) ||
+    sha256Hex(canonicalRouteInput(timeAcceptedDigestInput(result.data.entries))) !==
+      result.data.payloadDigest
   )
     refuse("time.acceptance-changed", "Review the accepted entries again before proposing.");
   return result.data;
@@ -111,10 +92,10 @@ const supportedArgs = {
       anyOf: [{ type: "number" }, { type: "string", enum: ["Infinity", "-Infinity", "NaN"] }],
     },
     line: { $ref: "#/$defs/Id%3Ccontracts::line%3E" },
-    category: { ...string, enum: category.options },
-    activity: { ...string, enum: activity.options },
+    category: { ...string, enum: timeCategorySchema.options },
+    activity: { ...string, enum: timeActivitySchema.options },
     detail: string,
-    unbilledReason: { ...string, enum: unbilledReason.options },
+    unbilledReason: { ...string, enum: timeUnbilledSchema.options },
     supersedes: { $ref: "#/$defs/Id%3Ctime::entry%3E" },
   },
   required: ["day", "hours", "activity"],
@@ -291,7 +272,7 @@ const finalRefusals = new Set([
 async function sendOnce(
   mcp: ApertureMcp,
   write: Tool,
-  args: z.output<typeof entry>,
+  args: TimeLogEntry,
   key: string,
   expectedPerson: string,
 ): Promise<Outcome> {
@@ -362,9 +343,9 @@ export function proposeEntry(
   return Effect.gen(function* () {
     const { day, args, key, confirmed } = yield* Effect.try({
       try: () => {
-        const { acceptanceId, day, payload, payloadDigest, keys } = acceptedCopy(accepted);
+        const { acceptanceId, day, entries, payloadDigest } = acceptedCopy(accepted);
         const confirmed = { ...confirmation };
-        const args = payload[keys.indexOf(confirmed.entry)];
+        const args = entries.find((e) => e.key === confirmed.entry)?.args;
         if (
           confirmed.acceptanceId !== acceptanceId ||
           confirmed.day !== day ||
@@ -418,23 +399,24 @@ export function proposeEntry(
 }
 
 const uncertain = z.object({
-  key: z.string(),
+  key: timeDeliveryKeySchema,
   day: z.iso.date(),
-  entry: entryKey,
+  entry: timeEntryKeySchema,
   attempt: z.int().positive(),
   args: entry,
   state: z.enum(["proposing", "ambiguous"]),
   person: who.shape.id,
-  label: who.shape.name,
   week: z.string(),
 });
-type Uncertain = Destination & {
+type Uncertain = {
   key: string;
   day: string;
   entry: string;
   attempt: number;
-  args: z.input<typeof entry>;
+  args: TimeLogEntry;
   state: string;
+  person: string;
+  week: string;
 };
 const found = z.strictObject({
   key: z.string(),
@@ -442,7 +424,9 @@ const found = z.strictObject({
 });
 
 /** A lookup never sends the payload or reopens delivery. A week can close and a verdict can
- * arrive after proposing. Only a scoped receipt establishes that The Current got this entry. */
+ * arrive after proposing. Only a scoped receipt establishes that The Current got this entry. The
+ * scope is the person's stable id, as The Current keys it: a renamed account still finds its own
+ * proposal, and the display name recorded with the send is shown, never required. */
 export async function reconcileEntry(gateway: string, row: Uncertain): Promise<Receipt> {
   const parsed = uncertain.safeParse(row);
   if (
@@ -452,12 +436,12 @@ export async function reconcileEntry(gateway: string, row: Uncertain): Promise<R
     parsed.data.week !== weekOf(parsed.data.day)
   )
     refuse("time.reservation", "Check the original uncertain proposal before looking it up.");
-  const { key, person, label } = parsed.data;
+  const { key, person } = parsed.data;
   try {
     return await withApertureMcp<Receipt>(gateway, async (mcp) => {
       const { read } = await receiptTools(mcp);
       const current = await identity(mcp, read);
-      if (current.id !== person || current.name !== label) return { state: "ambiguous" };
+      if (current.id !== person) return { state: "ambiguous" };
       const hit = found.safeParse(await view(mcp, read, receipt, { key, expectedPerson: person }));
       return hit.success && hit.data.key === key
         ? { state: "proposed", proposalId: hit.data.proposalId }

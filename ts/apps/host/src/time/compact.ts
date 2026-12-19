@@ -54,8 +54,50 @@ export function compactActivity(answer: ActivityAnswer): CompactActivity {
 
 const hundredthHourMs = 36_000;
 const msOfHours = (hours: number) => Math.round(hours * 100) * hundredthHourMs;
-export const maxEntries = 64;
+const maxEntries = 64;
 const listedApps = 512;
+const maxSpans = 64;
+const maxMarks = 200;
+
+/** A half-open span of instants, `[from, to)`. */
+export type Span = readonly [number, number];
+
+/** Sorted, disjoint and merged. */
+function union(spans: readonly Span[]): Span[] {
+  const out: [number, number][] = [];
+  for (const [from, to] of [...spans].sort((a, b) => a[0] - b[0])) {
+    const last = out.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else if (from < to) out.push([from, to]);
+  }
+  return out;
+}
+
+/** `range` without `cut` (sorted and disjoint). */
+function minus([from, to]: Span, cut: readonly Span[]): Span[] {
+  const out: Span[] = [];
+  let at = from;
+  for (const [a, b] of cut) {
+    if (b <= at || a >= to) continue;
+    if (a > at) out.push([at, a]);
+    at = Math.max(at, b);
+  }
+  if (at < to) out.push([at, to]);
+  return out;
+}
+
+/** How much of `[from, to)` lies inside `spans` (sorted and disjoint). */
+function overlap(from: number, to: number, spans: readonly Span[]) {
+  let ms = 0;
+  for (const [a, b] of spans) ms += Math.max(0, Math.min(to, b) - Math.max(from, a));
+  return ms;
+}
+
+/** Recorded time an entry already sent claims: its application and the spans it covers. */
+export interface Claim {
+  readonly app: string;
+  readonly spans: readonly Span[];
+}
 
 export interface Allocation {
   readonly entries: TimeDraftEntry[];
@@ -63,66 +105,103 @@ export interface Allocation {
   readonly otherAppsMs: number;
 }
 
-/** One entry per foreground application with its measured attention, after `carried`: entries
- * already sent, kept unchanged, whose measured time is not drafted again. Each new entry is rounded
- * down to whole hundredths of an hour and capped at 24 h; what that leaves out stays in `apps`.
- * Activity, line and detail are the person's to supply: the Host never guesses a project or a
- * billing activity. */
+/** The instants this read actually observed: the window up to its horizon and the Tray cutoff.
+ * Later time is unknown, so no entry may claim it before it is recorded. */
+export const observedOf = (answer: ActivityAnswer): Span => [
+  answer.fromMs,
+  Math.max(answer.fromMs, Math.min(answer.toMs, answer.asOfMs, answer.coverage.trayCutoffMs)),
+];
+
+/** Entries already sent (`carried`) stay exactly as they are, first. Each new entry takes one
+ * foreground application's time inside `observed` that no sent entry claims (`claims`, from any
+ * day whose window overlaps this one): attribution by instants, never by subtracting totals, so a
+ * rebuild in another window or after more recording assigns only time that is really new. Each new
+ * entry is rounded down to whole hundredths of an hour and capped at 24 h, and its band links are
+ * chosen after that allocation. When overlap cannot be determined (`unknowable`: a sent entry's
+ * record could not be read, or the free time is too fragmented to record), that application is
+ * left for the person to review. Activity, line and detail are the person's: the Host never
+ * guesses a project or a billing activity. */
 export function localDraftEntries(
   compact: CompactActivity,
+  observed: Span,
   carried: readonly TimeDraftEntry[] = [],
+  claims: readonly Claim[] = [],
+  unknowable = false,
 ): Allocation {
-  const apps = new Map<string, { ms: number; basis: string[] }>();
+  const intervals = new Map<string, CompactInterval[]>();
   for (const interval of compact.intervals) {
     if (interval.kind !== "foreground" || interval.app === undefined) continue;
-    const app = apps.get(interval.app) ?? { ms: 0, basis: [] };
-    app.ms += interval.through - interval.at;
-    if (app.basis.length < 200) app.basis.push(interval.id);
-    apps.set(interval.app, app);
+    if (Math.min(interval.through, observed[1]) <= Math.max(interval.at, observed[0])) continue;
+    intervals.set(interval.app, [...(intervals.get(interval.app) ?? []), interval]);
   }
-  const sent = new Map<string, number>();
-  for (const { measured } of carried)
-    if (measured) sent.set(measured.app, (sent.get(measured.app) ?? 0) + measured.ms);
-  const fresh = [...apps.entries()]
-    .map(([app, { ms, basis }]) => ({ app, ms: Math.max(0, ms - (sent.get(app) ?? 0)), basis }))
-    .filter(({ ms }) => Math.floor(ms / hundredthHourMs) > 0)
-    .sort((a, b) => b.ms - a.ms)
+  const claimed = new Map<string, Span[]>();
+  const sent = [...claims, ...carried.flatMap(({ measured }) => (measured ? [measured] : []))];
+  for (const { app, spans } of sent) claimed.set(app, [...(claimed.get(app) ?? []), ...spans]);
+
+  const measured = [...intervals.entries()].map(([app, list]) => {
+    const held = union(claimed.get(app) ?? []);
+    const free = minus(observed, held);
+    let ms = 0;
+    let heldMs = 0;
+    let count = 0;
+    const marks: string[] = [];
+    for (const { id, at, through } of list) {
+      const from = Math.max(at, observed[0]);
+      const to = Math.min(through, observed[1]);
+      const inside = overlap(from, to, held);
+      ms += to - from;
+      heldMs += inside;
+      if (to - from - inside <= 0) continue;
+      count++;
+      if (marks.length < maxMarks) marks.push(id);
+    }
+    return {
+      app,
+      ms,
+      held: heldMs,
+      free,
+      count,
+      marks,
+      review: unknowable || free.length > maxSpans,
+    };
+  });
+  const fresh = measured
+    .filter((app) => !app.review && Math.floor((app.ms - app.held) / hundredthHourMs) > 0)
+    .sort((a, b) => b.ms - b.held - (a.ms - a.held))
     .slice(0, Math.max(0, maxEntries - carried.length))
     .map(
-      ({ app, ms, basis }): TimeDraftEntry => ({
+      (app): TimeDraftEntry => ({
         key: newTimeEntryKey(),
-        hours: Math.min(24, Math.floor(ms / hundredthHourMs) / 100),
+        hours: Math.min(24, Math.floor((app.ms - app.held) / hundredthHourMs) / 100),
         activity: null,
         line: null,
         category: null,
         detail: "",
         unbilledReason: null,
-        basis,
-        measured: { ms, app },
+        notes: [],
+        measured: {
+          app: app.app,
+          ms: app.ms - app.held,
+          spans: app.free.map(([from, to]) => [from, to] as [number, number]),
+          intervals: app.count,
+          marks: app.marks,
+        },
       }),
     );
-  const entries = [...carried, ...fresh];
-  return { entries, ...appsOf(compact, entries) };
-}
-
-/** Measured foreground per application, largest first, beside what `entries` claim for it. */
-export function appsOf(
-  compact: CompactActivity,
-  entries: readonly TimeDraftEntry[],
-): Omit<Allocation, "entries"> {
-  const ms = new Map<string, number>();
-  for (const interval of compact.intervals)
-    if (interval.kind === "foreground" && interval.app !== undefined)
-      ms.set(interval.app, (ms.get(interval.app) ?? 0) + interval.through - interval.at);
-  const drafted = new Map<string, number>();
-  for (const { measured, hours } of entries)
-    if (measured) drafted.set(measured.app, (drafted.get(measured.app) ?? 0) + msOfHours(hours));
-  const measured = [...ms.entries()]
-    .map(([app, ms]) => ({ app, ms, drafted: drafted.get(app) ?? 0 }))
+  const drafted = new Map(fresh.map((entry) => [entry.measured!.app, msOfHours(entry.hours)]));
+  const apps = measured
+    .map(({ app, ms, held, review }) => ({
+      app,
+      ms,
+      held,
+      drafted: drafted.get(app) ?? 0,
+      review,
+    }))
     .sort((a, b) => b.ms - a.ms || (a.app < b.app ? -1 : 1));
   return {
-    apps: measured.slice(0, listedApps),
-    otherAppsMs: measured.slice(listedApps).reduce((sum, { ms }) => sum + ms, 0),
+    entries: [...carried, ...fresh],
+    apps: apps.slice(0, listedApps),
+    otherAppsMs: apps.slice(listedApps).reduce((sum, { ms }) => sum + ms, 0),
   };
 }
 

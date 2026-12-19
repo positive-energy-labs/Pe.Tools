@@ -573,11 +573,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       readActivity,
       gateway: configuredApertureGateway,
     }),
-    timeAssist: timeAssist({
-      authority: authorityDb,
-      readActivity,
-      processor: boundPrivateProcessor,
-    }),
+    timeAssist: timeAssist({ authority: authorityDb, processor: boundPrivateProcessor }),
   });
   readRuntime.resource = (request) =>
     readResource(request, {
