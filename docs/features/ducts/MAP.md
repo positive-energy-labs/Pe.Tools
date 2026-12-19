@@ -17,7 +17,7 @@ Ship     main moves · one installer build · pre-release 0.7.45
 - **Line limit.** The run ends at or under 6,000 production lines over `fe9d37c86`. That total and each slice's `Estimate` line are limits, not guesses. A `-` number is the least a slice removes. A `+` number is the most it adds. Only the owner raises one, and the request quotes the lines it would buy. Per-file numbers in the slice text are targets.
 - **Counting.** Production is every line under `dotnet/`, `ts/`, `build/` and `tools/` that ships or runs in the product. Tests, fixtures, proofs, docs, generated files, Pod pages, `tools/ifc-parity` and `tools/release-sandbox` are verification. The brief carries the one command that applies this by path. The integrator prints both totals after every merge.
 - **Kept as built.** The test purge, the rehearsal save, the Revit exit evidence, the recorder with its Tray status and stop, the dated activity read, and the criterion pipeline that took one new criterion from 14 files to 3.
-- **Activity.** A private local record on the person's own machine. That person's Pea may read all of it, titles included. No screen ships for it. Time entries are an answer in chat. Titles never reach PostHog or an export.
+- **Activity.** A private local record on the person's own machine. That person's Pea may read all of it, titles included. No screen ships for it. Time entries are an answer in chat. Titles never reach PostHog. The export carries the full record, titles included, with nothing stripped, hashed, shortened or anonymized.
 - **Trust.** Any caller the Host already admits as its own Pea is trusted with the record. Write no code that tries to prove who started a turn.
 - **Fixes go where they belong.** If the correct home of a fix is `Pe.Revit.Sdk` or `p3`, make the smallest correct change there and count it. A new screen, subsystem, repository, storage format or trust design needs the owner.
 - **Review.** One review per slice, by Anthropic or Google models only. A finding is fixed only when it names the steps an ordinary designer takes to hit it and what they lose. Everything else is one backlog line. After a second hold on one seam, shrink the requirement.
@@ -70,11 +70,11 @@ Falsifier: the saved Chadds FC-4 capture replays to the same answers at 3 and 4 
 
 **T1 · Open the activity record (`time/open`).** After C1. Three small changes:
 
-- Admit the Host's own Pea to the activity read. Today `ts/apps/host/src/reads/shell-activity.ts:276` refuses it and `ts/apps/host/src/mcp-route.ts:99` drops the flag it checks. Then revert what merges `532bd2cfb` and `9b0975dfb` added to keep activity out of Pea's answers: in `ts/packages/mcps/src/pea/capability-tools.ts`, `ts/packages/mcps/src/server.ts`, `ts/packages/mcps/src/shared/spill.ts`, `ts/packages/mcps/src/shared/tool.ts`, and the `mcpOutput` rule at `ts/packages/host-contracts/src/agent/shell-activity.ts:128` with whatever enforces it. Keep the read registered. Amend ADR 0076 to say Pea reads the record, titles included.
-- Write the title-free record, applications and timings, into the export the Host already produces (`ts/apps/host/src/receipt-export.ts`), so the diagnostics collection used today picks it up as a file. Add no database reader to the PowerShell export and no new Pod. If today's collection cannot carry it without new machinery, queue the smallest option for the owner.
+- Admit the Host's own Pea to the activity read. Today `ts/apps/host/src/reads/shell-activity.ts:276` refuses it and `ts/apps/host/src/mcp-route.ts:99` drops the flag it checks. Then revert what merges `532bd2cfb` and `9b0975dfb` added to keep activity out of Pea's answers: in `ts/packages/mcps/src/pea/capability-tools.ts`, `ts/packages/mcps/src/server.ts`, `ts/packages/mcps/src/shared/spill.ts`, `ts/packages/mcps/src/shared/tool.ts`, and the `mcpOutput` rule at `ts/packages/host-contracts/src/agent/shell-activity.ts:128` with whatever enforces it. Keep the read registered. Amend ADR 0076 to say Pea reads the record, titles included, and the export carries it whole.
+- Write the full record, applications, window titles and timings, unfiltered, into the export the Host already produces (`ts/apps/host/src/receipt-export.ts`), so the diagnostics collection used today picks it up as a file. Add no database reader to the PowerShell export and no new Pod. If today's collection cannot carry it without new machinery, queue the smallest option for the owner.
 - Add one short Pea skill: asked for today's or yesterday's time entries, Pea reads the dated activity, uses the mail, chat and meeting context it already reaches, and answers in chat.
 
-Falsifier: on a recorded day, Pea answers with entries drawn from the record, and an export from that machine contains the same spans without a title.
+Falsifier: on a recorded day, Pea answers with entries drawn from the record, and an export from that machine contains the same spans with their titles.
 
 **B1 · The band as a Pod page (`pod/band`).** After C1. One Pod under `examples/pods/`, one `index.html` page, reading the dated activity through the same read Pea uses. One lane per observer, honest unknown gaps. Start from the single-file prototype whose path is in the brief. At most 500 lines, no build step, no recorded data committed. If a Pod page cannot reach the read today, record what is missing in the Pods ledger and stop; do not widen the Pod surface in this run. Never a gate.
 
@@ -98,7 +98,7 @@ Publish as a GitHub pre-release, never as Latest. 0.7.42 has an updater bug: not
 | C1 · Time drafting, delivery, assisted drafting, the activity route and band in the web app, the campaign's client for The Current | Recorder tests, the dated read, Tray status and stop, the Aperture gateway |
 | C2 · IFC reader, helper, reconciler and their packaging | Native link pictures; the work stays on the stopped campaign's branch |
 | C3 · Copy ledger, deep freeze and wide re-measurement in the duct evidence code | Refusal over a hand edit, FC-4 replay, the three-file criterion trial |
-| T1 · The refusal of Pea's read and the plumbing that hid activity from Pea | Titles stay out of PostHog and exports |
+| T1 · The refusal of Pea's read and the plumbing that hid activity from Pea | Titles stay out of PostHog; the export carries the full record |
 
 Record the last caller and the actual net production change per cut.
 
@@ -117,3 +117,4 @@ Record the last caller and the actual net production change per cut.
 - 2026-12-19 · IFC is parked. The open question is where the IFC file sits relative to the Revit model, and it is answered in Revit with the owner.
 - 2026-12-19 · This run ends in a pre-release. Landing matters more than completeness.
 - 2026-12-19 · No OpenAI models in any role. Line limits are the owner's.
+- 2026-12-19 · The export carries the full activity record, titles included, unfiltered; pilot users consented to full monitoring while the feature stabilizes. Titles still never reach PostHog.
