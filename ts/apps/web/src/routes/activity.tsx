@@ -3,7 +3,7 @@
  * drawn as one band. A value that is not one is dropped, never guessed: an unknown zone falls back
  * to the browser's own. The selected observation is route state, never part of the address: mark
  * ids carry recorder keys and raw instants, and an address travels in Referer headers and copied
- * links. The time entry draft (T2) mounts beside the band with `ActivityDraftProps` when it lands.
+ * links. The time entry draft for a single shown day sits under the band (`#/activity/draft`).
  */
 import { createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { useLayoutEffect, useMemo, useState } from "react";
@@ -24,6 +24,7 @@ import {
 } from "@pe/ui/tactile";
 import { Button, Empty, Input, OutcomeDetails, Switcher } from "@pe/ui/write";
 import { Band, Coverage, EmptyWindow } from "#/activity/band";
+import { ActivityDraft } from "#/activity/draft";
 import {
   browserZone,
   MAX_DAYS,
@@ -212,6 +213,7 @@ function ActivityBand() {
               Reading recorded activity…
             </p>
           )}
+          <ActivityDraft window={window} reading={reading} selected={selected} select={select} />
         </div>
       </Pane>
     </section>

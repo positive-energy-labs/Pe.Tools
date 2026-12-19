@@ -304,7 +304,7 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
       if (existing && replace === undefined) return yield* read((db) => dayState(db, day, zone));
       if (existing?.digest !== replace) return yield* changed();
       const window = calendarWindow(day, 1, zone);
-      if (window.skipped.length)
+      if (window.day !== day)
         return yield* refused("time.day-skipped", 422, `${day} never occurred in ${zone}.`);
       const answer = yield* readAll(window);
       const compact = compactActivity(answer);

@@ -77,8 +77,14 @@ test("a local day is its own calendar day, the band's, and a skipped date is nam
     "2026-03-08T05:00:00.000Z",
   );
   const apia = calendarWindow("2011-12-30", 1, "Pacific/Apia");
-  expect([apia.skipped, apia.toMs - apia.fromMs]).toEqual([["2011-12-30"], 0]);
-  expect(calendarWindow("2011-12-29", 3, "Pacific/Apia").skipped).toEqual(["2011-12-30"]);
+  // A skipped day starts on the next day that exists and names it, as the band shows it.
+  expect([apia.day, iso(apia.fromMs), (apia.toMs - apia.fromMs) / 3_600_000]).toEqual([
+    "2011-12-31",
+    "2011-12-30T10:00:00.000Z",
+    24,
+  ]);
+  const across = calendarWindow("2011-12-29", 3, "Pacific/Apia");
+  expect([across.day, (across.toMs - across.fromMs) / 3_600_000]).toEqual(["2011-12-29", 48]);
 });
 
 test("hours are whole hundredths exactly, never rounded", () => {
