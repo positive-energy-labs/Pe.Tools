@@ -9,9 +9,9 @@ import {
   healRequestGroup,
   proximityId,
 } from "./heal.ts";
-import { groupOf, snapshotOf, systemOf } from "./test-snapshot.ts";
+import { groupOf, snapshotOf, systemOf } from "./snapshot.fixture.ts";
 import type { DuctSnapshot } from "./types.ts";
-import { TEST_SLOTS } from "./test-inputs.ts";
+import { TEST_SLOTS } from "./inputs.fixture.ts";
 
 type Node = DuctSnapshot["nodes"][number];
 type Segment = DuctSnapshot["segments"][number];

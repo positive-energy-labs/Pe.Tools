@@ -6,7 +6,7 @@
  */
 import { expect, it } from "vite-plus/test";
 
-import { issueOf } from "../test-snapshot.ts";
+import { issueOf } from "../snapshot.fixture.ts";
 import type { DuctSnapshot } from "../types.ts";
 import {
   applyConnectorPairRulings,

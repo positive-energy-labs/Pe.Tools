@@ -6,7 +6,7 @@
 import { expect, it } from "vite-plus/test";
 
 import { neighboursOf, cutLine, enteredLine } from "./neighbours.ts";
-import { groupOf, nodeOf, snapshotOf } from "./test-snapshot.ts";
+import { groupOf, nodeOf, snapshotOf } from "./snapshot.fixture.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 type Segment = DuctSnapshot["segments"][number];

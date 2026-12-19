@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { factOf, nodeOf } from "../test-snapshot.ts";
+import { factOf, nodeOf } from "../snapshot.fixture.ts";
 import { slotFlowOf } from "./terminal-flow.ts";
 
 const terminal = (flow: number | null, flowParameter: string | null) =>

@@ -1,10 +1,10 @@
 import { expect, it } from "vite-plus/test";
-import { connOf, ductOf, nodeOf, round, snapshotOf } from "../../test-snapshot.ts";
+import { connOf, ductOf, nodeOf, round, snapshotOf } from "../../snapshot.fixture.ts";
 import { toCapture } from "../../capture.ts";
 import { buildCalc } from "./build.ts";
 import { flowsOf } from "./flow.ts";
 import { grids } from "../../tables.fixture.ts";
-import { inputsFor } from "../../test-inputs.ts";
+import { inputsFor } from "../../inputs.fixture.ts";
 import { calcBreakdown } from "./calc-breakdown.ts";
 import type { Walk } from "./walk.ts";
 

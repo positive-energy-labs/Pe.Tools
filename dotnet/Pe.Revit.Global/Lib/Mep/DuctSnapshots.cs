@@ -269,21 +269,6 @@ public static class DuctSnapshots {
         return floating;
     }
 
-    /// <summary>
-    ///     The floating inline parts (<see cref="InlineParts" />) inside the walked ducts, by id, for the duct evidence scope.
-    ///     <paramref name="floating" /> caches the document's floating parts across one scope's rounds.
-    /// </summary>
-    internal static IReadOnlyList<long> FloatingInlineIds(Document doc, IReadOnlyCollection<long> walked, ref List<DuctNode>? floating) {
-        var network = NetworkCalculations(doc);
-        floating ??= FloatingParts(new Reader(doc, new DuctParameterSlotOverrides().Resolve(), LossSchemas(), network, null,
-            doc.Phases.Cast<Phase>().ToDictionary(ph => ph.Id.Value(), ph => ph.Name)), null);
-        var have = new HashSet<long>(walked);
-        var segments = walked.Select(id => doc.GetElement(id.ToElementId())).OfType<MEPCurve>()
-            .Where(c => CategoryOf(c) is BuiltInCategory.OST_DuctCurves or BuiltInCategory.OST_FlexDuctCurves)
-            .Select(c => Segment(doc, c, network)).ToList();
-        return segments.Count == 0 ? [] : DuctHealth.Inline(floating.Where(n => !have.Contains(n.Id)).ToList(), segments).Select(x => x.Part.Id).ToList();
-    }
-
     /// <summary>Every supply, return and exhaust MechanicalSystem, by name.</summary>
     private static IEnumerable<MechanicalSystem> AirSystems(Document doc) =>
         new FilteredElementCollector(doc).OfClass(typeof(MechanicalSystem)).Cast<MechanicalSystem>()

@@ -11,10 +11,10 @@ import {
   type HostCalc,
 } from "./encounters.ts";
 import { mergeCoverage } from "../../system-reads.ts";
-import { nodeOf } from "../../test-snapshot.ts";
+import { nodeOf } from "../../snapshot.fixture.ts";
 import type { DuctSnapshot } from "../../types.ts";
 import { coverageOf, wholeCoverage } from "../../calc/coverage.ts";
-import { TEST_COVERAGE, TEST_WALK } from "../../test-inputs.ts";
+import { TEST_COVERAGE, TEST_WALK } from "../../inputs.fixture.ts";
 import type { Leg, CalcPath } from "./types.ts";
 
 const leg = (id: string, elementId: number, lossInWg: number | null, out = 1): Leg => ({

@@ -17,7 +17,7 @@ import {
   systemOf,
   type Connector,
   type Node,
-} from "./test-snapshot.ts";
+} from "./snapshot.fixture.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 const port = (

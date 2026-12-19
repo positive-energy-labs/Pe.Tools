@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { noRunBranches } from "./no-runs.ts";
 import { systemScope } from "../system-scope.ts";
-import { connOf, groupOf, nodeOf, snapshotOf, type Node } from "../test-snapshot.ts";
+import { connOf, groupOf, nodeOf, snapshotOf, type Node } from "../snapshot.fixture.ts";
 import type { CalcRun } from "../calc-runs.ts";
 
 const part = (id: number, kind: Node["kind"], to: (number | null)[], systemName = "SA 1") =>

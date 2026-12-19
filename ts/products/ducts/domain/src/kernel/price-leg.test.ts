@@ -15,7 +15,7 @@ import {
   rect,
   type Connector as Conn,
   type Node,
-} from "../test-snapshot.ts";
+} from "../snapshot.fixture.ts";
 import { fittingFacts, splitTappedDuct, tapDistance } from "./fitting-facts.ts";
 import { equivalentFeet, priceLeg, type PricedLeg } from "./price-leg.ts";
 

@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vite-plus/test";
 import { toCapture } from "../capture.ts";
 import { BLIND_PART } from "../system-reads.ts";
-import { nodeOf, snapshotOf } from "../test-snapshot.ts";
+import { nodeOf, snapshotOf } from "../snapshot.fixture.ts";
 import { coverageOf, wholeCoverage } from "./coverage.ts";
 import { followAcceptedJoins, mergeFar } from "./joins.ts";
 

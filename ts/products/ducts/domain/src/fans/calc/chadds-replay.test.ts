@@ -18,9 +18,9 @@ import {
   TEST_SLOTS,
   TEST_WALK,
   withAssumedVacantUnresolved,
-} from "../../test-inputs.ts";
+} from "../../inputs.fixture.ts";
 import { designOf } from "../../test-design.ts";
-import { uniqueIdOf } from "../../test-snapshot.ts";
+import { uniqueIdOf } from "../../snapshot.fixture.ts";
 import type { DuctSnapshot } from "../../types.ts";
 import { buildCalc, buildChain, type PricingInput } from "./build.ts";
 import { resolveInputs } from "./index.ts";

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { portWalkSystems } from "./system-reads.ts";
-import { connOf, ductOf, nodeOf, snapshotOf, systemOf } from "./test-snapshot.ts";
+import { connOf, ductOf, nodeOf, snapshotOf, systemOf } from "./snapshot.fixture.ts";
 
 describe("portWalkSystems", () => {
   test("isolates each port's connected systems from a single shared full-unit walk", () => {

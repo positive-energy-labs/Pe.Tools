@@ -3,7 +3,7 @@ import { expect, it } from "vite-plus/test";
 import convergingTables from "./fixtures/converging-tables.json" with { type: "json" };
 import { lookupGrid, toGrids } from "./loss-grid.ts";
 import { LOSS_RULES, type FittingFacts } from "./loss-rules.ts";
-import { connOf, ductOf, factOf, nodeOf, type Node, type Segment } from "./test-snapshot.ts";
+import { connOf, ductOf, factOf, nodeOf, type Node, type Segment } from "./snapshot.fixture.ts";
 
 const accessory = (family: string | null): FittingFacts => ({
   kind: "accessory",

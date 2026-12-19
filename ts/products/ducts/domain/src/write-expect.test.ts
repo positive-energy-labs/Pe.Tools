@@ -5,7 +5,7 @@
 import { expect, it } from "vite-plus/test";
 
 import { toCapture } from "./capture.ts";
-import { evidenceOf, snapshotOf } from "./test-snapshot.ts";
+import { evidenceOf, snapshotOf } from "./snapshot.fixture.ts";
 import { ductWriteExpect } from "./write-expect.ts";
 
 const fan = snapshotOf({

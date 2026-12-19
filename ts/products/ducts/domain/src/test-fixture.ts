@@ -10,7 +10,7 @@ import {
   nodeOf,
   snapshotOf,
   systemOf,
-} from "./test-snapshot.ts";
+} from "./snapshot.fixture.ts";
 import type { DuctSnapshot } from "./types.ts";
 import saved from "@pe/ducts-contract/fixtures/synthetic-snapshot.json" with { type: "json" };
 
