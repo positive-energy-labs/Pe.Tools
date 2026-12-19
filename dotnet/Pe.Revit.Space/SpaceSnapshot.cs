@@ -125,7 +125,7 @@ public sealed class SpaceStaging : IDisposable {
     internal static Action<string>? WriteFault;
     private static string Root => RootOverride ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-staging");
 
-    private readonly List<SpaceStagedFile> _chunks = [];
+    private readonly Dictionary<string, SpaceStagedFile> _chunks = new(StringComparer.Ordinal);
     private SpaceStagedFile? _snapshot;
     private SpaceStagedFile? _scene;
     private SpaceStagedFile? _ifcDirect;
@@ -135,6 +135,7 @@ public sealed class SpaceStaging : IDisposable {
 
     public string Token { get; }
     internal string Folder { get; }
+    internal long ChunkBytes { get; private set; }
 
     public static SpaceStaging Begin() {
         var token = Guid.NewGuid().ToString("N");
@@ -143,16 +144,29 @@ public sealed class SpaceStaging : IDisposable {
         return new SpaceStaging(token, folder);
     }
 
+    /// <summary>Write a source-local version once even when several placements use it.
+    /// No receipt is available until the one final snapshot binds the whole set.</summary>
+    internal void Append(EncodedGeometryChunk chunk) {
+        if (this._snapshot is not null) throw new InvalidOperationException("The snapshot has already been sealed.");
+        if (this._chunks.ContainsKey(chunk.Ref.Sha256)) return;
+        if (this._chunks.Count == 0) Directory.CreateDirectory(Path.Combine(this.Folder, "chunks"));
+        var sha = SpaceGeometryChunkCodec.ComputeSha256Hex(chunk.Bytes);
+        if (sha != chunk.Ref.Sha256 || chunk.Bytes.LongLength != chunk.Ref.ByteLength)
+            throw new InvalidOperationException($"Chunk {chunk.Ref.Sha256} does not match its own bytes.");
+        this._chunks.Add(sha, this.Write(Path.Combine("chunks", sha + ".pesg"), chunk.Bytes));
+        this.ChunkBytes += chunk.Bytes.LongLength;
+    }
+
     /// <summary>Stages one replayable snapshot and its distinct chunks. The snapshot's id is the token; the host replaces it.</summary>
-    internal void Snapshot(SpaceSnapshot.Export export) {
+    internal void Snapshot(SpaceSnapshot.Export export, System.Threading.CancellationToken cancellation = default) {
         if (this._snapshot is not null) throw new InvalidOperationException("One snapshot per staging.");
-        Directory.CreateDirectory(Path.Combine(this.Folder, "chunks"));
+        if (export.Chunks.Count == 0) Directory.CreateDirectory(Path.Combine(this.Folder, "chunks"));
         foreach (var chunk in export.Chunks) {
-            var sha = SpaceGeometryChunkCodec.ComputeSha256Hex(chunk.Bytes);
-            if (sha != chunk.Ref.Sha256 || chunk.Bytes.LongLength != chunk.Ref.ByteLength)
-                throw new InvalidOperationException($"Chunk {chunk.Ref.Sha256} does not match its own bytes.");
-            this._chunks.Add(this.Write(Path.Combine("chunks", sha + ".pesg"), chunk.Bytes));
+            cancellation.ThrowIfCancellationRequested();
+            this.Append(chunk);
         }
+        if (this._chunks.Count != export.Chunks.Count)
+            throw new InvalidOperationException("Staged geometry disagrees with the final snapshot.");
         // Streamed: a large capture never asks Revit's managed heap for the whole document as one string.
         var snapshot = export.Snapshot with { ObservationId = this.Token };
         this._snapshot = this.WriteStreamed("snapshot.json", output => SpaceReplayProtocol.WriteJson(output, snapshot));
@@ -179,7 +193,7 @@ public sealed class SpaceStaging : IDisposable {
     public SpaceStagingReceipt? Complete() {
         if (this._snapshot is null && this._scene is null) return null;
         this._completed = true;
-        return new SpaceStagingReceipt(this.Token, this._snapshot, this._chunks.ToArray(), this._scene, this._ifcDirect);
+        return new SpaceStagingReceipt(this.Token, this._snapshot, this._chunks.Values.ToArray(), this._scene, this._ifcDirect);
     }
 
     public void Dispose() {

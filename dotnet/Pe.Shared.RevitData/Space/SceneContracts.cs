@@ -42,7 +42,9 @@ public sealed record SceneRequest(
     double? SliceMaxMilliseconds = null,
     IReadOnlyList<string>? UniqueIds = null,
     IReadOnlyList<SubjectExclusion>? LinkedFocus = null,
-    SceneRepresentationMode Representation = SceneRepresentationMode.Native
+    SceneRepresentationMode Representation = SceneRepresentationMode.Native,
+    bool YieldOnLimit = false,
+    string? Resume = null
 );
 
 /// <summary>Straight physical run in host feet, including host insulation. Curved runs use native meshes.</summary>
@@ -187,7 +189,14 @@ public sealed record SceneReceipt(string Format, string Frame, string HostDocume
     Aabb Bounds, int Triangles, int Elements, int FocusElements, int ContextElements, int RequestedElements,
     int OmittedElements, int UnavailableElements, int Sources, int UnreadSources, int DetachedElements, string Phase,
     SceneWork Work, SceneCompleteness Completeness, SceneLevelReceipt Levels);
+/// <summary>Context inventory per placement, including sources no context read has reached yet.</summary>
+public sealed record SceneReadProgress(Placement Placement, SceneSourceState Availability, int Broad, int VisitedThisRead, int Remaining);
 public sealed record SceneArtifact(SceneReceipt Scene, SceneEvidence Evidence) : IEvidenced<SceneEvidence> {
+    /// <summary>Single-use continuation for an unfinished capture. A yield never carries a staging receipt.</summary>
+    public string? Continuation { get; init; }
+    public IReadOnlyList<SceneReadProgress>? Progress { get; init; }
+    /// <summary>New geometry bytes staged in this hold, excluding any earlier holds and terminal metadata.</summary>
+    public long StagedChunkBytes { get; init; }
     public string Id => this.Evidence.Artifact.Id;
     public string Url => this.Evidence.Artifact.Url;
     public long Bytes => this.Evidence.Artifact.Bytes;

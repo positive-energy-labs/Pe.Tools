@@ -285,3 +285,56 @@ internal sealed class SceneSliceClock(int? sliceMaxElements, double? sliceMaxMil
 
     private double Milliseconds(long ticks) => ticks * (1000.0 / ticksPerSecond);
 }
+
+/// <summary>One ordered context inventory. No native wrappers, session cache lookups or geometry in the cursor.
+/// The caller acquires focus once, then consumes each member once, including failures and IFC deferrals.</summary>
+internal sealed class SceneAcquisitionCursor {
+    internal readonly record struct Member(Placement Placement, int Source, long ElementId, string UniqueId, Aabb? Bounds);
+
+    private readonly SceneRequest _question;
+    private readonly EvidenceBasis _basis;
+    private readonly IReadOnlyList<Member> _members;
+    private readonly Dictionary<Placement, int> _remaining;
+    private int _next;
+
+    internal SceneAcquisitionCursor(SceneRequest request, EvidenceBasis basis, List<Member> context,
+        SceneFocusIndex focus, Aabb? crop) {
+        this._question = request;
+        this._basis = basis;
+        this._members = request.ContextRepresentation == SceneContextRepresentation.Overview ? context
+            : IncrementalAcquisitionPlanner.OrderCandidates(context, focus, crop,
+                static m => m.Bounds!.Value, static _ => false, static m => m.Source, static m => m.ElementId);
+        this._remaining = basis.Sources.ToDictionary(s => s.Placement, _ => 0);
+        foreach (var member in context) this._remaining[member.Placement]++;
+    }
+
+    internal int Remaining => this._members.Count - this._next;
+    internal int RemainingAt(Placement placement) => this._remaining[placement];
+    internal IEnumerable<Member> Pending => this._members.Skip(this._next);
+
+    internal void RequireSameRead(SceneRequest request, EvidenceBasis now) {
+        var before = this._question;
+        if (before with {
+                ElementIds = request.ElementIds, UniqueIds = request.UniqueIds, LinkedFocus = request.LinkedFocus,
+                SliceMaxElements = request.SliceMaxElements, SliceMaxMilliseconds = request.SliceMaxMilliseconds,
+                Resume = request.Resume, YieldOnLimit = request.YieldOnLimit, Region = request.Region
+            } != request
+            || !(before.ElementIds ?? []).SequenceEqual(request.ElementIds ?? [])
+            || !(before.UniqueIds ?? []).SequenceEqual(request.UniqueIds ?? [])
+            || !(before.LinkedFocus ?? []).SequenceEqual(request.LinkedFocus ?? [])
+            || before.Region?.Kind != request.Region?.Kind || before.Region?.UniqueId != request.Region?.UniqueId
+            || !(before.Region?.Box ?? []).SequenceEqual(request.Region?.Box ?? [])
+            || now.HostDocumentKey != this._basis.HostDocumentKey || now.Fence != this._basis.Fence
+            || now.Revision != this._basis.Revision
+            || !SourceObservations.HasBasis(now.Sources, now.HostDocumentKey, now.Revision, now.Fence)
+            || !SourceObservations.SameSources(this._basis.Sources, now.Sources))
+            throw new InvalidOperationException("The scene request or its sources changed. Start a new capture.");
+    }
+
+    internal Member Next(CancellationToken cancellation) {
+        cancellation.ThrowIfCancellationRequested();
+        var member = this._members[this._next++];
+        this._remaining[member.Placement]--;
+        return member;
+    }
+}

@@ -20,6 +20,77 @@ namespace Pe.Revit.Tests;
 /// </summary>
 public sealed class SpaceAcquisitionSliceProofTests {
     [Test]
+    public void StagedReadsAdvanceWithoutPrefixReplayAndSealOnce(UIApplication uiApplication) {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        var root = Path.Combine(Path.GetTempPath(), "pe-space-cursor-" + Guid.NewGuid().ToString("N"));
+        SpaceStaging.RootOverride = root;
+        try {
+            DirectShape focus;
+            using (var tx = new Transaction(doc, "Create scene continuation subjects")) {
+                tx.Start();
+                focus = Box(doc, 20000, 0, 0, 1, 1, 1);
+                for (var i = 1; i <= 12; i++) Box(doc, 20000 + i * 2, 0, 0, 1, 1, 1);
+                tx.Commit();
+            }
+
+            var key = PeDocumentIdentity.KeyOf(doc).Value;
+            var request = new SceneRequest([focus.Id.Value()], ContextPaddingFt: 50,
+                ContextRepresentation: SceneContextRepresentation.Meshes, SliceMaxElements: 3, YieldOnLimit: true);
+            var first = Scene.ReadSlice(doc, request, default);
+            Assert.That(first.Continuation, Is.Not.Null);
+            var next = request with { Resume = first.Continuation };
+            Assert.Throws<OperationCanceledException>(() => Scene.ReadSlice(doc, next, new CancellationToken(true)));
+            Assert.That(Directory.GetDirectories(root), Is.Empty);
+            Assert.Throws<InvalidOperationException>(() => Scene.ReadSlice(doc, next, default));
+
+            SpaceAcquisitionStore.Closed(key);
+            var writes = new List<string>();
+            SpaceStaging.WriteFault = writes.Add;
+            string? ticket = null;
+            var visits = 0;
+            for (var step = 0; step < 5; step++) {
+                var result = Scene.ReadSlice(doc, request with { Resume = ticket }, default);
+                var work = result.Scene.Work;
+                Assert.That(work.PhaseMilliseconds!.ContainsKey("plan"), Is.EqualTo(step == 0));
+                Assert.That(work.SessionHits, Is.Zero);
+                visits += result.Progress!.Sum(p => p.VisitedThisRead);
+                var count = Math.Min(13, (step + 1) * 3);
+                Assert.That(visits, Is.EqualTo(count - 1), "Focus is acquired once outside the context inventory.");
+                Assert.That(result.Scene.Completeness.DeferredCandidates, Is.EqualTo(13 - count));
+                Assert.That(writes.Count(w => w.EndsWith(".pesg", StringComparison.Ordinal)), Is.EqualTo(count));
+                ticket = result.Continuation;
+                if (step < 4) {
+                    Assert.That(ticket, Is.Not.Null);
+                    Assert.That(result.Evidence.Staging, Is.Null);
+                    Assert.That(writes, Does.Not.Contain("snapshot.json"));
+                    continue;
+                }
+                Assert.That(ticket, Is.Null);
+                Assert.That(result.Scene.Completeness.Complete, Is.True);
+                Assert.That(writes, Has.Count.EqualTo(14));
+                Assert.That(writes.Distinct().Count(), Is.EqualTo(14));
+                Assert.That(writes.Last(), Is.EqualTo("snapshot.json"));
+                var receipt = result.Evidence.Staging!;
+                Assert.That(receipt.Chunks, Has.Count.EqualTo(13));
+                var snapshot = JsonConvert.DeserializeObject<SpaceObservationSnapshot>(
+                    File.ReadAllText(Path.Combine(root, receipt.Token, "snapshot.json")), SpaceReplayProtocol.CreateJsonSettings())!;
+                SpaceAcquisitionStore.Closed(key);
+                var single = Scene.Capture(doc, request with { YieldOnLimit = false, SliceMaxElements = null });
+                Assert.That(snapshot.Sources.SelectMany(s => s.Elements).Select(e => (e.SubjectUniqueId, e.ChunkSha256)),
+                    Is.EqualTo(single.Export.Snapshot.Sources.SelectMany(s => s.Elements).Select(e => (e.SubjectUniqueId, e.ChunkSha256))));
+            }
+        } finally {
+            SpaceStaging.WriteFault = null;
+            SpaceStaging.RootOverride = null;
+            var key = PeDocumentIdentity.KeyOf(doc).Value;
+            SpaceAcquisitionStore.Closed(key);
+            GeometryLedger.Closed(key);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            doc.Close(false);
+        }
+    }
+
+    [Test]
     public void IncrementalSliceLimitsHoldResumesWarmAndValidatesBasisOncePerSource(UIApplication uiApplication) {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {

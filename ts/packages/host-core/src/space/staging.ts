@@ -17,6 +17,7 @@ import {
   replaySnapshotSchema,
   SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,
+  type SpaceCapture,
 } from "./observations.ts";
 import { sourceReadingOf } from "./sources.ts";
 import { spaceSceneCacheKey } from "./recipes.ts";
@@ -107,6 +108,7 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
   origin: SelectionOrigin,
   /** Captures this one replaces (a fresh live read resolving a digest conflict). */
   supersedes: readonly string[] = [],
+  beforeCommit?: SpaceCapture["beforeCommit"],
 ) {
   const parsed = stagingReceiptSchema.safeParse(raw);
   if (!parsed.success)
@@ -127,6 +129,7 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
     const published = yield* (yield* SpaceObservations).publish({
       manifest,
       supersedes,
+      beforeCommit,
       chunks: staged.chunks,
       scene: staged.scene,
     });
@@ -149,10 +152,16 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
 export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (
   value: unknown,
   supersedes: readonly string[] = [],
+  beforeCommit?: SpaceCapture["beforeCommit"],
 ) {
   const evidence = evidenceOf(value);
   if (!evidence || evidence.staging == null) return value;
-  const observationId = yield* publishStagedCapture(evidence.staging, OBSERVED, supersedes);
+  const observationId = yield* publishStagedCapture(
+    evidence.staging,
+    OBSERVED,
+    supersedes,
+    beforeCommit,
+  );
   const { staging: _, ...rest } = evidence;
   return { ...(value as object), evidence: { ...rest, observationId } };
 });

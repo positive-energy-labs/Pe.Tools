@@ -27,6 +27,45 @@ public sealed class SpaceSlicePolicyTests {
         new(docKey, uniqueId, $"v-{uniqueId}", RepresentationKind.NativeMesh);
 
     [Test]
+    public void CursorKeepsUnvisitedPlacementsAndRejectsChangedReads() {
+        var host = new SourceObservation(HostPlacement, "host-doc",
+            new(RevisionKind.Observed, 1, "v1", null, OpenFence, Scope("host-doc").Basis),
+            Identity, SceneSourceState.Loaded, "1");
+        var link = new SourceObservation(new("host-doc", "first"), "link",
+            new(RevisionKind.Observed, 1, "v1", null, OpenFence, Scope("link").Basis),
+            Identity, SceneSourceState.Loaded, "1");
+        var second = link with { Placement = new("host-doc", "second") };
+        var basis = new EvidenceBasis("host-doc", OpenFence, 1, [host, link, second]);
+        var read = new SceneRequest(UniqueIds: ["focus"], SliceMaxElements: 800, YieldOnLimit: true);
+        var cursor = new SceneAcquisitionCursor(read, basis,
+            [new(HostPlacement, 0, 7, "host", null), new(link.Placement, 1, 8, "pipe", null),
+                new(second.Placement, 2, 8, "pipe", null)], new SceneFocusIndex([]), null);
+
+        Assert.That(cursor.Next(default).Placement, Is.EqualTo(HostPlacement));
+        Assert.That(cursor.RemainingAt(HostPlacement), Is.Zero);
+        Assert.That(cursor.RemainingAt(link.Placement), Is.EqualTo(1));
+        Assert.That(cursor.RemainingAt(second.Placement), Is.EqualTo(1));
+        Assert.Throws<OperationCanceledException>(() => cursor.Next(new System.Threading.CancellationToken(true)));
+        Assert.That(cursor.Remaining, Is.EqualTo(2));
+        var next = read with { UniqueIds = ["focus"], Resume = "ticket", SliceMaxElements = 64, YieldOnLimit = false };
+        Assert.Throws<InvalidOperationException>(() => cursor.RequireSameRead(next with { UniqueIds = ["other"] }, basis));
+        Assert.Throws<InvalidOperationException>(() => cursor.RequireSameRead(next with { Representation = SceneRepresentationMode.PreferDirect }, basis));
+        Assert.Throws<InvalidOperationException>(() => cursor.RequireSameRead(next, basis with { Revision = 2 }));
+        Assert.Throws<InvalidOperationException>(() => cursor.RequireSameRead(next, basis with { Sources = [host, link] }));
+        var moved = Identity.ToArray();
+        moved[3] = 4;
+        foreach (var changed in new[] { second with { ToHost = moved }, second with { OpenWorksets = "1,2" },
+                     second with { Availability = SceneSourceState.Unloaded }, second with { Revision = second.Revision with { Version = "v2" } } })
+            Assert.Throws<InvalidOperationException>(() => cursor.RequireSameRead(next, basis with { Sources = [host, link, changed] }));
+
+        cursor.RequireSameRead(next, basis);
+        Assert.That(cursor.Pending.Select(m => m.Placement), Is.EqualTo(new[] { link.Placement, second.Placement }));
+        Assert.That(cursor.Next(default).Placement, Is.EqualTo(link.Placement));
+        Assert.That(cursor.Next(default).Placement, Is.EqualTo(second.Placement));
+        Assert.That(cursor.Remaining, Is.Zero);
+    }
+
+    [Test]
     public void TimeBudgetExhaustedWithZeroCachedProgressDeclaresTerminalExhausted() {
         var stop = SceneSlicePolicy.Evaluate(
             sliceMaxElements: 250,
