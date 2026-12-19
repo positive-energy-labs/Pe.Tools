@@ -109,34 +109,13 @@ const modelChecks = modelChecksReason();
 if (modelChecks) console.log(`== verify: TLA+ runs: ${modelChecks}`);
 
 type Step = [name: string, cwd: string, cmd: [string, ...string[]]];
-
-function dotnetBuild(name: string, project: string, configuration: string): Step {
-  return [
-    name,
-    ROOT,
-    [
-      ...(noRestore ? [] : sdkSource),
-      "dotnet",
-      "build",
-      project,
-      "-c",
-      configuration,
-      ...(noRestore ? ["--no-restore"] : []),
-      "-v:q",
-      "-nologo",
-    ],
-  ];
-}
-
 const steps: Step[] = [
   ["source gate", TS, [process.execPath, "scripts/gate.ts"]],
   // The runner directly, not `pnpm tla`, so ts/package.json is not a model-check input.
   ...(modelChecks
     ? [["TLA+", TS, [process.execPath, "tools/kernel-tla/run-tlc.ts"]] satisfies Step]
     : []),
-  // Host integration tests launch this Release executable from the checkout.
-  dotnetBuild("space runner", "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "Release"),
-  // Host tests prepare the Pages bundle (globalSetup) and the plugin (pretest).
+  // Host tests prepare the Release Space runner and Pages bundle (globalSetup), and the plugin (pretest).
   // One package at a time and uncached: parallel suites starve each other (a 0.1 s test took 5 s
   // and tripped its timeout), and with the task cache on, `vp run` sat idle with no children
   // after the host suite finished (observed solo: 2+ min, until killed) while the same run
@@ -160,7 +139,21 @@ const steps: Step[] = [
   ),
   ["SDK wire projection", TS, ["pnpm", "codegen:check"]],
   ["browser", TS, ["pnpm", "test:browser:product"]],
-  dotnetBuild("r24", "dotnet/Pe.App/Pe.App.csproj", "Debug.R24"),
+  [
+    "r24",
+    ROOT,
+    [
+      ...(noRestore ? [] : sdkSource),
+      "dotnet",
+      "build",
+      "dotnet/Pe.App/Pe.App.csproj",
+      "-c",
+      "Debug.R24",
+      ...(noRestore ? ["--no-restore"] : []),
+      "-v:q",
+      "-nologo",
+    ],
+  ],
 ];
 
 const failures: string[] = [];

@@ -38,7 +38,7 @@ def setup(root):
     configure_sdk_feed(root)
     subprocess.run(["dotnet", "tool", "restore"], check=True, cwd=root)
     subprocess.run(["dotnet", "restore", "Pe.Tools.slnx", "-p:Configuration=Debug.R25"], check=True, cwd=root)
-    # pnpm verify --no-restore builds these configurations after the feed credential is gone.
+    # Workspace verification and Host tests build these configurations after the feed credential is gone.
     subprocess.run(["dotnet", "restore", "dotnet/Pe.App/Pe.App.csproj", "-p:Configuration=Debug.R24"], check=True, cwd=root)
     subprocess.run(["dotnet", "restore", "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-p:Configuration=Release"], check=True, cwd=root)
     # Every TypeScript command resolves the ignored native catalog projections, build output of C#.

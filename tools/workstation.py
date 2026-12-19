@@ -774,7 +774,7 @@ def setup():
                     "-p:Configuration=Debug.R25",
                     env=env,
                 )
-                # Restore the configurations that pnpm verify --no-restore builds after checkout setup.
+                # Restore the configurations that workspace verification and Host tests build after setup.
                 failed |= run(
                     "dotnet",
                     "restore",

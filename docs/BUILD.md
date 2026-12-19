@@ -231,7 +231,8 @@ From `ts`, units and INT use the same full host command:
 pnpm --filter @pe/host test --run --maxWorkers=2
 ```
 
-The host test script builds the plugin in `pretest`. The suite builds `@pe/ui`'s Pages bundle in `tests/build-ui.global-setup.ts`.
+The host test script builds the plugin in `pretest`. Host test setup builds `@pe/ui`'s Pages bundle
+and the Release `Pe.Space.Runner`. Checkout setup restores the runner's Release dependencies.
 Host page-serving and export tests read `packages/ui/dist/pe-ui.js` and its CSS, so source
 files alone are not sufficient. The default suite excludes browser fixtures.
 
