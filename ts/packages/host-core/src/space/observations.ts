@@ -20,7 +20,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { selectionOriginSchema } from "../selection/schema.ts";
 import { and, desc, eq, gt, lt } from "drizzle-orm";
-import { Clock, Context, Effect, Layer, Option } from "effect";
+import { Clock, Context, Effect, Layer, Option, Semaphore } from "effect";
 import { z } from "zod";
 import { historyKv } from "../history/schema.ts";
 import { AuthorityDb, BlobStore, type CoreDb, type Sha256 } from "../ports.ts";
@@ -410,7 +410,15 @@ export const makeSpaceObservations: Effect.Effect<
       blobs
         .put(bytes, true)
         .pipe(Effect.mapError(unavailable("Space observation bytes could not be stored")));
-    const landed = yield* Effect.forEach(capture.chunks, put, { concurrency: 4 });
+    // Overlap small durable writes. The store copies each input before yielding, so
+    // keep the previous four-write limit for large chunks and at most 1 MiB of
+    // small copies in flight per publication.
+    const large = yield* Semaphore.make(4);
+    const landed = yield* Effect.forEach(
+      capture.chunks,
+      (bytes) => (bytes.byteLength <= 64 * 1024 ? put(bytes) : large.withPermit(put(bytes))),
+      { concurrency: 16 },
+    );
     const supplied = new Set<string>();
     for (const ref of landed) {
       if (expected.get(ref.sha256) !== ref.sizeBytes || supplied.has(ref.sha256))
