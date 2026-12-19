@@ -2,7 +2,7 @@
 import * as THREE from "three";
 
 const cbrt = Math.cbrt;
-export function toOklch({ r, g, b }: THREE.Color) {
+function toOklch({ r, g, b }: THREE.Color) {
   const l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   const s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);

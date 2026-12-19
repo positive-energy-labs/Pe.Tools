@@ -7,11 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./ports": "./src/ports.ts",
-    "./sha256": "./src/sha256.ts",
     "./contributions": "./src/contributions.ts",
     "./services": "./src/services.ts",
     "./identity": "./src/identity.ts",
-    "./door": "./src/door.ts",
     "./compose": "./src/compose.ts",
     "./fleet": "./src/fleet/index.ts",
     "./journal": "./src/journal/index.ts",
