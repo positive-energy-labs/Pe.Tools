@@ -240,7 +240,10 @@ test("only consecutive observations extend attention, even across a database reo
       ["foreground", 67000, 67000, "unknown"],
     ]);
     expect(readActivity(db.db, start + 4000, start + 10000)).toEqual([rows[0]]);
-    expect(JSON.stringify(rows)).not.toContain("Private planning");
+    // ADR 0076: the record keeps every foreground title whole.
+    const titles = rows.flatMap((r) => (r.event.kind === "foreground" ? [r.event.title] : []));
+    expect(titles.length).toBeGreaterThan(0);
+    expect(new Set(titles)).toEqual(new Set([privateTitle]));
     expect(db.db.select().from(peDbSchema.hostFact).all()).toHaveLength(0);
   } finally {
     db.close();
@@ -480,7 +483,10 @@ effectTest(
           "idle",
           "foreground",
         ]);
-        expect(JSON.stringify(rows)).not.toContain("Private planning");
+        // ADR 0076: the record keeps the title whole; PostHog (above) never sees it.
+        expect(rows.find((row) => row.event.kind === "foreground")).toMatchObject({
+          event: { title: privateTitle },
+        });
         expect(rows.filter((row) => row.source === "revit")).toMatchObject([
           {
             pid: processId,
