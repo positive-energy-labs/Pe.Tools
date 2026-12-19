@@ -206,14 +206,17 @@ function page(
 ): Page | Refused {
   const start = after?.offset ?? 0;
   const hash = createHash("sha256").update(JSON.stringify([fromMs, toMs, asOfMs, coverage]));
-  // Leave room for coverage, the stateless read and the tool envelope below MCP's spill limit.
-  let remaining = 16_000;
+  // MCP embeds the result as JSON text. Count each fragment after that second
+  // escaping, excluding its two string delimiters. Reserve 4k of the 20k limit
+  // for the cursor, read metadata and tool envelope. MCP still checks the final bytes.
+  const escapedBytes = (json: string) => Buffer.byteLength(JSON.stringify(json)) - 2;
+  let remaining = 16_000 - escapedBytes(JSON.stringify(coverage)) - 2; // rows array brackets
   let offset = start;
   for (const [index, row] of rows.entries()) {
     const json = JSON.stringify(row);
     hash.update(json);
     if (index !== offset || offset - start >= 100) continue;
-    remaining -= Buffer.byteLength(json) + 1;
+    remaining -= escapedBytes(json) + (index === start ? 0 : 1); // comma between rows
     if (remaining >= 0) offset++;
   }
   const version = hash.digest("hex");
@@ -275,7 +278,7 @@ export const shellActivityRead = (runtime: DesktopReadRuntime) =>
           problem: "activity.local-only",
           status: 403,
           message:
-            "Activity is unavailable in provider (p3) turns and remote sessions. Ask the person to open it on the local desktop or use their local terminal.",
+            "Provider credentials and remote sessions do not grant activity access. Ask the person to use the local desktop or terminal. The Host trusts processes on this machine.",
         });
     }),
     run: Effect.fn("Shell.activity")(function* (args) {

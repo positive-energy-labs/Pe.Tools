@@ -83,7 +83,7 @@ import { activityReader } from "./reads/shell-activity.ts";
 import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import {
-  contextCallerOf,
+  contextOf,
   isAppPageFrame,
   loadOffItsPage,
   OPAQUE_ORIGIN,
@@ -324,24 +324,18 @@ export const coreRequestIdentityMiddleware = (
               403,
             );
           }
-          const ctxCaller = contextCallerOf(presentedContext);
-          if (!ctxCaller) {
+          const context = contextOf(presentedContext);
+          if (!context) {
             return identityRefusal(
               "context.unknown",
               "This host never minted that caller context.",
               403,
             );
           }
-          const localTerminal =
-            verified.kind === "absent" &&
-            ctxCaller.kind === "human" &&
-            ctxCaller.via === "cli" &&
-            ctxCaller.device === undefined &&
-            ctxCaller.login === undefined;
           const ctxId: RequestIdentityValue = {
             requestId: randomUUID(),
-            caller: ctxCaller,
-            ...(localTerminal ? { localOwner: true } : {}),
+            caller: context.caller,
+            ...(verified.kind === "absent" && context.localOwner ? { localOwner: true } : {}),
             readOnly: false,
           };
           return yield* Effect.provideService(handler, RequestIdentity, ctxId);
