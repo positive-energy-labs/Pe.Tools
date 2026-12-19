@@ -4,7 +4,7 @@ import { defineRead } from "@pe/host-core/reads";
 import { Clock, Effect } from "effect";
 import { createHash } from "node:crypto";
 import type { z } from "zod";
-import { activityEvicted, activityHorizon, readActivity } from "../activity.ts";
+import { activityEvicted, readActivity, type ActivityHistory } from "../activity.ts";
 import type { HostFactEntry, HostFacts } from "../host-facts.ts";
 import { datedSyncs } from "../sync-store.ts";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
@@ -122,26 +122,33 @@ function partition(rows: Row[], { fromMs, toMs }: Args) {
   return totals;
 }
 
-function project(db: CoreDb, facts: HostFacts, { fromMs, toMs, after }: Args, now: number) {
-  // The request end is exclusive. A point at the frozen observation instant is evidence,
-  // but no duration can run past it. Reuse that instant for every source on every page.
-  const records = readActivity(db, fromMs, Math.min(toMs, (after?.asOfMs ?? now) + 1));
-  const asOfMs = after?.asOfMs ?? activityHorizon(records, now, toMs);
+type Recorder = Pick<ActivityHistory, "trayCutoff"> | undefined;
+
+function project(
+  db: CoreDb,
+  facts: HostFacts,
+  recorder: Recorder,
+  { fromMs, toMs, after }: Args,
+  now: number,
+) {
+  // Only Tray spans can extend behind the read during a pause. Keep later points
+  // visible and let the attention partition fill the unsettled tail with unknown.
+  const asOfMs = after?.asOfMs ?? Math.min(now, toMs);
+  const trayCutoffMs = after?.trayCutoffMs ?? Math.min(asOfMs, recorder?.trayCutoff(now) ?? now);
   const until = Math.min(toMs, asOfMs + 1);
   const rows: Row[] = [];
-  for (const record of records) {
-    if (record.at >= until || asOfMs < fromMs) continue;
+  for (const record of readActivity(db, fromMs, until)) {
     if (record.source === "revit") rows.push(record);
     else {
       // Unlike focus points, a Tray end or a backdated idle start at the cutoff
       // can be learned on the next sample. Only show transitions strictly before it.
-      if (record.at >= asOfMs) continue;
-      const through = Math.min(asOfMs, record.through);
+      if (record.at >= trayCutoffMs) continue;
+      const through = Math.min(trayCutoffMs, record.through);
       if (through < record.at || (through <= fromMs && record.at < fromMs)) continue;
       rows.push({
         ...record,
         through,
-        end: record.through >= asOfMs ? "unknown" : record.end,
+        end: record.through >= trayCutoffMs ? "unknown" : record.end,
         clip: { fromMs: Math.max(fromMs, record.at), toMs: through },
       });
     }
@@ -171,6 +178,7 @@ function project(db: CoreDb, facts: HostFacts, { fromMs, toMs, after }: Args, no
   // Stable ties retain the owner's insertion order (activity key, fact seq, sync UUID).
   rows.sort((a, b) => a.at - b.at);
   const coverage: Page["coverage"] = {
+    trayCutoffMs,
     totalRows: rows.length,
     truncated: asOfMs < toMs,
     ...totals,
@@ -219,7 +227,8 @@ function page(
       status: 413,
       message: "One observation exceeds the activity page limit.",
     });
-  const next = offset < rows.length ? { offset, version, asOfMs } : null;
+  const next =
+    offset < rows.length ? { offset, version, asOfMs, trayCutoffMs: coverage.trayCutoffMs } : null;
   return { fromMs, toMs, asOfMs, version, coverage, rows: rows.slice(start, offset), next };
 }
 
@@ -230,14 +239,18 @@ const unavailable = () =>
     message: "Local activity could not be read.",
   });
 
-export const activityReader = (authority: AuthorityDb["Service"], facts: HostFacts) =>
+export const activityReader = (
+  authority: AuthorityDb["Service"],
+  facts: HostFacts,
+  recorder: Recorder,
+) =>
   Effect.fn("Activity.read")(function* (args: Args) {
     const now = yield* Clock.currentTimeMillis;
     if (args.after && args.after.asOfMs > Math.min(now, args.toMs)) return yield* changed();
     return yield* authority
       .read((db) => {
         try {
-          return page(project(db, facts, args, now), args);
+          return page(project(db, facts, recorder, args, now), args);
         } catch {
           // No statement, parser error or private payload belongs in diagnostics.
           return unavailable();
