@@ -60,7 +60,7 @@ const { spool, basis, local1, local2, lifetime } =
 const { importSyncSpool } = await import("../../apps/host/src/sync-handoff.ts");
 const { adoptTerminalContext, discoverHostBaseUrl } =
   await import("../../packages/product-catalog/src/node/host-config.ts");
-const { shellActivity } = await import("@pe/host-contracts/agent");
+const { documentKeySchema, shellActivity } = await import("@pe/host-contracts/agent");
 const clientModules = createRequire(resolve("../../packages/mcps/package.json"));
 const { Client, StreamableHTTPClientTransport } = clientModules("@modelcontextprotocol/client");
 const { StdioClientTransport } = clientModules("@modelcontextprotocol/client/stdio");
@@ -82,6 +82,9 @@ const spills = () =>
     .sort();
 const fromMs = Date.UTC(2026, 1, 1, 10);
 const args = { fromMs, toMs: fromMs + 60000 };
+const denseKey = documentKeySchema.parse(
+  String.raw`doc:C:\Projects\2026\North\Campus\Buildings\A\Design\BIM\MEP\機械\Model.rvt`,
+);
 const ps = { pid: 17, processStartMs: fromMs - 30000 };
 const session = randomUUID();
 const db = openPeDb(dbFile);
@@ -131,11 +134,11 @@ try {
     recorder.observe({
       source: "revit",
       at,
-      target: { key: local1, fence: basis(1).fence },
+      target: { key: denseKey, fence: basis(1).fence },
       event: { kind: "view", viewId: String(1 + i) },
       ...ps,
     });
-  // Fits the 16k row budget but the enclosing MCP text must escape its quotes again.
+  // Under 16k as row JSON, over 20k once MCP text escapes the quotes again.
   recorder.observe({
     source: "revit",
     at: at + 1,
@@ -400,11 +403,14 @@ try {
         cwd: process.cwd(),
       }),
     );
+    let largestReadBytes = 0;
     const tool = async (name: string, args: unknown) => {
       const result = await pea.callTool({ name, arguments: args });
       const text = result.content[0].text;
       check(text);
-      assert(!result.isError);
+      if (name === "pe_read")
+        largestReadBytes = Math.max(largestReadBytes, Buffer.byteLength(JSON.stringify(result)));
+      assert(!result.isError, text.startsWith("activity.size") ? "unexpected activity.size" : name);
       const json = JSON.parse(text);
       console.log("tool", name, "chars", text.length, "spill", !!json.spilled);
       if (json.spilled) {
@@ -459,29 +465,43 @@ try {
       if (version) assert.equal(page.version, version);
       version = page.version;
       for (const r of page.rows)
-        if (r.source === "revit" && r.event.kind === "view") views.push(r.event.viewId);
+        if (r.source === "revit" && r.event.kind === "view") {
+          assert.equal(r.target.key, denseKey);
+          views.push(r.event.viewId);
+        }
       after = page.next;
     } while (after);
     assert.deepEqual(
       views,
       Array.from({ length: 600 }, (_, i) => String(i + 1)),
     );
-    console.log("600 equal-time views in retained order through MCP, zero time attributed");
+    const minimumHeadroomBytes = 3000;
+    console.log(
+      "600 ordered Windows-path views, zero time attributed, largest MCP bytes",
+      largestReadBytes,
+    );
+    assert(largestReadBytes <= 20_000 - minimumHeadroomBytes);
 
     const oversize = { read: arm, args: { fromMs: dense.toMs, toMs: dense.toMs + 1 } };
     const malformed = { read: arm, args: { ...args, [marker + "x".repeat(22000)]: true } };
-    // Both would exceed the inline limit. Confirm this independently at the HTTP door.
-    for (const body of [oversize, malformed]) {
-      const direct = await fetch(base + "/pe/reads/value", {
-        method: "POST",
-        headers: { "content-type": "application/json", ...browser },
-        body: JSON.stringify(body),
-      });
-      assert.equal(direct.status, body === oversize ? 200 : 400);
-      const directText = await direct.text();
-      assert(directText.includes(marker) && !directText.includes(title));
-      assert(Buffer.byteLength(JSON.stringify(directText)) > 20000);
-    }
+    // Refuse the single escaped row at the reader. MCP must also suppress large Host diagnostics.
+    const rejected = await post(browser, oversize);
+    assert.equal(rejected.status, 413);
+    assert.equal(rejected.data.error.details.problem, "activity.size");
+    console.log(
+      "single escaped observation refused by Host",
+      rejected.status,
+      rejected.data.error.details.problem,
+    );
+    const direct = await fetch(base + "/pe/reads/value", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...browser },
+      body: JSON.stringify(malformed),
+    });
+    assert.equal(direct.status, 400);
+    const directText = await direct.text();
+    assert(directText.includes(marker) && !directText.includes(title));
+    assert(Buffer.byteLength(JSON.stringify(directText)) > 20000);
     for (const name of ["pe_read", "pe_do"]) {
       for (const body of [oversize, malformed]) {
         for (const input of [body, JSON.stringify(body)]) {
@@ -498,7 +518,7 @@ try {
     }
     assert.deepEqual(spills(), beforeReads);
     console.log(
-      "escaped envelope and oversized diagnostic refused without files or excerpts, both tool and input forms",
+      "oversized observation and diagnostic refused without files or excerpts, both tool and input forms",
     );
   } finally {
     await pea.close();
