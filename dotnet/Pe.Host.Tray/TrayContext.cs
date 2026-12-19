@@ -183,7 +183,14 @@ internal sealed class TrayContext : ApplicationContext {
     private async Task WatchDisposalAsync() {
         // Host disposal closes stdin; parent death is independently watched even if that pipe is wedged.
         try {
-            var command = await Console.In.ReadLineAsync(_stop.Token);
+            string? command;
+            while ((command = await Console.In.ReadLineAsync(_stop.Token)) is not null
+                   && command.StartsWith("revit ", StringComparison.Ordinal)) {
+                if (command.Split(' ') is [_, var pidText, var startText]
+                    && int.TryParse(pidText, out var pid) && pid > 0
+                    && long.TryParse(startText, out var start) && start > 0)
+                    _ = RevitProcessWatch.ReportAsync(pid, start, _stop.Token);
+            }
             Guid? requestId = command is not null && command.StartsWith("update ", StringComparison.Ordinal)
                 && Guid.TryParseExact(command[7..], "D", out var request) ? request : null;
             ExitOnUiThread(remember: requestId is not null, updateRequestId: requestId);

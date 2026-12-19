@@ -5,6 +5,8 @@ namespace Pe.App.Analytics;
 // TS owns the schema. ReceiptEnvelopeTests validates these names against its registry.
 internal static class ReceiptEventIds {
     internal const string AppBoot = "app_boot";
+    internal const string DocumentOpen = "revit_document_open";
+    internal const string Closing = "revit_closing";
     internal const string VersionMismatch = "version_mismatch";
     internal const string RibbonClick = "ribbon_click";
     internal const string TelemetryDropped = "telemetry_dropped";
@@ -47,7 +49,7 @@ internal sealed class NativeReceiptBuffer {
         }
     }
 
-    internal void Delivered(JObject fact) {
+    internal void Remove(JObject fact) {
         lock (this._gate) {
             if (ReferenceEquals(fact, this._dropFact)) {
                 this._dropped = Math.Max(0, this._dropped - (long)fact["body"]!["counters"]!["count"]!);
