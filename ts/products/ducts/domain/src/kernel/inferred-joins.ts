@@ -30,10 +30,6 @@ export const isVacant = (c: { peer: Peer }): boolean => c.peer.kind === "vacant"
 export const peerTarget = (c: { peer: Peer }): PeerRef | null =>
   c.peer.kind === "element" ? (c.peer.target ?? null) : null;
 
-/** True when Revit reports the connector connected to an unresolved or excluded (non-walkable) peer. */
-export const isUncoveredPeer = (c: { peer: Peer }): boolean =>
-  c.peer.kind === "unresolved" || c.peer.kind === "excluded";
-
 export const isOpposed = (facingDot: number | null | undefined): boolean =>
   facingDot != null && facingDot <= -OPPOSED_COS;
 
@@ -116,8 +112,6 @@ export interface JoinCandidate {
   crossing: boolean;
   /** Derived in TS from `facingDot <= -OPPOSED_COS`. */
   opposed: boolean;
-  /** Derived in TS from `isAligned`. */
-  aligned: boolean;
   atFt?: number;
   point?: number[];
   /** Set by `applyConnectorPairRulings`: a person accepted it. */
@@ -161,7 +155,6 @@ export function candidatesOf(
       partnerVacant: p.partnerVacant,
       crossing: differ(from.cls, classOf(c.classification)),
       opposed: isOpposed(p.facingDot),
-      aligned: isAligned(p),
     });
   }
   for (const f of near?.faces ?? []) {
@@ -183,7 +176,6 @@ export function candidatesOf(
         partnerVacant: isVacant(c),
         crossing: differ(from.cls, classOf(c.classification)),
         opposed: isOpposed(f.facingDot),
-        aligned: false,
       });
       continue;
     }
@@ -201,7 +193,6 @@ export function candidatesOf(
       partnerVacant: false,
       crossing: differ(from.cls, segmentClass(target)),
       opposed: isOpposed(f.facingDot),
-      aligned: false,
       atFt: f.atFt ?? undefined,
       point: f.point ?? undefined,
     });
