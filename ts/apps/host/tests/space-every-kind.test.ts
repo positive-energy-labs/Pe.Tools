@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import { reveal } from "@pe/host-contracts/credential-read";
+import { sha256Hex } from "@pe/host-core";
 import { findOpenSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { eq } from "drizzle-orm";
 import { mintContext, mintPageLoad, PAGE_LOAD_HEADER } from "../src/page-identity.ts";
@@ -225,7 +226,7 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
         const held = findOpenSharedPeDb(live.dbPath)
           ?.db.select()
           .from(chunks)
-          .where(eq(chunks.sha, beam.ref.sha256))
+          .where(eq(chunks.sha, sha256Hex(beam.chunk.bytes)))
           .get();
         expect(held && sha(held.bytes), beam.ref.sha256).toBe(beam.ref.sha256);
         const blobs = readdirSync(join(live.stateDir, "blobs"), { recursive: true }) as string[];
