@@ -33,7 +33,7 @@ import { dayState, digestOf, localBrowser, windowChanged } from "./desk.ts";
 import { heldEntries, readContext, readDraft, writeDraft } from "./store.ts";
 
 /** p3's in-process private generation, exactly as the trusted plugin host offers it. */
-export type PrivateResult =
+type PrivateResult =
   | { readonly ok: true; readonly value: unknown }
   | {
       readonly ok: false;
@@ -72,14 +72,14 @@ export function bindPrivateProcessor(host: Partial<PrivateProcessor>) {
 }
 export const boundPrivateProcessor = () => bound ?? null;
 
-export const assistPromptVersion = "time-assist-v3";
+const assistPromptVersion = "time-assist-v3";
 /** p3's own limits are 64 KiB of prompt and 180 s. */
 const promptCapBytes = 64 * 1024;
 const timeoutMs = 180_000;
 
 const nullable = (schema: object) => ({ anyOf: [schema, { type: "null" }] });
 /** The fixed answer shape the processor must return. */
-export const assistOutputJsonSchema = {
+const assistOutputJsonSchema = {
   type: "object",
   additionalProperties: false,
   required: ["entries"],

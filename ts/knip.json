@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "ignore": ["**/vendor/**"],
-  "ignoreBinaries": ["reg.exe"],
+  "ignoreBinaries": ["reg.exe", "openssl", "unshare"],
   "ignoreDependencies": ["@typescript/native-preview", "bumpp", "@opentui/solid"],
   "workspaces": {
     ".": {
