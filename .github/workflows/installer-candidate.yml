@@ -71,6 +71,8 @@ jobs:
           }
           # The op catalog exporter builds Pe.App for Revit 2025 in Debug, outside the release matrix.
           dotnet restore dotnet/Pe.Dev.Catalog/Pe.Dev.Catalog.csproj -p:Configuration=Debug.R25
+          # Host integration tests build the portable runner in plain Release.
+          dotnet restore dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj -p:Configuration=Release
 
       - name: Compile the release matrix
         run: |
