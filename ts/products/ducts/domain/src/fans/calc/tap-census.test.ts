@@ -4,7 +4,7 @@ import live from "./fixtures/muas-local-20261102.json" with { type: "json" };
 import tables from "../../fixtures/manual-d-tables.json" with { type: "json" };
 import { toCapture } from "../../capture.ts";
 import { buildCalc, type CalcSnapshot } from "./build.ts";
-import { inputsFor, withFamilyFlipped, withPeersRead } from "../../test-inputs.ts";
+import { inputsFor, withFamilyFlipped, withPeersRead } from "../../inputs.fixture.ts";
 import { suggestRoster } from "../../roster.ts";
 import { toGrids } from "../../loss-grid.ts";
 import { accessoryWrites } from "./accessory-writes.ts";

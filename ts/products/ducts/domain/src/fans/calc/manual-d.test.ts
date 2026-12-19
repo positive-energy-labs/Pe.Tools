@@ -10,7 +10,7 @@ import {
   withAssumedVacantUnresolved,
   withFamilyFlipped,
   withPeersRead,
-} from "../../test-inputs.ts";
+} from "../../inputs.fixture.ts";
 import { suggestRoster } from "../../roster.ts";
 import { friction, roundSection } from "../../loss-physics.ts";
 import { lookupGrid, toGrids } from "../../loss-grid.ts";

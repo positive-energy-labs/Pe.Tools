@@ -6,12 +6,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
 
 import { suggestRoster } from "../../roster.ts";
-import { connOf, ductOf, nodeOf, snapshotOf } from "../../test-snapshot.ts";
+import { connOf, ductOf, nodeOf, snapshotOf } from "../../snapshot.fixture.ts";
 import { toCapture } from "../../capture.ts";
 import type { DuctSnapshot } from "../../types.ts";
 import { beyondOf, stoppingUnits } from "./beyond.ts";
 import { buildCalc } from "./build.ts";
-import { inputsFor } from "../../test-inputs.ts";
+import { inputsFor } from "../../inputs.fixture.ts";
 import type { Calc } from "./types.ts";
 
 type Kind = "equipment" | "terminal" | "fitting";

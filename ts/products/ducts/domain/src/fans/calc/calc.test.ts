@@ -1,4 +1,4 @@
-import { inputsFor, TEST_FIRM, TEST_SLOTS, TEST_WALK } from "../../test-inputs.ts";
+import { inputsFor, TEST_FIRM, TEST_SLOTS, TEST_WALK } from "../../inputs.fixture.ts";
 import { resolveInputs } from "../../calc/inputs.ts";
 /**
  * The path engine, deterministic. Synthetic: the kernel's independently computed network
@@ -20,7 +20,7 @@ import {
   type Connector as Conn,
   type Node,
   type Segment,
-} from "../../test-snapshot.ts";
+} from "../../snapshot.fixture.ts";
 import type { DuctSnapshot } from "../../types.ts";
 import { toCapture } from "../../capture.ts";
 import { withHealth } from "../../health.fixture.ts";

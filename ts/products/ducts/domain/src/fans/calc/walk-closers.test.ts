@@ -1,4 +1,4 @@
-import { inputsFor, TEST_SLOTS } from "../../test-inputs.ts";
+import { inputsFor, TEST_SLOTS } from "../../inputs.fixture.ts";
 import { expect, it } from "vite-plus/test";
 import { toCapture } from "../../capture.ts";
 import type { DuctSnapshot } from "../../types.ts";

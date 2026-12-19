@@ -4,7 +4,7 @@ import { toCapture } from "../../capture.ts";
 import { withHealth } from "../../health.fixture.ts";
 import type { CalcSnapshot } from "./build.ts";
 import { buildCalc } from "./build.ts";
-import { inputsFor, withAssumedVacantUnresolved, withFamilyFlipped } from "../../test-inputs.ts";
+import { inputsFor, withAssumedVacantUnresolved, withFamilyFlipped } from "../../inputs.fixture.ts";
 import { suggestRoster } from "../../roster.ts";
 // Deterministic replay control: the historical capture pre-dated DuctPeer (no independent
 // IsConnected flag), so vacancy is stated explicitly here and assessed by real C# DuctHealth

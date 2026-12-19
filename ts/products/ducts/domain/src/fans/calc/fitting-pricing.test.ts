@@ -7,11 +7,11 @@
 import { expect, it } from "vite-plus/test";
 
 import type { FanPort } from "../../roster.ts";
-import { connOf, ductOf, nodeOf, type Fact, type Node } from "../../test-snapshot.ts";
+import { connOf, ductOf, nodeOf, type Fact, type Node } from "../../snapshot.fixture.ts";
 import { toCapture } from "../../capture.ts";
 import { buildCalc, resolveInputs, type CalcSnapshot } from "./index.ts";
 import { grids } from "../../tables.fixture.ts";
-import { inputsFor, TEST_FIRM, TEST_SLOTS, TEST_WALK, cell } from "../../test-inputs.ts";
+import { inputsFor, TEST_FIRM, TEST_SLOTS, TEST_WALK, cell } from "../../inputs.fixture.ts";
 
 // The size string is the bare diameter here, not the shared `round`'s `8"ø`.
 const round = (d: number) => ({ shape: "round" as const, size: `${d}`, diameterIn: d });

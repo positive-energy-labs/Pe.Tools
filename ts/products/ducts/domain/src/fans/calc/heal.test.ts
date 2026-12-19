@@ -1,5 +1,5 @@
 import { fittingPricingSchema } from "@pe/ducts-contract/fans/calc-read";
-import { inputsFor, TEST_WALK } from "../../test-inputs.ts";
+import { inputsFor, TEST_WALK } from "../../inputs.fixture.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
 import type { DuctSnapshot } from "../../types.ts";
@@ -11,7 +11,7 @@ import {
   type Connector as Port,
   type Node,
   type Segment,
-} from "../../test-snapshot.ts";
+} from "../../snapshot.fixture.ts";
 import { friction, roundSection } from "../../loss-physics.ts";
 import { toCapture } from "../../capture.ts";
 import { buildCalc as rawBuildCalc } from "./build.ts";

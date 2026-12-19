@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { lossGroups } from "./loss-breakdown.ts";
 import type { Row } from "../calc-runs.ts";
-import { connOf, ductOf, nodeOf, snapshotOf } from "../test-snapshot.ts";
+import { connOf, ductOf, nodeOf, snapshotOf } from "../snapshot.fixture.ts";
 
 const snapshot = snapshotOf({
   nodes: [

@@ -16,7 +16,7 @@ import { withHealth } from "./health.fixture.ts";
 import { survey } from "./survey.ts";
 import { groupTree } from "./topology.ts";
 import type { DuctSnapshot } from "./types.ts";
-import { TEST_SLOTS } from "./test-inputs.ts";
+import { TEST_SLOTS } from "./inputs.fixture.ts";
 import { VOCABULARY } from "./calc/scoped-snapshot.ts";
 
 type Node = DuctSnapshot["nodes"][number];
