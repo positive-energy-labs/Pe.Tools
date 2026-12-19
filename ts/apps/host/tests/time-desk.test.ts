@@ -111,10 +111,10 @@ test("compaction keeps only additive attention, merges neighbours and refuses pa
     ["conflict", null, 10_000],
     ["foreground", "Revit", 30_000],
   ]);
+  // Hours round down: 50 s is 0.01 h; 20 s of Mail is under 0.01 h and cannot be an entry.
   const entries = localDraftEntries(compact);
   expect(entries.map((e) => [e.measured?.app, e.measured?.ms, e.hours, e.activity])).toEqual([
     ["Revit", 50_000, 0.01, null],
-    ["Mail", 20_000, 0.01, null],
   ]);
   expect(entries[0].basis).toEqual(["attention:0", "attention:70000"]);
   const dense: ActivityAnswer = {
@@ -219,7 +219,7 @@ effectTest(
         ["Mail", measured.get("Mail")],
       ]);
       for (const entry of draft.entries) {
-        expect(entry.hours).toBe(Math.round(entry.measured!.ms / 36_000) / 100);
+        expect(entry.hours).toBe(Math.floor(entry.measured!.ms / 36_000) / 100);
         expect(entry.activity).toBeNull();
         const marks = new Set(rows.map(activityMarkId));
         expect(entry.basis.every((mark) => marks.has(mark))).toBe(true);

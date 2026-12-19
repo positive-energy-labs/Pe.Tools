@@ -108,12 +108,13 @@ export function localDraftEntries(compact: CompactActivity): TimeDraftEntry[] {
   }
   return [...apps.entries()]
     .map(([app, { ms, basis }]) => ({ app, ms, basis }))
-    .filter(({ ms }) => Math.round(ms / hundredthHourMs) > 0)
+    .filter(({ ms }) => Math.floor(ms / hundredthHourMs) > 0)
     .sort((a, b) => b.ms - a.ms)
     .slice(0, 64)
     .map(({ app, ms, basis }, index) => ({
       key: "e" + index.toString(36),
-      hours: Math.min(24, Math.round(ms / hundredthHourMs) / 100),
+      // Rounded down: a drafted entry never claims more time than was measured.
+      hours: Math.min(24, Math.floor(ms / hundredthHourMs) / 100),
       activity: null,
       line: null,
       category: null,
