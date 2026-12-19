@@ -484,6 +484,8 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     | BlobStore
     | SpaceObservations
   >();
+  // One activity reader serves the read door, Pea and the time desk. Never construct a second.
+  readRuntime.shellActivity = activityReader(authorityDb, facts);
   const routes = createPeRoutes({
     shell,
     journal,
@@ -566,7 +568,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     homesServices,
     time: timeDesk({
       authority: authorityDb,
-      readActivity: activityReader(authorityDb, facts),
+      readActivity: readRuntime.shellActivity,
       gateway: configuredApertureGateway,
     }),
   });
@@ -584,7 +586,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime.journal = journal;
   readRuntime.fleet = fleet;
   readRuntime.openDocuments = navigationSources.documents;
-  readRuntime.shellActivity = activityReader(authorityDb, facts);
   readRuntime.shellTimeline = async (rawArgs, access) => {
     const { document } = shellTimelineArgsSchema.parse(rawArgs);
     const { entries } = facts.read(0, (entry) => shellTimelineLogFact(entry));
