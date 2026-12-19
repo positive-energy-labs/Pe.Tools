@@ -909,6 +909,8 @@ try {
   assert.equal(policy, "strict-origin", "the Activity document carries its Referrer-Policy");
   const subrequests = visit.slice(visit.indexOf(navigation) + 1);
   const early = opened.referers.slice(before, clean);
+  // Host doors, by request path (a dev module path under /home/pe/ is not one).
+  const toHost = (r: string) => new URL(r.split(" <- ")[0]!).pathname.startsWith("/pe/");
   const later = opened.referers.slice(clean);
   const bandReads = opened.referers.slice(before).filter((r) => r.endsWith("[band read]"));
   // A stylesheet's own subrequests (its fonts) name the stylesheet, never the address.
@@ -916,7 +918,7 @@ try {
     (r) => r.referer && new URL(r.referer).pathname.startsWith("/activity"),
   );
   log(
-    `incoming link: copied ${copied}; navigation ${navigation.url.replace(origin, "")} (Referer ${navigation.referer ?? "none"}, policy ${policy}); then ${subrequests.length} requests, ${subrequests.filter((r) => r.referer).length} with a Referer, ${subrequests.filter((r) => carries(r.url) || (r.referer && carries(r.referer))).length} with mark, ${pathful.length} naming the address; before clean ${early.length} with a Referer (${early.filter((r) => r.includes("/pe/")).length} to the Host), ${early.filter(carries).length} with mark; after clean ${later.length}, ${later.filter(carries).length} with mark; band reads ${bandReads.length}, ${bandReads.filter(carries).length} with mark`,
+    `incoming link: copied ${copied}; navigation ${navigation.url.replace(origin, "")} (Referer ${navigation.referer ?? "none"}, policy ${policy}); then ${subrequests.length} requests, ${subrequests.filter((r) => r.referer).length} with a Referer, ${subrequests.filter((r) => carries(r.url) || (r.referer && carries(r.referer))).length} with mark, ${pathful.length} naming the address; before clean ${early.length} with a Referer (${early.filter(toHost).length} to the Host), ${early.filter(carries).length} with mark; after clean ${later.length}, ${later.filter(carries).length} with mark; band reads ${bandReads.length}, ${bandReads.filter(carries).length} with mark`,
   );
   assert(early.length > 0, "the drive saw early requests before the address was clean");
   assert.deepEqual(
