@@ -104,10 +104,10 @@ const check = (operation: () => unknown) => () => {
 };
 
 describe("pe.db open-outcome physics (ADR 0050)", () => {
-  test("P-119: pe.db pins the schema fingerprint including project write identities", () => {
+  test("P-119: pe.db pins the schema fingerprint including pending and retained geometry", () => {
     const db = open(tempDb());
     expect(db.raw.prepare("SELECT fingerprint FROM _pe_schema WHERE id = 1").get()).toEqual({
-      fingerprint: "b6e3231dc53e8e38b0f8e3238beff90fad6a47905660f03f6747420e2a0896a1",
+      fingerprint: "4f66df4aed42af8161bc178a77141bcc36ada822ce8d9ea80a284ac297bf0188",
     });
   });
 

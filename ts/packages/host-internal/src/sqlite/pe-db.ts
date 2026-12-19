@@ -11,11 +11,11 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve, sep, toNamespacedPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-sqlite";
 import { PeSqliteError, toPeSqliteError } from "./error.ts";
 import { PE_DB_MIGRATIONS, PE_DB_TRIGGERS } from "./pe-db.migrations.ts";
-import { kv, opAttempt } from "./pe-db.schema.ts";
+import { geometryChunk, kv, opAttempt, pendingGeometry } from "./pe-db.schema.ts";
 import { applyEmbeddedMigrations, inspectSchemaFingerprint } from "./migrate.ts";
 import { openSqliteDatabase, type DrizzleDb, type OpenedSqliteDatabase } from "./open.ts";
 import { yieldEventLoop } from "./yield.ts";
@@ -272,6 +272,13 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
     const { db, raw } = opened;
     applyEmbeddedMigrations(raw, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
     const boot = syncTransaction(db, "boot", (tx) => {
+      // Only interrupted writers leave claims across host lifetimes. Deleting the uncommitted
+      // payloads also drops their claims. Committed geometry has no pending rows.
+      tx.delete(geometryChunk)
+        .where(
+          inArray(geometryChunk.sha, tx.select({ sha: pendingGeometry.sha }).from(pendingGeometry)),
+        )
+        .run();
       const existing = getMeta(tx, "epoch");
       const epoch = existing ?? randomUUID();
       if (!existing) {
