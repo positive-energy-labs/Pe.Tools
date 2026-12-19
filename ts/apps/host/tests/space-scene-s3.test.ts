@@ -403,7 +403,7 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
       // Both pictures start with one time-bounded read. Only a deferred capture pays
       // for short continuations, each replaying the same focus and reach.
       for (const first of requests.slice(0, 2)) {
-        expect(first.sliceMaxElements).toBe(800);
+        expect(first.sliceMaxElements).toBe(8192);
         expect(first.sliceMaxMilliseconds).toBe(60_000);
       }
       for (const continuation of requests.slice(2))

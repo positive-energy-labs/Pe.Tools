@@ -11,7 +11,7 @@
  *   same sources; one this ask acquired (by its own observation ID) was read now. Captures of
  *   another state are never consulted,
  *   even at an unchanged host revision. When the engine
- *   answers `outside-reach` with `neededBox` and/or `neededFocus`, the host fulfills that exact need
+ *   answers `outside-reach` with `neededBox` and/or `neededFocus`, the host fulfills the engine plan
  *   through bounded `revit.detail.space-scene` slices (resuming on `slice-budget` until covered,
  *   cancelled, or terminal no-progress) and asks again. A digest conflict authorizes one new read of
  *   this question, replacing only the conflicting captures at the same model state.
@@ -41,12 +41,14 @@ import {
   type SpaceQueryInput,
 } from "./replay.ts";
 
-// Replaying the prefix on every small slice turned a 24.8 s Chadds read into 240.3 s.
-// Give the first read of a picture the J6 element budget and one minute of uncached
-// context. Native checks limits at context candidates. Cold focus misses count toward
+// Chadds SA 7 has 501 focus members and 6991 context candidates. 800 + 31 × 64
+// left 4207 deferred after replaying the prefix 31 times. Allow one read covering
+// that neighborhood for short focus requests. Keep the smaller initial allowance
+// for large selections and explicit boxes. Cold focus misses count toward
 // the element limit, but focus, setup, warm replay and staging are outside the clock.
 // Neither limit interrupts focus or bounds the full Revit hold.
 const FIRST_PICTURE = { sliceMaxElements: 800, sliceMaxMilliseconds: 60_000 };
+const FIRST_NEIGHBORHOOD = { ...FIRST_PICTURE, sliceMaxElements: 8192 };
 const SHORT_SLICE = { sliceMaxElements: 64, sliceMaxMilliseconds: 4_000 };
 const MAX_ACQUISITION_SLICES = 32;
 const MAX_ACQUISITION_ROUNDS = 4;
@@ -96,6 +98,16 @@ const sliceCompletenessSchema = z.looseObject({
 });
 
 type CaptureRequest = OpRequestOf<"revit.detail.space-scene">;
+
+const focusCount = (request: CaptureRequest) =>
+  (request.uniqueIds?.length ?? 0) + (request.linkedFocus?.length ?? 0);
+
+function shortNeighborhood(request: CaptureRequest) {
+  const focus = focusCount(request);
+  return (
+    !request.bounds && !request.focusOnly && focus > 0 && focus <= FIRST_PICTURE.sliceMaxElements
+  );
+}
 
 /** Translate engine `NeededBox` / `NeededFocus` / `NeededDetail` verbatim into a capture request. */
 function captureRequestFromGap(
@@ -155,10 +167,11 @@ const acquire = Effect.fn("Space.acquire")(function* (
   const read = yield* RevitRead;
   /** The captures this acquisition committed: the only ones it may vouch for as read now. */
   const acquired: string[] = [];
+  const initial = shortNeighborhood(request) ? FIRST_NEIGHBORHOOD : FIRST_PICTURE;
   let prevDeferred: number | null = null;
   let activeSupersedes = supersedes;
   for (let slice = 0; slice < MAX_ACQUISITION_SLICES; slice++) {
-    const budget = pictureRound === 0 && slice === 0 ? FIRST_PICTURE : SHORT_SLICE;
+    const budget = pictureRound === 0 && slice === 0 ? initial : SHORT_SLICE;
     const started = yield* Clock.currentTimeMillis;
     const answer = yield* read
       .native("revit.detail.space-scene", {
@@ -175,7 +188,7 @@ const acquire = Effect.fn("Space.acquire")(function* (
     const work = answer.body.scene?.work;
     if (pictureRound !== null && work) {
       const phases = work.phaseMilliseconds;
-      const focus = (request.uniqueIds?.length ?? 0) + (request.linkedFocus?.length ?? 0);
+      const focus = focusCount(request);
       yield* Effect.logInfo(
         `space.picture context=${request.contextRepresentation} slice=${slice + 1} totalMs=${work.cumulativeApiHoldMilliseconds} longestMs=${work.longestApiHoldMilliseconds}` +
           ` round=${pictureRound + 1} focus=${focus} bounds=${Number(!!request.bounds)} cap=${budget.sliceMaxElements} callMs=${returned - started}` +
@@ -346,8 +359,22 @@ const askLive = Effect.fn("Space.askLive")(function* (
       return current;
     const plan =
       conflict || deferredScene ? yield* planSpaceWithoutEvidence(input, basis) : current;
-    const capture = captureRequestFromGap(open, plan.gap);
+    let capture = captureRequestFromGap(open, plan.gap);
     if (!capture) return current;
+    // A straight run already seen in overview satisfies mesh focus, but its context
+    // may still be missing. Asking for fittings alone then forces a second read of
+    // the enclosing box. Use the engine's per-member plan for the first upgrade.
+    // Always replay over the full attested set and honor any remaining gaps.
+    if (
+      round === 0 &&
+      input.question.kind === "scene" &&
+      current.provenance &&
+      current.gap?.kind === "outside-reach" &&
+      capture.contextRepresentation === "meshes"
+    ) {
+      const full = captureRequestFromGap(open, (yield* planSpaceWithoutEvidence(input, basis)).gap);
+      if (full && shortNeighborhood(full)) capture = full;
+    }
     const key = canonicalRouteInput(capture);
     if (!conflict && attempted.has(key)) return current;
     attempted.add(key);
