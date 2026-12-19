@@ -44,7 +44,7 @@ export const sceneFocusRequest = (
 };
 export type SceneFocusRequest = ReturnType<typeof sceneFocusRequest>;
 
-/** The web's one door to Pe.Space: every Space question (scene, clearance, ...) goes through here. */
+/** The web's door to `space.query`: every Space question except a live observed picture. */
 export type SpaceAsk = OpRequestOf<"space.query">;
 export const askSpace = (request: SpaceAsk, signal?: AbortSignal) =>
   callHostRpc("space.query", request, { signal });
@@ -59,7 +59,7 @@ export type SceneAsk =
     }
   | {
       readonly kind: "query";
-      /** Live revision or History point — included only to re-ask the host when model state advances. */
+      /** History point or proposed design revision: re-asks the host when either changes. */
       readonly revision: string | number;
       readonly request: SpaceAsk & { question: { kind: "scene" } };
     };
@@ -119,7 +119,6 @@ const isRevitBusy = (error: unknown) =>
   (error.problem?.code === "revit.busy" ||
     error.problem?.problem === "revit.busy" ||
     error.problem?.kind === "revit.busy" ||
-    error.problem?.kind === "BridgeBusy" ||
     (error.status === 503 && /\bbusy\b/i.test(error.message)));
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((done, fail) => {
@@ -225,11 +224,20 @@ class Source {
       this.current = snapshot;
       for (const listener of this.listeners) listener();
     };
-    void this.resolve(abort.signal)
-      .then(async (receipt) =>
-        publish({ state: "ready", data: await fetchScene(receipt.id, abort.signal), receipt }),
-      )
-      .catch((error: unknown) => publish({ state: "failed", error }));
+    const load = async (): Promise<Snapshot> => {
+      const receipt = await this.resolve(abort.signal);
+      return { state: "ready", data: await fetchScene(receipt.id, abort.signal), receipt };
+    };
+    // The Host keeps a direct picture only in its bounded cache, with no recipe to re-draw it: once
+    // both caches dropped a remembered picture, forget it and read Revit once more.
+    const remembered = this.ask.kind === "direct" && directReceipts.has(this.key);
+    void load()
+      .catch((error: unknown) => {
+        if (!remembered || abort.signal.aborted) throw error;
+        directReceipts.delete(this.key);
+        return load();
+      })
+      .then(publish, (error: unknown) => publish({ state: "failed", error }));
   }
   private async resolve(signal: AbortSignal): Promise<PictureRef> {
     if (this.ask.kind === "digest")
@@ -255,7 +263,6 @@ class Source {
         omissions: [],
         selection: LIVE_OBSERVED,
       };
-      directReceipts.delete(this.key);
       directReceipts.set(this.key, receipt);
       if (directReceipts.size > 32) directReceipts.delete(directReceipts.keys().next().value!);
       return receipt;
