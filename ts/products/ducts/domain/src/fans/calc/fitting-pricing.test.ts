@@ -8,6 +8,7 @@ import { expect, it } from "vite-plus/test";
 
 import type { FanPort } from "../../roster.ts";
 import { connOf, ductOf, nodeOf, type Fact, type Node } from "../../test-snapshot.ts";
+import { toCapture } from "../../capture.ts";
 import { buildCalc, resolveInputs, type CalcSnapshot } from "./index.ts";
 import { grids } from "../../tables.fixture.ts";
 import { inputsFor, TEST_FIRM, TEST_SLOTS, TEST_WALK, cell } from "../../test-inputs.ts";
@@ -83,7 +84,7 @@ const roster: FanPort[] = [
 ];
 const calcWith = (extra: Parameters<typeof inputsFor>[1] = {}) =>
   buildCalc({
-    snapshot: network,
+    snapshot: toCapture(network),
     fan: { unitId: 100, portIndex: 0 },
     roster,
     grids,
@@ -189,7 +190,7 @@ it("a fitting whose flow is unknown stays in the census, unpriced under the rule
   // No terminal or unit flow anywhere: every leg's flow is unknown (cloud Chadds MUAS-1 at r22
   // listed 1 fitting of 44 after two kind rulings made its flows unknown, 2026-10-30).
   const sheet = buildCalc({
-    snapshot: network,
+    snapshot: toCapture(network),
     fan: { unitId: 100, portIndex: 0 },
     roster,
     grids,
@@ -217,7 +218,7 @@ it("an unreadable Work drop on a rule-matched elbow withholds the leg with its r
   });
   const build = (components: typeof inputs.components) =>
     buildCalc({
-      snapshot: network,
+      snapshot: toCapture(network),
       fan: { unitId: 100, portIndex: 0 },
       roster,
       grids,

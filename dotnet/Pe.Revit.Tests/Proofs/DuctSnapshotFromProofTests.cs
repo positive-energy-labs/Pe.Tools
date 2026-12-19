@@ -33,7 +33,7 @@ public sealed class DuctSnapshotFromProofTests {
                 Assert.That(walk!.ElementsReached, Is.EqualTo(9), "five ducts and four elbows");
                 Assert.That(walk.OpenEnds, Is.EqualTo(2), "one end of each duct at the gap");
                 Assert.That(walk.Truncated, Is.False);
-                Assert.That(walk.UnreadPeers, Is.Empty);
+                Assert.That(walk.UncoveredPeers, Is.Empty);
                 Assert.That(snapshot.Groups, Is.Empty);
                 Assert.That(snapshot.Systems, Is.Empty);
                 Assert.That(snapshot.Segments.Count(s => s.Reason == DuctWalkReason.Walked), Is.EqualTo(5));
@@ -78,7 +78,7 @@ public sealed class DuctSnapshotFromProofTests {
                 _ => throw new InvalidOperationException("forced native peer read failure")).Walk!;
             Assert.Multiple(() => {
                 Assert.That(walk.Truncated, Is.True);
-                Assert.That(walk.UnreadPeers, Is.EqualTo(new[] { new DuctRef(left.Id.Value(), port.Id) }));
+                Assert.That(walk.UncoveredPeers, Is.EqualTo(new[] { new DuctUncoveredPeer(new DuctRef(left.Id.Value(), port.Id), DuctUncoveredPeerReason.ReadFailed) }));
                 Assert.That(walk.OpenEnds, Is.Zero, "an unread peer is not an open end");
                 Assert.That(walk.Candidates, Is.Empty, "no open-end candidate search ran");
                 Assert.That(walk.ElementsReached, Is.EqualTo(1));

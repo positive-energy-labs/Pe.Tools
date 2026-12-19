@@ -13,12 +13,27 @@ import {
   type Segment,
 } from "../../test-snapshot.ts";
 import { friction, roundSection } from "../../loss-physics.ts";
-import { buildCalc } from "./build.ts";
+import { toCapture } from "../../capture.ts";
+import { buildCalc as rawBuildCalc } from "./build.ts";
 import { grids } from "../../tables.fixture.ts";
 import { withHealth } from "../../health.fixture.ts";
-import { graphOf, walkFrom } from "./walk.ts";
+import { graphOf as rawGraphOf, walkFrom } from "./walk.ts";
 import { PROPOSED_KEY } from "../../calc/inputs.ts";
-import { assumedFanFlows } from "./assumed-flow.ts";
+import { assumedFanFlows as rawAssumedFanFlows } from "./assumed-flow.ts";
+
+const buildCalc = (
+  input: Omit<Parameters<typeof rawBuildCalc>[0], "snapshot"> & {
+    snapshot: Parameters<typeof toCapture>[0];
+  },
+) => rawBuildCalc({ ...input, snapshot: toCapture(input.snapshot) });
+const graphOf = (s: Parameters<typeof toCapture>[0]) => rawGraphOf(toCapture(s));
+const assumedFanFlows = (
+  s: Parameters<typeof toCapture>[0],
+  units: Parameters<typeof rawAssumedFanFlows>[1],
+  terminalCfm: Parameters<typeof rawAssumedFanFlows>[2],
+  terminalKey: Parameters<typeof rawAssumedFanFlows>[3],
+  rulings: Parameters<typeof rawAssumedFanFlows>[4],
+) => rawAssumedFanFlows(toCapture(s), units, terminalCfm, terminalKey, rulings);
 
 // These three keep their casts: `withHealth` keys the recorded C# health by a hash of the exact
 // node and segment JSON, so the partial shapes are load-bearing until the fixture is re-recorded.
@@ -38,7 +53,9 @@ const port = (
     shape: "round",
     diameterIn: 8,
     classification: cls,
-    connectedTo: to ? { elementId: to[0], connector: to[1] } : null,
+    peer: to
+      ? { kind: "element", target: { elementId: to[0], connector: to[1] } }
+      : { kind: "vacant" },
   }) as Port;
 const node = (id: number, kind: string, connectors: Port[], flow?: number) =>
   ({
@@ -117,7 +134,7 @@ it("extends a join on the assumed walk, charges gap friction, and only an accept
     friction(roundSection(8), 100, 1, 0.0003).dp,
     8,
   );
-  expect(snapshot.segments[0]!.connectors[1]!.connectedTo).toBeNull();
+  expect(snapshot.segments[0]!.connectors[1]!.peer).toEqual({ kind: "vacant" });
   const accepted = buildCalc({
     ...input,
     inputs: inputsFor(input.snapshot, { rulings: [{ pair: proposal.pair, verdict: "accept" }] }),
@@ -242,7 +259,10 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
 
 it("occupied mouths require a risky tee, preserve both branches, and cross-air-type proposals are refused unless the person accepts that pair", () => {
   const snapshot = fixture();
-  snapshot.segments[1]!.connectors[0]!.connectedTo = { elementId: 900, connector: 0 };
+  snapshot.segments[1]!.connectors[0]!.peer = {
+    kind: "element",
+    target: { elementId: 900, connector: 0 },
+  };
   // Any occupant but an end cap needs a tee; a capped mouth is the C3 transition (next test).
   snapshot.nodes.push(node(900, "fitting", [port(0, [5, 0, 0], [1, 0, 0], [2, 0])]));
   const calcSnapshot3 = withHealth(snapshot);
@@ -381,7 +401,10 @@ it("derived served-terminal flow supplies assumed ESP, preserves missing designe
       port(0, [8, 0, 0], [1, 0, 0], [200, 0]),
     ]),
   );
-  snapshot.nodes[2]!.connectors[0]!.connectedTo = { elementId: 400, connector: 0 };
+  snapshot.nodes[2]!.connectors[0]!.peer = {
+    kind: "element",
+    target: { elementId: 400, connector: 0 },
+  };
   snapshot.nodes[2]!.facts = [
     { key: "flow", value: 200, unit: "cfm", provenance: "designer-stated" },
   ];
@@ -450,9 +473,9 @@ it("an accepted pair takes priority over a nearer automatic join", () => {
 it("a proposed join's turn at the fan root is priced on its path, not by the unit's own drop", () => {
   const snapshot = fixture();
   snapshot.segments = [];
-  snapshot.nodes[0]!.connectors[0]!.connectedTo = null;
+  snapshot.nodes[0]!.connectors[0]!.peer = { kind: "vacant" };
   snapshot.nodes[0]!.connectors[0]!.facing = [0, 1, 0];
-  snapshot.nodes[2]!.connectors[0]!.connectedTo = null;
+  snapshot.nodes[2]!.connectors[0]!.peer = { kind: "vacant" };
   snapshot.nodes[2]!.connectors[0]!.point = [1, 0, 0];
   const calcSnapshot6 = withHealth(snapshot);
   const sheet = buildCalc({

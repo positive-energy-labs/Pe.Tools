@@ -3,13 +3,12 @@ export * from "./types.ts";
 export {
   buildCalc,
   buildChain,
-  canonicalCapture,
-  captureIdentity,
   type BuildCalcInput,
   type BuildChainInput,
   type PricingInput,
   type CalcSnapshot,
 } from "./build.ts";
+export { toCapture, isCapture, type Capture } from "../../capture.ts";
 export {
   resolveInputs,
   scopeInputs,

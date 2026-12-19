@@ -16,9 +16,9 @@ namespace Pe.Shared.Tests.RevitData;
 public sealed class DuctHealthTests {
     private static readonly DuctHealthTolerances Defaults = DuctHealth.Tolerances(null);
 
-    private static DuctConnector Port(int index, double[] at, long? to = null, int toPort = 0, string? cls = "SupplyAir", double[]? facing = null, double d = 8, bool? isConnected = null) =>
+    private static DuctConnector Port(int index, double[] at, long? to = null, int toPort = 0, string? cls = "SupplyAir", double[]? facing = null, double d = 8, DuctPeer? peer = null) =>
         new(index, "end", at, DuctShape.Round, $"{d}\"ø", d, null, null, null, "bidirectional", cls,
-            to is { } id ? new DuctRef(id, toPort) : null, Facing: facing, IsConnected: isConnected);
+            peer ?? (to is { } id ? DuctPeer.Element(id, toPort) : DuctPeer.Vacant), Facing: facing);
 
     private static DuctNode Node(long id, DuctNodeKind kind, double[] at, IReadOnlyList<DuctConnector> ports, params DuctFact[] facts) =>
         new(id, kind, kind.ToString(), "Fam", "Type", null, null, at, null, "SA 1", "Supply Air", ports, facts, $"u{id}");
@@ -104,17 +104,45 @@ public sealed class DuctHealthTests {
     }
 
     [Test]
-    public void A_connected_connector_with_unresolved_peer_is_not_vacant_and_not_an_open_end() {
+    public void Unresolved_and_excluded_peers_are_not_vacant_and_not_open_ends() {
         const double gap = 2.0 / 12;
-        var left = Duct(10, [0, 0, 0], [5, 0, 0], Port(0, [0, 0, 0], isConnected: false), Port(1, [5, 0, 0], isConnected: false));
-        // Native Revit reported IsConnected == true, while ConnectedTo filtering yielded null.
-        var unresolved = Duct(11, [5 + gap, 0, 0], [10, 0, 0], Port(0, [5 + gap, 0, 0], to: null, isConnected: true), Port(1, [10, 0, 0], isConnected: false));
+        var left = Duct(10, [0, 0, 0], [5, 0, 0], Port(0, [0, 0, 0]), Port(1, [5, 0, 0]));
+        var unresolved = Duct(11, [5 + gap, 0, 0], [10, 0, 0], Port(0, [5 + gap, 0, 0], peer: DuctPeer.Unresolved), Port(1, [10, 0, 0]));
+        var excluded = Duct(12, [5 + gap, 0.25, 0], [10, 0.25, 0], Port(0, [5 + gap, 0.25, 0], peer: DuctPeer.Excluded(999, 0)), Port(1, [10, 0.25, 0]));
 
-        var issues = DuctHealth.Assess([], [left, unresolved], Defaults);
+        var issues = DuctHealth.Assess([], [left, unresolved, excluded], Defaults);
 
         Assert.That(issues.Select(i => i.Id), Does.Not.Contain("open-end:11:0"));
-        var mate = issues.Single(i => i.Id == "open-end:10:1").Near!.Ports.Single(p => p.ElementId == 11 && p.Connector == 0);
-        Assert.That(mate.PartnerVacant, Is.False, "connected port with unresolved peer must never claim vacant");
+        Assert.That(issues.Select(i => i.Id), Does.Not.Contain("open-end:12:0"));
+        var nearPorts = issues.Single(i => i.Id == "open-end:10:1").Near!.Ports;
+        Assert.Multiple(() => {
+            Assert.That(nearPorts.Single(p => p.ElementId == 11 && p.Connector == 0).PartnerVacant, Is.False, "unresolved peer must never claim vacant");
+            Assert.That(nearPorts.Single(p => p.ElementId == 12 && p.Connector == 0).PartnerVacant, Is.False, "excluded peer must never claim vacant");
+        });
+    }
+
+    [Test]
+    public void Loop_cores_are_canonical_and_invariant_under_shuffled_input() {
+        var ring = new List<DuctSegment> {
+            Duct(40, [0, 0, 0], [10, 0, 0], Port(0, [0, 0, 0], 43, 1), Port(1, [10, 0, 0], 41, 0)),
+            Duct(41, [10, 0, 0], [10, 10, 0], Port(0, [10, 0, 0], 40, 1), Port(1, [10, 10, 0], 42, 0)),
+            Duct(42, [10, 10, 0], [0, 10, 0], Port(0, [10, 10, 0], 41, 1), Port(1, [0, 10, 0], 43, 0)),
+            Duct(43, [0, 10, 0], [0, 0, 0], Port(0, [0, 10, 0], 42, 1), Port(1, [0, 0, 0], 40, 0))
+        };
+        var reversed = ring.AsEnumerable().Reverse()
+            .Select(s => s with { Connectors = s.Connectors.AsEnumerable().Reverse().ToList() }).ToList();
+
+        var loopA = DuctHealth.Assess([], ring, Defaults).Single(i => i.Kind == DuctIssueKind.Loop);
+        var loopB = DuctHealth.Assess([], reversed, Defaults).Single(i => i.Kind == DuctIssueKind.Loop);
+
+        Assert.Multiple(() => {
+            Assert.That(loopA.Id, Is.EqualTo("loop:40"));
+            Assert.That(loopA.ElementId, Is.EqualTo(40));
+            Assert.That(loopA.LoopMembers, Is.EqualTo(new long[] { 40, 41, 42, 43 }));
+            Assert.That(loopB.Id, Is.EqualTo(loopA.Id));
+            Assert.That(loopB.ElementId, Is.EqualTo(loopA.ElementId));
+            Assert.That(loopB.LoopMembers, Is.EqualTo(loopA.LoopMembers));
+        });
     }
 
     [Test]
@@ -222,7 +250,7 @@ public sealed class DuctHealthTests {
             DuctHealth.Assess(nodes, segments, Defaults).Any(i => i.Kind == DuctIssueKind.Inline);
 
         var joined = Damper(9, [4, 0, 0]);
-        joined = joined with { Connectors = [joined.Connectors[0] with { ConnectedTo = new DuctRef(2, 0) }, joined.Connectors[1]] };
+        joined = joined with { Connectors = [joined.Connectors[0] with { Peer = DuctPeer.Element(2, 0) }, joined.Connectors[1]] };
         var across = Damper(9, [4, 0, 0], [0, 1, 0], [0, -1, 0]);
         var returnAir = Damper(9, [4, 0, 0]);
         returnAir = returnAir with { Connectors = returnAir.Connectors.Select(c => c with { Classification = "ReturnAir" }).ToList() };

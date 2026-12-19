@@ -1,5 +1,6 @@
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import type { DuctsFirm } from "@pe/ducts-contract/duct-inputs";
+import type { Capture } from "../../capture.ts";
 import type { DuctSnapshot } from "../../types.ts";
 import type { Grids } from "../../loss-grid.ts";
 import type { Catalogs } from "../../catalog.ts";
@@ -8,9 +9,9 @@ import { rosterInputs } from "../../roster-inputs.ts";
 import { suggestRoster } from "../../roster.ts";
 import { resolveInputs } from "../../calc/inputs.ts";
 import { encounterRulings } from "../../calc/inputs.ts";
-import { buildCalc, captureIdentity } from "./build.ts";
+import { buildCalc } from "./build.ts";
 export function networkCalcs(
-  snapshot: DuctSnapshot,
+  snapshot: Capture<DuctSnapshot>,
   grids: Grids,
   catalogs: Catalogs,
   design: DuctsDesign,
@@ -30,11 +31,9 @@ export function networkCalcs(
   // One calc per roster port, each on this read's network and inputs, the way the fans read builds
   // one. ponytail: every port is priced on every read; price only the opened systems' ports if a
   // document-wide read measures slow.
-  const captureDigest = captureIdentity(snapshot);
   const calcs = ports.map((fan) =>
     buildCalc({
       snapshot,
-      captureDigest,
       grids,
       inputs,
       roster: ports,

@@ -7,6 +7,7 @@ import { expect, it } from "vite-plus/test";
 
 import { suggestRoster } from "../../roster.ts";
 import { connOf, ductOf, nodeOf, snapshotOf } from "../../test-snapshot.ts";
+import { toCapture } from "../../capture.ts";
 import type { DuctSnapshot } from "../../types.ts";
 import { beyondOf, stoppingUnits } from "./beyond.ts";
 import { buildCalc } from "./build.ts";
@@ -117,7 +118,7 @@ it.skipIf(!existsSync(CHADDS))(
     const roster = [...r.fans, ...r.suggestions];
     const port = roster.find((p) => p.unitId === MUAS1)!;
     const built = buildCalc({
-      snapshot: snap,
+      snapshot: toCapture(snap),
       inputs: inputsFor(snap),
       fan: { unitId: MUAS1, portIndex: port.portIndex },
       roster,

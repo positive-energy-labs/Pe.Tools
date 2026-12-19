@@ -26,6 +26,7 @@ import {
 } from "./terminal-flows.ts";
 import { withStoredRulings } from "./rulings.ts";
 import { passiveOf, unitRoles, type UnitRole } from "./unit-roles.ts";
+import type { Capture } from "./capture.ts";
 import type { DuctSnapshot } from "./types.ts";
 import { elementLabeler } from "./element-label.ts";
 
@@ -100,12 +101,12 @@ const verdictKey = (work: DuctsDesign | null) =>
     .concat(`phase=${workingPhaseOf(work) ?? ""}`)
     .join("|");
 
-const cache = new WeakMap<DuctSnapshot, Map<string, ReturnType<typeof tolerate>>>();
+const cache = new WeakMap<Capture<DuctSnapshot>, Map<string, ReturnType<typeof tolerate>>>();
 /**
  * `tolerate` over the snapshot in Work's working phase, under Work's edit proximity verdicts,
  * the `out-of-phase` findings first; cached per snapshot, verdict set and phase.
  */
-export function tolerated(snapshot: DuctSnapshot, work: DuctsDesign | null) {
+export function tolerated(snapshot: Capture<DuctSnapshot>, work: DuctsDesign | null) {
   const byVerdicts = cache.get(snapshot) ?? cache.set(snapshot, new Map()).get(snapshot)!;
   const key = verdictKey(work);
   const hit = byVerdicts.get(key);
@@ -119,10 +120,10 @@ export function tolerated(snapshot: DuctSnapshot, work: DuctsDesign | null) {
   return result;
 }
 const inline = new WeakMap<DuctSnapshot, Map<string, ReturnType<typeof passThrough>>>();
-const last = new WeakMap<DuctSnapshot, { work: DuctsDesign | null; survey: Survey }>();
+const last = new WeakMap<Capture<DuctSnapshot>, { work: DuctsDesign | null; survey: Survey }>();
 
 export function survey(
-  snapshot: DuctSnapshot,
+  snapshot: Capture<DuctSnapshot>,
   work: DuctsDesign | null,
   roomFlows?: RoomFlows,
 ): Survey {

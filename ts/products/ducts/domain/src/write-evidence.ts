@@ -24,6 +24,10 @@ const DuctGroup = (v: DuctsSnapshotWalk.Res.DuctGroup) => ({
 const DuctRef = (v: DuctsSnapshotWalk.Res.DuctRef) => ({
   ...pick(v, "elementId", "connector"),
 });
+const DuctPeer = (v: DuctsSnapshotWalk.Res.DuctPeer) => ({
+  kind: v.kind,
+  target: v.target == null ? v.target : DuctRef(v.target),
+});
 const DuctConnector = (v: DuctsSnapshotWalk.Res.DuctConnector) => ({
   ...pick(
     v,
@@ -43,9 +47,8 @@ const DuctConnector = (v: DuctsSnapshotWalk.Res.DuctConnector) => ({
     "widthAxis",
     "isPrimary",
     "isSecondary",
-    "isConnected",
   ),
-  connectedTo: v.connectedTo == null ? v.connectedTo : DuctRef(v.connectedTo),
+  peer: DuctPeer(v.peer),
 });
 const DuctFact = (v: DuctsSnapshotWalk.Res.DuctFact) => ({
   ...pick(v, "key", "value", "text", "unit", "provenance"),

@@ -1,3995 +1,5414 @@
 {
-  "9c70b50f-1323": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
+ "bb9601c7-1419": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
       }
-    ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": null
-          }
-        ]
-      },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [4.25, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3.75,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [4.25, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": null
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
-      }
+     }
     ]
-  },
-  "3cd0381b-1365": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
       }
-    ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": null
-          }
-        ]
-      },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [4.2508333333333335, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3.7491666666666665,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [4.2508333333333335, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": null
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
-      }
+     }
     ]
-  },
-  "e5dfc37b-1341": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
-      }
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
     ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": null
-          }
-        ]
-      },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [5, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 999,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
       }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "vacant"
+      }
+     }
     ]
-  },
-  "7e2c2b54-2189": {
-    "nodes": [
-      {
-        "id": 500, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000001f4",
-        "kind": "equipment",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 51,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 52,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 54, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000036",
-        "kind": "terminal",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [20, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 53,
-              "connector": 1
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      }
+   },
+   {
+    "id": 2,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      4.25,
+      0,
+      0
+     ],
+     [
+      8,
+      0,
+      0
+     ]
     ],
-    "segments": [
-      {
-        "id": 51, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000033",
-        "kind": "duct",
-        "curveKind": "line",
-        "shape": "round",
-        "size": "6",
-        "diameterIn": 6,
-        "lengthFt": 5,
-        "polyline": [
-          [0, 0, 0],
-          [0, -5, 0]
-        ],
-        "groupId": "g1",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 500,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [0, -5, 0],
-            "direction": "out",
-            "connectedTo": null,
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 52, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000034",
-        "kind": "duct",
-        "curveKind": "line",
-        "shape": "round",
-        "size": "6",
-        "diameterIn": 6,
-        "lengthFt": 10,
-        "polyline": [
-          [0, 0, 0],
-          [10, 0, 0]
-        ],
-        "groupId": "g1",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 500,
-              "connector": 1
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "direction": "out",
-            "connectedTo": null,
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 53, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000035",
-        "kind": "duct",
-        "curveKind": "line",
-        "shape": "round",
-        "size": "6",
-        "diameterIn": 6,
-        "lengthFt": 10,
-        "polyline": [
-          [10.033333333333333, 0, 0],
-          [20, 0, 0]
-        ],
-        "groupId": "g1",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [10.033333333333333, 0, 0],
-            "direction": "out",
-            "connectedTo": null,
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [20, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 54,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
+    "lengthFt": 3.75,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       4.25,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "vacant"
       }
+     },
+     {
+      "index": 1,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 200,
+        "connector": 0
+       }
+      }
+     }
     ]
-  },
-  "e7d06859-1980": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 102,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 102, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000066",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
+   }
+  ]
+ },
+ "1cadb341-2118": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
       }
-    ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          }
-        ]
-      },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [5, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
+     },
+     {
+      "index": 1,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 102,
+        "connector": 0
+       }
       }
+     }
     ]
-  },
-  "aa0488f5-3585": {
-    "nodes": [
-      {
-        "id": 600, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000258",
-        "kind": "equipment",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 61,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [-1, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 71,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 70, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000046",
-        "kind": "terminal",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 61,
-              "connector": 1
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 71, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000047",
-        "kind": "terminal",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [-1, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 600,
-              "connector": 1
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 62, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-0000003e",
-        "kind": "fitting",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "partType": "TapAdjustable",
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "curve",
-            "point": [3, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 61,
-              "connector": 2
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [3, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 64,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 63, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-0000003f",
-        "kind": "fitting",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "partType": "TapAdjustable",
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "curve",
-            "point": [7, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 61,
-              "connector": 3
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [7, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 65,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      }
+   },
+   {
+    "id": 102,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
     ],
-    "segments": [
-      {
-        "id": 61, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-0000003d",
-        "kind": "duct",
-        "curveKind": "line",
-        "shape": "round",
-        "size": "6",
-        "diameterIn": 6,
-        "lengthFt": 10,
-        "polyline": [
-          [0, 0, 0],
-          [10, 0, 0]
-        ],
-        "groupId": "g1",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 600,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 70,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 2,
-            "kind": "curve",
-            "point": [3, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 62,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 3,
-            "kind": "curve",
-            "point": [7, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 63,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 64, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000040",
-        "kind": "duct",
-        "curveKind": "line",
-        "shape": "round",
-        "size": "6",
-        "diameterIn": 6,
-        "lengthFt": 5.5,
-        "polyline": [
-          [3, 0, 0],
-          [3, 4, 0],
-          [4.5, 4, 0]
-        ],
-        "groupId": "g1",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [3, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 62,
-              "connector": 1
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [4.5, 4, 0],
-            "direction": "out",
-            "connectedTo": null,
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 65, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000041",
-        "kind": "duct",
-        "curveKind": "line",
-        "shape": "round",
-        "size": "6",
-        "diameterIn": 6,
-        "lengthFt": 5.5,
-        "polyline": [
-          [7, 0, 0],
-          [7, 4, 0],
-          [5.5, 4, 0]
-        ],
-        "groupId": "g1",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [7, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 63,
-              "connector": 1
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [5.5, 4, 0],
-            "direction": "out",
-            "connectedTo": null,
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 1
+       }
       }
+     }
     ]
-  },
-  "25029363-2552": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 102,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 102, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000066",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 300, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-0000012c",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 50
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, -5, 0],
-            "facing": [0, 1, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 400, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000190",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 50
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 5, 0],
-            "facing": [0, -1, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
-      }
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
     ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          }
-        ]
-      },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [5, -5, 0],
-          [5, 5, 0]
-        ],
-        "lengthFt": 10,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, -5, 0],
-            "facing": [0, -1, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 300,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [5, 5, 0],
-            "facing": [0, 1, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 400,
-              "connector": 0
-            }
-          }
-        ]
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
       }
+     }
     ]
-  },
-  "42b45913-2247": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 102,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 102, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000066",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 900, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000384",
-        "kind": "cap",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 0
-            }
-          }
-        ]
-      }
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
     ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          }
-        ]
-      },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [5, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 900,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
       }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      }
+     }
     ]
-  },
-  "11175203-2006": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 102,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 102, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000066",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 200,
-            "unit": "cfm",
-            "provenance": "designer-stated"
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 400,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 400, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000190",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 1
-            }
-          },
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
-      }
+   },
+   {
+    "id": 2,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      5,
+      0,
+      0
+     ],
+     [
+      8,
+      0,
+      0
+     ]
     ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 400,
-              "connector": 1
-            }
-          }
-        ]
+    "lengthFt": 3,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       5,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
       }
+     },
+     {
+      "index": 1,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 200,
+        "connector": 0
+       }
+      }
+     }
     ]
-  },
-  "03769b92-2228": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 102,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 102, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000066",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 250, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000fa",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 50
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [4.1, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          }
-        ]
+   }
+  ]
+ },
+ "5d87c443-1461": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
       }
-    ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          }
-        ]
-      },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [5, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
-      }
+     }
     ]
-  },
-  "8dcd298b-959": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [0, 1, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          },
-          {
-            "index": 1,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 102,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 102, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000066",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [1, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          }
-        ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
       }
-    ],
-    "segments": []
-  },
-  "091ddc12-1361": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
-      }
-    ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": null
-          }
-        ]
-      },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [4.166666666666667, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3.833333333333333,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [4.166666666666667, 0, 0],
-            "facing": [0, 1, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": null
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
-      }
+     }
     ]
-  },
-  "73e3656a-669": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          }
-        ]
-      }
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
     ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": null
-          }
-        ]
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
       }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "vacant"
+      }
+     }
     ]
-  },
-  "e74ed2dd-3585": {
-    "nodes": [
-      {
-        "id": 600, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000258",
-        "kind": "equipment",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 61,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [-1, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 71,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 70, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000046",
-        "kind": "terminal",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 61,
-              "connector": 1
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 71, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000047",
-        "kind": "terminal",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [-1, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 600,
-              "connector": 1
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 62, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-0000003e",
-        "kind": "fitting",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "partType": "TapAdjustable",
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "curve",
-            "point": [3, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 61,
-              "connector": 2
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [3, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 64,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 63, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-0000003f",
-        "kind": "fitting",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "partType": "TapAdjustable",
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "curve",
-            "point": [7, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 61,
-              "connector": 3
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [7, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 65,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      }
+   },
+   {
+    "id": 2,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      4.2508333333333335,
+      0,
+      0
+     ],
+     [
+      8,
+      0,
+      0
+     ]
     ],
-    "segments": [
-      {
-        "id": 61, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-0000003d",
-        "kind": "duct",
-        "curveKind": "line",
-        "shape": "round",
-        "size": "6",
-        "diameterIn": 6,
-        "lengthFt": 10,
-        "polyline": [
-          [0, 0, 0],
-          [10, 0, 0]
-        ],
-        "groupId": "g1",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 600,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 70,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 2,
-            "kind": "curve",
-            "point": [3, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 62,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 3,
-            "kind": "curve",
-            "point": [7, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 63,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 64, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000040",
-        "kind": "duct",
-        "curveKind": "line",
-        "shape": "round",
-        "size": "6",
-        "diameterIn": 6,
-        "lengthFt": 5.9,
-        "polyline": [
-          [3, 0, 0],
-          [3, 4, 0],
-          [4.9, 4, 0]
-        ],
-        "groupId": "g1",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [3, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 62,
-              "connector": 1
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [4.9, 4, 0],
-            "direction": "out",
-            "connectedTo": null,
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
-      },
-      {
-        "id": 65, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000041",
-        "kind": "duct",
-        "curveKind": "line",
-        "shape": "round",
-        "size": "6",
-        "diameterIn": 6,
-        "lengthFt": 5.9,
-        "polyline": [
-          [7, 0, 0],
-          [7, 4, 0],
-          [5.1, 4, 0]
-        ],
-        "groupId": "g1",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [7, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 63,
-              "connector": 1
-            },
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [5.1, 4, 0],
-            "direction": "out",
-            "connectedTo": null,
-            "shape": "round",
-            "size": "6",
-            "diameterIn": 6
-          }
-        ]
+    "lengthFt": 3.7491666666666665,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       4.2508333333333335,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "vacant"
       }
+     },
+     {
+      "index": 1,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 200,
+        "connector": 0
+       }
+      }
+     }
     ]
-  },
-  "2fa62873-2247": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 102,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 102, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000066",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 900, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000384",
-        "kind": "cap",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 0
-            }
-          }
-        ]
+   }
+  ]
+ },
+ "c88f599e-1452": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
       }
-    ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          }
-        ]
-      },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [5, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 900,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
-      }
+     }
     ]
-  },
-  "9aaa4aeb-1389": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
       }
-    ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": null
-          }
-        ]
-      },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [4.166666666666667, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3.833333333333333,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [4.166666666666667, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 999,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
-      }
+     }
     ]
-  },
-  "e4592002-969": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "family": "Air Handler",
-        "facts": [
-          {
-            "key": "mark",
-            "text": "F-100"
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "shape": "round",
-            "diameterIn": 8,
-            "kind": "end",
-            "direction": "out"
-          },
-          {
-            "index": 1,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 102,
-              "connector": 0
-            },
-            "shape": "round",
-            "diameterIn": 8,
-            "kind": "end",
-            "direction": "in"
-          }
-        ]
-      },
-      {
-        "id": 101, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000065",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [1, 0, 0],
-            "facing": [-1, 0, 0],
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "shape": "round",
-            "diameterIn": 8,
-            "kind": "end",
-            "direction": "out"
-          }
-        ]
-      },
-      {
-        "id": 102, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000066",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 1
-            },
-            "shape": "round",
-            "diameterIn": 8,
-            "kind": "end",
-            "direction": "in"
-          }
-        ]
-      }
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
     ],
-    "segments": []
-  },
-  "7aba8a81-1458": {
-    "nodes": [
-      {
-        "id": 700, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000002bc",
-        "kind": "equipment",
-        "category": "",
-        "point": [0, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 71,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "8",
-            "diameterIn": 8
-          }
-        ]
-      },
-      {
-        "id": 73, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000049",
-        "kind": "terminal",
-        "category": "",
-        "point": [10, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 71,
-              "connector": 1
-            },
-            "shape": "round",
-            "size": "8",
-            "diameterIn": 8
-          }
-        ]
-      },
-      {
-        "id": 72, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000048",
-        "kind": "accessory",
-        "category": "",
-        "point": [7, 0, 0],
-        "groupId": "g1",
-        "facts": [],
-        "family": "Damper_Volume_Round",
-        "connectors": [
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [7.0025, 0, 0],
-            "direction": "out",
-            "connectedTo": null,
-            "shape": "round",
-            "size": "8",
-            "diameterIn": 8,
-            "facing": [1, 0, 0]
-          },
-          {
-            "index": 2,
-            "kind": "end",
-            "point": [6.9975, 0, 0],
-            "direction": "out",
-            "connectedTo": null,
-            "shape": "round",
-            "size": "8",
-            "diameterIn": 8,
-            "facing": [-1, 0, 0]
-          }
-        ]
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
       }
-    ],
-    "segments": [
-      {
-        "id": 71, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000047",
-        "kind": "duct",
-        "curveKind": "line",
-        "shape": "round",
-        "size": "8",
-        "diameterIn": 8,
-        "lengthFt": 10,
-        "polyline": [
-          [0, 0, 0],
-          [10, 0, 0]
-        ],
-        "groupId": "g1",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 0,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 700,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "8",
-            "diameterIn": 8
-          },
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "direction": "out",
-            "connectedTo": {
-              "elementId": 73,
-              "connector": 0
-            },
-            "shape": "round",
-            "size": "8",
-            "diameterIn": 8
-          }
-        ]
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "vacant"
       }
+     }
     ]
-  },
-  "92f6ed5f-2037": {
-    "nodes": [
-      {
-        "id": 9, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000009",
-        "kind": "accessory",
-        "category": "Duct Accessories",
-        "family": "Damper_Volume_Round",
-        "type": "Round Volume Damper",
-        "partType": null,
-        "levelId": 1,
-        "point": [4, 0, 0],
-        "groupId": "g9",
-        "systemName": "SA 1",
-        "classification": "Supply Air",
-        "connectors": [
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [4.0025, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196
-          },
-          {
-            "index": 2,
-            "kind": "end",
-            "point": [3.9975, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196
-          }
-        ],
-        "facts": []
-      }
+   },
+   {
+    "id": 2,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      5,
+      0,
+      0
+     ],
+     [
+      8,
+      0,
+      0
+     ]
     ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "kind": "duct",
-        "curveKind": "line",
-        "type": "Round Duct",
-        "shape": "round",
-        "size": "6\"ø",
-        "diameterIn": 6,
-        "lengthFt": 10,
-        "polyline": [
-          [0, 0, 0],
-          [10, 0, 0]
-        ],
-        "levelId": 1,
-        "groupId": "g1",
-        "systemName": "SA 1",
-        "classification": "Supply Air",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196
-          },
-          {
-            "index": 2,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 3,
-              "connector": 1
-            },
-            "areaFt2": 0.196
-          }
-        ]
-      },
-      {
-        "id": 3, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000003",
-        "kind": "duct",
-        "curveKind": "line",
-        "type": "Round Duct",
-        "shape": "round",
-        "size": "6\"ø",
-        "diameterIn": 6,
-        "lengthFt": 10,
-        "polyline": [
-          [10, 0, 0],
-          [20, 0, 0]
-        ],
-        "levelId": 1,
-        "groupId": "g1",
-        "systemName": "SA 1",
-        "classification": "Supply Air",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 2
-            },
-            "areaFt2": 0.196
-          },
-          {
-            "index": 2,
-            "kind": "end",
-            "point": [20, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196
-          }
-        ]
+    "lengthFt": 3,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       5,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 999,
+        "connector": 0
+       }
       }
+     },
+     {
+      "index": 1,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 200,
+        "connector": 0
+       }
+      }
+     }
     ]
-  },
-  "63469c64-1314": {
-    "nodes": [
-      {
-        "id": 9, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000009",
-        "kind": "accessory",
-        "category": "Duct Accessories",
-        "family": "Damper_Volume_Round",
-        "type": "Round Volume Damper",
-        "partType": null,
-        "levelId": 1,
-        "point": [4, 0, 0],
-        "groupId": "g9",
-        "systemName": "SA 1",
-        "classification": "Supply Air",
-        "connectors": [
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [4.0025, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196
-          },
-          {
-            "index": 2,
-            "kind": "end",
-            "point": [3.9975, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196
-          }
-        ],
-        "facts": []
-      }
+   }
+  ]
+ },
+ "313d2b18-2333": {
+  "nodes": [
+   {
+    "id": 500,
+    "kind": "equipment",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
     ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "kind": "duct",
-        "curveKind": "line",
-        "type": "Round Duct",
-        "shape": "round",
-        "size": "6\"ø",
-        "diameterIn": 6,
-        "lengthFt": 10,
-        "polyline": [
-          [0, 0, 0],
-          [10, 0, 0]
-        ],
-        "levelId": 1,
-        "groupId": "g1",
-        "systemName": "SA 1",
-        "classification": "Supply Air",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196
-          },
-          {
-            "index": 2,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196
-          }
-        ]
-      }
+    "groupId": "g1",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 51,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 52,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
     ]
-  },
-  "f6c8e264-2072": {
-    "nodes": [
-      {
-        "id": 9, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000009",
-        "kind": "accessory",
-        "category": "Duct Accessories",
-        "family": "Damper_Volume_Round",
-        "type": "Round Volume Damper",
-        "partType": null,
-        "levelId": 1,
-        "point": [4, 0, 0],
-        "groupId": "g9",
-        "systemName": "SA 1",
-        "classification": "Supply Air",
-        "connectors": [
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [4.0025, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196,
-            "facing": [1, 0, 0]
-          },
-          {
-            "index": 2,
-            "kind": "end",
-            "point": [3.9975, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196,
-            "facing": [-1, 0, 0]
-          }
-        ],
-        "facts": []
-      }
+   },
+   {
+    "id": 54,
+    "kind": "terminal",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
     ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "kind": "duct",
-        "curveKind": "line",
-        "type": "Round Duct",
-        "shape": "round",
-        "size": "6\"ø",
-        "diameterIn": 6,
-        "lengthFt": 10,
-        "polyline": [
-          [0, 0, 0],
-          [10, 0, 0]
-        ],
-        "levelId": 1,
-        "groupId": "g1",
-        "systemName": "SA 1",
-        "classification": "Supply Air",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [0, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196
-          },
-          {
-            "index": 2,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 3,
-              "connector": 1
-            },
-            "areaFt2": 0.196
-          }
-        ]
+    "groupId": "g1",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       20,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 53,
+        "connector": 1
+       }
       },
-      {
-        "id": 3, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000003",
-        "kind": "duct",
-        "curveKind": "line",
-        "type": "Round Duct",
-        "shape": "round",
-        "size": "6\"ø",
-        "diameterIn": 6,
-        "lengthFt": 10,
-        "polyline": [
-          [10, 0, 0],
-          [20, 0, 0]
-        ],
-        "levelId": 1,
-        "groupId": "g1",
-        "systemName": "SA 1",
-        "classification": "Supply Air",
-        "roughness": {
-          "valueFt": 0.0003,
-          "provenance": "revit-default"
-        },
-        "revit": {},
-        "connectors": [
-          {
-            "index": 1,
-            "kind": "end",
-            "point": [10, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 2
-            },
-            "areaFt2": 0.196
-          },
-          {
-            "index": 2,
-            "kind": "end",
-            "point": [20, 0, 0],
-            "shape": "round",
-            "size": "6\"ø",
-            "diameterIn": 6,
-            "direction": "bidirectional",
-            "classification": "SupplyAir",
-            "connectedTo": null,
-            "areaFt2": 0.196
-          }
-        ]
-      }
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
     ]
-  },
-  "2d2f275c-2251": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 102,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 102, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000066",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 900, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000384",
-        "kind": "fitting",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 0
-            }
-          }
-        ]
-      }
+   }
+  ],
+  "segments": [
+   {
+    "id": 51,
+    "kind": "duct",
+    "curveKind": "line",
+    "shape": "round",
+    "size": "6",
+    "diameterIn": 6,
+    "lengthFt": 5,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      -5,
+      0
+     ]
     ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          }
-        ]
+    "groupId": "g1",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 500,
+        "connector": 0
+       }
       },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [5, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 900,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
-      }
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       0,
+       -5,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "vacant"
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
     ]
-  },
-  "e2ea010e-2383": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 102,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 102, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000066",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 900, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000384",
-        "kind": "cap",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [4.216666666666667, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "rectangular",
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 0
-            },
-            "widthIn": 30,
-            "heightIn": 30
-          }
-        ]
-      }
+   },
+   {
+    "id": 52,
+    "kind": "duct",
+    "curveKind": "line",
+    "shape": "round",
+    "size": "6",
+    "diameterIn": 6,
+    "lengthFt": 10,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      10,
+      0,
+      0
+     ]
     ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          }
-        ]
+    "groupId": "g1",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 500,
+        "connector": 1
+       }
       },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "rectangular",
-        "polyline": [
-          [4.216666666666667, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3.783333333333333,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [4.216666666666667, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "rectangular",
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 900,
-              "connector": 0
-            },
-            "widthIn": 30,
-            "heightIn": 30
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "rectangular",
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            },
-            "widthIn": 30,
-            "heightIn": 30
-          }
-        ],
-        "widthIn": 30,
-        "heightIn": 30
-      }
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "vacant"
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
     ]
-  },
-  "eca73154-2251": {
-    "nodes": [
-      {
-        "id": 100, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000064",
-        "kind": "equipment",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 1,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 102,
-              "connector": 0
-            }
-          }
-        ]
-      },
-      {
-        "id": 102, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000066",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 200, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-000000c8",
-        "kind": "terminal",
-        "facts": [
-          {
-            "key": "flow",
-            "value": 100
-          }
-        ],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [8, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 1
-            }
-          }
-        ]
-      },
-      {
-        "id": 900, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000384",
-        "kind": "fitting",
-        "facts": [],
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 2,
-              "connector": 0
-            }
-          }
-        ]
-      }
+   },
+   {
+    "id": 53,
+    "kind": "duct",
+    "curveKind": "line",
+    "shape": "round",
+    "size": "6",
+    "diameterIn": 6,
+    "lengthFt": 10,
+    "polyline": [
+     [
+      10.033333333333333,
+      0,
+      0
+     ],
+     [
+      20,
+      0,
+      0
+     ]
     ],
-    "segments": [
-      {
-        "id": 1, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000001",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [0, 0, 0],
-          [4, 0, 0]
-        ],
-        "lengthFt": 4,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [0, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": {
-              "elementId": 100,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [4, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "SupplyAir",
-            "connectedTo": null
-          }
-        ]
+    "groupId": "g1",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       10.033333333333333,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "vacant"
       },
-      {
-        "id": 2, "uniqueId": "6d52156a-3876-4d76-b641-341454252f26-00000002",
-        "shape": "round",
-        "diameterIn": 8,
-        "polyline": [
-          [5, 0, 0],
-          [8, 0, 0]
-        ],
-        "lengthFt": 3,
-        "roughness": {
-          "valueFt": 0.0003
-        },
-        "connectors": [
-          {
-            "index": 0,
-            "point": [5, 0, 0],
-            "facing": [-1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 900,
-              "connector": 0
-            }
-          },
-          {
-            "index": 1,
-            "point": [8, 0, 0],
-            "facing": [1, 0, 0],
-            "kind": "end",
-            "direction": "bidirectional",
-            "shape": "round",
-            "diameterIn": 8,
-            "classification": "ReturnAir",
-            "connectedTo": {
-              "elementId": 200,
-              "connector": 0
-            }
-          }
-        ]
-      }
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       20,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 54,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
     ]
-  }
+   }
+  ]
+ },
+ "7cc671a8-2747": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 102,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 102,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 300,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 50
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       5,
+       -5,
+       0
+      ],
+      "facing": [
+       0,
+       1,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 400,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 50
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       5,
+       5,
+       0
+      ],
+      "facing": [
+       0,
+       -1,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      }
+     }
+    ]
+   },
+   {
+    "id": 2,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      5,
+      -5,
+      0
+     ],
+     [
+      5,
+      5,
+      0
+     ]
+    ],
+    "lengthFt": 10,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       5,
+       -5,
+       0
+      ],
+      "facing": [
+       0,
+       -1,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 300,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       5,
+       5,
+       0
+      ],
+      "facing": [
+       0,
+       1,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 400,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "4d5c49a3-3891": {
+  "nodes": [
+   {
+    "id": 600,
+    "kind": "equipment",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 61,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       -1,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 71,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 70,
+    "kind": "terminal",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 61,
+        "connector": 1
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 71,
+    "kind": "terminal",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       -1,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 600,
+        "connector": 1
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 62,
+    "kind": "fitting",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "partType": "TapAdjustable",
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "curve",
+      "point": [
+       3,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 61,
+        "connector": 2
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       3,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 64,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 63,
+    "kind": "fitting",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "partType": "TapAdjustable",
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "curve",
+      "point": [
+       7,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 61,
+        "connector": 3
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       7,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 65,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 61,
+    "kind": "duct",
+    "curveKind": "line",
+    "shape": "round",
+    "size": "6",
+    "diameterIn": 6,
+    "lengthFt": 10,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      10,
+      0,
+      0
+     ]
+    ],
+    "groupId": "g1",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 600,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 70,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 2,
+      "kind": "curve",
+      "point": [
+       3,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 62,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 3,
+      "kind": "curve",
+      "point": [
+       7,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 63,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 64,
+    "kind": "duct",
+    "curveKind": "line",
+    "shape": "round",
+    "size": "6",
+    "diameterIn": 6,
+    "lengthFt": 5.5,
+    "polyline": [
+     [
+      3,
+      0,
+      0
+     ],
+     [
+      3,
+      4,
+      0
+     ],
+     [
+      4.5,
+      4,
+      0
+     ]
+    ],
+    "groupId": "g1",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       3,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 62,
+        "connector": 1
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       4.5,
+       4,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "vacant"
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 65,
+    "kind": "duct",
+    "curveKind": "line",
+    "shape": "round",
+    "size": "6",
+    "diameterIn": 6,
+    "lengthFt": 5.5,
+    "polyline": [
+     [
+      7,
+      0,
+      0
+     ],
+     [
+      7,
+      4,
+      0
+     ],
+     [
+      5.5,
+      4,
+      0
+     ]
+    ],
+    "groupId": "g1",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       7,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 63,
+        "connector": 1
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       5.5,
+       4,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "vacant"
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   }
+  ]
+ },
+ "9c611f36-2425": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 102,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 102,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 900,
+    "kind": "fitting",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       5,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      }
+     }
+    ]
+   },
+   {
+    "id": 2,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      5,
+      0,
+      0
+     ],
+     [
+      8,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 3,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       5,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 900,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 200,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "0661d7d6-2557": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 102,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 102,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 900,
+    "kind": "cap",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       4.216666666666667,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "rectangular",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 0
+       }
+      },
+      "widthIn": 30,
+      "heightIn": 30
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      }
+     }
+    ]
+   },
+   {
+    "id": 2,
+    "shape": "rectangular",
+    "polyline": [
+     [
+      4.216666666666667,
+      0,
+      0
+     ],
+     [
+      8,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 3.783333333333333,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       4.216666666666667,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "rectangular",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 900,
+        "connector": 0
+       }
+      },
+      "widthIn": 30,
+      "heightIn": 30
+     },
+     {
+      "index": 1,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "rectangular",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 200,
+        "connector": 0
+       }
+      },
+      "widthIn": 30,
+      "heightIn": 30
+     }
+    ],
+    "widthIn": 30,
+    "heightIn": 30
+   }
+  ]
+ },
+ "3947880b-2174": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 102,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 102,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 200,
+      "unit": "cfm",
+      "provenance": "designer-stated"
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 400,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 400,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 1
+       }
+      }
+     },
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 200,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 400,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "2cca55d8-2372": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 102,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 102,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 250,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 50
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       4.1,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      }
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      }
+     }
+    ]
+   },
+   {
+    "id": 2,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      5,
+      0,
+      0
+     ],
+     [
+      8,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 3,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       5,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 200,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "5b633625-1013": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       0,
+       1,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 102,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 102,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       1,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      }
+     }
+    ]
+   }
+  ],
+  "segments": []
+ },
+ "00e772e7-1554": {
+  "nodes": [
+   {
+    "id": 700,
+    "kind": "equipment",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 71,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "8",
+      "diameterIn": 8
+     }
+    ]
+   },
+   {
+    "id": 73,
+    "kind": "terminal",
+    "category": "",
+    "point": [
+     10,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 71,
+        "connector": 1
+       }
+      },
+      "shape": "round",
+      "size": "8",
+      "diameterIn": 8
+     }
+    ]
+   },
+   {
+    "id": 72,
+    "kind": "accessory",
+    "category": "",
+    "point": [
+     7,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "family": "Damper_Volume_Round",
+    "connectors": [
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       7.0025,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "vacant"
+      },
+      "shape": "round",
+      "size": "8",
+      "diameterIn": 8,
+      "facing": [
+       1,
+       0,
+       0
+      ]
+     },
+     {
+      "index": 2,
+      "kind": "end",
+      "point": [
+       6.9975,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "vacant"
+      },
+      "shape": "round",
+      "size": "8",
+      "diameterIn": 8,
+      "facing": [
+       -1,
+       0,
+       0
+      ]
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 71,
+    "kind": "duct",
+    "curveKind": "line",
+    "shape": "round",
+    "size": "8",
+    "diameterIn": 8,
+    "lengthFt": 10,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      10,
+      0,
+      0
+     ]
+    ],
+    "groupId": "g1",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 700,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "8",
+      "diameterIn": 8
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 73,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "8",
+      "diameterIn": 8
+     }
+    ]
+   }
+  ]
+ },
+ "f04025df-2103": {
+  "nodes": [
+   {
+    "id": 9,
+    "kind": "accessory",
+    "category": "Duct Accessories",
+    "family": "Damper_Volume_Round",
+    "type": "Round Volume Damper",
+    "partType": null,
+    "levelId": 1,
+    "point": [
+     4,
+     0,
+     0
+    ],
+    "groupId": "g9",
+    "systemName": "SA 1",
+    "classification": "Supply Air",
+    "connectors": [
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       4.0025,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196
+     },
+     {
+      "index": 2,
+      "kind": "end",
+      "point": [
+       3.9975,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196
+     }
+    ],
+    "facts": []
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "kind": "duct",
+    "curveKind": "line",
+    "type": "Round Duct",
+    "shape": "round",
+    "size": "6\"ø",
+    "diameterIn": 6,
+    "lengthFt": 10,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      10,
+      0,
+      0
+     ]
+    ],
+    "levelId": 1,
+    "groupId": "g1",
+    "systemName": "SA 1",
+    "classification": "Supply Air",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196
+     },
+     {
+      "index": 2,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 3,
+        "connector": 1
+       }
+      },
+      "areaFt2": 0.196
+     }
+    ]
+   },
+   {
+    "id": 3,
+    "kind": "duct",
+    "curveKind": "line",
+    "type": "Round Duct",
+    "shape": "round",
+    "size": "6\"ø",
+    "diameterIn": 6,
+    "lengthFt": 10,
+    "polyline": [
+     [
+      10,
+      0,
+      0
+     ],
+     [
+      20,
+      0,
+      0
+     ]
+    ],
+    "levelId": 1,
+    "groupId": "g1",
+    "systemName": "SA 1",
+    "classification": "Supply Air",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 2
+       }
+      },
+      "areaFt2": 0.196
+     },
+     {
+      "index": 2,
+      "kind": "end",
+      "point": [
+       20,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196
+     }
+    ]
+   }
+  ]
+ },
+ "ed3f5d58-2138": {
+  "nodes": [
+   {
+    "id": 9,
+    "kind": "accessory",
+    "category": "Duct Accessories",
+    "family": "Damper_Volume_Round",
+    "type": "Round Volume Damper",
+    "partType": null,
+    "levelId": 1,
+    "point": [
+     4,
+     0,
+     0
+    ],
+    "groupId": "g9",
+    "systemName": "SA 1",
+    "classification": "Supply Air",
+    "connectors": [
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       4.0025,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196,
+      "facing": [
+       1,
+       0,
+       0
+      ]
+     },
+     {
+      "index": 2,
+      "kind": "end",
+      "point": [
+       3.9975,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196,
+      "facing": [
+       -1,
+       0,
+       0
+      ]
+     }
+    ],
+    "facts": []
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "kind": "duct",
+    "curveKind": "line",
+    "type": "Round Duct",
+    "shape": "round",
+    "size": "6\"ø",
+    "diameterIn": 6,
+    "lengthFt": 10,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      10,
+      0,
+      0
+     ]
+    ],
+    "levelId": 1,
+    "groupId": "g1",
+    "systemName": "SA 1",
+    "classification": "Supply Air",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196
+     },
+     {
+      "index": 2,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 3,
+        "connector": 1
+       }
+      },
+      "areaFt2": 0.196
+     }
+    ]
+   },
+   {
+    "id": 3,
+    "kind": "duct",
+    "curveKind": "line",
+    "type": "Round Duct",
+    "shape": "round",
+    "size": "6\"ø",
+    "diameterIn": 6,
+    "lengthFt": 10,
+    "polyline": [
+     [
+      10,
+      0,
+      0
+     ],
+     [
+      20,
+      0,
+      0
+     ]
+    ],
+    "levelId": 1,
+    "groupId": "g1",
+    "systemName": "SA 1",
+    "classification": "Supply Air",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 2
+       }
+      },
+      "areaFt2": 0.196
+     },
+     {
+      "index": 2,
+      "kind": "end",
+      "point": [
+       20,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196
+     }
+    ]
+   }
+  ]
+ },
+ "4fc33448-1338": {
+  "nodes": [
+   {
+    "id": 9,
+    "kind": "accessory",
+    "category": "Duct Accessories",
+    "family": "Damper_Volume_Round",
+    "type": "Round Volume Damper",
+    "partType": null,
+    "levelId": 1,
+    "point": [
+     4,
+     0,
+     0
+    ],
+    "groupId": "g9",
+    "systemName": "SA 1",
+    "classification": "Supply Air",
+    "connectors": [
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       4.0025,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196
+     },
+     {
+      "index": 2,
+      "kind": "end",
+      "point": [
+       3.9975,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196
+     }
+    ],
+    "facts": []
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "kind": "duct",
+    "curveKind": "line",
+    "type": "Round Duct",
+    "shape": "round",
+    "size": "6\"ø",
+    "diameterIn": 6,
+    "lengthFt": 10,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      10,
+      0,
+      0
+     ]
+    ],
+    "levelId": 1,
+    "groupId": "g1",
+    "systemName": "SA 1",
+    "classification": "Supply Air",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196
+     },
+     {
+      "index": 2,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "shape": "round",
+      "size": "6\"ø",
+      "diameterIn": 6,
+      "direction": "bidirectional",
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      },
+      "areaFt2": 0.196
+     }
+    ]
+   }
+  ]
+ },
+ "b42dedb4-1457": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "vacant"
+      }
+     }
+    ]
+   },
+   {
+    "id": 2,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      4.166666666666667,
+      0,
+      0
+     ],
+     [
+      8,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 3.833333333333333,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       4.166666666666667,
+       0,
+       0
+      ],
+      "facing": [
+       0,
+       1,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "vacant"
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 200,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "332f7a84-717": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "vacant"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "a1484778-2425": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 102,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 102,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [
+     {
+      "key": "flow",
+      "value": 100
+     }
+    ],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 900,
+    "kind": "fitting",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       5,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "SupplyAir",
+      "peer": {
+       "kind": "vacant"
+      }
+     }
+    ]
+   },
+   {
+    "id": 2,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      5,
+      0,
+      0
+     ],
+     [
+      8,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 3,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       5,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 900,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "classification": "ReturnAir",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 200,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "43aba03b-3891": {
+  "nodes": [
+   {
+    "id": 600,
+    "kind": "equipment",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 61,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       -1,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 71,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 70,
+    "kind": "terminal",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 61,
+        "connector": 1
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 71,
+    "kind": "terminal",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       -1,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 600,
+        "connector": 1
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 62,
+    "kind": "fitting",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "partType": "TapAdjustable",
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "curve",
+      "point": [
+       3,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 61,
+        "connector": 2
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       3,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 64,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 63,
+    "kind": "fitting",
+    "category": "",
+    "point": [
+     0,
+     0,
+     0
+    ],
+    "groupId": "g1",
+    "facts": [],
+    "partType": "TapAdjustable",
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "curve",
+      "point": [
+       7,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 61,
+        "connector": 3
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       7,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 65,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 61,
+    "kind": "duct",
+    "curveKind": "line",
+    "shape": "round",
+    "size": "6",
+    "diameterIn": 6,
+    "lengthFt": 10,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      10,
+      0,
+      0
+     ]
+    ],
+    "groupId": "g1",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 600,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       10,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 70,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 2,
+      "kind": "curve",
+      "point": [
+       3,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 62,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 3,
+      "kind": "curve",
+      "point": [
+       7,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 63,
+        "connector": 0
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 64,
+    "kind": "duct",
+    "curveKind": "line",
+    "shape": "round",
+    "size": "6",
+    "diameterIn": 6,
+    "lengthFt": 5.9,
+    "polyline": [
+     [
+      3,
+      0,
+      0
+     ],
+     [
+      3,
+      4,
+      0
+     ],
+     [
+      4.9,
+      4,
+      0
+     ]
+    ],
+    "groupId": "g1",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       3,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 62,
+        "connector": 1
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       4.9,
+       4,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "vacant"
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   },
+   {
+    "id": 65,
+    "kind": "duct",
+    "curveKind": "line",
+    "shape": "round",
+    "size": "6",
+    "diameterIn": 6,
+    "lengthFt": 5.9,
+    "polyline": [
+     [
+      7,
+      0,
+      0
+     ],
+     [
+      7,
+      4,
+      0
+     ],
+     [
+      5.1,
+      4,
+      0
+     ]
+    ],
+    "groupId": "g1",
+    "roughness": {
+     "valueFt": 0.0003,
+     "provenance": "revit-default"
+    },
+    "revit": {},
+    "connectors": [
+     {
+      "index": 0,
+      "kind": "end",
+      "point": [
+       7,
+       0,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 63,
+        "connector": 1
+       }
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     },
+     {
+      "index": 1,
+      "kind": "end",
+      "point": [
+       5.1,
+       4,
+       0
+      ],
+      "direction": "out",
+      "peer": {
+       "kind": "vacant"
+      },
+      "shape": "round",
+      "size": "6",
+      "diameterIn": 6
+     }
+    ]
+   }
+  ]
+ },
+ "add3e286-1500": {
+  "nodes": [
+   {
+    "id": 100,
+    "kind": "equipment",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 1,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": 200,
+    "kind": "terminal",
+    "facts": [],
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 2,
+        "connector": 1
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "id": 1,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      4,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 4,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 100,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       4,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "vacant"
+      }
+     }
+    ]
+   },
+   {
+    "id": 2,
+    "shape": "round",
+    "diameterIn": 8,
+    "polyline": [
+     [
+      4.166666666666667,
+      0,
+      0
+     ],
+     [
+      8,
+      0,
+      0
+     ]
+    ],
+    "lengthFt": 3.833333333333333,
+    "roughness": {
+     "valueFt": 0.0003
+    },
+    "connectors": [
+     {
+      "index": 0,
+      "point": [
+       4.166666666666667,
+       0,
+       0
+      ],
+      "facing": [
+       -1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 999,
+        "connector": 0
+       }
+      }
+     },
+     {
+      "index": 1,
+      "point": [
+       8,
+       0,
+       0
+      ],
+      "facing": [
+       1,
+       0,
+       0
+      ],
+      "kind": "end",
+      "direction": "bidirectional",
+      "shape": "round",
+      "diameterIn": 8,
+      "peer": {
+       "kind": "element",
+       "target": {
+        "elementId": 200,
+        "connector": 0
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
 }

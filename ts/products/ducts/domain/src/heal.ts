@@ -1,7 +1,8 @@
 /** Heal proposals only; the native op re-checks and post-checks. Model feet, limits inches. */
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
-import { isOpposed } from "./kernel/inferred-joins.ts";
+import type { Capture } from "./capture.ts";
+import { isOpposed, isVacant } from "./kernel/inferred-joins.ts";
 import { tolerate, topologyRulingsKey, verdictOf } from "./proximity.ts";
 import { subjectName } from "./words.ts";
 import { withStoredRulings } from "./rulings.ts";
@@ -104,10 +105,13 @@ export const proximityId = (a: string, b: string) =>
 
 const FIX = "Fix it in Revit; its own tools enforce the rules its API does not.";
 
-const plans = new WeakMap<DuctSnapshot, { key: string; plan: HealPlan }>();
+const plans = new WeakMap<Capture<DuctSnapshot>, { key: string; plan: HealPlan }>();
 
 /** Only edit topology verdicts affect healing; a unit-flow edit cannot rebuild it. */
-export function healPlan(snapshot: DuctSnapshot, work: DuctsDesign | null = null): HealPlan {
+export function healPlan(
+  snapshot: Capture<DuctSnapshot>,
+  work: DuctsDesign | null = null,
+): HealPlan {
   const key = topologyRulingsKey(withStoredRulings(work, snapshot.store, snapshot));
   const hit = plans.get(snapshot);
   if (hit?.key === key) return hit.plan;
@@ -116,7 +120,7 @@ export function healPlan(snapshot: DuctSnapshot, work: DuctsDesign | null = null
   return plan;
 }
 
-function build(snapshot: DuctSnapshot, raw: DuctsDesign | null): HealPlan {
+function build(snapshot: Capture<DuctSnapshot>, raw: DuctsDesign | null): HealPlan {
   // A stored ruling (an end left out) holds like a edit one (`rulings.ts`).
   const work = withStoredRulings(raw, snapshot.store, snapshot);
   const tolerated = tolerate(snapshot, work);
@@ -158,7 +162,7 @@ function build(snapshot: DuctSnapshot, raw: DuctsDesign | null): HealPlan {
     e.kind === "cap" || e.kind === "equipment"
       ? []
       : e.connectors
-          .filter((c) => !c.connectedTo && c.kind === "end" && c.point.length === 3)
+          .filter((c) => isVacant(c) && c.kind === "end" && c.point.length === 3)
           .map((c) => {
             const k = `${e.id}:${c.index}`;
             return {

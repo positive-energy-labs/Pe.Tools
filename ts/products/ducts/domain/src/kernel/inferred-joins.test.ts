@@ -31,7 +31,7 @@ const conn = (index: number, point: number[], classification = "SupplyAir"): Con
   diameterIn: 6,
   direction: "bidirectional",
   classification,
-  connectedTo: null,
+  peer: { kind: "vacant" },
 });
 const duct = (id: number, a: number[], b: number[], classification = "SupplyAir"): Segment => ({
   id,
@@ -172,8 +172,14 @@ it("preserves the -1e-6 ft (-12e-6 in) axial alignment tolerance and excludes un
 
   const a = duct(1, [0, 0, 0], [10, 0, 0]);
   const b = duct(2, [10.03, 0, 0], [20, 0, 0]);
-  b.connectors[0] = { ...b.connectors[0]!, isConnected: true };
-  // Even if connectedTo is null, native isConnected: true (and partnerVacant: false) excludes it from vacant candidates.
+  b.connectors[0] = { ...b.connectors[0]!, peer: { kind: "unresolved" } };
+  // Unresolved and excluded peers are never vacant and must never enter auto-join candidates.
+  expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, false)]), graph(a, b))).toEqual([]);
+  expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, true)]), graph(a, b))).toEqual([]);
+  b.connectors[0] = {
+    ...b.connectors[0]!,
+    peer: { kind: "excluded", target: { elementId: 999, connector: 0 } },
+  };
   expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, false)]), graph(a, b))).toEqual([]);
   expect(candidatesOf(from, near([port(2, 1, 0.4, 0.4, 0, true)]), graph(a, b))).toEqual([]);
 });

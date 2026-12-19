@@ -137,8 +137,11 @@ const network = defineRead(networkHandle, (args) =>
         },
       });
     }
+    const reuse =
+      parts.length === 1 ? parts[0]?.reuse : parts.length === 0 ? roster.reuse : undefined;
     return {
       ...(mergeSnapshots(parts) ?? roster),
+      ...(reuse && { reuse }),
       slotSources: parts.at(-1)?.slotSources ?? roster.slotSources,
       sourceVersion: parts.length
         ? parts.map((part) => part.sourceVersion).join("+")

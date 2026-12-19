@@ -133,11 +133,24 @@ public static class DuctWalkReason {
     public const string OpenEndCandidate = "open-end-candidate";
 }
 
+[JsonConverter(typeof(StringEnumConverter))]
+public enum DuctUncoveredPeerReason {
+    /// <summary>Revit threw while reading this connector's peers or a system seed (connector -1).</summary>
+    [EnumMember(Value = "read-failed")] ReadFailed,
+    /// <summary>Revit reported IsConnected == true, but no different-owner End/Curve peer survived filtering.</summary>
+    [EnumMember(Value = "unresolved")] Unresolved,
+    /// <summary>Revit resolved an End/Curve peer on another element outside the walkable duct categories.</summary>
+    [EnumMember(Value = "excluded")] Excluded
+}
+
+/// <summary>One connector (or system seed when Connector == -1) whose physical peer could not be walked into coverage.</summary>
+public sealed record DuctUncoveredPeer(DuctRef Ref, DuctUncoveredPeerReason Reason);
+
 /// <summary>
 ///     The `from` walk's summary. Hops is the deepest element depth reached from the start; ElementsReached counts walked
 ///     elements (the start included, candidates excluded); Truncated is true when MaxHops cut the walk or an open end's
 ///     box held more than the candidate cap and was counted, not listed, or a peer read failed.
-///     UnreadPeers names the element and connector whose physical peers could not be read, never an open end.
+///     UncoveredPeers names every connector whose physical peer could not be walked (read-failed, unresolved, or excluded), never an open end.
 /// </summary>
 public sealed record DuctWalk(
     long StartId,
@@ -147,11 +160,11 @@ public sealed record DuctWalk(
     IReadOnlyList<DuctOpenEnd> Candidates,
     bool Truncated,
     long ElapsedMs,
-    IReadOnlyList<DuctRef> UnreadPeers);
+    IReadOnlyList<DuctUncoveredPeer> UncoveredPeers);
 
-/// <summary>Completeness of physical growth for a systems selector; failed peer reads are not open ends.</summary>
-public sealed record DuctReach(IReadOnlyList<DuctRef> UnreadPeers) {
-    public bool Complete => this.UnreadPeers.Count == 0;
+/// <summary>Completeness of physical growth for a systems selector; failed, unresolved, or excluded peers are not open ends.</summary>
+public sealed record DuctReach(IReadOnlyList<DuctUncoveredPeer> UncoveredPeers) {
+    public bool Complete => this.UncoveredPeers.Count == 0;
 }
 
 [JsonConverter(typeof(StringEnumConverter))]
@@ -375,6 +388,33 @@ public sealed record DuctGroup(
 /// <summary>What a connector touches: an element id and that element's connector index.</summary>
 public sealed record DuctRef(long ElementId, int Connector);
 
+[JsonConverter(typeof(StringEnumConverter))]
+public enum DuctPeerKind {
+    /// <summary>Revit reports IsConnected == false: positively vacant.</summary>
+    [EnumMember(Value = "vacant")] Vacant,
+    /// <summary>Connected to a walkable HVAC End/Curve peer; Target names that element and connector.</summary>
+    [EnumMember(Value = "element")] Element,
+    /// <summary>Connected in Revit, but no different-owner End/Curve peer survived filtering.</summary>
+    [EnumMember(Value = "unresolved")] Unresolved,
+    /// <summary>Connected to an End/Curve peer on another element outside the walkable duct categories; Target names that peer.</summary>
+    [EnumMember(Value = "excluded")] Excluded
+}
+
+/// <summary>
+///     Single typed physical connection state for a connector. Only Kind == Vacant qualifies as an open end
+///     or auto-join partner. Target is set for Element and Excluded, null for Vacant and Unresolved.
+/// </summary>
+public sealed record DuctPeer(DuctPeerKind Kind, DuctRef? Target = null) {
+    public static readonly DuctPeer Vacant = new(DuctPeerKind.Vacant);
+    public static readonly DuctPeer Unresolved = new(DuctPeerKind.Unresolved);
+    public static DuctPeer Element(long elementId, int connector) => new(DuctPeerKind.Element, new DuctRef(elementId, connector));
+    public static DuctPeer Element(DuctRef target) => new(DuctPeerKind.Element, target);
+    public static DuctPeer Excluded(long elementId, int connector) => new(DuctPeerKind.Excluded, new DuctRef(elementId, connector));
+    public static DuctPeer Excluded(DuctRef target) => new(DuctPeerKind.Excluded, target);
+    public static DuctRef? ElementTargetOf(DuctConnector c) => c.Peer.Kind == DuctPeerKind.Element ? c.Peer.Target : null;
+    public static bool IsVacant(DuctConnector c) => c.Peer.Kind == DuctPeerKind.Vacant;
+}
+
 /// <summary>
 ///     One physical HVAC connector. Kind is "end" or "curve" (a tap on a duct's side). Direction is Revit's
 ///     (in, out, bidirectional); flow direction for the solver comes from the root, never from this.
@@ -385,8 +425,7 @@ public sealed record DuctRef(long ElementId, int Connector);
 ///     gives no frame and in snapshots taken before they were read.
 ///     IsPrimary and IsSecondary are a duct fitting's MEPConnectorInfo flags (by family convention a tee's run legs);
 ///     null on any other element and in snapshots taken before they were read.
-///     IsConnected is Revit's native Connector.IsConnected physical state (null on snapshots taken before it was read);
-///     true with a null ConnectedTo means Revit reports the port connected to an unresolved or non-End/Curve peer.
+///     Peer is the single typed physical connection state: vacant, element(target), unresolved, or excluded(target).
 /// </summary>
 public sealed record DuctConnector(
     int Index,
@@ -400,13 +439,12 @@ public sealed record DuctConnector(
     double? FlowCfm,
     string Direction,
     string? Classification,
-    DuctRef? ConnectedTo,
+    DuctPeer Peer,
     double? AreaFt2 = null,
     double[]? Facing = null,
     double[]? WidthAxis = null,
     bool? IsPrimary = null,
-    bool? IsSecondary = null,
-    bool? IsConnected = null);
+    bool? IsSecondary = null);
 
 /// <summary>One stated or reported value with its unit and provenance.</summary>
 public sealed record DuctFact(string Key, double? Value, string? Text, string Unit, DuctProvenance Provenance);
@@ -493,7 +531,7 @@ public sealed record DuctFlow(long SegmentId, double Cfm, DuctProvenance Provena
 /// <summary>
 ///     One model-health finding. Id is "kind:elementId" plus ":connector" when Connector is set; an assumption verdict
 ///     keys on it. Near is set on an open end: what lies within the candidate box of it. A `roster` or `ids` read does not
-///     measure it (null there).
+///     measure it (null there). LoopMembers is set on a canonical `loop:<min member>` issue with sorted member ids.
 /// </summary>
 public sealed record DuctIssue(
     string Id,
@@ -503,7 +541,8 @@ public sealed record DuctIssue(
     double[]? Point,
     string Note,
     DuctNear? Near = null,
-    DuctInline? Inline = null);
+    DuctInline? Inline = null,
+    IReadOnlyList<long>? LoopMembers = null);
 
 /// <summary>
 ///     Where an inline part sits: SegmentId the straight duct whose body holds both its open ports, AtFt along that duct
@@ -529,8 +568,7 @@ public sealed record DuctNear(
 ///     AxialIn: signed distance along this open end's outward axis, in (positive ahead, negative behind/overlapping;
 ///     null when this end's outward axis is unknown). LateralIn: nonnegative perpendicular distance off this open
 ///     end's outward axis, in (null when this end's outward axis is unknown). PartnerVacant: true only when the partner
-///     connector is physically unconnected in Revit (IsConnected != true and ConnectedTo == null); a connected port
-///     with an unresolved peer reports false and is excluded from auto-join.
+///     connector's Peer.Kind is Vacant; element, unresolved, and excluded ports report false and are excluded from auto-join.
 ///     CappedBy: the end cap occupying this connector (a fact of the model); a heal there replaces the cap with a transition.
 /// </summary>
 public sealed record DuctNearPort(

@@ -9,6 +9,8 @@
  * (`snapshot.issues`, ducts LEDGER 2026-10-29): the walk reads it and decides, never measures.
  */
 import { DUCTS_DEFAULT_CRITERIA } from "@pe/ducts-contract/duct-inputs";
+import type { Capture } from "../../capture.ts";
+import type { CalcSnapshot } from "../../input-snapshot.ts";
 import { isTap } from "../../kernel/fitting-facts.ts";
 import type { FanPort } from "../../roster.ts";
 import type { DuctSnapshot } from "../../types.ts";
@@ -18,8 +20,9 @@ import {
   classOf,
   connectorKey,
   isAutoJoinPort,
-  isConnectorConnected,
+  isVacant,
   nearOf,
+  peerTarget,
   type ConnectorPairRuling,
   type Element,
   type Near,
@@ -32,6 +35,8 @@ import { elementSubject } from "../../work-subject.ts";
 type Connector = Element["connectors"][number];
 
 export interface Graph {
+  /** Immutable canonical capture this graph was derived from (used for WeakMap flood memoization). */
+  capture: Capture<CalcSnapshot>;
   all: readonly Element[];
   byId: ReadonlyMap<number, Element>;
   /** Each open end's neighbourhood, measured by C# (model health, ducts LEDGER 2026-10-29). */
@@ -41,13 +46,11 @@ export interface Graph {
   /** `elementLabeler`: every finding names elements this way, never by id (Manual D #5 defect 7). */
   name: (id: number) => string;
 }
-export const graphOf = (
-  s: Pick<DuctSnapshot, "nodes" | "segments"> &
-    Partial<Pick<DuctSnapshot, "issues" | "tolerances">>,
-): Graph => {
+export const graphOf = (s: Capture<CalcSnapshot>): Graph => {
   const near = nearOf(s.issues);
   const all = spliceInline([...s.nodes, ...s.segments], s.issues, near);
   return {
+    capture: s,
     all,
     byId: new Map(all.map((e) => [e.id, e])),
     near,
@@ -87,9 +90,7 @@ function spliceInline(
     const hostEl = byId.get(segmentId);
     if (!partEl || !hostEl || !isSegment(hostEl) || ports.length !== 2) continue;
     if (
-      ports.some(
-        (i) => !partEl.connectors.find((c) => c.index === i) || port(partEl, i).connectedTo,
-      )
+      ports.some((i) => !partEl.connectors.find((c) => c.index === i) || !isVacant(port(partEl, i)))
     )
       continue;
     // Ports come first-point-facing first: at the first end the part's first port meets what that end met.
@@ -105,17 +106,26 @@ function spliceInline(
     const [outer, inner] = first ? [ports[0]!, ports[1]!] : [ports[1]!, ports[0]!];
     const part = copy(partEl.id);
     const host = copy(hostEl.id);
-    const was = port(host, end.index).connectedTo;
-    port(part, outer).connectedTo = was;
+    const wasPeer = port(host, end.index).peer;
+    const was = peerTarget(port(host, end.index));
+    port(part, outer).peer = wasPeer;
     if (was && byId.has(was.elementId)) {
       const other = copy(was.elementId);
       const back = other.connectors.find((c) => c.index === was.connector);
-      if (back) back.connectedTo = { elementId: part.id, connector: outer };
+      if (back) back.peer = { kind: "element", target: { elementId: part.id, connector: outer } };
     }
-    const measured = was ? undefined : near.get(connectorKey(host.id, end.index));
+    const measured = isVacant(port(host, end.index))
+      ? near.get(connectorKey(host.id, end.index))
+      : undefined;
     if (measured) near.set(connectorKey(part.id, outer), measured);
-    port(part, inner).connectedTo = { elementId: host.id, connector: end.index };
-    port(host, end.index).connectedTo = { elementId: part.id, connector: inner };
+    port(part, inner).peer = {
+      kind: "element",
+      target: { elementId: host.id, connector: end.index },
+    };
+    port(host, end.index).peer = {
+      kind: "element",
+      target: { elementId: part.id, connector: inner },
+    };
   }
   return all.map((e) => byId.get(e.id)!);
 }
@@ -135,10 +145,36 @@ interface State {
   merge?: "class-change" | "branch-tap";
   /** The roster fan whose network a branch-tap merge lands on (R-Q4); names the end when nothing beyond does. */
   mergeOwner?: FanPort;
+  /** All foreign fans tied at the minimum hop distance on a branch-tap merge (disclosed when > 1). */
+  mergeTiedOwners?: readonly FanPort[];
   /** Entry point on a duct body reached through a proposed tap (R-Q4 split): `in` is undefined. */
   at?: number[];
   /** R-B: set on every state first reached through an assumed heal; inherited by its children. */
   causedBy?: string;
+}
+
+/** One cycle cut where a branch arrived at an already-entered element (or a join taken from the other end). */
+export interface LoopRejoin {
+  state: number;
+  elementId: number;
+  viaLeg: string;
+  members: readonly number[];
+}
+
+/** One connector encountered during the walk whose physical peer was unresolved or excluded. */
+export interface WalkUncoveredPeer {
+  state: number;
+  elementId: number;
+  connector: number;
+  reason: "unresolved" | "excluded";
+  target?: { elementId: number; connector: number } | null;
+}
+
+/** Foreign network ownership for one element, preserving explicit roster tie order and disclosing equidistant ties. */
+export interface ForeignOwner {
+  port: FanPort;
+  tied: readonly FanPort[];
+  hops: number;
 }
 
 /** A path end: legs are the ancestors of `state` (root excluded), the last leaving by `out`. */
@@ -158,8 +194,10 @@ export interface Walk {
   blockers: Map<string, Blocker>;
   /** Element id -> hop depth, stop elements included (a fan or equipment the walk ended at). */
   depth: Map<number, number>;
-  /** Arrivals at an element already entered (a loop or a second route); not walked again. */
-  rejoins: number;
+  /** Cycle cuts encountered during the walk; each names the cut leg and sorted cycle members. */
+  rejoins: LoopRejoin[];
+  /** Unresolved or excluded physical peers encountered on walked connectors. */
+  uncoveredPeers: WalkUncoveredPeer[];
   autoJoins: {
     from: readonly [number, number];
     to: readonly [number, number];
@@ -180,50 +218,63 @@ export interface WalkOptions {
   endRulings?: readonly EndRuling[];
   assumeHeals?: boolean;
   /** Elements on another roster fan's network (`foreignOwners`); a tee or tap may not land on one (R-A). */
-  owners?: ReadonlyMap<number, FanPort>;
+  owners?: ReadonlyMap<number, ForeignOwner>;
   /** Resolved auto-join gap threshold, in (owned by TypeScript criteria, never baked into C# capture). */
   autoJoinGapIn?: number;
+}
+
+const floodCache = new WeakMap<Capture<CalcSnapshot>, Map<number, Map<number, number>>>();
+
+function floodFrom(g: Graph, from: number): Map<number, number> {
+  let byUnit = floodCache.get(g.capture);
+  if (!byUnit) {
+    byUnit = new Map();
+    floodCache.set(g.capture, byUnit);
+  }
+  const hit = byUnit.get(from);
+  if (hit) return hit;
+  const hops = new Map<number, number>([[from, 0]]);
+  const queue = [from];
+  for (let i = 0; i < queue.length; i++) {
+    const id = queue[i]!;
+    const d = hops.get(id)! + 1;
+    for (const c of g.byId.get(id)?.connectors ?? []) {
+      const to = peerTarget(c)?.elementId;
+      if (to != null && !hops.has(to)) {
+        hops.set(to, d);
+        queue.push(to);
+      }
+    }
+  }
+  byUnit.set(from, hops);
+  return hops;
 }
 
 /**
  * R-A (kaitpw 2026-10-28): every element reachable from another roster fan's ports through
  * connected connectors, and not from `unit`'s own, keyed to the roster fan the fewest hops away
  * (an ERV ducted into a fan coil's return shares its component; the nearer fan names the duct),
- * ties by roster order. One flood per build; the snapshot is the walked set plus candidate boxes.
+ * ties broken by explicit roster order and disclosed in `tied`. Per-unit floods are memoized on
+ * the immutable `Capture`.
  */
 export function foreignOwners(
   g: Graph,
   roster: readonly FanPort[],
   unit: Element,
-): Map<number, FanPort> {
-  const flood = (from: number) => {
-    const hops = new Map<number, number>([[from, 0]]);
-    const queue = [from];
-    for (let i = 0; i < queue.length; i++) {
-      const id = queue[i]!;
-      const d = hops.get(id)! + 1;
-      for (const c of g.byId.get(id)?.connectors ?? []) {
-        const to = c.connectedTo?.elementId;
-        if (to != null && !hops.has(to)) {
-          hops.set(to, d);
-          queue.push(to);
-        }
-      }
-    }
-    return hops;
-  };
-  const own = flood(unit.id);
-  const owners = new Map<number, { port: FanPort; hops: number }>();
+): Map<number, ForeignOwner> {
+  const own = floodFrom(g, unit.id);
+  const owners = new Map<number, { port: FanPort; tied: FanPort[]; hops: number }>();
   const units = new Map<number, FanPort>();
   for (const p of roster) if (p.unitId !== unit.id && !units.has(p.unitId)) units.set(p.unitId, p);
   for (const [id, port] of units) {
     if (own.has(id)) continue; // shares this fan's network; a landing there is not a merge
-    for (const [e, hops] of flood(id)) {
+    for (const [e, hops] of floodFrom(g, id)) {
       const prior = owners.get(e);
-      if (!prior || hops < prior.hops) owners.set(e, { port, hops });
+      if (!prior || hops < prior.hops) owners.set(e, { port, tied: [port], hops });
+      else if (hops === prior.hops) prior.tied.push(port);
     }
   }
-  return new Map([...owners].map(([e, o]) => [e, o.port]));
+  return owners;
 }
 
 export const legId = (elementId: number, inC: number | undefined, out: number | undefined) =>
@@ -265,7 +316,13 @@ function nearestOf(near: Near | undefined, g: Graph, withinIn: number) {
       choices.push({
         label: g.name(p.elementId),
         gapIn: p.gapIn,
-        state: isConnectorConnected(c) ? "occupied" : "vacant",
+        state: isVacant(c)
+          ? "vacant"
+          : c.peer.kind === "unresolved"
+            ? "occupied (unresolved peer)"
+            : c.peer.kind === "excluded"
+              ? "occupied (excluded peer)"
+              : "occupied",
       });
     else if (!el)
       choices.push({
@@ -331,15 +388,57 @@ export function walkFrom(
   const autoJoins: Walk["autoJoins"] = [];
   const heals: Walk["heals"] = [];
   const capped: Walk["capped"] = [];
-  const joinedPorts = new Set<string>();
+  const joinedPorts = new Map<string, number>();
   const states: State[] = [
     { el: unit, in: undefined, parent: -1, via: undefined, depth: 0, cls: null, blockerIds: [] },
   ];
   const ends: End[] = [];
   const blockers = new Map<string, Blocker>();
   const depth = new Map<number, number>([[unit.id, 0]]);
-  const entered = new Set<number>([unit.id]);
-  let rejoins = 0;
+  const stateOfElement = new Map<number, number>([[unit.id, 0]]);
+  const rejoins: LoopRejoin[] = [];
+  const seenRejoinEdges = new Set<string>();
+  const uncoveredPeers: WalkUncoveredPeer[] = [];
+
+  const cycleMembers = (fromState: number, targetId: number): number[] => {
+    const otherState = stateOfElement.get(targetId);
+    if (otherState == null) return [states[fromState]!.el.id, targetId].sort((a, b) => a - b);
+    const chainA: number[] = [];
+    for (let k = fromState; k >= 0; k = states[k]!.parent) chainA.push(k);
+    const setA = new Set(chainA);
+    const chainB: number[] = [];
+    let lca = -1;
+    for (let k = otherState; k >= 0; k = states[k]!.parent) {
+      chainB.push(k);
+      if (setA.has(k)) {
+        lca = k;
+        break;
+      }
+    }
+    const members = new Set<number>([targetId]);
+    for (const k of chainA) {
+      members.add(states[k]!.el.id);
+      if (k === lca) break;
+    }
+    for (const k of chainB) {
+      members.add(states[k]!.el.id);
+      if (k === lca) break;
+    }
+    return [...members].sort((a, b) => a - b);
+  };
+
+  const recordRejoin = (fromState: number, targetId: number, via: number) => {
+    const fromEl = states[fromState]!.el.id;
+    const edgeKey = `${Math.min(fromEl, targetId)}|${Math.max(fromEl, targetId)}`;
+    if (seenRejoinEdges.has(edgeKey)) return;
+    seenRejoinEdges.add(edgeKey);
+    rejoins.push({
+      state: fromState,
+      elementId: targetId,
+      viaLeg: legId(fromEl, states[fromState]!.in, via),
+      members: cycleMembers(fromState, targetId),
+    });
+  };
 
   const block = (b: Omit<Blocker, "id">, causedBy?: string) => {
     const minted = mintBlocker(g, b, causedBy);
@@ -355,6 +454,8 @@ export function walkFrom(
   ) => ends.push({ state, out, end: e, blockerIds, ...(reached ? { reached } : {}) });
 
   const queue: number[] = [];
+  // Connector-index order (guaranteed by Capture) is a repeatable display tie-break, not physics;
+  // any loop cut records a LoopRejoin and raises CoverageGap{kind:"loop"} so required ESP stays incomplete.
   const exits = (s: State) => s.el.connectors.filter((o) => o.index !== s.in);
 
   const enter = (
@@ -380,11 +481,17 @@ export function walkFrom(
         reachedPort(opts.roster, e.id, ci),
       );
     }
-    if (entered.has(e.id)) return void rejoins++;
-    entered.add(e.id);
+    if (stateOfElement.has(e.id)) {
+      recordRejoin(parent, e.id, via);
+      return;
+    }
     const c = e.connectors.find((x) => x.index === ci);
-    if (!isSegment(e) && e.kind === "cap") return; // sealed: no air leaves by a cap
+    if (!isSegment(e) && e.kind === "cap") {
+      stateOfElement.set(e.id, parent);
+      return; // sealed: no air leaves by a cap
+    }
     if (!isSegment(e) && e.kind === "equipment" && e.connectors.length !== 2) {
+      stateOfElement.set(e.id, parent);
       const id = block(
         {
           kind: "equipment-pairing",
@@ -408,10 +515,12 @@ export function walkFrom(
       isTap(e) &&
       (!isSegment(p.el) || p.el.connectors.find((port) => port.index === via)?.kind !== "curve");
     // R-Q4: the landing (the tap's other port) decides; own or unowned is a split, walked on.
-    const landing = branchTap
-      ? e.connectors.find((x) => x.index !== ci)?.connectedTo?.elementId
-      : undefined;
-    const mergeOwner = landing == null ? undefined : opts.owners?.get(landing);
+    const otherConnector = branchTap ? e.connectors.find((x) => x.index !== ci) : undefined;
+    const landing = otherConnector ? peerTarget(otherConnector)?.elementId : undefined;
+    const mergeForeign = landing == null ? undefined : opts.owners?.get(landing);
+    const mergeOwner = mergeForeign?.port;
+    const mergeTiedOwners =
+      mergeForeign && mergeForeign.tied.length > 1 ? mergeForeign.tied : undefined;
     const terminal = !isSegment(e) && e.kind === "terminal";
     // Not a re-detection of C#'s air-type-change (ruling 2026-10-29): the class carried along this
     // path (inherited through unclassified parts) decides where this fan's stream ends, a calc call.
@@ -420,6 +529,8 @@ export function walkFrom(
       : !terminal && p.cls && cls && cls !== p.cls
         ? ("class-change" as const)
         : undefined;
+    const s = states.length;
+    stateOfElement.set(e.id, s);
     states.push({
       el: e,
       in: ci,
@@ -430,10 +541,10 @@ export function walkFrom(
       blockerIds,
       ...(merge ? { merge } : {}),
       ...(mergeOwner ? { mergeOwner } : {}),
+      ...(mergeTiedOwners ? { mergeTiedOwners } : {}),
       ...(causedBy ? { causedBy } : {}),
       ...(at ? { at } : {}),
     });
-    const s = states.length - 1;
     if (!isSegment(e) && e.kind === "terminal")
       return end(s, undefined, { kind: "terminal", elementId: e.id, connector: ci });
     queue.push(s);
@@ -441,36 +552,92 @@ export function walkFrom(
 
   const leave = (s: number, c: Connector) => {
     const st = states[s]!;
-    const to = c.connectedTo;
-    if (to) {
-      const target = g.byId.get(to.elementId);
-      if (target) return enter(target, to.connector, s, c.index, []);
-      const id = block(
-        {
-          kind: "open-end",
+    switch (c.peer.kind) {
+      case "element": {
+        const to = c.peer.target;
+        if (to) {
+          const target = g.byId.get(to.elementId);
+          if (target) return enter(target, to.connector, s, c.index, []);
+          const id = block(
+            {
+              kind: "open-end",
+              elementId: st.el.id,
+              connector: c.index,
+              effectInWg: null,
+              detail: `this end connects to element ${to.elementId}:${to.connector} outside this read`,
+              closer: { kind: "default", note: "re-read with the element in scope" },
+            },
+            st.causedBy,
+          );
+          return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [
+            id,
+          ]);
+        }
+        uncoveredPeers.push({
+          state: s,
           elementId: st.el.id,
           connector: c.index,
-          effectInWg: null,
-          detail: `this end connects to an element outside this read`,
-          closer: { kind: "default", note: "re-read with the element in scope" },
-        },
-        st.causedBy,
-      );
-      return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [id]);
-    }
-    if (c.isConnected === true) {
-      const id = block(
-        {
-          kind: "open-end",
+          reason: "unresolved",
+        });
+        const id = block(
+          {
+            kind: "open-end",
+            elementId: st.el.id,
+            connector: c.index,
+            effectInWg: null,
+            detail: `this end is connected in Revit to an unresolved peer (missing target reference)`,
+            closer: { kind: "default", note: "inspect this connection in Revit" },
+          },
+          st.causedBy,
+        );
+        return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [id]);
+      }
+      case "unresolved": {
+        uncoveredPeers.push({
+          state: s,
           elementId: st.el.id,
           connector: c.index,
-          effectInWg: null,
-          detail: `this end is connected in Revit to a peer this read could not resolve`,
-          closer: { kind: "default", note: "inspect this connection in Revit" },
-        },
-        st.causedBy,
-      );
-      return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [id]);
+          reason: "unresolved",
+        });
+        const id = block(
+          {
+            kind: "open-end",
+            elementId: st.el.id,
+            connector: c.index,
+            effectInWg: null,
+            detail: `this end is connected in Revit to an unresolved peer (no End/Curve peer survived filtering)`,
+            closer: { kind: "default", note: "inspect this connection in Revit" },
+          },
+          st.causedBy,
+        );
+        return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [id]);
+      }
+      case "excluded": {
+        const to = c.peer.target;
+        uncoveredPeers.push({
+          state: s,
+          elementId: st.el.id,
+          connector: c.index,
+          reason: "excluded",
+          target: to ?? null,
+        });
+        const id = block(
+          {
+            kind: "open-end",
+            elementId: st.el.id,
+            connector: c.index,
+            effectInWg: null,
+            detail: to
+              ? `this end connects to excluded element ${to.elementId}:${to.connector} outside the walkable duct categories`
+              : `this end connects to an excluded element outside the walkable duct categories`,
+            closer: { kind: "default", note: "inspect this excluded connection in Revit" },
+          },
+          st.causedBy,
+        );
+        return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [id]);
+      }
+      case "vacant":
+        break;
     }
     const effectivePort =
       !classOf(c.classification) && st.cls ? { ...c, classification: st.cls } : c;
@@ -481,8 +648,11 @@ export function walkFrom(
       cls: classOf(effectivePort.classification),
     };
     const measured = g.near.get(open.k);
-    // The far side of a join already taken from the other end (a walked pair, R-FACE): not an end.
-    if (joinedPorts.has(open.k)) return;
+    // The far side of a join already taken from the other end (a walked pair, R-FACE) closes a loop.
+    if (joinedPorts.has(open.k)) {
+      recordRejoin(s, joinedPorts.get(open.k)!, c.index);
+      return;
+    }
     // R-CAP: a person ruled this open end capped; it is neither an end nor a blocker.
     if (opts.endRulings?.some((r) => r.end.elementId === st.el.id && r.end.connector === c.index)) {
       capped.push({ elementId: st.el.id, connector: c.index });
@@ -502,8 +672,8 @@ export function walkFrom(
       measured,
       g.byId,
       opts.rulings ?? [],
-      joinedPorts,
-    ).filter((p) => p.kind === "join" || !entered.has(p.to.elementId));
+      new Set(joinedPorts.keys()),
+    ).filter((p) => p.kind === "join" || !stateOfElement.has(p.to.elementId));
     // R-A: a tee or tap onto another roster fan's network would merge streams (Q4); a join to a
     // vacant port stays allowed whoever owns it (it may be this fan's own broken run).
     const foreignOf = (p: HealProposal) =>
@@ -530,7 +700,7 @@ export function walkFrom(
       for (const k of rawCandidates) {
         if (!k.crossing || k.toConnector == null || rejected(k.pair)) continue;
         const port = g.byId.get(k.toElement)?.connectors.find((p) => p.index === k.toConnector);
-        if (!port || isConnectorConnected(port)) continue;
+        if (!port || !isVacant(port)) continue;
         const d = Math.hypot(...port.point.map((v, i) => v - c.point[i]!)) * 12;
         if (d <= searchIn && (!pick || d < pick.d)) pick = { k, port, d };
       }
@@ -578,8 +748,8 @@ export function walkFrom(
           gapIn,
           note,
         });
-        joinedPorts.add(open.k);
-        joinedPorts.add(`${follow.toElement}:${follow.toConnector}`);
+        joinedPorts.set(open.k, follow.toElement);
+        joinedPorts.set(`${follow.toElement}:${follow.toConnector}`, st.el.id);
       }
       return enter(g.byId.get(follow.toElement)!, follow.toConnector!, s, c.index, []);
     }
@@ -587,18 +757,19 @@ export function walkFrom(
       const target = g.byId.get(proposal.to.elementId)!;
       const healCause = accepted ? st.causedBy : (st.causedBy ?? cause);
       heals.push({ proposal, state: s, out: c.index, ...(healCause ? { cause: healCause } : {}) });
-      joinedPorts.add(open.k);
+      joinedPorts.set(open.k, target.id);
       if (proposal.kind === "tap") {
         // R-Q4: R-A refused foreign landings above, so this tap lands on this fan's own or an
         // unowned duct: a split, entered at the landing point and walked on in both directions.
         return enter(target, undefined, s, c.index, [], healCause, proposal.to.point);
       }
       const targetPort = target.connectors.find((p) => p.index === proposal.to.connector)!;
-      joinedPorts.add(`${target.id}:${targetPort.index}`);
+      joinedPorts.set(`${target.id}:${targetPort.index}`, st.el.id);
       enter(target, targetPort.index, s, c.index, [], healCause);
-      if (proposal.kind === "tee" && targetPort.connectedTo) {
-        const across = g.byId.get(targetPort.connectedTo.elementId);
-        if (across) enter(across, targetPort.connectedTo.connector, s, c.index, [], healCause);
+      const teePeer = peerTarget(targetPort);
+      if (proposal.kind === "tee" && teePeer) {
+        const across = g.byId.get(teePeer.elementId);
+        if (across) enter(across, teePeer.connector, s, c.index, [], healCause);
         else {
           const id = block(
             {
@@ -620,18 +791,23 @@ export function walkFrom(
     }
     if (refused && !proposal) {
       // R-A: the nearest heal lands on another fan's network; the end stays open in both passes.
-      const owner = opts.owners!.get(refused.to.elementId)!;
+      const foreign = opts.owners!.get(refused.to.elementId)!;
+      const owner = foreign.port;
       const landing = g.name(refused.to.elementId);
+      const tieDisclosure =
+        foreign.tied.length > 1
+          ? ` (equidistant tie at ${foreign.hops} hops among ${foreign.tied.map((f) => f.tag || g.name(f.unitId)).join(", ")}; roster order selects ${owner.tag || g.name(owner.unitId)})`
+          : "";
       const id = block(
         {
           kind: "open-end",
           elementId: st.el.id,
           connector: c.index,
           effectInWg: null,
-          detail: `this end is open; the nearest candidate, ${landing} at ${refused.gapIn.toFixed(3)} in, is on another roster fan's network`,
+          detail: `this end is open; the nearest candidate, ${landing} at ${refused.gapIn.toFixed(3)} in, is on another roster fan's network${tieDisclosure}`,
           closer: {
             kind: "ruling",
-            note: `nearest candidate is ${landing} on ${owner.tag || g.name(owner.unitId)}'s network; a ${refused.kind} there would merge streams (Q4); rule in Revit`,
+            note: `nearest candidate is ${landing} on ${owner.tag || g.name(owner.unitId)}'s network${tieDisclosure}; a ${refused.kind} there would merge streams (Q4); rule in Revit`,
           },
         },
         st.causedBy,
@@ -665,7 +841,8 @@ export function walkFrom(
                 ? b
                 : a,
             );
-      const cap = port?.connectedTo ? g.byId.get(port.connectedTo.elementId) : undefined;
+      const portPeer = port ? peerTarget(port) : null;
+      const cap = portPeer ? g.byId.get(portPeer.elementId) : undefined;
       const capped = cap && !isSegment(cap) && cap.kind === "cap" ? cap : undefined;
       const gapNative = port ? Math.hypot(...port.point.map((v, k) => v - c.point[k]!)) * 12 : null;
       const id = block(
@@ -678,7 +855,7 @@ export function walkFrom(
             ? `this end faces ${g.name(best.toElement)}, already capped: face gap ${best.gapIn.toFixed(3)} in, connector gap ${gapNative!.toFixed(3)} in`
             : best.toConnector == null
               ? `this end lands on ${g.name(best.toElement)} (its body) at face gap ${best.gapIn.toFixed(3)} in, occupied surface (no vacant port)`
-              : `this end's nearest candidate is ${g.name(best.toElement)} at ${gapNative!.toFixed(3)} in${offsetSummary(best)}, ${port && isConnectorConnected(port) ? "occupied" : "vacant"}, ${best.opposed ? "opposed" : "sideways or facing unknown"}; default auto-join requires vacant opposed ports within ${autoJoinGapIn} in`,
+              : `this end's nearest candidate is ${g.name(best.toElement)} at ${gapNative!.toFixed(3)} in${offsetSummary(best)}, ${port && !isVacant(port) ? "occupied" : "vacant"}, ${best.opposed ? "opposed" : "sideways or facing unknown"}; default auto-join requires vacant opposed ports within ${autoJoinGapIn} in`,
           ...(proposal ? { proposal } : {}),
           closer: {
             kind: "heal",
@@ -736,6 +913,7 @@ export function walkFrom(
     blockers,
     depth,
     rejoins,
+    uncoveredPeers,
     autoJoins,
     heals,
     capped,
@@ -764,15 +942,32 @@ export function legsOf(w: Walk, e: End): string[] {
  * A fan's air ends where it merges into another stream. Look beyond the merge only to name
  * its receiving roster fan; downstream legs and blockers do not belong to this sheet.
  */
-export function terminateMerges(w: Walk): void {
+export function terminateMerges(w: Walk, roster: readonly FanPort[] = []): void {
   const first = (e: End) => lineage(w, e.state).find((s) => w.states[s]!.merge);
-  const owners = new Map<number, End>();
+  const rosterRank = (fan: FanPortRef | null | undefined) => {
+    if (!fan) return Number.POSITIVE_INFINITY;
+    const idx = roster.findIndex((p) => p.unitId === fan.unitId && p.portIndex === fan.portIndex);
+    return idx >= 0 ? idx : Number.POSITIVE_INFINITY;
+  };
+  const owners = new Map<number, { best: End; depth: number; tied: End[] }>();
   for (const e of w.ends) {
     const at = first(e);
     if (at == null || e.end.kind !== "roster-fan-port" || e.end.elementId === w.states[0]!.el.id)
       continue;
+    const d = lineage(w, e.state).length;
     const prior = owners.get(at);
-    if (!prior || lineage(w, e.state).length < lineage(w, prior.state).length) owners.set(at, e);
+    if (!prior || d < prior.depth) {
+      owners.set(at, { best: e, depth: d, tied: [e] });
+    } else if (d === prior.depth) {
+      const k = e.end.fan ? `${e.end.fan.unitId}:${e.end.fan.portIndex}` : null;
+      if (
+        k &&
+        !prior.tied.some((t) => t.end.fan && `${t.end.fan.unitId}:${t.end.fan.portIndex}` === k)
+      ) {
+        prior.tied.push(e);
+      }
+      if (rosterRank(e.end.fan) < rosterRank(prior.best.end.fan)) prior.best = e;
+    }
   }
   const named = (st: State): FanPortRef | null =>
     st.mergeOwner ? { unitId: st.mergeOwner.unitId, portIndex: st.mergeOwner.portIndex } : null;
@@ -786,7 +981,20 @@ export function terminateMerges(w: Walk): void {
     const branch = st.merge === "branch-tap";
     // Branch tap itself is the last owned leg. At a class change, stop before the other stream.
     const out = branch ? st.el.connectors.find((c) => c.index !== st.in)?.index : st.via;
-    const owner = owners.get(at);
+    const ownerEntry = owners.get(at);
+    const owner = ownerEntry?.best;
+    const tiedFromWalk =
+      ownerEntry && ownerEntry.tied.length > 1
+        ? [...ownerEntry.tied]
+            .sort((x, y) => rosterRank(x.end.fan) - rosterRank(y.end.fan))
+            .map((t) => t.end.fan)
+            .filter((f): f is FanPortRef => f != null)
+        : undefined;
+    const tiedFromMerge =
+      owner == null && st.mergeTiedOwners && st.mergeTiedOwners.length > 1
+        ? st.mergeTiedOwners.map((f) => ({ unitId: f.unitId, portIndex: f.portIndex }))
+        : undefined;
+    const tiedFans = tiedFromWalk ?? tiedFromMerge;
     const directionHint = owner?.end.fan
       ? owner.end.connector === owner.end.fan.portIndex
         ? ("return" as const)
@@ -806,10 +1014,17 @@ export function terminateMerges(w: Walk): void {
           elementId: st.el.id,
           ...(st.in == null ? {} : { connector: st.in }),
           fan: owner?.end.fan ?? named(st),
+          ...(tiedFans && tiedFans.length > 1 ? { tiedFans } : {}),
         },
       },
     ];
   });
+  // Everything past a merge state belongs to another fan's network and was truncated above;
+  // never let another fan's loop or uncovered peer hold this fan's claim.
+  w.rejoins = w.rejoins.filter((r) => !lineage(w, r.state).some((s) => w.states[s]!.merge));
+  w.uncoveredPeers = w.uncoveredPeers.filter(
+    (u) => !lineage(w, u.state).some((s) => w.states[s]!.merge),
+  );
 }
 
 /**

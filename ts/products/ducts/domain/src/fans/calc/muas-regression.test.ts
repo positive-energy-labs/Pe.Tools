@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import raw from "./fixtures/muas-real.json" with { type: "json" };
+import { toCapture } from "../../capture.ts";
 import type { CalcSnapshot } from "./build.ts";
 import { buildCalc } from "./build.ts";
 import { inputsFor, withFamilyFlipped } from "../../test-inputs.ts";
@@ -29,7 +30,7 @@ const asNetworkReads = withFamilyFlipped(snapshot, 14577391);
 function replay(restore: boolean, on: CalcSnapshot = asNetworkReads) {
   const roster = suggestRoster(snapshot);
   return buildCalc({
-    snapshot: on,
+    snapshot: toCapture(on),
     roster: [...roster.fans, ...roster.suggestions],
     fan: { unitId: 14577391, portIndex: 2 },
     grids: {},

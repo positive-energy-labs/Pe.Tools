@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { connOf, ductOf, nodeOf, round, snapshotOf } from "../../test-snapshot.ts";
+import { toCapture } from "../../capture.ts";
 import { buildCalc } from "./build.ts";
 import { flowsOf } from "./flow.ts";
 import { grids } from "../../tables.fixture.ts";
@@ -34,7 +35,8 @@ const openWalk = (): Walk => ({
     [100, 0],
     [17, 1],
   ]),
-  rejoins: 0,
+  rejoins: [],
+  uncoveredPeers: [],
   autoJoins: [],
   heals: [],
   capped: [],
@@ -111,7 +113,7 @@ it("D8: an open duct end stays unknown through sheet pricing and the worksheet",
     ],
   });
   const sheet = buildCalc({
-    snapshot,
+    snapshot: toCapture(snapshot),
     grids,
     inputs: inputsFor(snapshot),
     fan: { unitId: 100, portIndex: 2 },

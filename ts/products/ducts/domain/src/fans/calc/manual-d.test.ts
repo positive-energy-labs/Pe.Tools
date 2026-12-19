@@ -2,6 +2,7 @@ import { expect, it } from "vite-plus/test";
 import raw from "../../fixtures/manual-d-20261102.json" with { type: "json" };
 import tables from "../../fixtures/manual-d-tables.json" with { type: "json" };
 import { mintWriteRequest } from "./write-request.ts";
+import { toCapture } from "../../capture.ts";
 import { buildCalc, type CalcSnapshot } from "./build.ts";
 import { inputsFor, withFamilyFlipped, withPeersRead } from "../../test-inputs.ts";
 import { suggestRoster } from "../../roster.ts";
@@ -13,7 +14,7 @@ import { lookupGrid, toGrids } from "../../loss-grid.ts";
 // the roles and this capture priced as recorded; now the family does, so the roles the numbers below were
 // certified under are stated on the capture. The roster still comes from the capture as read.
 const acquired = raw as unknown as CalcSnapshot;
-const snapshot = withPeersRead(withFamilyFlipped(acquired, 14577391));
+const snapshot = toCapture(withPeersRead(withFamilyFlipped(acquired, 14577391)));
 const r = suggestRoster(acquired),
   roster = [...r.fans, ...r.suggestions];
 const grids = toGrids({ tables });
@@ -103,7 +104,7 @@ it("Manual D r52 human Work drops close both unpriced legs and permit minting", 
   const unit = input.snapshot.nodes.find((n) => n.id === 14577391)!;
   const parameter = input.snapshot.slots!.requiredEsp!;
   // The old capture lacks cohort evidence: state an instance cohort for this deterministic replay.
-  input.snapshot = {
+  input.snapshot = toCapture({
     ...input.snapshot,
     parameterCohorts: [
       {
@@ -114,7 +115,7 @@ it("Manual D r52 human Work drops close both unpriced legs and permit minting", 
         basis: input.snapshot.document.readAt,
       },
     ],
-  };
+  });
   const first = buildCalc(input);
   const accepted = {
     ...input,

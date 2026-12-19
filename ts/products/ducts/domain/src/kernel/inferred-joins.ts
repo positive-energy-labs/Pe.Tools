@@ -19,11 +19,19 @@ export const ALIGNED_LATERAL_IN = 0.5;
 /** Small negative axial tolerance for aligned ports, in (mirrors former C# axialFt >= -1e-6 ft). */
 export const ALIGNED_AXIAL_EPS_IN = 12e-6;
 
-/** True when Revit reports the connector physically connected, even if its peer ref could not be resolved. */
-export const isConnectorConnected = (c: {
-  connectedTo?: unknown;
-  isConnected?: boolean | null;
-}): boolean => c.connectedTo != null || c.isConnected === true;
+export type Peer = DuctSnapshot["nodes"][number]["connectors"][number]["peer"];
+export type PeerRef = NonNullable<Peer["target"]>;
+
+/** Single typed vacancy test: true ONLY when Revit positively confirmed IsConnected == false. */
+export const isVacant = (c: { peer: Peer }): boolean => c.peer.kind === "vacant";
+
+/** Resolved walkable element peer ref, or null for vacant / unresolved / excluded connectors. */
+export const peerTarget = (c: { peer: Peer }): PeerRef | null =>
+  c.peer.kind === "element" ? (c.peer.target ?? null) : null;
+
+/** True when Revit reports the connector connected to an unresolved or excluded (non-walkable) peer. */
+export const isUncoveredPeer = (c: { peer: Peer }): boolean =>
+  c.peer.kind === "unresolved" || c.peer.kind === "excluded";
 
 export const isOpposed = (facingDot: number | null | undefined): boolean =>
   facingDot != null && facingDot <= -OPPOSED_COS;
@@ -121,7 +129,7 @@ export function candidatesOf(
   const out: JoinCandidate[] = [];
   for (const p of near?.ports ?? []) {
     const c = port(g, p.elementId, p.connector);
-    if (!c || isConnectorConnected(c) || !p.partnerVacant || c.point.length !== 3) continue;
+    if (!c || !isVacant(c) || !p.partnerVacant || c.point.length !== 3) continue;
     const k = connectorKey(p.elementId, p.connector);
     const [a, b] =
       from.id < p.elementId || (from.id === p.elementId && from.index < p.connector)
@@ -159,7 +167,7 @@ export function candidatesOf(
         facingDot: f.facingDot ?? null,
         axialIn: null,
         lateralIn: null,
-        partnerVacant: !isConnectorConnected(c),
+        partnerVacant: isVacant(c),
         crossing: differ(from.cls, classOf(c.classification)),
         opposed: isOpposed(f.facingDot),
         aligned: false,

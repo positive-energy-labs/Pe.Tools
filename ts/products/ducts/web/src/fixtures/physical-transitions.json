@@ -33,9 +33,12 @@
           "flowCfm": 132,
           "direction": "out",
           "classification": "SupplyAir",
-          "connectedTo": {
-            "elementId": 12797024,
-            "connector": 0
+          "peer": {
+            "kind": "element",
+            "target": {
+              "elementId": 12797024,
+              "connector": 0
+            }
           },
           "areaFt2": 1.77778,
           "facing": [
@@ -65,9 +68,12 @@
           "flowCfm": 132,
           "direction": "in",
           "classification": "SupplyAir",
-          "connectedTo": {
-            "elementId": 12809598,
-            "connector": 1
+          "peer": {
+            "kind": "element",
+            "target": {
+              "elementId": 12809598,
+              "connector": 1
+            }
           },
           "areaFt2": 1.39626,
           "facing": [
@@ -138,9 +144,12 @@
           "diameterIn": 6,
           "direction": "in",
           "classification": "SupplyAir",
-          "connectedTo": {
-            "elementId": 9265021,
-            "connector": 4
+          "peer": {
+            "kind": "element",
+            "target": {
+              "elementId": 9265021,
+              "connector": 4
+            }
           },
           "areaFt2": 0.19635,
           "facing": [
@@ -164,9 +173,12 @@
           "diameterIn": 5,
           "direction": "in",
           "classification": "SupplyAir",
-          "connectedTo": {
-            "elementId": 9294160,
-            "connector": 0
+          "peer": {
+            "kind": "element",
+            "target": {
+              "elementId": 9294160,
+              "connector": 0
+            }
           },
           "areaFt2": 0.13635,
           "facing": [
@@ -227,9 +239,12 @@
           "flowCfm": 309,
           "direction": "bidirectional",
           "classification": "ReturnAir",
-          "connectedTo": {
-            "elementId": 6497546,
-            "connector": 0
+          "peer": {
+            "kind": "element",
+            "target": {
+              "elementId": 6497546,
+              "connector": 0
+            }
           },
           "areaFt2": 2.94278,
           "facing": [
@@ -260,9 +275,12 @@
           "flowCfm": 309,
           "direction": "bidirectional",
           "classification": "ReturnAir",
-          "connectedTo": {
-            "elementId": 6497307,
-            "connector": 5
+          "peer": {
+            "kind": "element",
+            "target": {
+              "elementId": 6497307,
+              "connector": 5
+            }
           },
           "areaFt2": 2.90599,
           "facing": [

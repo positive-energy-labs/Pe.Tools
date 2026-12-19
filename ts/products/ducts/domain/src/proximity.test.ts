@@ -10,6 +10,7 @@ import { designOf } from "./test-design.ts";
 import { expect, it } from "vite-plus/test";
 import { type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 
+import { toCapture, type Capture } from "./capture.ts";
 import { axisOf, inferJoints, tolerate, MISSED_JOIN_MAX_IN } from "./proximity.ts";
 import { withHealth } from "./health.fixture.ts";
 import { survey } from "./survey.ts";
@@ -33,7 +34,7 @@ const conn = (index: number, point: number[]): Connector => ({
   diameterIn: 6,
   direction: "bidirectional",
   classification: "SupplyAir",
-  connectedTo: null,
+  peer: { kind: "vacant" },
   areaFt2: 0.196,
 });
 const duct = (id: number, a: number[], b: number[], groupId = "g1"): Segment => ({
@@ -67,14 +68,20 @@ const rect = (id: number, a: number[], b: number[], w: number, h: number, groupI
   };
 };
 const link = (a: Segment, ia: number, b: Segment, ib: number) => {
-  a.connectors.find((c) => c.index === ia)!.connectedTo = { elementId: b.id, connector: ib };
-  b.connectors.find((c) => c.index === ib)!.connectedTo = { elementId: a.id, connector: ia };
+  a.connectors.find((c) => c.index === ia)!.peer = {
+    kind: "element",
+    target: { elementId: b.id, connector: ib },
+  };
+  b.connectors.find((c) => c.index === ib)!.peer = {
+    kind: "element",
+    target: { elementId: a.id, connector: ia },
+  };
 };
 /** A snapshot of ducts only, with an open-end issue per open connector and one group per groupId. */
-const snap = (segments: Segment[], nodes: Node[] = []): DuctSnapshot => {
+const snap = (segments: Segment[], nodes: Node[] = []): Capture<DuctSnapshot> => {
   const issues = segments.flatMap((s) =>
     s.connectors
-      .filter((c) => !c.connectedTo)
+      .filter((c) => c.peer.kind === "vacant")
       .map((c) => ({
         id: `open-end:${s.id}:${c.index}`,
         kind: "open-end" as const,
@@ -85,7 +92,7 @@ const snap = (segments: Segment[], nodes: Node[] = []): DuctSnapshot => {
       })),
   );
   const groupIds = [...new Set([...segments, ...nodes].map((s) => s.groupId!))];
-  return {
+  return toCapture({
     coordinateEncoding: "native-double",
     vocabulary: VOCABULARY,
     document: {
@@ -114,7 +121,7 @@ const snap = (segments: Segment[], nodes: Node[] = []): DuctSnapshot => {
     layers: [],
     systems: [],
     slots: { ...TEST_SLOTS },
-  };
+  });
 };
 const staging = (id: string, verdict: "ignore" | "connect"): DuctsDesign =>
   designOf({
@@ -260,8 +267,14 @@ it("a 0.4 in gap joins the two open ends and merges their groups", () => {
   ]);
   expect(taps).toEqual([]);
   expect(findings.map((f) => f.id)).toEqual(["proximity:1:2|2:1"]);
-  expect(snapshot.segments[0]!.connectors[1]!.connectedTo).toEqual({ elementId: 2, connector: 1 });
-  expect(snapshot.segments[1]!.connectors[0]!.connectedTo).toEqual({ elementId: 1, connector: 2 });
+  expect(snapshot.segments[0]!.connectors[1]!.peer).toEqual({
+    kind: "element",
+    target: { elementId: 2, connector: 1 },
+  });
+  expect(snapshot.segments[1]!.connectors[0]!.peer).toEqual({
+    kind: "element",
+    target: { elementId: 1, connector: 2 },
+  });
   // An absorbed group's issue ids stay as read: a verdict cell is keyed on the id as read.
   expect(snapshot.issues.map((i) => i.id)).toEqual(["open-end:1:1", "open-end:2:2"]);
   expect(snapshot.groups.map((g) => [g.id, g.elementCount, g.issueIds])).toEqual([
@@ -269,7 +282,7 @@ it("a 0.4 in gap joins the two open ends and merges their groups", () => {
   ]);
   expect(groupTree(snapshot, "g1").parent.get(2)).toBe(1);
   // The input is untouched.
-  expect(before.segments[0]!.connectors[1]!.connectedTo).toBeNull();
+  expect(before.segments[0]!.connectors[1]!.peer).toEqual({ kind: "vacant" });
   expect(before.groups).toHaveLength(2);
 });
 
@@ -305,9 +318,12 @@ it("a branch end 0.3 in off a main's side becomes a virtual tap on the main", ()
     index: 3,
     kind: "curve",
     point: [10, 0, 0],
-    connectedTo: { elementId: -1, connector: 0 },
+    peer: { kind: "element", target: { elementId: -1, connector: 0 } },
   });
-  expect(snapshot.segments[1]!.connectors[0]!.connectedTo).toEqual({ elementId: -1, connector: 1 });
+  expect(snapshot.segments[1]!.connectors[0]!.peer).toEqual({
+    kind: "element",
+    target: { elementId: -1, connector: 1 },
+  });
   expect(snapshot.issues.map((i) => i.id)).toEqual([
     "open-end:1:1",
     "open-end:1:2",
@@ -437,7 +453,7 @@ const damper = (id: number, at: number[], facing = false): Node => {
 /** C# finds inline parts (DuctHealth.Inline, ducts LEDGER 2026-10-29); the route only splices what it found. */
 const inlineSnap = (segments: Segment[], nodes: Node[]) => {
   const s = snap(segments, nodes);
-  return { ...s, issues: withHealth(s).issues };
+  return toCapture({ ...s, issues: withHealth(s).issues });
 };
 
 it("a damper C# finds inside a duct's body is spliced inline on it", () => {
@@ -484,17 +500,17 @@ it("a damper C# finds inside a duct's body is spliced inline on it", () => {
     expect(far.uniqueId).toBe(`inference:${id}:far`);
     expect(cut.uniqueId).toBe(host.uniqueId);
     expect(cut.polyline.at(-1)![0]).toBeCloseTo(4 - 0.03 * IN, 9);
-    expect(far.connectors.map((c) => [c.index, c.connectedTo])).toEqual([
-      [2, { elementId: 3, connector: 1 }],
-      [3, { elementId: 9, connector: 1 }],
+    expect(far.connectors.map((c) => [c.index, c.peer])).toEqual([
+      [2, { kind: "element", target: { elementId: 3, connector: 1 } }],
+      [3, { kind: "element", target: { elementId: 9, connector: 1 } }],
     ]);
-    expect(snapshot.segments.find((s) => s.id === 3)!.connectors[0]!.connectedTo).toEqual({
-      elementId: -1,
-      connector: 2,
+    expect(snapshot.segments.find((s) => s.id === 3)!.connectors[0]!.peer).toEqual({
+      kind: "element",
+      target: { elementId: -1, connector: 2 },
     });
-    expect(snapshot.nodes[0]!.connectors.map((c) => c.connectedTo)).toEqual([
-      { elementId: -1, connector: 3 },
-      { elementId: 1, connector: 3 },
+    expect(snapshot.nodes[0]!.connectors.map((c) => c.peer)).toEqual([
+      { kind: "element", target: { elementId: -1, connector: 3 } },
+      { kind: "element", target: { elementId: 1, connector: 3 } },
     ]);
     expect(snapshot.groups.map((g) => [g.id, g.elementCount])).toEqual([["g1", 4]]);
     expect(snapshot.issues.map((i) => i.id).filter((i) => i.startsWith("open-end:"))).toEqual([

@@ -29,7 +29,7 @@ export const TEST_WALK: NonNullable<DuctSnapshot["walk"]> = {
   candidates: [],
   truncated: false,
   elapsedMs: 0,
-  unreadPeers: [],
+  uncoveredPeers: [],
 };
 
 /** Test-only: coverage of a snapshot whose one source, that walk, read every peer. */
@@ -186,7 +186,7 @@ export function inputsFor(snapshot: CalcSnapshot, s: InputsShorthand = {}): Duct
  * empty list its numbers were certified under stated on it. Unstated, its coverage is `lost`.
  */
 export const withPeersRead = <S extends CalcSnapshot>(snapshot: S): S =>
-  snapshot.walk ? { ...snapshot, walk: { ...snapshot.walk, unreadPeers: [] } } : snapshot;
+  snapshot.walk ? { ...snapshot, walk: { ...snapshot.walk, uncoveredPeers: [] } } : snapshot;
 
 /**
  * Test-only: the same capture with one unit's connector directions swapped, the family as the network

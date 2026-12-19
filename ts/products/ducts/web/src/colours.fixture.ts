@@ -18,7 +18,7 @@ const port = (point: number[], peer: number, connector: number, index = 0) => ({
   ...segment.connectors[0]!,
   index,
   point,
-  connectedTo: { elementId: peer, connector },
+  peer: { kind: "element" as const, target: { elementId: peer, connector } },
 });
 const snapshot: DuctSnapshot = {
   ...base,
