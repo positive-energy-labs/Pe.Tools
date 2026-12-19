@@ -48,13 +48,20 @@ const visibleSpan = span.extend({
 const visible = z.discriminatedUnion("source", [visibleSpan, focus]);
 export type ActivityRecord = { id: string } & z.infer<typeof visible>;
 
-/** Between samples, freezing at the wall clock would let the next input fill the tail
- * behind the cursor. Bound a recent unfinished span at its last evidence. An old crash
- * or pause must never suppress later observations from the other sources. */
-export function activityHorizon(records: ActivityRecord[], now: number, toMs: number) {
-  const last = records.findLast((row) => row.source === "tray");
-  return last?.end === "unknown" && last.through >= now - maxGapMs
-    ? Math.min(last.through, now, toMs)
+// Desktop reads and the sole Tray recorder share one SQLite connection. Only its
+// current sample can still extend a span. Reopening the database releases the tail.
+type LiveSample = { sampledAt: number; cutoff: number };
+const liveSample = new WeakMap<CoreDb, () => LiveSample | undefined>();
+
+/** A quiet sample proves continuity, never input. Freeze before the unsettled tail,
+ * even when the last input predates the requested window. */
+export function activityHorizon(
+  { live }: ReturnType<typeof readActivity>,
+  now: number,
+  toMs: number,
+) {
+  return live && live.sampledAt <= now && now - live.sampledAt <= maxGapMs
+    ? Math.min(live.cutoff, toMs)
     : Math.min(now, toMs);
 }
 
@@ -121,6 +128,13 @@ export class ActivityHistory {
   ) {
     if (!Number.isInteger(limit) || limit < 1 || limit > ACTIVITY_CAP)
       throw Error("Invalid activity retention");
+    liveSample.set(db.db, () => {
+      const current = this.#current;
+      if (!current) return;
+      // After a switch without input, typing could open a span at the switch.
+      // Until then the interval since the last input stays unknown.
+      return { sampledAt: current.sampledAt, cutoff: current.stored?.row.through ?? current.since };
+    });
   }
 
   disconnect() {
@@ -227,11 +241,16 @@ export function readActivity(db: CoreDb, fromMs: number, toMs: number) {
     )
     .orderBy(kv.key)
     .all();
-  return rows.flatMap<ActivityRecord>(({ key, value }) => {
-    try {
-      return [{ id: key, ...visible.parse(JSON.parse(value)) }];
-    } catch {
-      return [];
-    }
-  });
+  return {
+    live: liveSample.get(db)?.(),
+    *[Symbol.iterator](): Generator<ActivityRecord> {
+      for (const { key, value } of rows) {
+        try {
+          yield { id: key, ...visible.parse(JSON.parse(value)) };
+        } catch {
+          continue;
+        }
+      }
+    },
+  };
 }

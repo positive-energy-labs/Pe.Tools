@@ -20,7 +20,7 @@ import { PostHog } from "posthog-node";
 import { expect, test } from "vite-plus/test";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
-import { ActivityHistory, readActivity } from "../src/activity.ts";
+import { ActivityHistory, activityHorizon, readActivity } from "../src/activity.ts";
 import { HostFacts } from "../src/host-facts.ts";
 import { observeRevitExits } from "../src/installed-tray.ts";
 import { nativeReceiptsRoute } from "../src/native-receipts-route.ts";
@@ -53,6 +53,71 @@ const line = (ms: number, event: Record<string, unknown> = foreground, lastInput
   });
 const dbPath = () => join(mkdtempSync(join(tmpdir(), "pe-attention-")), "pe.db");
 
+test("quiet samples hold the horizon at the last input until typing resumes or the window changes", () => {
+  const db = openPeDb(dbPath());
+  try {
+    const history = new ActivityHistory(db);
+    const rows = () => [...readActivity(db.db, start, Infinity)];
+    const horizon = (ms: number, from = 0) =>
+      activityHorizon(readActivity(db.db, start + from, Infinity), start + ms, Infinity) - start;
+    history.line(line(0));
+    for (let ms = 5000; ms <= 25000; ms += 5000) history.line(line(ms, foreground, 4250));
+    expect(horizon(27000)).toBe(4250);
+    expect(horizon(27000, 10000)).toBe(4250);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ at: start, through: start + 4250, end: "unknown" });
+    history.line(line(30000, foreground, 29500));
+    expect(horizon(31000)).toBe(29500);
+    for (let ms = 35000; ms <= 50000; ms += 5000) history.line(line(ms, foreground, 29500));
+    expect(horizon(52000)).toBe(29500);
+    history.line(line(55000, { ...foreground, title: "Another window" }, 29500));
+    expect(horizon(56000)).toBe(55000);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ at: start, through: start + 29500, end: "ended" });
+    history.line(line(60000, { kind: "locked" }));
+    expect(horizon(61000)).toBe(60000);
+    expect(rows()[1]).toMatchObject({ at: start + 60000, event: { kind: "locked" } });
+  } finally {
+    db.close();
+  }
+});
+
+test("stalls, disconnects and a Host restart release the horizon without bridging missing samples", () => {
+  const path = dbPath();
+  const db = openPeDb(path);
+  try {
+    const history = new ActivityHistory(db);
+    const horizon = (ms: number) =>
+      activityHorizon(readActivity(db.db, start, Infinity), start + ms, Infinity) - start;
+    history.line(line(0));
+    history.line(line(5000, foreground, 4250));
+    expect(horizon(17000)).toBe(4250);
+    expect(horizon(17001)).toBe(17001);
+    history.line(line(18000));
+    expect(horizon(19000)).toBe(18000);
+    history.disconnect();
+    expect(horizon(19000)).toBe(19000);
+    history.line(line(20000));
+    expect(horizon(21000)).toBe(20000);
+  } finally {
+    db.close();
+  }
+  const reopened = openPeDb(path);
+  try {
+    const rows = readActivity(reopened.db, start, Infinity);
+    expect(activityHorizon(rows, start + 21000, Infinity)).toBe(start + 21000);
+    expect(
+      [...rows].map((row) => row.source === "tray" && [row.at - start, row.through - start]),
+    ).toEqual([
+      [0, 4250],
+      [18000, 18000],
+      [20000, 20000],
+    ]);
+  } finally {
+    reopened.close();
+  }
+});
+
 test("the entire idle interval is excluded across foreground switches, including the unsettled tail", () => {
   const db = openPeDb(dbPath());
   try {
@@ -65,7 +130,7 @@ test("the entire idle interval is excluded across foreground switches, including
       history.line(line(ms, event, lastInput));
     }
     const spans = () =>
-      readActivity(db.db, 0, Infinity).map(
+      [...readActivity(db.db, 0, Infinity)].map(
         (row) => row.source === "tray" && [row.event.kind, row.at - start, row.through - start],
       );
     expect(spans()).toEqual([["foreground", 0, lastInput]]);
@@ -111,7 +176,7 @@ test("idle backdating stops at the last break in observation, even across databa
     history.line(line(340000, foreground, 338000));
     history.line(line(345000, foreground, 338000));
     history.line(line(350000, { kind: "stop" }));
-    const rows = readActivity(db.db, 0, Infinity);
+    const rows = [...readActivity(db.db, 0, Infinity)];
     expect(
       rows.map(
         (row) => row.source === "tray" && [row.event.kind, row.at - start, row.through - start],
@@ -158,7 +223,7 @@ test("only consecutive observations extend attention, even across a database reo
     history.line(line(66000)); // even the same sender cannot bridge a Host restart
     sequence++; // a missing sample might have been a lock
     history.line(line(67000));
-    const rows = readActivity(db.db, start, start + 100000);
+    const rows = [...readActivity(db.db, start, start + 100000)];
     expect(
       rows.map(
         (row) =>
@@ -177,7 +242,7 @@ test("only consecutive observations extend attention, even across a database reo
       ["foreground", 66000, 66000, "unknown"],
       ["foreground", 67000, 67000, "unknown"],
     ]);
-    expect(readActivity(db.db, start + 4000, start + 10000)).toEqual([rows[0]]);
+    expect([...readActivity(db.db, start + 4000, start + 10000)]).toEqual([rows[0]]);
     expect(JSON.stringify(rows)).not.toContain("Private planning");
     expect(db.db.select().from(peDbSchema.hostFact).all()).toHaveLength(0);
   } finally {
@@ -191,9 +256,9 @@ test("the private limit evicts oldest observations in the writing transaction", 
     const history = new ActivityHistory(db, 3);
     for (let i = 0; i < 20; i++) {
       history.line(line(i, { ...foreground, title: String(i) }));
-      expect(readActivity(db.db, 0, Infinity)).toHaveLength(Math.min(i + 1, 3));
+      expect([...readActivity(db.db, 0, Infinity)]).toHaveLength(Math.min(i + 1, 3));
     }
-    expect(readActivity(db.db, 0, Infinity).map((r) => r.at - start)).toEqual([17, 18, 19]);
+    expect([...readActivity(db.db, 0, Infinity)].map((r) => r.at - start)).toEqual([17, 18, 19]);
   } finally {
     db.close();
   }
@@ -398,7 +463,7 @@ effectTest(
         expect(await send(6110, { kind: "active" }, second)).toBe(204);
         expect(await send(6120, { kind: "active" })).toBe(204);
         expect(
-          readActivity(db.db, start + 5800, Infinity)
+          [...readActivity(db.db, start + 5800, Infinity)]
             .filter((r) => r.source === "revit")
             .map((r) => [r.pid, r.at - start]),
         ).toEqual([
@@ -409,7 +474,7 @@ effectTest(
         await expect.poll(() => received.length).toBe(1);
         expect(received[0].event).toBe("revit_process_exit");
         expect(JSON.stringify(received)).not.toContain("Private planning");
-        const rows = readActivity(db.db, 0, start + 5800);
+        const rows = [...readActivity(db.db, 0, start + 5800)];
         expect(rows.map((row) => row.event.kind)).toEqual([
           "foreground",
           "active",
