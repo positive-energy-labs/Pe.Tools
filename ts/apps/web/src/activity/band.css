@@ -16,6 +16,15 @@
   );
 }
 
+[data-activity="band"] {
+  container-type: inline-size;
+}
+/* A narrow pane gives time the width; lane names truncate instead. */
+@container (width < 40rem) {
+  [data-band="frame"] {
+    --band-labels: 8.5rem;
+  }
+}
 [data-band="frame"] {
   position: relative;
   display: grid;
@@ -248,24 +257,56 @@
   white-space: nowrap;
   color: var(--ink-2);
 }
+/* The pointer's row under the lanes: the readout stays inside the visible viewport and is at most
+   half of it wide, so flipping at the middle always fits; a long label ends in an ellipsis. */
+[data-band="label"][data-band-foot],
+[data-band="foot"] {
+  block-size: var(--band-row);
+  border-block-start: 1px solid var(--line);
+}
+[data-band="foot"] {
+  position: relative;
+  overflow: hidden;
+}
 [data-band="readout"] {
   position: absolute;
-  inset-block-start: 1px;
-  z-index: 5;
+  inset-block: 0;
+  max-inline-size: calc(50% - 8px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding-inline: 4px;
   white-space: nowrap;
+  line-height: var(--band-row);
   background: var(--page);
   box-shadow: 0 0 0 1px var(--edge);
   pointer-events: none;
 }
+/* Lane notes stay readable over the not-recorded-yet ground. */
 [data-band="note"] {
   position: sticky;
+  z-index: 3;
   inset-inline-start: 6px;
   display: inline-block;
+  max-inline-size: calc(100% - 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
   padding-inline: 4px;
   line-height: var(--band-row);
   color: var(--ink-mute);
   background: var(--artifact);
+  pointer-events: none;
+}
+[data-band="foot"] > [data-band="note"] {
+  position: absolute;
+  background: none;
+}
+/* Measures one monospace character for tick-label thinning; never seen. */
+[data-band="ruler"] {
+  position: absolute;
+  visibility: hidden;
+  white-space: pre;
   pointer-events: none;
 }
 

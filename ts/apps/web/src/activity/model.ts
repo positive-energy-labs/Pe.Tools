@@ -73,6 +73,15 @@ export function clockIn(ms: number, zone: string, opts: { seconds?: boolean; day
 /** `+09:00`-style offset of `zone` at `ms`. */
 export const offsetIn = (ms: number, zone: string) => zoned(ms, zone).offset;
 
+/** A wall time the zone shows twice (the clock went back); only its offset tells the two apart. */
+export function repeatedAt(ms: number, zone: string): boolean {
+  const wall = zoned(ms, zone).toPlainDateTime();
+  return (
+    wall.toZonedDateTime(zone, { disambiguation: "earlier" }).epochMilliseconds !==
+    wall.toZonedDateTime(zone, { disambiguation: "later" }).epochMilliseconds
+  );
+}
+
 export const isoUtc = (ms: number) => new Date(ms).toISOString();
 
 /** A measured length: whole seconds under an hour, minutes above; never rounded up to look busier. */
@@ -102,6 +111,7 @@ const STEPS: readonly Step[] = [
   { unit: "hour", n: 6 },
   { unit: "hour", n: 12 },
   { unit: "day", n: 1 },
+  { unit: "day", n: 2 },
 ];
 const STEP_MS = { second: 1e3, minute: 6e4, hour: 36e5, day: 864e5 } as const;
 
@@ -112,7 +122,11 @@ export interface Tick {
   readonly day: boolean;
 }
 
-/** Zone-aligned ticks (hours on the local hour, even in half-hour zones), at least `minPx` apart. */
+/**
+ * Zone-aligned ticks (hours on the local hour, even in half-hour zones), at least `minPx` apart,
+ * from `fromMs` to `toMs`: the caller passes the visible stretch, so a deep zoom still reaches the
+ * window's last instant. A repeated wall time carries its offset.
+ */
 export function ticksOf(
   fromMs: number,
   toMs: number,
@@ -137,7 +151,7 @@ export function ticksOf(
         ? t
             .toPlainDate()
             .toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short" })
-        : clockIn(t.epochMilliseconds, zone, { seconds }),
+        : `${clockIn(t.epochMilliseconds, zone, { seconds })}${repeatedAt(t.epochMilliseconds, zone) ? ` ${t.offset}` : ""}`,
     });
     const next = t.add({ [`${step.unit}s`]: step.n });
     // Align again after a clock change so ticks stay on the local grid.
@@ -155,16 +169,13 @@ export function ticksOf(
 export const LANES = ["person", "model", "work", "pea", "machine", "resources"] as const;
 export type Lane = (typeof LANES)[number];
 
-export const LANE_WORDS: Readonly<Record<Lane, { title: string; says: string }>> = {
-  person: {
-    title: "Person",
-    says: "Tray observations as recorded, and the attention partition the Host derives from them",
-  },
-  model: { title: "Model", says: "Revit focus, document lifecycle and saves, as points" },
-  work: { title: "Work", says: "Work revisions, as points" },
-  pea: { title: "Pea", says: "Pea action and document-read receipts, as points" },
-  machine: { title: "Machine", says: "Host and Revit process events, as points" },
-  resources: { title: "Resources", says: "Memory, CPU and storage readings" },
+export const LANE_TITLES: Readonly<Record<Lane, string>> = {
+  person: "Person",
+  model: "Model",
+  work: "Work",
+  pea: "Pea",
+  machine: "Machine",
+  resources: "Resources",
 };
 
 type Tone = "attention" | "excluded" | "unknown" | "conflict" | "alarm" | "quiet";
@@ -187,6 +198,9 @@ export interface Mark {
   readonly row: ActivityRow;
 }
 
+/** The track for actions whose receipt names no Pea run. */
+const UNATTRIBUTED = "Actions, who is not recorded";
+
 const short = (text: string, n = 8) => (text.length > n ? `${text.slice(0, n)}…` : text);
 
 /** A stable identity per observation, from its source's own id, Host sequence or sync UUID. */
@@ -203,7 +217,8 @@ function markIdOf(row: ActivityRow): string {
   }
 }
 
-const documentName = (key: string) => {
+/** A model's file name from its document key, shortened for a label. */
+export const documentName = (key: string) => {
   const tail = key.split(/[\\/]/).at(-1) ?? key;
   return tail.length > 40 ? short(tail, 40) : tail;
 };
@@ -295,13 +310,15 @@ export function markOf(row: ActivityRow, window: ActivityWindow, asOfMs: number)
         "Work",
         `${row.key.route} · revision ${row.revision}${row.key.binding === "document" ? ` · ${documentName(String(row.key.target))}` : ""}`,
       );
-    case "action":
-      return point(
-        "pea",
-        "Actions",
-        `Action ${row.state}${row.document ? ` · ${documentName(String(row.document))}` : ""}`,
-        row.state === "failed" ? "alarm" : "quiet",
-      );
+    case "action": {
+      // Only a receipt bound to a Pea run is Pea's. Any other caller (a person at the terminal or
+      // a browser, a Page, an outside tool) recorded no actor this read can show: a neutral track.
+      const label = `Action ${row.state}${row.document ? ` · ${documentName(String(row.document))}` : ""}`;
+      const tone = row.state === "failed" ? "alarm" : "quiet";
+      return row.run
+        ? point("pea", "Pea actions", label, tone)
+        : point("work", UNATTRIBUTED, label, tone);
+    }
     case "document-read":
       return point("pea", "Document reads", `Read · ${documentName(String(row.target.key))}`);
     case "machine":
@@ -340,7 +357,8 @@ const TRACK_ORDER = [
   "Saves",
   "Synchronizes",
   "Work",
-  "Actions",
+  UNATTRIBUTED,
+  "Pea actions",
   "Document reads",
   "Processes",
 ];
@@ -351,11 +369,14 @@ const trackRank = (track: string) => {
 
 export interface Track {
   readonly lane: Lane;
+  /** The track's identity, e.g. one Tray session. */
   readonly name: string;
+  /** What the person reads: a Tray session by when it began, never by its id. */
+  readonly title: string;
   readonly marks: readonly Mark[];
 }
 
-export function tracksOf(marks: readonly Mark[]): Track[] {
+export function tracksOf(marks: readonly Mark[], window: ActivityWindow): Track[] {
   const byKey = new Map<string, Mark[]>();
   for (const m of marks) {
     const key = `${m.lane}\u0000${m.track}`;
@@ -366,7 +387,11 @@ export function tracksOf(marks: readonly Mark[]): Track[] {
   return [...byKey.entries()]
     .map(([key, list]) => {
       const [lane, name] = key.split("\u0000") as [Lane, string];
-      return { lane, name, marks: list };
+      const title =
+        list[0]!.row.source === "tray"
+          ? `Tray from ${clockIn(Math.min(...list.map((m) => m.at)), window.zone, { day: window.day })}`
+          : name;
+      return { lane, name, title, marks: list };
     })
     .sort(
       (a, b) =>

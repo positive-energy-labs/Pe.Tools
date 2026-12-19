@@ -1,6 +1,7 @@
 /**
  * The band's one reader: `reads.value` with `shell.activity` over one window, following `next` until
- * null. Every page must carry the first page's version and horizon; a 409 `activity.changed` (or a
+ * null, passing each `next` cursor back unchanged. Every page must carry the first page's version,
+ * horizon and Tray cutoff; a 409 `activity.changed` (or a
  * page that disagrees) drops everything read so far and starts again from the first page, so two
  * versions are never merged. Refresh is explicit: the private recorder publishes no feed updates.
  */
@@ -99,7 +100,12 @@ async function load(
       progress(pages);
       while (first.next) {
         const page = await pageOf(window, first.next, signal);
-        if (page.version !== head.version || page.asOfMs !== head.asOfMs) throw new Changed();
+        if (
+          page.version !== head.version ||
+          page.asOfMs !== head.asOfMs ||
+          page.coverage.trayCutoffMs !== head.coverage.trayCutoffMs
+        )
+          throw new Changed();
         rows.push(...page.rows);
         progress(++pages);
         first = page;
@@ -126,47 +132,64 @@ async function load(
   );
 }
 
-/** Reads `window` whenever it or `generation` changes. A held answer stays visible while re-reading. */
+const sameWindow = (a: ActivityWindow, b: ActivityWindow) =>
+  a.fromMs === b.fromMs && a.toMs === b.toMs && a.zone === b.zone;
+
+/**
+ * Reads `window` whenever it or `generation` changes. What it returns always belongs to the window
+ * asked for in this render: until the effect for a new window or refresh runs, the answer is
+ * `reading`, never the last window's evidence. `held` is the last answer for this same window,
+ * kept only while it is read again; a refusal drops it so old evidence never sits beside one.
+ */
 export function useActivity(
   window: ActivityWindow,
   generation: number,
 ): { reading: ActivityReading; held: ActivityAnswer | null } {
-  const [state, setState] = useState<{ reading: ActivityReading; held: ActivityAnswer | null }>({
-    reading: { state: "reading", pages: 0 },
-    held: null,
-  });
   const { fromMs, toMs, zone, day, days } = window;
+  const key = `${fromMs}/${toMs}/${zone}/${generation}`;
+  const [state, setState] = useState<{
+    key: string | null;
+    reading: ActivityReading;
+    held: ActivityAnswer | null;
+  }>({ key: null, reading: { state: "reading", pages: 0 }, held: null });
   useEffect(() => {
     const abort = new AbortController();
     const target: ActivityWindow = { fromMs, toMs, zone, day, days };
+    const mine = `${fromMs}/${toMs}/${zone}/${generation}`;
     setState((s) => ({
+      key: mine,
       reading: { state: "reading", pages: 0 },
-      held:
-        s.held && s.held.window.fromMs === fromMs && s.held.window.toMs === toMs ? s.held : null,
+      held: s.held && sameWindow(s.held.window, target) ? s.held : null,
     }));
     load(target, abort.signal, (pages) =>
-      setState((s) => ({ ...s, reading: { state: "reading", pages } })),
+      setState((s) => (s.key === mine ? { ...s, reading: { state: "reading", pages } } : s)),
     ).then(
       (answer) =>
-        !abort.signal.aborted && setState({ reading: { state: "ready", answer }, held: answer }),
+        !abort.signal.aborted &&
+        setState({ key: mine, reading: { state: "ready", answer }, held: answer }),
       (error: unknown) => {
         if (abort.signal.aborted) return;
         const refusal =
           error instanceof Refusal
             ? error
             : new Refusal(0, null, error instanceof Error ? error.message : String(error));
-        setState((s) => ({
-          ...s,
+        setState({
+          key: mine,
           reading: {
             state: "refused",
             status: refusal.status,
             problem: refusal.problem,
             message: refusal.message,
           },
-        }));
+          held: null,
+        });
       },
     );
     return () => abort.abort();
   }, [fromMs, toMs, zone, day, days, generation]);
-  return state;
+  if (state.key === key) return { reading: state.reading, held: state.held };
+  return {
+    reading: { state: "reading", pages: 0 },
+    held: state.held && sameWindow(state.held.window, window) ? state.held : null,
+  };
 }

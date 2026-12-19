@@ -8,12 +8,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { Empty } from "@pe/ui/write";
 import {
   clockIn,
+  documentName,
   isoUtc,
-  LANE_WORDS,
+  LANE_TITLES,
   LANES,
   lengthOf,
   markOf,
   offsetIn,
+  repeatedAt,
   ticksOf,
   timeOrder,
   tracksOf,
@@ -31,19 +33,35 @@ const BUCKET_PX = 3;
 
 type Row =
   | { kind: "track"; track: Track; laneStart: boolean }
-  | { kind: "empty"; lane: Lane; says: string; laneStart: true };
+  | { kind: "empty"; lane: Lane; says: string; laneStart: true }
+  | { kind: "note"; lane: Lane; says: string; laneStart: false };
 
-function rowsOf(marks: readonly Mark[], answer: ActivityAnswer): Row[] {
-  const tracks = tracksOf(marks);
+function rowsOf(marks: readonly Mark[], answer: ActivityAnswer, window: ActivityWindow): Row[] {
+  const tracks = tracksOf(marks, window);
   return LANES.flatMap((lane): Row[] => {
     const mine = tracks.filter((t) => t.lane === lane);
-    if (mine.length) return mine.map((track, i) => ({ kind: "track", track, laneStart: i === 0 }));
+    // Pea's receipts are moments; how long a run lasted is a separate limit, said even beside them.
+    const runs = lane === "pea" && answer.coverage.peaRuns === "unavailable";
+    if (mine.length)
+      return [
+        ...mine.map((track, i): Row => ({ kind: "track", track, laneStart: i === 0 })),
+        ...(runs
+          ? [
+              {
+                kind: "note",
+                lane,
+                says: "How long Pea ran is not recorded",
+                laneStart: false,
+              } as const,
+            ]
+          : []),
+      ];
     const says =
       lane === "resources"
-        ? "Not recorded: no resource readings reach this read"
-        : lane === "pea" && answer.coverage.peaRuns === "unavailable"
-          ? "No receipts here; Pea run spans are unavailable to this read"
-          : "Nothing observed in this window";
+        ? "Memory, CPU and storage are not recorded yet"
+        : runs
+          ? "No Pea actions here. How long Pea ran is not recorded"
+          : "Nothing recorded in this window";
     return [{ kind: "empty", lane, says, laneStart: true }];
   });
 }
@@ -101,7 +119,15 @@ export function Band({ window, answer, selected, select }: BandProps) {
   );
   const ordered = useMemo(() => timeOrder(marks), [marks]);
   const byId = useMemo(() => new Map(marks.map((m) => [m.id, m])), [marks]);
-  const rows = useMemo(() => rowsOf(marks, answer), [marks, answer]);
+  const rows = useMemo(() => rowsOf(marks, answer, window), [marks, answer, window]);
+  const trackTitle = useMemo(() => {
+    const titles = new Map(
+      rows.flatMap((r) =>
+        r.kind === "track" ? [[`${r.track.lane}/${r.track.name}`, r.track.title]] : [],
+      ),
+    );
+    return (m: Mark) => titles.get(`${m.lane}/${m.track}`) ?? m.track;
+  }, [rows]);
   const selection = selected ? (byId.get(selected) ?? null) : null;
   const coincident = useMemo(
     () => new Set(selection ? coincidentOf(marks, selection).map((m) => m.id) : []),
@@ -111,12 +137,15 @@ export function Band({ window, answer, selected, select }: BandProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const [viewPx, setViewPx] = useState(800);
+  const [scrollX, setScrollX] = useState(0);
+  /** One monospace character's width, measured, so tick labels thin out before they collide. */
+  const [charPx, setCharPx] = useState(7.2);
+  const ruler = useRef<HTMLSpanElement>(null);
   const [zoom, setZoom] = useState(1);
-  const [cursor, setCursor] = useState<{
-    ms: number;
-    label: string | null;
-    scrollLeft: number;
-  } | null>(null);
+  /** The pointer's time, what it is over, and where it sits in the visible viewport. */
+  const [cursor, setCursor] = useState<{ ms: number; label: string | null; viewX: number } | null>(
+    null,
+  );
   const pending = useRef<{ ms: number; left: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -127,6 +156,8 @@ export function Band({ window, answer, selected, select }: BandProps) {
       if (width > 0) setViewPx(width);
     });
     observer.observe(el);
+    const width = ruler.current?.getBoundingClientRect().width;
+    if (width) setCharPx(width / 10);
     return () => observer.disconnect();
   }, []);
 
@@ -134,10 +165,23 @@ export function Band({ window, answer, selected, select }: BandProps) {
   const trackPx = Math.min(MAX_TRACK_PX, Math.max(viewPx, viewPx * zoom));
   const pxPerMs = trackPx / span;
   const x = (ms: number) => (ms - window.fromMs) * pxPerMs;
-  const ticks = useMemo(
-    () => ticksOf(window.fromMs, window.toMs, window.zone, pxPerMs),
-    [window, pxPerMs],
+  // Ticks for the visible stretch and a viewport either side, never the whole window at depth.
+  const seenFrom = Math.max(
+    window.fromMs,
+    Math.floor(window.fromMs + (scrollX - viewPx) / pxPerMs),
   );
+  const seenTo = Math.min(window.toMs, Math.ceil(window.fromMs + (scrollX + 2 * viewPx) / pxPerMs));
+  const ticks = useMemo(() => {
+    const all = ticksOf(seenFrom, seenTo, window.zone, pxPerMs);
+    // Every tick keeps its grid line; a label shows only where it clears the last shown one.
+    let clear = -Infinity;
+    return all.map((t) => {
+      const at = (t.ms - window.fromMs) * pxPerMs;
+      const shown = at >= clear;
+      if (shown) clear = at + t.label.length * charPx + 14;
+      return { ...t, shown };
+    });
+  }, [seenFrom, seenTo, window, pxPerMs, charPx]);
 
   // Keep the time under the pointer (or the view's middle) where it was across a zoom.
   useLayoutEffect(() => {
@@ -272,7 +316,7 @@ export function Band({ window, answer, selected, select }: BandProps) {
           +
         </button>
         <span className="text-ink-mute">
-          Ctrl + wheel zooms · ← → step through observations · Esc clears
+          Ctrl + wheel zooms · ← → step through what was recorded · Esc clears
         </span>
       </div>
       <div
@@ -285,20 +329,26 @@ export function Band({ window, answer, selected, select }: BandProps) {
         onKeyDown={onKey}
       >
         <div data-band="labels">
-          <div data-band="label" className="text-ink-mute">
-            {window.zone} ({offsetIn(window.fromMs, window.zone)})
+          <div data-band="label" className="text-ink-mute" data-axis-zone>
+            {/* Offsets lead: a narrow column cuts the zone name, which the bounds line repeats. */}
+            {offsetIn(window.fromMs, window.zone)}
+            {offsetIn(window.toMs - 1, window.zone) !== offsetIn(window.fromMs, window.zone)
+              ? ` → ${offsetIn(window.toMs - 1, window.zone)}`
+              : ""}{" "}
+            · {window.zone}
           </div>
           {rows.map((row) => {
             const lane = row.kind === "track" ? row.track.lane : row.lane;
-            const name = row.kind === "track" ? row.track.name : "";
+            const name = row.kind === "track" ? row.track.name : row.kind;
+            const title = row.kind === "track" ? row.track.title : "";
             return (
               <div
                 key={`${lane}/${name}`}
                 data-band="label"
                 data-lane-start={row.laneStart || undefined}
               >
-                {row.laneStart && <b>{LANE_WORDS[lane].title}</b>}
-                <span className="truncate">{name}</span>
+                {row.laneStart && <b>{LANE_TITLES[lane]}</b>}
+                <span className="truncate">{title}</span>
               </div>
             );
           })}
@@ -308,32 +358,50 @@ export function Band({ window, answer, selected, select }: BandProps) {
           data-band="scroll"
           onPointerMove={(e) => {
             const el = scroller.current!;
-            const left = e.clientX - el.getBoundingClientRect().left + el.scrollLeft;
-            const ms = window.fromMs + left / pxPerMs;
+            const viewX = e.clientX - el.getBoundingClientRect().left;
+            // Temporal takes whole milliseconds; a pointer between pixels lands between them.
+            const ms = Math.min(
+              window.toMs - 1,
+              Math.max(
+                window.fromMs,
+                Math.round(window.fromMs + (viewX + el.scrollLeft) / pxPerMs),
+              ),
+            );
             const hit = (e.target as HTMLElement).closest<HTMLElement>("[data-mark-id]");
             const mark = hit ? byId.get(hit.dataset.markId!) : undefined;
-            setCursor({ ms, label: mark?.label ?? null, scrollLeft: el.scrollLeft });
+            setCursor({ ms, label: mark?.label ?? null, viewX });
           }}
           onPointerLeave={() => setCursor(null)}
+          // The readout is placed in the visible viewport; a scroll moves time under a still pointer.
+          onScroll={(e) => {
+            setCursor(null);
+            setScrollX(e.currentTarget.scrollLeft);
+          }}
         >
           <div data-band="track-area" style={{ inlineSize: trackPx }}>
             <div data-band="axis">
-              {ticks.map((t) => (
-                <span key={t.ms}>
-                  <span
-                    data-band="tick-label"
-                    data-day={t.day || undefined}
-                    className="font-mono"
-                    style={{ insetInlineStart: x(t.ms) }}
-                  >
-                    {t.label}
-                  </span>
-                </span>
-              ))}
+              {ticks.map(
+                (t) =>
+                  t.shown && (
+                    <span
+                      key={t.ms}
+                      data-band="tick-label"
+                      data-day={t.day || undefined}
+                      className="font-mono"
+                      style={{ insetInlineStart: x(t.ms) }}
+                    >
+                      {t.label}
+                    </span>
+                  ),
+              )}
             </div>
             {rows.map((row) =>
               row.kind === "empty" ? (
                 <div key={row.lane} data-band="track" data-lane-start data-empty-lane={row.lane}>
+                  <span data-band="note">{row.says}</span>
+                </div>
+              ) : row.kind === "note" ? (
+                <div key={`${row.lane}/note`} data-band="track" data-lane-note={row.lane}>
                   <span data-band="note">{row.says}</span>
                 </div>
               ) : (
@@ -385,7 +453,7 @@ export function Band({ window, answer, selected, select }: BandProps) {
                 style={{ insetInlineStart: x(observedEnd) }}
               >
                 <span className="font-mono">
-                  observed through {clockIn(observedEnd, window.zone, { seconds: true, day })}
+                  recorded until {clockIn(observedEnd, window.zone, { seconds: true, day })}
                 </span>
               </div>
             )}
@@ -406,35 +474,49 @@ export function Band({ window, answer, selected, select }: BandProps) {
               />
             )}
             {cursor && (
-              <>
-                <span
-                  data-band="cross"
-                  data-cross="cursor"
-                  style={{ insetInlineStart: x(cursor.ms) }}
-                />
-                <span
-                  data-band="readout"
-                  className="font-mono"
-                  style={
-                    x(cursor.ms) - cursor.scrollLeft > viewPx / 2
-                      ? { insetInlineEnd: trackPx - x(cursor.ms) + 4 }
-                      : { insetInlineStart: x(cursor.ms) + 4 }
-                  }
-                >
-                  {clockIn(cursor.ms, window.zone, { seconds: true, day })}
-                  {cursor.label ? ` · ${cursor.label}` : ""}
-                </span>
-              </>
+              <span
+                data-band="cross"
+                data-cross="cursor"
+                style={{ insetInlineStart: x(cursor.ms) }}
+              />
             )}
           </div>
         </div>
+        {/* The pointer's readout has its own row under the lanes, inside the visible viewport and
+            at most half of it wide, so it never covers the axis or runs past either edge. */}
+        <div data-band="label" data-band-foot className="text-ink-mute">
+          Pointer
+        </div>
+        <div data-band="foot">
+          {cursor ? (
+            <span
+              data-band="readout"
+              className="font-mono"
+              style={
+                cursor.viewX > viewPx / 2
+                  ? { insetInlineEnd: viewPx - cursor.viewX + 4 }
+                  : { insetInlineStart: cursor.viewX + 4 }
+              }
+            >
+              {clockIn(cursor.ms, window.zone, { seconds: true, day })}
+              {repeatedAt(cursor.ms, window.zone) ? ` ${offsetIn(cursor.ms, window.zone)}` : ""}
+              {cursor.label ? ` · ${cursor.label}` : ""}
+            </span>
+          ) : (
+            <span data-band="note">Point at the band to read the time</span>
+          )}
+        </div>
       </div>
+      <span ref={ruler} data-band="ruler" className="font-mono" aria-hidden>
+        0000000000
+      </span>
       <Legend />
       {selection ? (
         <Inspector
           mark={selection}
           window={window}
           coincident={marks.filter((m) => coincident.has(m.id))}
+          trackTitle={trackTitle}
           group={rows.flatMap((r) =>
             r.kind === "track" && r.track.marks.includes(selection)
               ? (drawnOf(r.track, x).find((d) => d.members.includes(selection))?.members ?? [])
@@ -444,7 +526,8 @@ export function Band({ window, answer, selected, select }: BandProps) {
         />
       ) : (
         <p className="text-ink-2" data-inspector="none">
-          Select a mark, or focus the band and press → to step through {marks.length} observations.
+          Select a mark to see what was recorded, or focus the band and press → to step through all{" "}
+          {marks.length}.
         </p>
       )}
     </div>
@@ -512,17 +595,15 @@ function Legend() {
   );
   return (
     <div data-activity="legend" className="flex flex-wrap gap-x-4 gap-y-1 text-ink-2">
+      <span>{sample({ "data-kind": "span", "data-mark-tone": "attention" })} app in front</span>
       <span>
-        {sample({ "data-kind": "span", "data-mark-tone": "attention" })} attention, the app in front
+        {sample({ "data-kind": "span", "data-mark-tone": "excluded" })} idle or locked, not counted
       </span>
       <span>
-        {sample({ "data-kind": "span", "data-mark-tone": "excluded" })} idle or locked, excluded
+        {sample({ "data-kind": "span", "data-mark-tone": "unknown" })} unknown, nothing recorded
       </span>
       <span>
-        {sample({ "data-kind": "span", "data-mark-tone": "unknown" })} unknown, no evidence
-      </span>
-      <span>
-        {sample({ "data-kind": "span", "data-mark-tone": "conflict" })} conflict, two apps claimed
+        {sample({ "data-kind": "span", "data-mark-tone": "conflict" })} conflict, records disagree
       </span>
       <span>
         {sample(
@@ -531,16 +612,15 @@ function Legend() {
         )}{" "}
         end not recorded
       </span>
-      <span>{point({ "data-lane": "model" })} a point, never a duration</span>
+      <span>{point({ "data-lane": "model" })} a moment, not a duration</span>
       <span>
-        {point({ "data-kind": "sync", "data-lane": "model" })} synchronize: a point whose line
-        crosses every lane
+        {point({ "data-kind": "sync", "data-lane": "model" })} synchronize, drawn across every lane
       </span>
       <span>
         <i>
           <span data-band="unobserved" style={{ insetInlineStart: 4 }} />
         </i>{" "}
-        not observed yet
+        not recorded yet
       </span>
     </div>
   );
@@ -550,65 +630,94 @@ function Legend() {
 
 type Fact = readonly [string, ReactNode, "mono"?];
 
-const CAVEATS: Partial<Record<ActivityRow["source"], string>> = {
-  tray: "As the Tray recorded it. Foreground says which app was in front, never that work happened.",
-  attention:
-    "The Host's partition of observed time. Only these intervals add up; foreground is supported attention, not proof of work.",
-  revit: "A focus point. It cannot assign time to a model.",
-  document: "Lifecycle as observed. A first sighting is not the physical opening time.",
-  save: "A save point. It proves no duration.",
-  work: "A Work revision point. It proves no duration.",
-  action: "A receipt proves an action, never how long a Pea run lasted.",
-  "document-read": "A receipt proves a read, never how long a Pea run lasted.",
-  machine: "Process events prove no person's time.",
-  sync: "Joined once by its UUID at Revit time. The capture outcome does not prove the picture is still available.",
+/** What a selected observation can and cannot say, in the person's words. */
+function caveatOf(row: ActivityRow): string {
+  switch (row.source) {
+    case "tray":
+      return "As the Tray recorded it. In front means the app had the screen, not that work happened.";
+    case "attention":
+      return "Recorded time, split so no moment counts twice. Only these intervals add up to the totals. In front means the app had the screen, not that work happened.";
+    case "revit":
+      return "A moment Revit reported focus. It does not give time to a model.";
+    case "document":
+      return "When this computer saw it. Seen open is the first sighting, not necessarily when the file was opened.";
+    case "save":
+      return "A moment the model was saved. It does not measure time spent.";
+    case "work":
+      return "A moment the Work changed. It does not measure time spent.";
+    case "action":
+      return row.run
+        ? "Pea did this during a recorded run. How long Pea ran is not recorded."
+        : "Who did this is not recorded: a person, Pea, a page or another tool. It is a moment, not a duration.";
+    case "document-read":
+      return "Pea read this model during a recorded run. How long Pea ran is not recorded.";
+    case "machine":
+      return "An event on this computer. It does not measure anyone's time.";
+    case "sync":
+      return "A moment Revit finished synchronizing, not a duration. A picture taken then may since have been removed.";
+  }
+}
+
+const SYNC_PICTURE: Record<Extract<ActivityRow, { source: "sync" }>["captureOutcome"], string> = {
+  captured: "Taken",
+  "no-change": "Not needed: nothing changed",
+  skipped: "Not taken",
+  failed: "Failed",
+  unworkshared: "Not taken: the model is not workshared",
 };
 
-function factsOf(mark: Mark, window: ActivityWindow): Fact[] {
+/** Plain facts first; record identities (ids, sequences, process numbers) under Record details. */
+function factsOf(mark: Mark, window: ActivityWindow, track: string) {
   const zone = window.zone;
   const at = (ms: number) => (
     <>
       {clockIn(ms, zone, { seconds: true, day: window.day })}{" "}
-      <span className="text-ink-mute">
-        {offsetIn(ms, zone)} · {isoUtc(ms)}
-      </span>
+      <span className="text-ink-mute">{offsetIn(ms, zone)}</span>
     </>
   );
   const r = mark.row;
-  const facts: Fact[] = [["Lane", `${LANE_WORDS[mark.lane].title} · ${mark.track}`]];
+  const facts: Fact[] = [["Lane", `${LANE_TITLES[mark.lane]} · ${track}`]];
+  const record: Fact[] = [];
   if (r.source === "tray" || r.source === "attention") {
-    facts.push(["Began", at(r.at), "mono"], ["Evidence through", at(r.through), "mono"]);
+    facts.push(["Began", at(r.at), "mono"], ["Recorded until", at(r.through), "mono"]);
     if (r.source === "tray")
       facts.push([
         "End",
         r.end === "ended"
           ? "Ended as recorded"
-          : "Unknown: the source cannot say when it ended; nothing is assumed after the evidence",
+          : "Unknown: the Tray cannot say when it ended, and nothing is assumed after the last record",
       ]);
     if (mark.from !== r.at || mark.to !== r.through)
       facts.push([
-        "Drawn in this window",
+        "Shown in this window",
         `${clockIn(mark.from, zone, { seconds: true, day: window.day })} to ${clockIn(mark.to, zone, { seconds: true, day: window.day })}`,
         "mono",
       ]);
     facts.push([
-      r.source === "tray" && r.end === "unknown" ? "Observed at least" : "Observed length",
+      r.source === "tray" && r.end === "unknown" ? "Recorded at least" : "Recorded length",
       lengthOf(r.through - r.at),
       "mono",
     ]);
-    if (r.source === "tray") facts.push(["Session", r.session, "mono"], ["Row", r.id, "mono"]);
-    if (r.event.kind === "foreground")
-      facts.push([
+    if (r.event.kind === "foreground") {
+      facts.push(["App", r.event.app]);
+      record.push([
         "Process",
         `${r.event.app} · pid ${r.event.pid} · started ${isoUtc(r.event.processStartMs)}`,
         "mono",
       ]);
+    }
+    if (r.source === "tray") record.push(["Session", r.session, "mono"], ["Record", r.id, "mono"]);
   } else {
     facts.push(["At", at(r.at), "mono"]);
   }
+  record.unshift(["UTC", isoUtc(r.at), "mono"]);
   switch (r.source) {
     case "revit":
       facts.push(
+        ["Model", documentName(String(r.target.key))],
+        ["What", r.event.kind === "view" ? `View ${r.event.viewId}` : "Became the active model"],
+      );
+      record.push(
         ["Document", String(r.target.key), "mono"],
         [
           "Opening",
@@ -616,75 +725,78 @@ function factsOf(mark: Mark, window: ActivityWindow): Fact[] {
           "mono",
         ],
         ["Process", `pid ${r.pid} · started ${isoUtc(r.processStartMs)}`, "mono"],
-        ["Event", r.event.kind === "view" ? `view ${r.event.viewId}` : "active document", "mono"],
-        ["Row", r.id, "mono"],
+        ["Record", r.id, "mono"],
       );
       break;
     case "document":
-      facts.push(
-        ["Action", r.action, "mono"],
+      facts.push(["Model", documentName(String(r.document))]);
+      if (r.action === "document-moved" && r.next !== null)
+        facts.push(["Moved to", documentName(String(r.next))]);
+      if (r.action === "document-closed" && r.next === null)
+        facts.push(["Closed", "Confirmed by Revit"]);
+      record.push(
         ["Document", String(r.document), "mono"],
-        [
-          "Next",
-          r.next === null
-            ? r.action === "document-closed"
-              ? "closed (tracker confirmed)"
-              : "none"
-            : String(r.next),
-          "mono",
-        ],
-        ["Lifetime", r.lifetime.join(" / "), "mono"],
-        ["Host sequence", String(r.seq), "mono"],
+        ["Opening", r.lifetime.join(" / "), "mono"],
+        ["Sequence", String(r.seq), "mono"],
       );
       break;
     case "save":
-      facts.push(
+      facts.push(["Model", documentName(String(r.document))], ["Save As", r.saveAs ? "Yes" : "No"]);
+      record.push(
         ["Document", String(r.document), "mono"],
         ["Opening", `${r.fence.incarnationId} / ${r.fence.openId}`, "mono"],
-        ["Save As", r.saveAs ? "yes" : "no"],
-        ["Host sequence", String(r.seq), "mono"],
+        ["Sequence", String(r.seq), "mono"],
       );
       break;
     case "work":
-      facts.push(
-        ["Work", JSON.stringify(r.key), "mono"],
-        ["Revision", String(r.revision), "mono"],
-        ["Host sequence", String(r.seq), "mono"],
-      );
+      facts.push(["Tool", r.key.route], ["Revision", String(r.revision)]);
+      record.push(["Work", JSON.stringify(r.key), "mono"], ["Sequence", String(r.seq), "mono"]);
       break;
     case "action":
     case "document-read":
-      facts.push(
+      facts.push(["By", r.run ? "Pea" : "Not recorded"]);
+      if (r.source === "action") {
+        facts.push(["Outcome", r.state]);
+        if (r.document !== null) facts.push(["Model", documentName(String(r.document))]);
+      } else facts.push(["Model", documentName(String(r.target.key))]);
+      record.push(
         ["Receipt", `${r.id} · revision ${r.revision}`, "mono"],
-        ["Run", r.run ? `${r.run.thread} / ${r.run.turn}` : "not recorded", "mono"],
-        ...(r.source === "action"
-          ? ([
-              ["State", r.state, "mono"],
-              ["Document", r.document === null ? "none" : String(r.document), "mono"],
-            ] as Fact[])
-          : ([["Document", String(r.target.key), "mono"]] as Fact[])),
-        ["Host sequence", String(r.seq), "mono"],
+        ["Run", r.run ? `${r.run.thread} / ${r.run.turn}` : "none", "mono"],
+        ["Sequence", String(r.seq), "mono"],
       );
       break;
     case "machine":
-      facts.push(
+      if (r.exitCode !== null) facts.push(["Exit code", String(r.exitCode), "mono"]);
+      record.push(
         ["Event", r.event, "mono"],
-        ["Exit code", r.exitCode === null ? "none" : String(r.exitCode), "mono"],
         ["Process session", r.processSessionId ?? "none", "mono"],
         ["Receipt", `${r.id} · revision ${r.revision}`, "mono"],
       );
       break;
     case "sync":
       facts.push(
-        ["Synchronize", r.id, "mono"],
-        ["Status", r.status, "mono"],
-        ["Document", String(r.document), "mono"],
+        ["Model", documentName(String(r.document))],
+        ["Outcome", r.status],
         ["Revision", `${r.before.revision} → ${r.after.revision}`, "mono"],
-        ["Capture", r.captureOutcome, "mono"],
+        ["Picture", SYNC_PICTURE[r.captureOutcome]],
       );
+      record.push(["Synchronize", r.id, "mono"], ["Document", String(r.document), "mono"]);
       break;
   }
-  return facts;
+  return { facts, record };
+}
+
+function Facts({ list, ...rest }: { list: readonly Fact[]; "data-record"?: boolean }) {
+  return (
+    <dl className="grid gap-x-3" {...rest}>
+      {list.map(([name, value, face]) => (
+        <div key={name} className="contents">
+          <dt className="text-ink-mute">{name}</dt>
+          <dd className={`wrap-anywhere ${face === "mono" ? "font-mono" : ""}`}>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 function Inspector(p: {
@@ -692,6 +804,7 @@ function Inspector(p: {
   window: ActivityWindow;
   coincident: readonly Mark[];
   group: readonly Mark[];
+  trackTitle: (m: Mark) => string;
   select: (id: string) => void;
 }) {
   const { mark } = p;
@@ -699,18 +812,16 @@ function Inspector(p: {
     const list = p.coincident.filter((m) => m.lane === lane);
     return list.length ? [{ lane, list }] : [];
   });
+  const { facts, record } = factsOf(mark, p.window, p.trackTitle(mark));
   return (
     <section data-inspector={mark.id} aria-label="Selected observation" className="grid gap-2">
       <h3 className="text-title">{mark.label}</h3>
-      <dl className="grid gap-x-3">
-        {factsOf(mark, p.window).map(([name, value, face]) => (
-          <div key={name} className="contents">
-            <dt className="text-ink-mute">{name}</dt>
-            <dd className={`wrap-anywhere ${face === "mono" ? "font-mono" : ""}`}>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="text-ink-2">{CAVEATS[mark.row.source]}</p>
+      <Facts list={facts} />
+      <p className="text-ink-2">{caveatOf(mark.row)}</p>
+      <details data-inspector-record>
+        <summary className="text-ink-2">Record details</summary>
+        <Facts list={record} data-record />
+      </details>
       {p.group.length > 1 && (
         <div data-inspector-group={p.group.length}>
           <p className="text-ink-2">{p.group.length} observations share this spot on the axis:</p>
@@ -749,7 +860,7 @@ function Inspector(p: {
         <ul className="grid gap-0.5">
           {byLane.map(({ lane, list }) => (
             <li key={lane} className="flex flex-wrap items-baseline gap-x-2">
-              <b className="text-ink-2">{LANE_WORDS[lane].title}</b>
+              <b className="text-ink-2">{LANE_TITLES[lane]}</b>
               {list.slice(0, 6).map((m) => (
                 <button
                   key={m.id}
@@ -757,7 +868,7 @@ function Inspector(p: {
                   data-control="quiet"
                   onClick={() => p.select(m.id)}
                 >
-                  {m.track === "Attention" ? m.label : `${m.track}: ${m.label}`}
+                  {m.track === "Attention" ? m.label : `${p.trackTitle(m)}: ${m.label}`}
                 </button>
               ))}
               {list.length > 6 && <span className="text-ink-mute">and {list.length - 6} more</span>}
@@ -771,7 +882,8 @@ function Inspector(p: {
 
 // ---- Window summary --------------------------------------------------------------------------
 
-/** The window's real bounds, the horizon, the Host's own totals and every coverage limit. */
+/** The window's real bounds, the Host's own totals and every limit on what was recorded. The read's
+ *  page count and version stay on data attributes for drives, out of the prose. */
 export function Coverage({ answer, window }: { answer: ActivityAnswer; window: ActivityWindow }) {
   const c = answer.coverage;
   const zone = window.zone;
@@ -780,30 +892,44 @@ export function Coverage({ answer, window }: { answer: ActivityAnswer; window: A
   if (c.truncated)
     notes.push({
       kind: "advisory",
-      text: `Observed through ${clockIn(answer.asOfMs, zone, { seconds: true, day: window.day })}. Later time in this window is not observed yet and is not counted as unknown.`,
+      text: `Recorded until ${clockIn(answer.asOfMs, zone, { seconds: true, day: window.day })}. Later time in this window has not happened or not been recorded yet, and is not counted as unknown.`,
+    });
+  // Tray time is settled only up to its cutoff; the Host leaves the rest of the person's time
+  // unknown up to the horizon, and the band never fills it in.
+  const observedEnd = Math.min(answer.asOfMs, window.toMs);
+  if (c.trayCutoffMs < observedEnd && c.trayCutoffMs > window.fromMs)
+    notes.push({
+      kind: "advisory",
+      text: `Which app was in front is settled until ${clockIn(c.trayCutoffMs, zone, { seconds: true, day: window.day })}. After that it shows as unknown until the Tray records more.`,
     });
   if (c.activity === "evicted")
     notes.push({
       kind: "refused",
-      text: "Older Tray and focus observations were evicted by the 50,000-row cap. Missing past time shows as unknown.",
+      text: "The oldest Tray and Revit focus records were removed to make room. Time they covered shows as unknown.",
     });
   if (c.hostFacts === "gap")
     notes.push({
       kind: "refused",
-      text: "Some Host facts expired before this read, so lifecycle, Work and receipt points may be missing.",
+      text: "Some older model, Work and action records have expired, so moments from that time may be missing.",
     });
   if (c.skippedSyncs > 0)
     notes.push({
       kind: "advisory",
-      text: `${c.skippedSyncs} synchronize records in the whole store could not be placed. This is not a count of syncs lost in this window.`,
+      text: `${c.skippedSyncs} synchronize record${c.skippedSyncs > 1 ? "s" : ""} could not be dated and ${c.skippedSyncs > 1 ? "are" : "is"} left out. ${c.skippedSyncs > 1 ? "They" : "It"} may belong to any day, not necessarily this one.`,
     });
   if (answer.restarts > 0)
     notes.push({
       kind: "advisory",
-      text: `The evidence changed while it was being read; the band restarted ${answer.restarts} time${answer.restarts > 1 ? "s" : ""} and shows one consistent version.`,
+      text: "New records arrived while this was read, so it was read again from the start. Everything shown comes from one moment.",
     });
   return (
-    <div data-activity="coverage" className="grid gap-1">
+    <div
+      data-activity="coverage"
+      data-answer-window={`${answer.window.fromMs}-${answer.window.toMs}`}
+      data-read-pages={answer.pages}
+      data-read-version={answer.version}
+      className="grid gap-1"
+    >
       <p className="font-mono" data-window-bounds={`${window.fromMs}-${window.toMs}`}>
         {Temporal.Instant.fromEpochMilliseconds(window.fromMs)
           .toZonedDateTimeISO(zone)
@@ -822,7 +948,7 @@ export function Coverage({ answer, window }: { answer: ActivityAnswer; window: A
       </p>
       <dl className="flex flex-wrap gap-x-4 font-mono" data-activity-totals>
         <div className="flex gap-1">
-          <dt className="text-ink-mute">foreground</dt>
+          <dt className="text-ink-mute">app in front</dt>
           <dd data-total="foreground">{lengthOf(c.foregroundMs)}</dd>
         </div>
         <div className="flex gap-1">
@@ -838,15 +964,14 @@ export function Coverage({ answer, window }: { answer: ActivityAnswer; window: A
           <dd data-total="conflict">{lengthOf(c.conflictMs)}</dd>
         </div>
         <div className="flex gap-1">
-          <dt className="text-ink-mute">observations</dt>
+          <dt className="text-ink-mute">records</dt>
           <dd data-total="rows">{c.totalRows}</dd>
         </div>
       </dl>
       <p className="text-ink-mute">
-        Totals come from the Host&apos;s attention partition up to the horizon. Read{" "}
-        {clockIn(answer.readAtMs, zone, { seconds: true, day: window.day })} in {answer.pages} page
-        {answer.pages > 1 ? "s" : ""}, version{" "}
-        <span className="font-mono">{answer.version.slice(0, 12)}</span>.
+        Totals count recorded time only, and no moment twice. Read at{" "}
+        {clockIn(answer.readAtMs, zone, { seconds: true, day: window.day })}; press Refresh for
+        anything newer.
       </p>
       {notes.map((n) => (
         <p

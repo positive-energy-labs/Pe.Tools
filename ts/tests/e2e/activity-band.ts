@@ -1,10 +1,14 @@
 // The activity band as a person drives it. A disposable root holds invented history written by the
-// real recorder writers (ActivityHistory, RevitObservations, HostFacts) and the real sync spool
-// import, closed before boot. The checkout Host with its Vite frontend serves /activity to headless
-// Chromium; every press is trusted CDP input. The page must match the terminal's own paged answer
+// real recorder writers (ActivityHistory, RevitObservations, HostFacts, the receipt writer) and the
+// real sync spool import, closed before boot; a real terminal action reaches the running Host. The
+// checkout Host with its Vite frontend serves /activity to headless Chromium; every press, key and
+// pointer move is trusted CDP input. The page must match the terminal's own paged answer
 // (`pea host call`), page through more than 100 observations, show gaps, exclusions, the unknown
-// end, synchronizes across every lane and the unobserved future, follow day, zone and refresh, and
-// never show the private title. No Revit, Tray, provider or designer data.
+// end, synchronizes across every lane and the not-recorded-yet future, follow day, zone, week and
+// refresh, read the pointer at any zoom and on 23- and 25-hour days, never pair a window with
+// another window's evidence, attribute only run-bound receipts to Pea, keep tick labels apart, keep
+// the selection out of the address and Referer, drop evidence on a refused refresh, render narrow
+// and dark, and never show the private title. No Revit, Tray, provider or designer data.
 //   From ts: pnpm test:browser:activity-band
 //   ACTIVITY_BAND_OUT=<dir> keeps screenshots and the drive log there.
 import assert from "node:assert/strict";
@@ -194,35 +198,44 @@ const syncFailed = spool(spoolRoot, {
   status: "failed",
 });
 await lifetime(dirname(dbFile), importSyncSpool(spoolRoot));
-log(`seeded sessions=3 dense=${DENSE} syncs=${syncOk},${syncFailed}`);
+// A Pea document read bound to its run, by the Host's own receipt writer (no PostHog client).
+const peaRun = JSON.parse(
+  execFileSync(process.execPath, ["--import", "jiti/register", "scripts/activity-pea-seed.ts"], {
+    encoding: "utf8",
+    timeout: 120_000,
+  })
+    .trim()
+    .split("\n")
+    .at(-1)!,
+) as { thread: string; turn: string };
+log(`seeded sessions=3 dense=${DENSE} syncs=${syncOk},${syncFailed} pea-read=${peaRun.turn}`);
 
 // ---- The terminal's own answer, paged -----------------------------------------------------------
 const peaArgs = ["--import", "tsx", "../pea/src/main.ts"];
 const check = (text: string) => assert(!text.includes(title), "title disclosure");
+function hostCall(key: string, request: unknown, name: string) {
+  const file = join(root, `${name}.json`);
+  writeFileSync(file, JSON.stringify(request));
+  const text = execFileSync(
+    process.execPath,
+    [...peaArgs, "host", "call", "--key", key, "--request-file", file],
+    { encoding: "utf8", timeout: 60_000, maxBuffer: 16_000_000 },
+  );
+  check(text);
+  return JSON.parse(text.slice(text.search(/^[{[]/m))) as { value?: unknown };
+}
 function terminalAnswer(fromMs: number, toMs: number) {
   const rows: unknown[] = [];
   let after: unknown;
   let head: ReturnType<typeof shellActivity.data.parse> | undefined;
   let pages = 0;
   do {
-    const req = join(root, `request-${pages}.json`);
-    writeFileSync(
-      req,
-      JSON.stringify({
-        body: { read: shellActivity.key, args: { fromMs, toMs, ...(after ? { after } : {}) } },
-      }),
+    const answer = hostCall(
+      "http:reads.value",
+      { body: { read: shellActivity.key, args: { fromMs, toMs, ...(after ? { after } : {}) } } },
+      `request-${fromMs}-${pages}`,
     );
-    const text = execFileSync(
-      process.execPath,
-      [...peaArgs, "host", "call", "--key", "http:reads.value", "--request-file", req],
-      {
-        encoding: "utf8",
-        timeout: 60_000,
-        maxBuffer: 16_000_000,
-      },
-    );
-    check(text);
-    const page = shellActivity.data.parse(JSON.parse(text.slice(text.search(/^[{[]/m))).value);
+    const page = shellActivity.data.parse(answer.value);
     head ??= page;
     assert.equal(page.version, head.version);
     rows.push(...page.rows);
@@ -234,14 +247,20 @@ function terminalAnswer(fromMs: number, toMs: number) {
 }
 
 // ---- What the page shows ------------------------------------------------------------------------
+type Box = { x: number; y: number; w: number; h: number };
 type Seen = {
   url: string;
   state: string | null;
   zone: string | null;
   bounds: string | null;
+  boundsKey: string | null;
+  answerWindow: string | null;
+  readPages: string | null;
+  readVersion: string | null;
   totals: Record<string, string>;
   tracks: string[];
   emptyLanes: string[];
+  laneNotes: string[];
   marks: number;
   counted: number;
   syncLines: number;
@@ -250,24 +269,52 @@ type Seen = {
   inspectorText: string;
   coincident: string | null;
   notes: string[];
-  pagesText: string;
+  coverageText: string;
+  axisZone: string | null;
+  ticks: { text: string; box: Box }[];
+  view: Box | null;
+  axis: Box | null;
+  foot: Box | null;
+  readout: { text: string; box: Box } | null;
+  faults: string[];
+  band: boolean;
+  overflowX: number;
   html: string;
   alerts: string[];
 };
-const read = async (page: BrowserPage): Promise<Seen> =>
+/** What the page shows now. A pane fault (React caught a throw; the route still says ready) fails
+ *  the drive wherever it appears. */
+const read = async (page: BrowserPage): Promise<Seen> => {
+  const seen = await look(page);
+  assert.deepEqual(seen.faults, [], "the band pane faulted");
+  return seen;
+};
+const look = async (page: BrowserPage): Promise<Seen> =>
   JSON.parse(
     await page.evaluate((): string => {
       const q = (s: string) => document.querySelector<HTMLElement>(s);
       const all = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
+      const box = (e: Element | null) => {
+        if (!e) return null;
+        const r = e.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height };
+      };
       const route = q("[data-activity-route]");
+      const coverage = q("[data-activity=coverage]");
+      const readout = q('[data-band="readout"]');
       return JSON.stringify({
         url: location.href,
         state: route?.getAttribute("data-activity-route") ?? null,
         zone: q("[data-activity=zone]")?.dataset.zone ?? null,
         bounds: q("[data-window-bounds]")?.innerText ?? null,
+        boundsKey: q("[data-window-bounds]")?.dataset.windowBounds ?? null,
+        answerWindow: coverage?.dataset.answerWindow ?? null,
+        readPages: coverage?.dataset.readPages ?? null,
+        readVersion: coverage?.dataset.readVersion ?? null,
         totals: Object.fromEntries(all("[data-total]").map((e) => [e.dataset.total, e.innerText])),
         tracks: all("[data-track]").map((e) => e.dataset.track),
         emptyLanes: all("[data-empty-lane]").map((e) => e.dataset.emptyLane),
+        laneNotes: all("[data-lane-note]").map((e) => e.dataset.laneNote),
         marks: all("[data-mark-id]").length,
         counted: all("[data-mark-id]").reduce((n, e) => n + Number(e.dataset.markCount ?? 1), 0),
         syncLines: all('[data-band="track-area"] [data-cross="sync"]').length,
@@ -276,7 +323,16 @@ const read = async (page: BrowserPage): Promise<Seen> =>
         inspectorText: q("[data-inspector]")?.innerText ?? "",
         coincident: q("[data-inspector-coincident]")?.dataset.inspectorCoincident ?? null,
         notes: all("[data-coverage-note]").map((e) => e.innerText),
-        pagesText: q("[data-activity=coverage]")?.innerText ?? "",
+        coverageText: coverage?.innerText ?? "",
+        axisZone: q("[data-axis-zone]")?.innerText ?? null,
+        ticks: all('[data-band="tick-label"]').map((e) => ({ text: e.innerText, box: box(e) })),
+        view: box(q('[data-band="scroll"]')),
+        axis: box(q('[data-band="axis"]')),
+        foot: box(q('[data-band="foot"]')),
+        readout: readout ? { text: readout.innerText, box: box(readout) } : null,
+        faults: all('[data-teach="band"] [role="alert"]').map((e) => e.innerText),
+        band: !!q('[data-band="frame"]'),
+        overflowX: document.scrollingElement!.scrollWidth - innerWidth,
         html: document.documentElement.outerHTML,
         alerts: all('[role="alert"]').map((e) => e.innerText),
       });
@@ -302,6 +358,28 @@ const lengthOf = (ms: number) => {
   if (m < 60) return `${m} min ${String(s % 60).padStart(2, "0")} s`;
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 };
+/** Visible tick labels inside the band's viewport never touch one another. */
+function labelsApart(s: Seen, what: string) {
+  const view = s.view!;
+  const seen = s.ticks
+    .filter((t) => t.box.x + t.box.w > view.x && t.box.x < view.x + view.w)
+    .sort((a, b) => a.box.x - b.box.x);
+  for (let i = 1; i < seen.length; i++)
+    assert(
+      seen[i - 1]!.box.x + seen[i - 1]!.box.w <= seen[i]!.box.x,
+      `${what}: "${seen[i - 1]!.text}" overlaps "${seen[i]!.text}"`,
+    );
+  return seen.map((t) => t.text);
+}
+/** The readout sits in its own row inside the visible viewport, clear of the axis labels. */
+function readoutFits(s: Seen, what: string) {
+  assert(s.readout && s.foot && s.view && s.axis, `${what}: a readout`);
+  const r = s.readout.box;
+  assert(r.x >= s.view.x - 0.5 && r.x + r.w <= s.view.x + s.view.w + 0.5, `${what}: inside`);
+  assert(r.y >= s.foot.y - 0.5 && r.y + r.h <= s.foot.y + s.foot.h + 0.5, `${what}: own row`);
+  assert(r.y >= s.axis.y + s.axis.h, `${what}: below the axis`);
+  return s.readout.text;
+}
 
 // The checkout Host with its Vite frontend, as a developer runs it.
 const host = spawn(process.execPath, checkoutHostArgs(false), {
@@ -325,12 +403,19 @@ async function openPage(home: string) {
   const page = await browser.page();
   await page.send("Page.enable");
   await page.send("Runtime.enable");
+  await page.send("Network.enable");
   const errors: string[] = [];
+  const referers: string[] = [];
   page.subscribe(({ method, params }) => {
     if (method === "Runtime.exceptionThrown")
       errors.push(JSON.stringify((params as { exceptionDetails?: unknown }).exceptionDetails));
+    if (method === "Network.requestWillBeSent") {
+      const { request } = params as { request: { url: string; headers: Record<string, string> } };
+      const referer = request.headers.Referer ?? request.headers.referer;
+      if (referer) referers.push(`${request.url} <- ${referer}`);
+    }
   });
-  return { browser, page, errors };
+  return { browser, page, errors, referers };
 }
 let browser: Awaited<ReturnType<typeof openPage>>["browser"] | undefined;
 let failed = true;
@@ -339,16 +424,42 @@ try {
   const opened = await openPage(join(root, "chromium"));
   browser = opened.browser;
   const page = opened.page;
-  await page.send("Emulation.setDeviceMetricsOverride", {
-    width: 1600,
-    height: 1000,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  const viewport = (width: number) =>
+    page.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+  await viewport(1600);
   const g = gestures(page as never);
   const press = async (target: Parameters<typeof g.click>[0]) => {
     const r = await g.click(target);
     assert.equal(r.outcome, "done", `press ${JSON.stringify(target)}: ${JSON.stringify(r)}`);
+  };
+  const key = async (spec: string) => assert.equal((await g.press(spec)).outcome, "done", spec);
+  const move = (x: number, y: number) =>
+    page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  const open = async (query: string, what: string, also?: (s: Seen) => boolean) => {
+    await page.send("Page.navigate", { url: `${origin}/activity?${query}` });
+    return ready(page, what, also);
+  };
+  /** Scroll the band's own viewport (setup only; every assertion reads what renders after). */
+  const scrollBand = (to: "end" | number) =>
+    page.evaluate((where: "end" | number): number => {
+      const el = document.querySelector<HTMLElement>('[data-band="scroll"]')!;
+      el.scrollLeft = where === "end" ? el.scrollWidth : where;
+      return el.scrollLeft;
+    }, to);
+  /** Point at `x` px into the band viewport over the first track; return the readout. */
+  const pointAt = async (dx: number, what: string) => {
+    const view = (await g.locate('[data-band="scroll"]'))!;
+    await move(view.x + dx, view.y + 30);
+    const s = await until(what, async () => {
+      const r = await read(page);
+      return r.readout && r.band ? r : false;
+    });
+    return { seen: s, text: readoutFits(s, what) };
   };
 
   // 1. The seeded day in Tokyo: the band equals the terminal's paged answer.
@@ -360,10 +471,7 @@ try {
   );
   assert(expected.pages >= 3, "more than two pages");
   assert.equal(expected.coverage.truncated, false);
-  await page.send("Page.navigate", {
-    url: `${origin}/activity?day=${DAY}&zone=${encodeURIComponent(ZONE)}`,
-  });
-  let seen = await ready(page, "the seeded day");
+  let seen = await open(`day=${DAY}&zone=${encodeURIComponent(ZONE)}`, "the seeded day");
   check(seen.html);
   log(
     `page totals=${JSON.stringify(seen.totals)} tracks=${JSON.stringify(seen.tracks)} empty=${JSON.stringify(seen.emptyLanes)} marks=${seen.marks} counted=${seen.counted} syncLines=${seen.syncLines}`,
@@ -378,10 +486,9 @@ try {
   assert.equal(seen.totals.excluded, lengthOf(expected.coverage.excludedMs));
   assert.equal(seen.totals.unknown, lengthOf(expected.coverage.unknownMs));
   assert.equal(seen.counted, expected.rows.length, "every observation is drawn once");
-  assert.match(
-    seen.pagesText,
-    new RegExp(`in ${expected.pages} pages, version ${expected.version.slice(0, 12)}`),
-  );
+  assert.equal(seen.readPages, String(expected.pages));
+  assert.equal(seen.readVersion, expected.version);
+  assert.doesNotMatch(seen.coverageText, /Host|partition|version|pages?\b/, "plain coverage copy");
   assert.equal(seen.syncLines, 2);
   assert.equal(seen.unobserved, null, "a finished past day has no unobserved tail");
   for (const track of [
@@ -393,21 +500,20 @@ try {
   ])
     assert(seen.tracks.includes(track), track);
   assert.equal(seen.tracks.filter((t) => t.startsWith("person/Tray session")).length, 2);
+  assert.match(seen.html, /Tray from 10:00/, "a Tray session is named by when it began");
   assert.deepEqual(seen.emptyLanes, ["work", "pea", "machine", "resources"]);
+  log(`day ticks ${JSON.stringify(labelsApart(seen, "day"))}`);
   await shot(page, "01-day.png");
 
-  // 2. Keyboard travel: focus the band, step through time; the URL keeps the selection.
+  // 2. Keyboard travel: focus the band and step through time. The selection is route state only.
   await press({ role: "group", name: "Activity band" });
-  for (let i = 0; i < 3; i++) assert.equal((await g.press("ArrowRight")).outcome, "done");
+  for (let i = 0; i < 3; i++) await key("ArrowRight");
   seen = await until("a selected mark", async () => {
     const s = await read(page);
-    return s.inspector &&
-      s.inspector !== "none" &&
-      new URL(s.url).searchParams.get("mark") === s.inspector
-      ? s
-      : false;
+    return s.inspector && s.inspector !== "none" ? s : false;
   });
-  log(`keyboard selection ${seen.inspector}`);
+  assert(!new URL(seen.url).searchParams.has("mark"), "the selection stays out of the address");
+  log(`keyboard selection ${seen.inspector} url=${seen.url}`);
 
   // 3. The Mail session's end is unknown, the Tray says so, and nothing is assumed after it.
   await press('[data-mark-id][data-source="tray"][data-end="unknown"]');
@@ -415,19 +521,31 @@ try {
     const s = await read(page);
     return s.inspector?.startsWith("tray:") ? s : false;
   });
-  assert.match(seen.inspectorText, /Unknown: the source cannot say when it ended/);
+  assert.match(seen.inspectorText, /Unknown: the Tray cannot say when it ended/);
   assert.match(seen.inspectorText, /Mail/);
   await shot(page, "02-unknown-end.png");
 
-  // 4. A synchronize crosses every lane; selecting it lists what else was on record then.
+  // 4. A synchronize crosses every lane; selecting it lists what else was on record then. Its
+  //    UUID is a record detail; the pointer's readout over it stays in its own row.
   await press('[data-mark-id^="sync:"][data-mark-tone="quiet"]');
   seen = await until("the sync", async () => {
     const s = await read(page);
     return s.inspector === `sync:${syncOk}` ? s : false;
   });
-  assert.match(seen.inspectorText, new RegExp(syncOk));
+  assert.doesNotMatch(seen.inspectorText, new RegExp(syncOk), "the UUID waits in Record details");
   assert.match(seen.inspectorText, /Also on record at this moment:[\s\S]*Person/);
-  log(`sync ${syncOk} coincident=${seen.coincident}`);
+  await press("[data-inspector-record] summary");
+  seen = await until("record details", async () => {
+    const s = await read(page);
+    return new RegExp(syncOk).test(s.inspectorText) ? s : false;
+  });
+  const syncBox = (await g.locate(`[data-mark-id="sync:${syncOk}"]`))!;
+  await move(syncBox.x + syncBox.width / 2, syncBox.y + syncBox.height / 2);
+  seen = await until("the sync readout", async () => {
+    const s = await read(page);
+    return s.readout?.text.includes("Synchronize succeeded") ? s : false;
+  });
+  log(`sync ${syncOk} coincident=${seen.coincident} readout="${readoutFits(seen, "sync")}"`);
   await shot(page, "03-sync.png");
 
   // 5. The dense run of 250 view switches folds into one mark that lists them; → reaches each.
@@ -439,9 +557,10 @@ try {
   assert.match(seen.inspectorText, /\d+ observations share this spot on the axis/);
   await shot(page, "04-dense.png");
 
-  // 6. Zoom in with trusted Ctrl + wheel over the band, then fit again.
-  const box = await g.locate('[data-band="scroll"]');
-  assert(box);
+  // 6. Zoom in with trusted Ctrl + wheel over the band, then move the pointer 13 px into the track:
+  //    a fractional instant once replaced the band with a fault. The readout, band and a later
+  //    selection all keep working.
+  const box = (await g.locate('[data-band="scroll"]'))!;
   await page.send("Input.dispatchMouseEvent", {
     type: "mouseWheel",
     x: box.x + box.width / 2,
@@ -457,7 +576,11 @@ try {
       )
       .then((z) => (z > 1 ? z : false)),
   );
-  log(`zoom ${zoomed}`);
+  for (const dx of [13, 14, 15]) {
+    const { text } = await pointAt(dx, `pointer ${dx} px after zoom`);
+    assert.match(text, /^\d\d:\d\d:\d\d/);
+  }
+  log(`zoom ${zoomed} readout ok`);
   await shot(page, "05-zoomed.png");
   await press({ role: "button", name: "Fit the window" });
   // Fit the evidence: the zoom frames 10:00 to 13:30, leaving the unknown hours outside.
@@ -471,9 +594,44 @@ try {
   );
   log(`fit evidence zoom ${fitted}`);
   await shot(page, "05b-fit-evidence.png");
-  await press({ role: "button", name: "Fit the window" });
+  await press('[data-mark-id][data-source="tray"][data-end="unknown"]');
+  await until("selection after zoom", async () => {
+    const s = await read(page);
+    return s.inspector?.startsWith("tray:") && s.band ? s : false;
+  });
 
-  // 7. The next and previous day keep the zone; the next day is empty but still all unknown.
+  // 6b. The window's last minutes at the deepest zoom still have ticks (they are drawn for the
+  //     visible stretch, not cut off after 2,000 from the start).
+  await press({ role: "group", name: "Activity band" });
+  for (let i = 0; i < 14; i++) await key("+");
+  await scrollBand("end");
+  seen = await until("ticks at the end", async () => {
+    const s = await read(page);
+    return s.ticks.some((t) => t.text.startsWith("23:59")) ? s : false;
+  });
+  log(`deep zoom end ticks ${JSON.stringify(labelsApart(seen, "deep zoom end"))}`);
+  await shot(page, "05c-deep-zoom-end.png");
+  await key("0");
+
+  // 7. The next and previous day keep the zone; the next day is empty but still all unknown. A
+  //    page-side observer records every committed state: no frame pairs one window's bounds with
+  //    another window's evidence.
+  await page.evaluate((): number => {
+    const w = window as unknown as { pairs: string[][] };
+    w.pairs = [];
+    const note = () => {
+      const c = document.querySelector<HTMLElement>("[data-activity=coverage]");
+      const b = document.querySelector<HTMLElement>("[data-window-bounds]");
+      if (c) w.pairs.push([b?.dataset.windowBounds ?? "", c.dataset.answerWindow ?? ""]);
+    };
+    new MutationObserver(note).observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+    return 0;
+  });
   await press({ role: "button", name: "Next day" });
   seen = await ready(
     page,
@@ -489,10 +647,15 @@ try {
     (s) => new URL(s.url).searchParams.get("day") === DAY,
   );
   assert.equal(seen.totals.rows, String(expected.coverage.totalRows));
+  const pairs = await page.evaluate(() => (window as unknown as { pairs: string[][] }).pairs);
+  const mismatched = pairs.filter(([w, a]) => w !== a);
+  log(`window/evidence frames=${pairs.length} mismatched=${mismatched.length}`);
+  assert(pairs.length > 0, "the observer saw frames");
+  assert.deepEqual(mismatched, [], "no window shows another window's evidence");
 
   // 8. The same calendar day in UTC is a different window, and the band says which.
   await press({ role: "combobox", name: "Time zone" });
-  assert.equal((await g.press("Ctrl+a")).outcome, "done");
+  await key("Ctrl+a");
   await page.send("Input.insertText", { text: "UTC" });
   await press({ role: "option", name: "UTC" });
   seen = await ready(page, "the UTC day", (s) => s.zone === "UTC");
@@ -505,22 +668,119 @@ try {
   assert.equal(seen.totals.foreground, lengthOf(utc.coverage.foregroundMs));
   log(`utc rows=${utc.coverage.totalRows} foreground=${utc.coverage.foregroundMs}`);
 
-  // 9. A day with a clock change is 23 hours long, in the browser's own zone by default.
-  await page.send("Page.navigate", { url: `${origin}/activity?day=2026-03-08` });
-  seen = await ready(page, "the spring-forward day");
+  // 9. A day with a clock change is 23 hours long, in the browser's own zone by default; the
+  //    pointer reads it.
+  seen = await open("day=2026-03-08", "the spring-forward day");
   assert.equal(seen.zone, "America/New_York");
   assert.match(
     seen.bounds ?? "",
     /\(-05:00\) to 2026-03-09 00:00 \(-04:00\) · America\/New_York · 23 h \(clock change\)/,
   );
+  assert.match(seen.axisZone ?? "", /^-05:00 → -04:00 · America\/New_York/);
+  await pointAt(200, "pointer on the 23-hour day");
 
-  // 10. Today, in UTC: observation stops at the horizon; the rest is not observed yet.
+  // 10. The 25-hour day: a click on the band, the pointer and a selection all work; zoomed in,
+  //     the repeated hour shows twice, each 01:00 with its own offset.
+  seen = await open("day=2026-11-01", "the fall-back day");
+  assert.match(seen.bounds ?? "", /· America\/New_York · 25 h \(clock change\)/);
+  assert.match(seen.axisZone ?? "", /^-04:00 → -05:00 · America\/New_York/);
+  await press({ role: "group", name: "Activity band" });
+  await pointAt(321, "pointer on the 25-hour day");
+  await press('[data-mark-id^="attention:"]');
+  await until("selection on the 25-hour day", async () => {
+    const s = await read(page);
+    return s.inspector?.startsWith("attention:") && s.band ? s : false;
+  });
+  for (let i = 0; i < 3; i++) await key("+");
+  const view = (await g.locate('[data-band="scroll"]'))!;
+  // 00:30 local, so the view spans the repeated hour.
+  await scrollBand(Math.round((30 / (25 * 60)) * view.width * 8));
+  seen = await until("the repeated hour", async () => {
+    const s = await read(page);
+    const texts = s.ticks.map((t) => t.text);
+    return texts.some((t) => t.startsWith("01:00 -04:00")) &&
+      texts.some((t) => t.startsWith("01:00 -05:00"))
+      ? s
+      : false;
+  });
+  log(`repeated hour ticks ${JSON.stringify(labelsApart(seen, "repeated hour"))}`);
+  const twice = seen.ticks.find((t) => t.text.startsWith("01:00 -05:00"))!;
+  await move(twice.box.x + 10, seen.view!.y + 30);
+  seen = await until("a repeated-hour readout", async () => {
+    const s = await read(page);
+    return s.readout && /^01:\d\d:\d\d -05:00/.test(s.readout.text) ? s : false;
+  });
+  log(`repeated readout "${readoutFits(seen, "repeated hour")}"`);
+  await shot(page, "08-repeated-hour.png");
+
+  // 11. A week across the clock change: 169 hours, every label clear of the next.
+  seen = await open("day=2026-10-29&days=7", "the week");
+  assert.match(seen.bounds ?? "", /2026-10-29 00:00 \(-04:00\) to 2026-11-05 00:00 \(-05:00\)/);
+  assert.match(seen.bounds ?? "", /169 h \(clock change\)/);
+  log(`week ticks ${JSON.stringify(labelsApart(seen, "week"))}`);
+  await pointAt(40, "pointer on the week");
+  await shot(page, "07-week.png");
+
+  // 12. Today, in UTC: a real action from this terminal (a person, no Pea run) and the seeded Pea
+  //     read. Only the run-bound read sits under Pea; the action takes a neutral track that says
+  //     who is unknown; the Pea lane still says run lengths are not recorded. Recording stops at
+  //     the horizon and lane notes stay readable over the not-recorded-yet ground.
+  const actionId = randomUUID();
+  hostCall(
+    "http:actions.admit",
+    {
+      body: {
+        id: actionId,
+        key: "settings.tiers.write",
+        target: { kind: "host" },
+        input: {
+          owner: "toolbar",
+          tier: "user",
+          path: ["ribbon"],
+          value: "page:@pages/activity-drive",
+          expectedSha256: null,
+        },
+      },
+    },
+    "action",
+  );
   const today = new Date().toISOString().slice(0, 10);
-  await page.send("Page.navigate", { url: `${origin}/activity?day=${today}&zone=UTC` });
-  seen = await ready(page, "today");
+  seen = await open(`day=${today}&zone=UTC`, "today", (s) =>
+    s.tracks.includes("work/Actions, who is not recorded"),
+  );
   assert(seen.unobserved, "an unobserved tail");
-  assert(seen.notes.some((n) => /not observed yet and is not counted as unknown/.test(n)));
+  assert(seen.notes.some((n) => /is not counted as unknown/.test(n)));
   assert(seen.tracks.includes("person/Attention"));
+  assert(seen.tracks.includes("pea/Document reads"), "the run-bound read is Pea's");
+  assert(!seen.tracks.some((t) => t === "pea/Pea actions"), "no action is Pea's without a run");
+  assert.deepEqual(seen.laneNotes, ["pea"], "run lengths stay unavailable beside receipts");
+  const covered = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('[data-band="note"]')]
+      .filter((n) => n.closest('[data-band="track"]'))
+      .map((n) => {
+        // Notes ignore the pointer; hit-test them as painted, then restore.
+        n.style.pointerEvents = "auto";
+        const r = n.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.right - 4, r.top + r.height / 2);
+        n.style.pointerEvents = "";
+        return hit === n || n.contains(hit) ? null : n.innerText;
+      })
+      .filter(Boolean),
+  );
+  assert.deepEqual(covered, [], "lane notes are not covered");
+  await press('[data-track="work/Actions, who is not recorded"] [data-mark-id]');
+  seen = await until("the unattributed action", async () => {
+    const s = await read(page);
+    return s.inspector?.startsWith("action:") ? s : false;
+  });
+  assert.match(seen.inspectorText, /By\s+Not recorded/);
+  assert.match(seen.inspectorText, /Who did this is not recorded/);
+  await press('[data-track="pea/Document reads"] [data-mark-id]');
+  seen = await until("the Pea read", async () => {
+    const s = await read(page);
+    return s.inspector?.startsWith("document-read:") ? s : false;
+  });
+  assert.match(seen.inspectorText, /By\s+Pea/);
   const firstHorizon = Number(seen.unobserved);
   await shot(page, "06-today.png");
   await new Promise((r) => setTimeout(r, 1500));
@@ -528,8 +788,72 @@ try {
   seen = await ready(page, "refreshed", (s) => Number(s.unobserved) > firstHorizon);
   log(`refresh horizon ${firstHorizon} -> ${seen.unobserved}`);
 
+  // 13. The selection never reached an address: not the location, not a Referer header.
+  assert(!new URL(seen.url).searchParams.has("mark"));
+  const leaked = opened.referers.filter((r) => /[?&]mark=/.test(r));
+  log(`referers=${opened.referers.length} with mark=${leaked.length}`);
+  assert(opened.referers.length > 0, "the drive saw Referer headers");
+  assert.deepEqual(leaked, [], "no Referer carries a selection");
+
+  // 14. Dark: the sync selected and pointed at; the week.
+  await page.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-color-scheme", value: "dark" }],
+  });
+  await open(`day=${DAY}&zone=${encodeURIComponent(ZONE)}`, "dark day");
+  assert.equal(await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches), true);
+  await press(`[data-mark-id="sync:${syncOk}"]`);
+  const darkSync = (await g.locate(`[data-mark-id="sync:${syncOk}"]`))!;
+  await move(darkSync.x + darkSync.width / 2, darkSync.y + darkSync.height / 2);
+  await until("dark readout", async () => ((await read(page)).readout ? true : false));
+  await shot(page, "10-dark-sync.png");
+  seen = await open("day=2026-10-29&days=7", "dark week");
+  labelsApart(seen, "dark week");
+  await shot(page, "11-dark-week.png");
+  await page.send("Emulation.setEmulatedMedia", { features: [] });
+
+  // 15. Narrow: the page never scrolls sideways, labels stay apart, the readout fits.
+  await viewport(820);
+  seen = await open(`day=${DAY}&zone=${encodeURIComponent(ZONE)}`, "narrow day");
+  assert(seen.overflowX <= 0, `narrow page overflow ${seen.overflowX}`);
+  labelsApart(seen, "narrow day");
+  await press(`[data-mark-id="sync:${syncOk}"]`);
+  const narrowSync = (await g.locate(`[data-mark-id="sync:${syncOk}"]`))!;
+  await move(narrowSync.x + narrowSync.width / 2, narrowSync.y + narrowSync.height / 2);
+  seen = await until("narrow readout", async () => {
+    const s = await read(page);
+    return s.readout ? s : false;
+  });
+  log(`narrow readout "${readoutFits(seen, "narrow")}"`);
+  await shot(page, "12-narrow-sync.png");
+  seen = await open("day=2026-10-29&days=7", "narrow week");
+  assert(seen.overflowX <= 0, `narrow week overflow ${seen.overflowX}`);
+  log(`narrow week ticks ${JSON.stringify(labelsApart(seen, "narrow week"))}`);
+  await shot(page, "13-narrow-week.png");
+  await viewport(1600);
+
   check(seen.html);
   assert.deepEqual(opened.errors, [], "no page exceptions");
+
+  // 16. A refresh the Host cannot answer drops the evidence: no totals, band or inspector sit
+  //     beside the refusal.
+  seen = await open(`day=${DAY}&zone=${encodeURIComponent(ZONE)}`, "before the refusal");
+  await press(`[data-mark-id="sync:${syncOk}"]`);
+  await until("selected before the refusal", async () =>
+    (await read(page)).inspector ? true : false,
+  );
+  host.kill("SIGTERM");
+  await exited(host, 20_000);
+  await press({ role: "button", name: "Refresh" });
+  seen = await until("the refused refresh", async () => {
+    const s = await read(page);
+    return s.state === "refused" ? s : false;
+  });
+  assert.equal(seen.answerWindow, null, "no coverage beside a refusal");
+  assert.equal(seen.band, false, "no band beside a refusal");
+  assert.equal(seen.inspector, null, "no inspector beside a refusal");
+  assert.match(seen.html, /Nothing is shown because activity could not be read/);
+  log(`refused: ${JSON.stringify(seen.alerts)}`);
+  await shot(page, "09-refused.png");
   failed = false;
 } finally {
   await browser?.close?.().catch(() => undefined);

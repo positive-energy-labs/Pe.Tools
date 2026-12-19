@@ -1,13 +1,15 @@
 /**
- * /activity?day=YYYY-MM-DD&days=N&zone=<IANA>&mark=<mark id>: what this machine observed over local
- * calendar days, drawn as one band (left) beside the time entry draft (right, T2's pane). A value
- * that is not one is dropped, never guessed: an unknown zone falls back to the browser's own.
+ * /activity?day=YYYY-MM-DD&days=N&zone=<IANA>: what this machine recorded over local calendar days,
+ * drawn as one band. A value that is not one is dropped, never guessed: an unknown zone falls back
+ * to the browser's own. The selected observation is route state, never part of the address: mark
+ * ids carry recorder keys and raw instants, and an address travels in Referer headers and copied
+ * links. The time entry draft (T2) mounts beside the band with `ActivityDraftProps` when it lands.
  */
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { z } from "zod";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
-import { Pane, Split } from "@pe/ui/pane";
+import { Pane } from "@pe/ui/pane";
 import {
   Combobox,
   ComboboxContent,
@@ -20,9 +22,8 @@ import {
   ComboboxList,
   ComboboxTrigger,
 } from "@pe/ui/tactile";
-import { Button, Input, OutcomeDetails, Switcher } from "@pe/ui/write";
+import { Button, Empty, Input, OutcomeDetails, Switcher } from "@pe/ui/write";
 import { Band, Coverage, EmptyWindow } from "#/activity/band";
-import { ActivityDraft } from "#/activity/draft";
 import {
   browserZone,
   MAX_DAYS,
@@ -47,7 +48,6 @@ export const activitySearch = (search: Record<string, unknown>) => {
     zone: zone && validZone(zone) ? zone : undefined,
     day: day && validDay(day) ? day : undefined,
     days,
-    mark: text.safeParse(search.mark).data,
   };
 };
 
@@ -73,16 +73,19 @@ function ActivityRoute() {
   const window = useMemo(() => windowOf(day, days, zone), [day, days, zone]);
   const [generation, setGeneration] = useState(0);
   const { reading, held } = useActivity(window, generation);
-  const selected = search.mark ?? null;
+  // A selection belongs to the window it was made in; another day or zone starts with none.
+  const windowKey = `${window.fromMs}/${window.toMs}/${window.zone}`;
+  const [chosen, setChosen] = useState<{ window: string; mark: string } | null>(null);
+  const selected = chosen?.window === windowKey ? chosen.mark : null;
+  const select = (mark: string | null) => setChosen(mark ? { window: windowKey, mark } : null);
 
-  const address = (change: Record<string, string | null>, replace = false) => {
+  const address = (change: Record<string, string | null>) => {
     const query = rawQuery(router);
     for (const [name, value] of Object.entries(change))
       if (value === null) query.delete(name);
       else query.set(name, value);
-    void commitAddress(visit(), router, "/activity", query, { replace });
+    void commitAddress(visit(), router, "/activity", query);
   };
-  const select = (mark: string | null) => address({ mark }, true);
   const busy = reading.state === "reading";
   const answer = reading.state === "ready" ? reading.answer : held;
 
@@ -96,88 +99,79 @@ function ActivityRoute() {
       <RouteBand>
         <Readiness reading={reading} />
       </RouteBand>
-      <Split
-        id="activity-root"
-        axis="row"
-        sized={{ side: "end", px: 340 }}
-        endSide={{ floor: 260, fold: words.draft.title }}
-        start={
-          <Pane id="band" title={words.band.title} help={words.band.purpose} busy={busy}>
-            <div className="grid gap-3">
-              <div className="flex flex-wrap items-end gap-2" data-activity="controls">
-                <Button
-                  kind="quiet"
-                  label="Previous day"
-                  nav="back"
-                  onPress={() => address({ day: shiftDay(day, -1), mark: null })}
+      <Pane id="band" title={words.band.title} help={words.band.purpose} busy={busy}>
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-end gap-2" data-activity="controls">
+            <Button
+              kind="quiet"
+              label="Previous day"
+              nav="back"
+              onPress={() => address({ day: shiftDay(day, -1) })}
+            />
+            <span data-activity="date">
+              <Input
+                type="date"
+                aria-label="First day"
+                value={day}
+                onChange={(e) =>
+                  validDay(e.currentTarget.value) && address({ day: e.currentTarget.value })
+                }
+              />
+            </span>
+            <Button
+              kind="quiet"
+              label="Next day"
+              nav="forward"
+              onPress={() => address({ day: shiftDay(day, 1) })}
+            />
+            <Button
+              kind="quiet"
+              label="Today"
+              refusal={day === todayIn(zone) ? "Already showing today" : null}
+              onPress={() => address({ day: todayIn(zone) })}
+            />
+            <Switcher
+              label="Days shown"
+              value={String(days) as (typeof DAY_CHOICES)[number]["value"]}
+              options={DAY_CHOICES}
+              onChange={(v) => address({ days: v === "1" ? null : v })}
+            />
+            <ZonePicker zone={zone} onPick={(z) => address({ zone: z })} />
+            <Button
+              kind="framed"
+              label="Refresh"
+              hint="Read what was recorded again"
+              busy={busy}
+              onPress={() => setGeneration((g) => g + 1)}
+            />
+          </div>
+          {answer ? (
+            <>
+              <Coverage answer={answer} window={window} />
+              {answer.rows.length ? (
+                <Band
+                  key={`${window.fromMs}-${window.toMs}-${window.zone}`}
+                  window={window}
+                  answer={answer}
+                  selected={selected}
+                  select={select}
                 />
-                <span data-activity="date">
-                  <Input
-                    type="date"
-                    aria-label="First day"
-                    value={day}
-                    onChange={(e) =>
-                      validDay(e.currentTarget.value) &&
-                      address({ day: e.currentTarget.value, mark: null })
-                    }
-                  />
-                </span>
-                <Button
-                  kind="quiet"
-                  label="Next day"
-                  nav="forward"
-                  onPress={() => address({ day: shiftDay(day, 1), mark: null })}
-                />
-                <Button
-                  kind="quiet"
-                  label="Today"
-                  refusal={day === todayIn(zone) ? "Already showing today" : null}
-                  onPress={() => address({ day: todayIn(zone), mark: null })}
-                />
-                <Switcher
-                  label="Days shown"
-                  value={String(days) as (typeof DAY_CHOICES)[number]["value"]}
-                  options={DAY_CHOICES}
-                  onChange={(v) => address({ days: v === "1" ? null : v, mark: null })}
-                />
-                <ZonePicker zone={zone} onPick={(z) => address({ zone: z })} />
-                <Button
-                  kind="framed"
-                  label="Refresh"
-                  hint="Read the recorder again from the first page"
-                  busy={busy}
-                  onPress={() => setGeneration((g) => g + 1)}
-                />
-              </div>
-              {answer ? (
-                <>
-                  <Coverage answer={answer} window={window} />
-                  {answer.rows.length ? (
-                    <Band
-                      key={`${window.fromMs}-${window.toMs}`}
-                      window={window}
-                      answer={answer}
-                      selected={selected}
-                      select={select}
-                    />
-                  ) : (
-                    <EmptyWindow />
-                  )}
-                </>
-              ) : reading.state === "refused" ? null : (
-                <p className="text-ink-2" aria-busy="true">
-                  Reading recorded activity…
-                </p>
+              ) : (
+                <EmptyWindow />
               )}
-            </div>
-          </Pane>
-        }
-        end={
-          <Pane id="draft" title={words.draft.title} help={words.draft.purpose}>
-            <ActivityDraft window={window} reading={reading} selected={selected} select={select} />
-          </Pane>
-        }
-      />
+            </>
+          ) : reading.state === "refused" ? (
+            // The reason sits in the route band; the pane says only that nothing is shown.
+            <Empty story="scope" exit="Refresh to try again.">
+              Nothing is shown because activity could not be read.
+            </Empty>
+          ) : (
+            <p className="text-ink-2" aria-busy="true">
+              Reading recorded activity…
+            </p>
+          )}
+        </div>
+      </Pane>
     </section>
   );
 }

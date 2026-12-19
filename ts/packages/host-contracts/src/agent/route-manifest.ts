@@ -109,8 +109,8 @@ export const routeDeclarations = {
       label: "Activity",
       icon: "ChartGantt",
       category: "Inspect changes",
-      blurb: "What this computer observed over a day, on one time axis.",
-      aliases: ["activity", "time", "yesterday", "today", "band", "chronology", "time entries"],
+      blurb: "What this computer recorded over a day, on one time axis.",
+      aliases: ["activity", "time", "yesterday", "today", "band", "chronology"],
       exposure: "Preview",
       listed: true,
       runtimeNeed: "Host on this computer; the local recorder",
@@ -118,11 +118,8 @@ export const routeDeclarations = {
       panes: {
         band: {
           title: "Activity",
-          purpose: "See observed foreground, exclusions, unknown time and model events on one axis",
-        },
-        draft: {
-          title: "Draft",
-          purpose: "Draft time entries from the observed day",
+          purpose:
+            "See which app was in front, idle or locked time, unknown time and model events on one axis",
         },
       },
     },
