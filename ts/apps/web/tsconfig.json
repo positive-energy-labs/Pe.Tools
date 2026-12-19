@@ -14,7 +14,8 @@
       "ES2024.Collection",
       "DOM",
       "DOM.Iterable",
-      "DOM.AsyncIterable"
+      "DOM.AsyncIterable",
+      "ESNext.Temporal"
     ],
     "types": ["vite-plus/client", "node"],
 

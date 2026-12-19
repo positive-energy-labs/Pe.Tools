@@ -4,11 +4,14 @@ import {
   type shellActivity,
   type timeContextStageSchema,
   type timeDraftSaveSchema,
+  type timeProposeSchema,
   type TimeAcceptance,
   type TimeDayState,
+  type TimeDelivery,
   type TimeDraft,
   type TimeDraftEntry,
 } from "@pe/host-contracts/agent";
+import { calendarWindow } from "@pe/host-contracts/calendar";
 import {
   Refused,
   type AuthorityDb,
@@ -21,34 +24,30 @@ import { Clock, Effect } from "effect";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import type { activityReader } from "../reads/shell-activity.ts";
-import {
-  compactActivity,
-  evidenceOf,
-  localDayWindow,
-  localDraftEntries,
-  type ActivityAnswer,
-} from "./compact.ts";
+import { compactActivity, evidenceOf, localDraftEntries, type ActivityAnswer } from "./compact.ts";
 import { inspectDelivery, proposeEntry, reconcileEntry } from "./deliver.ts";
 import {
   appendAcceptance,
   appendContext,
   currentAcceptance,
-  finishOutbox,
+  finishDelivery,
+  heldEntries,
   latestAcceptance,
+  nextAttempt,
   payloadDigestOf,
-  readAcceptance,
   readContext,
+  readDeliveries,
+  readDelivery,
   readDraft,
-  readOutbox,
-  reconcileOutbox,
-  reserveOutbox,
+  reconcileDelivery,
+  reserveDelivery,
   writeDraft,
-  type Confirmation,
 } from "./store.ts";
 
 type Stage = z.output<typeof timeContextStageSchema>;
 type Save = z.output<typeof timeDraftSaveSchema>;
 type Page = z.output<typeof shellActivity.data>;
+type Confirmation = z.output<typeof timeProposeSchema>;
 
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
@@ -88,17 +87,63 @@ export function digestOf(draft: Omit<TimeDraft, "digest">) {
   return sha256Hex(canonicalRouteInput({ day, zone, revision, entries, contextIds }));
 }
 
+/** The day as `zone` sees it. A draft built for another zone is returned as it is, for the view to
+ * name; nothing edits, accepts or sends it until the person returns or rebuilds. */
 export function dayState(db: CoreDb, day: string, zone: string): TimeDayState {
-  const acceptance = latestAcceptance(db, day) ?? null;
+  const { fromMs, toMs } = calendarWindow(day, 1, zone);
   return {
     day,
     zone,
-    window: localDayWindow(day, zone),
+    window: { fromMs, toMs },
     draft: readDraft(db, day) ?? null,
     context: readContext(db, day),
-    acceptance,
-    outbox: acceptance ? readOutbox(db, acceptance.acceptanceId) : [],
+    acceptance: latestAcceptance(db, day) ?? null,
+    deliveries: readDeliveries(db, day),
   };
+}
+
+export const windowChanged = () =>
+  refused(
+    "time.window-changed",
+    409,
+    "This draft was built for another time zone. Return to that zone, or rebuild for this one.",
+  );
+const held = () =>
+  refused(
+    "time.entry-held",
+    409,
+    "This entry was sent to The Current. It is never changed or sent again from here: check its status, and change it in The Current.",
+  );
+
+/** Entries already sent, kept exactly as sent through any rebuild: from the stored draft, or from
+ * their own send when the draft no longer holds them. */
+export function carriedEntries(
+  db: CoreDb,
+  day: string,
+  current: TimeDraft | undefined,
+): TimeDraftEntry[] {
+  const keys = heldEntries(db, day);
+  const kept = current?.entries.filter((entry) => keys.has(entry.key)) ?? [];
+  const seen = new Set(kept.map((entry) => entry.key));
+  const restored = readDeliveries(db, day).flatMap((send): TimeDraftEntry[] => {
+    if (send.state === "refused" || seen.has(send.entry)) return [];
+    seen.add(send.entry);
+    const { hours, activity, line, category, detail, unbilledReason } = send.args;
+    return [
+      {
+        key: send.entry,
+        hours,
+        activity,
+        line: line ?? null,
+        category: category ?? null,
+        detail: detail ?? "",
+        unbilledReason: unbilledReason ?? null,
+        basis: [],
+        measured: null,
+      },
+    ];
+  });
+  return [...kept, ...restored];
 }
 
 const editableFields = [
@@ -127,12 +172,25 @@ const replaced = () =>
   refused("time.acceptance-replaced", 409, "A newer acceptance replaced this one. Reload the day.");
 const changedAcceptance = () =>
   refused("time.acceptance-changed", 409, "The accepted entries differ from what was confirmed.");
-const accepted = ({ acceptanceId, day, payload, payloadDigest }: TimeAcceptance) => ({
+const accepted = ({ acceptanceId, day, payload, payloadDigest, keys }: TimeAcceptance) => ({
   acceptanceId,
   day,
   payload,
   payloadDigest,
+  keys,
 });
+
+/** Inspect and propose act only on the newest acceptance of the stored draft as it is now, in the
+ * zone it was built for. Another tab's save or a zone change refuses here and again at
+ * reservation. */
+function currentFor(db: CoreDb, acceptanceId: string, zone: string) {
+  const acceptance = currentAcceptance(db, acceptanceId);
+  if (!acceptance) return replaced();
+  const draft = readDraft(db, acceptance.day);
+  if (draft?.digest !== acceptance.draftDigest) return changed();
+  if (draft.zone !== zone || acceptance.zone !== zone) return windowChanged();
+  return acceptance;
+}
 
 /** The Current's exact arguments, or nothing while the entry lacks an activity or a filing. */
 function logEntry(day: string, entry: TimeDraftEntry) {
@@ -167,8 +225,8 @@ const fromDelivery = <A>(call: () => Promise<A>) =>
         : deliveryFailed(),
   });
 
-/** Every page of one frozen read. A change mid-read restarts from the first page; three changes in
- * a row refuse. A refusal or outage is never an empty day. */
+/** Every page of one frozen read. A change mid-read restarts from the first page; three
+ * changes in a row refuse. A refusal or outage is never an empty day. */
 export const readWholeWindow = (readActivity: TimeDeskPorts["readActivity"]) =>
   Effect.fn("Time.readActivity")(function* (window: { fromMs: number; toMs: number }) {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -239,7 +297,8 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
       return yield* read((db) => dayState(db, day, zone));
     }),
 
-    /** A local draft from the Host's own read. Durations are measured foreground attention only. */
+    /** A local draft from the Host's own read. Durations are measured foreground attention only.
+     * A rebuild keeps every entry already sent, exactly, and the person's context selection. */
     draft: Effect.fn("Time.draft")(function* (
       identity: RequestIdentityValue,
       { day, zone, replace }: { day: string; zone: string; replace?: string },
@@ -248,29 +307,27 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
       const existing = yield* read<TimeDraft | null>((db) => readDraft(db, day) ?? null);
       if (existing && replace === undefined) return yield* read((db) => dayState(db, day, zone));
       if (existing?.digest !== replace) return yield* changed();
-      const answer = yield* readAll(localDayWindow(day, zone));
+      const window = calendarWindow(day, 1, zone);
+      if (window.day !== day)
+        return yield* refused("time.day-skipped", 422, `${day} never occurred in ${zone}.`);
+      const answer = yield* readAll(window);
       const compact = compactActivity(answer);
-      if (compact === "too-much-activity")
-        return yield* refused(
-          "time.too-much-activity",
-          413,
-          "This day holds more activity than one draft can carry.",
-        );
       const now = yield* Clock.currentTimeMillis;
-      const entries = localDraftEntries(compact);
       return yield* tx("time.draft", (db) => {
         const current = readDraft(db, day);
         if (current?.digest !== replace) return changed();
+        const allocation = localDraftEntries(compact, carriedEntries(db, day, current));
+        const staged = new Set(readContext(db, day).map((item) => item.id));
         const body = {
           day,
           zone,
           revision: (current?.revision ?? 0) + 1,
           createdAt: now,
           updatedAt: now,
-          evidence: evidenceOf(answer, compact),
-          entries,
-          contextIds: [],
-          initial: entries,
+          evidence: evidenceOf(answer, compact, allocation),
+          entries: allocation.entries,
+          contextIds: (current?.contextIds ?? []).filter((id) => staged.has(id)),
+          initial: allocation.entries,
           assist: null,
         };
         writeDraft(db, { ...body, digest: digestOf(body) });
@@ -284,22 +341,37 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
       return yield* tx("time.save", (db) => {
         const current = readDraft(db, input.day);
         if (!current || current.digest !== input.baseDigest) return changed();
+        if (current.zone !== input.zone) return windowChanged();
         const keys = new Set(input.entries.map((entry) => entry.key));
         if (keys.size !== input.entries.length)
           return refused("time.entry-invalid", 422, "Each entry needs its own key.");
+        // A sent entry stays exactly as sent; it may move, never change or leave.
+        const sent = heldEntries(db, input.day);
+        const stored = new Map(current.entries.map((entry) => [entry.key, entry]));
+        const given = new Map(input.entries.map((entry) => [entry.key, entry]));
+        for (const key of sent) {
+          const before = stored.get(key);
+          const after = given.get(key);
+          if (!before ? after : !after || editableFields.some((f) => before[f] !== after[f]))
+            return held();
+        }
         const context = new Set(readContext(db, input.day).map((item) => item.id));
         if (!input.contextIds.every((id) => context.has(id)))
           return refused("time.context-unknown", 422, "Only staged context can be included.");
-        // Basis cites evidence the Host already showed, or context the person included.
-        const known = new Set([
-          ...[...current.initial, ...current.entries].flatMap((entry) => entry.basis),
-          ...input.contextIds,
-        ]);
-        if (!input.entries.every((entry) => entry.basis.every((id) => known.has(id))))
+        // Each entry cites its own recorded evidence, and context the person includes now.
+        const marks = new Map<string, Set<string>>();
+        for (const entry of [...current.initial, ...current.entries])
+          marks.set(entry.key, new Set([...(marks.get(entry.key) ?? []), ...entry.basis]));
+        const included = new Set(input.contextIds);
+        if (
+          !input.entries.every((entry) =>
+            entry.basis.every((id) => included.has(id) || marks.get(entry.key)?.has(id)),
+          )
+        )
           return refused(
             "time.basis-unknown",
             422,
-            "An entry cites evidence this draft never showed.",
+            "An entry cites evidence it was not built from, or context that is not included.",
           );
         const measured = new Map(
           [...current.initial, ...current.entries].map((entry) => [entry.key, entry.measured]),
@@ -322,13 +394,14 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
     /** Binds to the exact stored revision the person is looking at. Anything else refuses. */
     accept: Effect.fn("Time.accept")(function* (
       identity: RequestIdentityValue,
-      { day, digest }: { day: string; digest: string },
+      { day, zone, digest }: { day: string; zone: string; digest: string },
     ) {
       yield* admit(localBrowser(identity));
       const now = yield* Clock.currentTimeMillis;
       return yield* tx("time.accept", (db) => {
         const draft = readDraft(db, day);
         if (!draft || draft.digest !== digest || draft.day !== day) return changed();
+        if (draft.zone !== zone) return windowChanged();
         const prior = latestAcceptance(db, day);
         if (prior?.draftDigest === digest)
           return { state: dayState(db, day, draft.zone), acceptance: prior };
@@ -349,6 +422,7 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
           revision: draft.revision,
           draftDigest: draft.digest,
           payload: entries,
+          keys: draft.entries.map((entry) => entry.key),
           payloadDigest: payloadDigestOf(entries),
           acceptedAt: now,
           corrections: corrections(draft.initial, draft.entries),
@@ -362,107 +436,102 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
     /** What The Current would receive and for whom, read live by the adapter. Sends nothing. */
     inspect: Effect.fn("Time.inspect")(function* (
       identity: RequestIdentityValue,
-      { acceptanceId }: { acceptanceId: string },
+      { acceptanceId, zone }: { acceptanceId: string; zone: string },
     ) {
       yield* admit(localBrowser(identity));
       const origin = yield* configured;
-      const acceptance = yield* read((db) => currentAcceptance(db, acceptanceId) ?? replaced());
+      const acceptance = yield* read((db) => currentFor(db, acceptanceId, zone));
       const destination = yield* fromDelivery(() => inspectDelivery(origin, accepted(acceptance)));
       return { destination, acceptance };
     }),
 
-    /** One explicit proposal for one accepted entry. The reservation commits before the call. */
+    /** One explicit proposal for one accepted entry that has never been sent, or whose every send
+     * The Current refused. The reservation commits before the call. */
     propose: Effect.fn("Time.propose")(function* (
       identity: RequestIdentityValue,
       confirmation: Confirmation,
     ) {
       yield* admit(localBrowser(identity));
       const origin = yield* configured;
-      const acceptance = yield* read((db) => {
-        const current = currentAcceptance(db, confirmation.acceptanceId);
-        if (!current) return replaced();
-        return current.day === confirmation.day &&
-          current.payloadDigest === confirmation.payloadDigest &&
-          current.payload[confirmation.index]
-          ? current
-          : changedAcceptance();
+      const { day, zone, entry } = confirmation;
+      const { acceptance, attempt } = yield* read((db) => {
+        const current = currentFor(db, confirmation.acceptanceId, zone);
+        if (current instanceof Refused) return current;
+        if (
+          current.day !== day ||
+          current.payloadDigest !== confirmation.payloadDigest ||
+          !current.keys.includes(entry)
+        )
+          return changedAcceptance();
+        const next = nextAttempt(db, day, entry);
+        return next === "held" ? held() : { acceptance: current, attempt: next };
       });
-      // The adapter's callbacks are synchronous: the desktop authority commits on this stack.
-      const sync = <A>(label: string, f: (db: CoreDb, now: number) => A) => {
-        const result = Effect.runSync(
-          Effect.result(
-            Clock.currentTimeMillis.pipe(
-              Effect.flatMap((now) => tx(label, (db) => f(db, now) as Sync<A>)),
-            ),
-          ),
-        );
-        if (result._tag === "Failure") throw result.failure;
-        return result.success;
-      };
-      const entry = `${confirmation.acceptanceId}#${confirmation.index}`;
-      if (sending.has(entry))
+      const flight = `${day}:${entry}`;
+      if (sending.has(flight))
         return yield* refused("time.proposal-in-flight", 409, "This entry is being proposed now.");
-      sending.add(entry);
-      const outcome = yield* fromDelivery(() =>
-        proposeEntry(origin, accepted(acceptance), confirmation, {
-          reserve: (asked, key) => {
-            const result = sync("time.reserve", (db, now) => reserveOutbox(db, asked, key, now));
-            if (result !== "reserved")
-              throw refused(
-                `time.reserve-${result}`,
-                409,
-                "This entry cannot be proposed again from here. Check The Current.",
+      sending.add(flight);
+      const { acceptanceId, payloadDigest, person, label, week } = confirmation;
+      const outcome = yield* proposeEntry(
+        origin,
+        accepted(acceptance),
+        { acceptanceId, day, payloadDigest, entry, attempt, person, label, week },
+        {
+          reserve: (asked, args, key) =>
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis;
+              const result = yield* tx("time.reserve", (db) =>
+                reserveDelivery(db, { ...asked, zone }, args, key, now),
               );
-          },
-          finish: (key, finished) => {
-            const result = sync("time.finish", (db, now) => finishOutbox(db, key, finished, now));
-            if (result !== "finished")
-              throw refused(`time.finish-${result}`, 409, "This proposal was already recorded.");
-          },
-        }),
-      ).pipe(Effect.ensuring(Effect.sync(() => sending.delete(entry))));
-      const state = yield* read((db) => dayState(db, acceptance.day, acceptance.zone));
+              if (result !== "reserved")
+                return yield* refused(
+                  `time.reserve-${result}`,
+                  409,
+                  "This entry cannot be proposed from here now. Reload the day and check The Current.",
+                );
+            }),
+          finish: (key, finished) =>
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis;
+              const result = yield* tx("time.finish", (db) =>
+                finishDelivery(db, key, finished, now),
+              );
+              if (result !== "finished")
+                return yield* refused(
+                  `time.finish-${result}`,
+                  409,
+                  "This proposal was already recorded.",
+                );
+            }),
+        },
+      ).pipe(Effect.ensuring(Effect.sync(() => sending.delete(flight))));
+      const state = yield* read((db) => dayState(db, day, zone));
       return { outcome, state };
     }),
 
-    /** Looks an uncertain proposal up in The Current by its own stored key. Never re-sends and
-     * never reads a verdict: a receipt says The Current holds it, nothing more. Reachable for a
-     * replaced acceptance too, because its reservation still blocks a resend. */
+    /** Looks an uncertain send up in The Current by its own stored key and scope. Never re-sends
+     * and never reads a verdict: a receipt says The Current holds it, nothing more. Independent of
+     * the draft and acceptance, which may have moved on. */
     status: Effect.fn("Time.status")(function* (
       identity: RequestIdentityValue,
-      { acceptanceId, index }: { acceptanceId: string; index: number },
+      { key, zone }: { key: string; zone: string },
     ) {
       yield* admit(localBrowser(identity));
       const origin = yield* configured;
-      const { acceptance, row } = yield* read((db) => {
-        const found = readAcceptance(db, acceptanceId);
-        const reservation = readOutbox(db, acceptanceId).find((r) => r.index === index);
-        if (!found || !reservation)
-          return refused("time.no-reservation", 404, "Nothing was proposed for this entry.");
-        if (reservation.state !== "proposing" && reservation.state !== "ambiguous")
+      const row = yield* read<TimeDelivery>((db) => {
+        const found = readDelivery(db, key);
+        if (!found)
+          return refused("time.no-reservation", 404, "Nothing was proposed under this key.");
+        if (found.state !== "proposing" && found.state !== "ambiguous")
           return refused("time.reservation-settled", 409, "This entry already has its answer.");
-        return { acceptance: found, row: reservation };
+        return found;
       });
-      if (sending.has(`${acceptanceId}#${index}`))
+      if (sending.has(`${row.day}:${row.entry}`))
         return yield* refused("time.proposal-in-flight", 409, "This entry is being proposed now.");
-      const { key, day, payloadDigest, person, label, week, state } = row;
-      const receipt = yield* fromDelivery(() =>
-        reconcileEntry(origin, {
-          key,
-          state,
-          acceptanceId,
-          day,
-          payloadDigest,
-          index,
-          person,
-          label,
-          week,
-        }),
-      );
+      const receipt = yield* fromDelivery(() => reconcileEntry(origin, row));
       const now = yield* Clock.currentTimeMillis;
       return yield* tx("time.status", (db) => {
         if (receipt.state === "proposed") {
-          const result = reconcileOutbox(db, key, receipt.proposalId, now);
+          const result = reconcileDelivery(db, key, receipt.proposalId, now);
           if (result !== "reconciled")
             return refused(
               `time.reservation-${result}`,
@@ -470,7 +539,7 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
               "This entry changed while The Current was checked. Reload the day.",
             );
         }
-        return { receipt, state: dayState(db, acceptance.day, acceptance.zone) };
+        return { receipt, state: dayState(db, row.day, zone) };
       });
     }),
 

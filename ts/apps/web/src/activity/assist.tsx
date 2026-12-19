@@ -15,7 +15,8 @@ import {
   type TimeDraft,
 } from "@pe/host-contracts/agent";
 import { Button } from "@pe/ui/write";
-import { Refusal, send, type Problem } from "./draft";
+import { sendTime, type TimeProblem } from "#/work/time-door";
+import { Refusal } from "./draft";
 
 const providerWords: Record<TimeAssistDestination["provider"], string> = {
   "aperture-claude": "Claude through a separate Aperture gateway",
@@ -34,13 +35,13 @@ export function ProviderDraft(p: {
   const [destination, setDestination] = useState<TimeAssistDestination | null>(null);
   const [approved, setApproved] = useState(false);
   const [running, setRunning] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [problem, setProblem] = useState<TimeProblem | null>(null);
   const [checks, setChecks] = useState(0);
 
   // Read what would be approved; refusal or absence both mean no remote option.
   useEffect(() => {
     const abort = new AbortController();
-    void send("time.assist.check", {}, timeAssistCheckResultSchema, abort.signal).then(
+    void sendTime("time.assist.check", {}, timeAssistCheckResultSchema, abort.signal).then(
       (answer) => setDestination(answer.ok ? answer.value.destination : null),
       () => setDestination(null),
     );
@@ -67,7 +68,7 @@ export function ProviderDraft(p: {
     // One approval, one call: whatever happens next, the person approves again.
     setApproved(false);
     try {
-      const answer = await send(
+      const answer = await sendTime(
         "time.assist",
         { day: p.day, zone: p.zone, replace: p.draft.digest, approved: destination },
         timeDayStateSchema,
@@ -82,7 +83,9 @@ export function ProviderDraft(p: {
     }
   };
   const cancel = () =>
-    void send("time.assist.cancel", { day: p.day }, timeAssistCancelResultSchema).catch(() => {});
+    void sendTime("time.assist.cancel", { day: p.day }, timeAssistCancelResultSchema).catch(
+      () => {},
+    );
 
   return (
     <div className="grid gap-1" data-time-assist={destination.approvalId}>
