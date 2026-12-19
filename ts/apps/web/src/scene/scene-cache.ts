@@ -7,11 +7,12 @@ import { browserAddress } from "#/route/url";
 import type { PreparedGeometry } from "./prepare-geometry";
 import type { Psc1Metadata } from "./psc1";
 
-const MAX_DECODED_BYTES = 512 * 1024 * 1024;
+// picture.tsx allows 3M tris (540 MB at 5x before metadata); main Chadds 12 ft (149.7 MB) exceeded 512 MiB.
+const MAX_DECODED_BYTES = 768 * 1024 * 1024;
 const MAX_DECODED_SCENES = 32;
 const MAX_PREPARED_BYTES = 32 * 1024 * 1024;
 
-type CachedSceneData = { metadata: Psc1Metadata; positions: Float32Array };
+type CachedSceneData = { metadata: Psc1Metadata; metadataBytes?: number; positions: Float32Array };
 type Entry<T> = { value: T; bytes: number; optional: boolean };
 
 const sumBytes = <T>(map: Map<string, Entry<T>>) => {
@@ -23,7 +24,7 @@ const sumBytes = <T>(map: Map<string, Entry<T>>) => {
 const decodedBytesOf = (d: CachedSceneData) =>
   d.positions.buffer.byteLength +
   d.positions.byteLength * 4 +
-  JSON.stringify(d.metadata).length * 2 +
+  (d.metadataBytes ?? JSON.stringify(d.metadata).length) * 2 +
   d.metadata.elements.length * 256;
 
 function preparedBytesOf(d: PreparedGeometry) {
