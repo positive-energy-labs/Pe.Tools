@@ -13,6 +13,7 @@
     "./agent/reads/ops": "./src/agent/reads/ops.ts",
     "./agent/reads/families": "./src/agent/reads/families.ts",
     "./credential-read": "./src/credential-read.ts",
+    "./calendar": "./src/calendar.ts",
     "./contracts": {
       "types": "./src/contracts/index.ts",
       "import": "./src/contracts/index.ts",

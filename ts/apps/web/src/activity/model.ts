@@ -8,6 +8,7 @@
  * - Points stay points: focus, lifecycle, saves, Work, receipts, machine events and syncs never
  *   become durations.
  */
+import { calendarWindow } from "@pe/host-contracts/calendar";
 import type { ActivityRow, ActivityWindow } from "#/work/use-activity";
 
 export const MAX_DAYS = 7;
@@ -37,23 +38,10 @@ export function validDay(day: string): boolean {
 export const shiftDay = (day: string, by: number) =>
   Temporal.PlainDate.from(day).add({ days: by }).toString();
 
-/**
- * Local midnight of `day` to local midnight `days` later, in `zone`. Calendar days, not 24-hour
- * blocks: a day with a clock change is 23 or 25 hours. `startOfDay` handles zones whose midnight
- * does not exist on a transition day. A whole day the zone skipped (Pacific/Apia, 2011-12-30)
- * starts on the next day that exists: the window's `day` says which, so the caller can tell the
- * person instead of showing the next day under the date they asked for.
- */
+/** The band's window over the shared local calendar (`calendarWindow`, which the Host's time drafts
+ *  read too). `day` is the date the window starts on: a skipped day shows the next one, named. */
 export function windowOf(day: string, days: number, zone: string): ActivityWindow {
-  const start = Temporal.PlainDate.from(day).toZonedDateTime({ timeZone: zone });
-  const end = start.add({ days }).startOfDay();
-  return {
-    fromMs: start.epochMilliseconds,
-    toMs: end.epochMilliseconds,
-    zone,
-    day: start.toPlainDate().toString(),
-    days,
-  };
+  return { ...calendarWindow(day, days, zone), zone, days };
 }
 
 const zoned = (ms: number, zone: string) =>
