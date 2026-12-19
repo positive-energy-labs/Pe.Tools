@@ -1,4 +1,5 @@
 import { shellActivity } from "@pe/host-contracts/agent";
+import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
@@ -9,17 +10,20 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { sharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { adoptTerminalContext } from "@pe/product-catalog/node/host-config";
+import { contextFetch } from "@pe/runtime/context";
 import { Context, Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { ActivityHistory } from "../src/activity.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { HostFacts } from "../src/host-facts.ts";
+import { mintContext, retireContext, writeTerminalContext } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { activityReader } from "../src/reads/shell-activity.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
@@ -28,6 +32,7 @@ import { importSyncSpool } from "../src/sync-handoff.ts";
 import { NS_RECORD } from "../src/sync-store.ts";
 import { effectTest } from "./effect-test.ts";
 import { settle } from "./settle.ts";
+import { bootSpaceHost } from "./space-host.ts";
 import { basis, local1, local2, spool } from "./sync-spool-fixtures.ts";
 
 const fromMs = 1_800_000_000_000;
@@ -42,6 +47,48 @@ const title = "private-" + randomUUID();
 const processId = { pid: 18, processStartMs: fromMs - 20000 };
 const app = { ...processId, kind: "foreground", app: "Revit", title };
 const target = { key: local1, fence: basis(1).fence };
+
+test("activity requires terminal issuance even for an identical CLI caller", async ({
+  onTestFinished,
+}) => {
+  const host = await bootSpaceHost({
+    stateRoot: mkdtempSync(join(tmpdir(), "pe-terminal-")),
+    doc: target.key,
+    fence: target.fence,
+    sessions: false,
+    reply: () => null,
+  });
+  onTestFinished(async () => {
+    delete process.env[HOST_CONTEXT_VARIABLE];
+    await host.close();
+  });
+  const other = mintContext({ kind: "human", via: "cli" });
+  const terminal = writeTerminalContext(host.stateDir, resolveDesktopHostConfig().serviceName);
+  const path = "/pe/reads/value";
+  const body = { read: shellActivity.key, args: window };
+  const read = () =>
+    contextFetch(host.baseUrl + path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  try {
+    await adoptTerminalContext();
+    const local = await read();
+    expect(local.status).toBe(200);
+    expect(shellActivity.data.parse((await local.json()).value)).toMatchObject(window);
+    const ordinary = await host.http(path, body, other);
+    expect(ordinary.status).toBe(403);
+    expect(ordinary.text).toContain("activity.local-only");
+  } finally {
+    terminal.retire();
+    retireContext(other);
+  }
+  const retired = await read();
+  expect(retired.status).toBe(403);
+  expect(retired.headers.get("x-pe-refusal")).toBe("context.unknown");
+  await retired.body?.cancel();
+});
 
 function tray(history: ActivityHistory) {
   let sequence = 0;

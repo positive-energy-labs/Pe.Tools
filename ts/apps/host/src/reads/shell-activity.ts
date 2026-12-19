@@ -265,7 +265,7 @@ export const shellActivityRead = (runtime: DesktopReadRuntime) =>
           problem: "activity.local-only",
           status: 403,
           message:
-            "Activity is unavailable in provider (p3) turns and remote sessions. Ask the person to open it on the local desktop or use their local terminal.",
+            "Provider credentials and remote sessions do not grant activity access. Ask the person to use the local desktop or terminal. The Host trusts processes on this machine.",
         });
     }),
     run: Effect.fn("Shell.activity")(function* (args) {
