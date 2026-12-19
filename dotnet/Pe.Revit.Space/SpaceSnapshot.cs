@@ -177,9 +177,6 @@ public sealed class SpaceStaging : IDisposable {
         return this._scene = this.WriteStreamed("scene.psc1", write);
     }
 
-    /// <summary>A scratch file inside this staging, deleted with it; never named in the receipt.</summary>
-    public string Scratch(string name) => Path.Combine(this.Folder, name);
-
     /// <summary>Null when nothing was staged; the folder is then deleted on dispose.</summary>
     public SpaceStagingReceipt? Complete() {
         if (this._snapshot is null && this._scene is null) return null;
