@@ -385,14 +385,44 @@ try {
       front: () => page.send("Page.bringToFront"),
       press: async (target: Parameters<typeof g.click>[0]) => {
         const result = await g.click(target);
-        assert.equal(result.outcome, "done", `press ${JSON.stringify(target)}`);
+        assert.equal(
+          result.outcome,
+          "done",
+          `press ${JSON.stringify(target)}: ${JSON.stringify(result)}`,
+        );
       },
       fill: async (selector: string, value: string) => {
-        assert.equal((await g.press("Ctrl+a", { target: selector })).outcome, "done");
-        assert.equal((await g.press("Backspace")).outcome, "done");
-        if (value) assert.equal((await g.type(selector, value)).outcome, "done");
+        const done = (result: { outcome: string }, what: string) =>
+          assert.equal(result.outcome, "done", `${what} ${selector}: ${JSON.stringify(result)}`);
+        done(await g.press("Ctrl+a", { target: selector }), "select");
+        done(await g.press("Backspace"), "clear");
+        if (value) done(await g.type(selector, value), "type");
       },
     };
+  };
+  /** A Host call as this page makes it: the person's own local browser. */
+  const asPage = (page: BrowserPage, path: string, body: unknown) =>
+    page.evaluate(
+      async (args: { path: string; body: string; service: string }) => {
+        const res = await fetch(args.path, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-pe-runtime-service": args.service },
+          body: args.body,
+        });
+        return {
+          status: res.status,
+          code: res.headers.get("x-pe-refusal"),
+          text: await res.text(),
+        };
+      },
+      { path, body: JSON.stringify(body), service: cfg.serviceName },
+    ) as Promise<{ status: number; code: string | null; text: string }>;
+  // p3 answered null for under a second after fresh records were written (S4.md); the drive waits
+  // for the Host's own check to report the new state instead of guessing a delay.
+  const offered = async (page: BrowserPage) => {
+    const { status, text } = await asPage(page, "/pe/time/assist/check", {});
+    assert.equal(status, 200);
+    return (JSON.parse(text).destination?.approvalId as string | undefined) ?? null;
   };
   const field = (key: string, name: string) => `[data-time-entry="${key}"] [aria-label^="${name}"]`;
 
@@ -462,8 +492,13 @@ try {
 
     // A verified destination appears: the panel names provider, model and origin.
     provision();
+    const verified = await until("destination verified", () => offered(page));
     await page.send("Page.reload");
     const first = await until("processor offered", () => panel(page));
+    assert.equal(first, verified);
+    verdict.firstDestination = JSON.parse(
+      (await asPage(page, "/pe/time/assist/check", {})).text,
+    ).destination;
     const text = await read(
       page,
       () => (document.querySelector("[data-time-assist]") as HTMLElement).innerText,
@@ -536,6 +571,10 @@ try {
       ],
     );
     assert.deepEqual(assisted.contextIds, [tickedId]);
+    assert.deepEqual([assisted.assist?.sentMs, assisted.assist?.reviewOnly], [0, []]);
+    // The note is cited by the entry, but the Host's own first version records intervals only.
+    assert(assisted.entries[0].basis.includes(tickedId));
+    assert(assisted.initial.every((e) => e.basis.every((id) => id.startsWith("attention:"))));
     verdict.assisted = {
       revision: assisted.revision,
       assist: assisted.assist,
@@ -565,12 +604,24 @@ try {
     // A changed verification needs a fresh approval: nothing leaves.
     await one.press("[data-time-assist-approve]");
     provision();
+    await until("new verification", async () => {
+      const id = await offered(page);
+      return id !== null && id !== first;
+    });
     await one.press({ role: "button", name: "Draft with the private processor" });
     assert.equal(
       await until("changed binding refused", () => assistRefusal(page)),
       "time.assist-changed",
     );
     assert.equal(seen.length, 1);
+    const stale = await asPage(page, "/pe/time/assist", {
+      day,
+      zone,
+      replace: (await dayState()).draft!.digest,
+      approved: verdict.firstDestination,
+    });
+    log("refusal as the page receives it", stale.status, stale.code, stale.text);
+    assert.equal(stale.code, "time.assist-changed");
     const second = await until("fresh destination", async () => {
       const id = await panel(page);
       return id !== first && id;
@@ -586,6 +637,13 @@ try {
       "time.assist-invalid",
     );
     assert.equal(seen.length, 2);
+    // The person reads the Host's fixed words, never the processor's.
+    assert.equal(
+      await read(page, () =>
+        document.querySelector("[data-time-assist] [data-time-refusal]")?.textContent?.trim(),
+      ),
+      "The processor's answer did not fit the draft rules. Nothing was drafted.",
+    );
     // So is one that claims more than its cited intervals measured.
     mode = "over-claim";
     await one.press("[data-time-assist-approve]");
@@ -603,7 +661,6 @@ try {
 
     // Cancel closes the one request; nothing is stored.
     mode = "hold";
-    let gate = held();
     await one.press("[data-time-assist-approve]");
     await one.press({ role: "button", name: "Draft with the private processor" });
     await until("held request", async () => seen.length === 4);
@@ -611,14 +668,12 @@ try {
     assert.equal(await until("cancelled", () => assistRefusal(page)), "time.assist-cancelled");
     await until("receiver saw the close", async () => seen[3].closed);
     release?.();
-    await gate;
     assert.equal((await dayState()).draft!.revision, 4);
     await shot(page, "6-cancelled.png", "[data-time-assist]");
 
     // A save in another tab while the processor works wins; the late answer is discarded.
     const other = await open();
     const two = act(other);
-    gate = held();
     await one.front();
     await one.press("[data-time-assist-approve]");
     await one.press({ role: "button", name: "Draft with the private processor" });
@@ -628,7 +683,6 @@ try {
     await two.press({ role: "button", name: "Save edits" });
     await until("tab 2 revision 5", async () => (await revisionOf(other)) === 5);
     release?.();
-    await gate;
     await one.front();
     assert.equal(
       await until("late answer refused", () => assistRefusal(page)),
@@ -639,17 +693,19 @@ try {
     assert.equal(kept.entries[0].detail, "Saved meanwhile");
     await other.close();
 
-    // A draft built in another zone is never a basis here.
+    // A draft built in another zone is never a basis here: the panel holds, and the Host refuses.
     const elsewhere = await open("America/New_York");
-    const away = act(elsewhere);
     await until("offered elsewhere", () => panel(elsewhere));
-    await away.press("[data-time-assist-approve]");
-    await away.press({ role: "button", name: "Draft with the private processor" });
-    assert.equal(
-      await until("window refused", () => assistRefusal(elsewhere)),
-      "time.window-mismatch",
-    );
+    assert.equal(await drafting(elsewhere), "true", "held while the draft is another zone's");
+    const away = await asPage(elsewhere, "/pe/time/assist", {
+      day,
+      zone: "America/New_York",
+      replace: kept.digest,
+      approved: JSON.parse((await asPage(elsewhere, "/pe/time/assist/check", {})).text).destination,
+    });
+    assert.deepEqual([away.status, away.code], [409, "time.window-changed"]);
     assert.equal(seen.length, 5);
+    await shot(elsewhere, "7-elsewhere.png", "[data-time-assist]");
     await elsewhere.close();
 
     // Withdrawn records: an open approval refuses and the option disappears on reload.
@@ -657,6 +713,7 @@ try {
     await until("reloaded with option", async () => (await panel(page)) === second && "ok");
     await one.press("[data-time-assist-approve]");
     withdraw();
+    await until("withdrawal seen", async () => (await offered(page)) === null && "ok");
     await one.press({ role: "button", name: "Draft with the private processor" });
     assert.equal(
       await until("withdrawn refused", () => assistRefusal(page)),
@@ -669,7 +726,7 @@ try {
     await new Promise((r) => setTimeout(r, 1500));
     assert.equal(await panel(page), null, "no option after withdrawal");
     assert(await read(page, () => !!document.querySelector("[data-time-assist-provenance]")));
-    await shot(page, "7-withdrawn.png");
+    await shot(page, "8-withdrawn.png");
     assert.equal(seen.length, 5, "five sends, each one approved click");
     verdict.sends = seen.length;
     writeFileSync(
