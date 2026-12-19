@@ -30,7 +30,7 @@ import {
   type TimeLogEntry,
 } from "@pe/host-contracts/agent";
 import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
-import { peClient } from "#/host/pe-client";
+import { sendTime, type TimeAnswer, type TimeProblem } from "#/work/time-door";
 
 type Row = z.output<typeof shellActivity.data>["rows"][number];
 /** Structurally the band's window and reading (T3's `model.ts`): only what the draft uses. */
@@ -62,38 +62,6 @@ export interface ActivityDraftProps {
   readonly selected: string | null;
   /** Point at evidence; the band scrolls to it. */
   readonly select: (mark: string | null) => void;
-}
-
-type Problem = { status: number; code: string | null; message: string };
-type Answer<T> = { ok: true; value: T } | { ok: false; problem: Problem };
-type TimeRoute =
-  | "time.day"
-  | "time.draft"
-  | "time.draft.save"
-  | "time.accept"
-  | "time.propose.inspect"
-  | "time.propose"
-  | "time.propose.status";
-
-/** One door for every time route. A refusal keeps its code and fixed words; nothing else. */
-async function send<T>(
-  id: TimeRoute,
-  body: unknown,
-  schema: z.ZodType<T>,
-  signal?: AbortSignal,
-): Promise<Answer<T>> {
-  const response = await peClient.response(id, { body } as never, signal ? { signal } : undefined);
-  const raw: unknown = await response.json().catch(() => null);
-  if (response.ok) return { ok: true, value: schema.parse(raw) };
-  const error = (raw as { error?: unknown } | null)?.error;
-  return {
-    ok: false,
-    problem: {
-      status: response.status,
-      code: response.headers.get("x-pe-refusal"),
-      message: typeof error === "string" ? error : `The Host refused (${response.status}).`,
-    },
-  };
 }
 
 const activityWords: Record<z.output<typeof timeActivitySchema>, string> = {
@@ -240,7 +208,7 @@ function DayDraft(props: {
 }) {
   const { day, zone } = props;
   const [state, setState] = useState<TimeDayState | null>(null);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [problem, setProblem] = useState<TimeProblem | null>(null);
   const [edits, setEdits] = useState<Edit[] | null>(null);
   const [included, setIncluded] = useState<string[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -266,7 +234,7 @@ function DayDraft(props: {
   };
   useEffect(() => {
     const abort = new AbortController();
-    void send("time.day", { day, zone }, timeDayStateSchema, abort.signal).then(
+    void sendTime("time.day", { day, zone }, timeDayStateSchema, abort.signal).then(
       (answer) => (answer.ok ? adopt(answer.value) : setProblem(answer.problem)),
       () =>
         abort.signal.aborted ||
@@ -277,7 +245,7 @@ function DayDraft(props: {
 
   const act = async <T,>(
     label: string,
-    run: () => Promise<Answer<T>>,
+    run: () => Promise<TimeAnswer<T>>,
     then: (value: T) => void,
   ) => {
     setBusy(label);
@@ -296,7 +264,7 @@ function DayDraft(props: {
     }
   };
   const reload = () =>
-    act("reload", () => send("time.day", { day, zone }, timeDayStateSchema), adopt);
+    act("reload", () => sendTime("time.day", { day, zone }, timeDayStateSchema), adopt);
 
   const draft = state?.draft ?? null;
   const saved = useMemo(() => draft?.entries.map(toEdit) ?? [], [draft]);
@@ -308,7 +276,8 @@ function DayDraft(props: {
   const build = (replace?: string) =>
     act(
       "draft",
-      () => send("time.draft", { day, zone, ...(replace ? { replace } : {}) }, timeDayStateSchema),
+      () =>
+        sendTime("time.draft", { day, zone, ...(replace ? { replace } : {}) }, timeDayStateSchema),
       adopt,
     );
   const save = () => {
@@ -326,7 +295,7 @@ function DayDraft(props: {
     void act(
       "save",
       () =>
-        send(
+        sendTime(
           "time.draft.save",
           { day, zone, baseDigest: draft.digest, entries, contextIds: included ?? [] },
           timeDayStateSchema,
@@ -338,7 +307,7 @@ function DayDraft(props: {
     draft &&
     act(
       "accept",
-      () => send("time.accept", { day, zone, digest: draft.digest }, timeAcceptResultSchema),
+      () => sendTime("time.accept", { day, zone, digest: draft.digest }, timeAcceptResultSchema),
       ({ state: next }) => adopt(next),
     );
 
@@ -569,7 +538,7 @@ function DayDraft(props: {
   );
 }
 
-function Refusal({ problem }: { problem: Problem }) {
+function Refusal({ problem }: { problem: TimeProblem }) {
   return (
     <div data-time-refusal={problem.code ?? problem.status}>
       <OutcomeLine kind="refused" text={problem.message} />
@@ -964,9 +933,9 @@ function Fields({ args }: { args: TimeLogEntry }) {
 }
 
 function useRun() {
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [problem, setProblem] = useState<TimeProblem | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const run = async <T,>(label: string, go: () => Promise<Answer<T>>, then: (v: T) => void) => {
+  const run = async <T,>(label: string, go: () => Promise<TimeAnswer<T>>, then: (v: T) => void) => {
     setBusy(label);
     setProblem(null);
     try {
@@ -1035,7 +1004,7 @@ function Accepted(p: {
                         void run(
                           `propose-${key}`,
                           () =>
-                            send(
+                            sendTime(
                               "time.propose",
                               {
                                 acceptanceId: acceptance.acceptanceId,
@@ -1069,7 +1038,7 @@ function Accepted(p: {
               void run(
                 "inspect",
                 () =>
-                  send(
+                  sendTime(
                     "time.propose.inspect",
                     { acceptanceId: acceptance.acceptanceId, zone: p.zone },
                     timeProposeInspectResultSchema,
@@ -1133,7 +1102,7 @@ function Sent(p: {
                     void run(
                       row.key,
                       () =>
-                        send(
+                        sendTime(
                           "time.propose.status",
                           { key: row.key, zone: p.zone },
                           timeProposeStatusResultSchema,
