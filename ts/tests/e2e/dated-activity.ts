@@ -60,7 +60,7 @@ const { spool, basis, local1, local2, lifetime } =
 const { importSyncSpool } = await import("../../apps/host/src/sync-handoff.ts");
 const { adoptTerminalContext, discoverHostBaseUrl } =
   await import("../../packages/product-catalog/src/node/host-config.ts");
-const { shellActivity } = await import("../../packages/host-contracts/src/agent/shell-activity.ts");
+const { shellActivity } = await import("@pe/host-contracts/agent");
 const clientModules = createRequire(resolve("../../packages/mcps/package.json"));
 const { Client, StreamableHTTPClientTransport } = clientModules("@modelcontextprotocol/client");
 const { StdioClientTransport } = clientModules("@modelcontextprotocol/client/stdio");
