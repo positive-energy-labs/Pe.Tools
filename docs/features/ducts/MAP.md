@@ -1,144 +1,115 @@
-# The raze, geometry and time map
+# The cut and pre-release map
 
-**Add a firm rule in one place.** A fresh agent adds a criterion nobody planned for and touches only its declaration, its wording and the decision. Revit refuses a write over a hand edit. The first picture is no slower than before. A designer asks Pea for yesterday's time entries and accepts them.
+**Ship less than we built.** The stopped campaign `crusade/raze-geometry-time-20261219` left 17,175 production lines over its base. This map deletes about 12,000 of them, proves what remains in Revit, and ends in a pre-release that silently carries the activity recorder and the Revit exit evidence.
 
-[Ducts decisions](LEDGER.md) · [Living Project decisions](../spatial/LEDGER.md) · [Each fact has one owner](../../adr/0061-each-fact-has-one-owner-the-timeline-is-a-view.md) · [Design alternatives](../../adr/0075-design-alternatives-and-rehearsals.md)
+[Ducts decisions](LEDGER.md) · [Living Project decisions](../spatial/LEDGER.md) · [Pages are the only Pod UI](../../adr/0045-pages-only-pod-ui.md) · [The map this one replaces](https://github.com/positive-energy-labs/Pe.Tools/blob/44a877327/docs/features/ducts/MAP.md)
 
 ## Nouns and invariants
 
 ```text
-Land      Living Project whole · purge its tests · prove the Revit exit fix on other PCs
-Rule      C# measures → TypeScript decides → C# guards the write
-Geometry  IFC reader wired, Revit links measured
-Time      record activity → one dated read → Pea drafts time entries
+Cut      delete the time screens and drafting · park IFC · shrink the duct evidence code
+Prove    picture speed · the Windows checks nobody ran
+Open     Pea reads your own activity · the export carries it · the band is a Pod page
+Ship     main moves · one installer build · pre-release 0.7.45
 ```
 
-- **Measurement and decision.** C# reports what Revit measured: signed `axial` and `lateral` offsets, partner presence, search bounds, omissions. TypeScript owns every engineering rule and threshold. `DuctHealer.cs:32` keeps its own physical repair limit. A design rule never widens what Revit will repair.
-- **Criterion.** A firm setting is declared once (`duct-inputs.ts`), worded once (`criterion-words.neutral.ts`) and decided once (a domain function). Contracts, resolution, cache identity, evidence and host paths consume criteria generically.
-- **Guard.** The native write refuses when a target element differs from what the proposal saw. C# enforces it for every caller.
-- **Storage.** Local, one writer, existing tables. No schema is frozen. An update discards incompatible data. Shared drives hold standards, Pods and deliberate exports only.
-- **Activity.** A private local record. A span ends `ended`, `open` or `unknown` and is never stretched to now. Each application is one observer; Revit is the first. Time entries belong to The Current.
-- **Counting.** Production and verification lines are counted separately. This map buys cheaper changes. It does not promise fewer lines.
-- **Bases.** One campaign, four tracks at once, on one integration base: main merged with Living Project. Remote main moves when L0's gate passes. Main `09b1d669f`. Living Project `54b75cdd1`. IFC reader `267391425`. Lab evidence is `raze-lab-20261219` under the Linux run folders, with no production changes.
+- **Base.** Start from `fa1cb2cb2`, the stopped campaign's tip. Living Project `fe9d37c86` is the line-count zero. Main is `09b1d669f`.
+- **Line limit.** The run ends at or under 6,000 production lines over `fe9d37c86`. Each slice below carries its own limit. A `-` limit is the least a slice removes. A `+` limit is the most it adds. Only the owner raises a limit, and the request quotes the lines it would buy.
+- **Counting.** One command, given in the brief, splits production from verification by path. The integrator prints both totals after every merge. Tests, fixtures, docs, generated files and Pod pages are not production.
+- **Kept as built.** The test purge, the rehearsal save, the Revit exit evidence, the recorder with its Tray status and stop, the dated activity read, and the criterion pipeline that took one new criterion from 14 files to 3.
+- **Activity.** A private local record on the person's own machine. That person's Pea may read it. No screen ships for it. Time entries are an answer in chat.
+- **Trust.** The person's own machine and their own Pea are trusted. No design may assume otherwise without the owner.
+- **Fixes go where they belong.** If the correct home of a fix is `Pe.Revit.Sdk` or `p3`, make the smallest correct change there and count it. A new screen, subsystem, repository, or trust design needs the owner.
+- **Review.** One review per slice, by Anthropic or Google models only. A finding is fixed only when it names the steps an ordinary designer takes to hit it and what they lose. Everything else is one backlog line. After a second hold on one seam, shrink the requirement.
+- **Cloud builds.** One installer candidate build for the pre-release. Nothing else runs on Blacksmith.
 
-Out of scope: removing the resident Host, a storage engine change, merging two copies of a project, archived executable calculations, projects without a Revit model, moving engineering operations out of MCP.
+Out of scope: IFC reading, the link census, a second Revit for links, The Current, model-assisted drafting, any time screen, the loader-lane rewrite parked on `Pe.Revit.Sdk` `rule/loader`, cleanup of the stopped campaign's 128 pushed branches and its `p3` leftovers.
 
 ## Ordered deletable slices
 
-The four tracks run in parallel. A slice waits only on a slice in its own track, or on one named in its text. Rows that need Revit queue for the Windows desk and never block a writer. Estimates are guesses; do not order or gate on them.
+Wave 0 runs at once on disjoint files. A later slice starts when the slice it names has merged. Rows that need Revit queue for the Windows desk and never block a writer.
 
-Wave: 0 land/living-project land/purge-tests land/revit-exit rule/baseline rule/guard time/record geo/ifc-wire geo/census
-Wave: 1 rule/measure rule/loader time/read geo/links
-Wave: 2 rule/criteria time/band
-Wave: 3 rule/trial time/entries
-Estimate: land/living-project 6h 300L 0
-Estimate: land/purge-tests 6h 0L 0
-Estimate: land/revit-exit 2h 500L +
-Estimate: rule/baseline 3h 0L 0
-Estimate: rule/guard 6h 500L +
-Estimate: time/record 8h 1200L +
-Estimate: geo/ifc-wire 8h 900L +
-Estimate: geo/census 2h 0L 0
-Estimate: rule/measure 6h 600L -
-Estimate: rule/loader 6h 400L 0
-Estimate: time/read 5h 600L +
-Estimate: geo/links 6h 0L 0
-Estimate: rule/criteria 8h 900L -
-Estimate: time/band 6h 800L +
-Estimate: rule/trial 3h 0L 0
-Estimate: time/entries 6h 500L +
+Wave: 0 cut/time cut/ifc cut/duct-evidence speed/picture
+Wave: 1 time/open pod/band prove/windows
+Wave: 2 ship/prerelease
+Estimate: cut/time 4h 6000L -
+Estimate: cut/ifc 3h 5300L -
+Estimate: cut/duct-evidence 6h 1000L -
+Estimate: speed/picture 4h 300L +
+Estimate: time/open 4h 200L +
+Estimate: pod/band 4h 0L 0
+Estimate: prove/windows 4h 0L 0
+Estimate: ship/prerelease 4h 0L 0
 
-**L0 · Land Living Project whole.** Merge `54b75cdd1` into the integration base before any writer starts. Move remote main when the falsifier below passes. The merge is text-clean and adds no tables. No partial landing exists: the reader needs types from merges 18, 37 and 39, alternatives enter at merge 34, and 31 files are shared. Leave the reader's three commits parked until G1.
+**C1 · Cut the time screens and drafting (`cut/time`).** Delete, and let the compiler find the rest:
 
-Falsifier: the eight-step picture journey from `tools/space-proof` on Cleremont and Chadds R25, three samples each on one day. Settled seconds for overview, detailed and radius stay at or under main: Cleremont 9.4 / 5.8 / 4.8, Chadds 32 / 63 / 48. The campaign measured 39.5 / 227.7 / 86.1 and a timeout past 300. Try one read for short requests before the 64-element, 4-second slices; the campaign saw 24.8 s against 240.3 s. Record total and longest Revit hold. Observe `dotnet/Pe.Revit.Space`, `dotnet/Pe.Space.Runner`, `ts/packages/host-core/src/space` and `ts/apps/web/src/scene`.
-
-Close the rehearsal save. Remove the post-response `rememberRehearsedRecipe` call (`ts/apps/host/src/call-route.ts:446`, `ts/apps/host/src/local/build-dispatch.ts:330`, `ts/packages/host-core/src/build/store.ts:152`). Store the admitted placement input in the rehearsal's own transaction. Commit adoption provenance with Work (`ts/packages/host-core/src/history/alternatives.ts:548`). Interrupt right after the run commits, restart with the cache removed and build the cited recipe. Incompatible cases refuse before Revit. If either fix stalls, unregister the operation and prove every caller loses it.
-
-Sweep `docs/features/spatial/MAP.md`. Promote the campaign's and the reader's measurements into the spatial ledger. They exist only in run folders today. Promote the lab's rejected paths the same way: the hostless runtime, the per-file folder store, the copied write-ahead log and the universal Pod shape.
-
-**L1 · Purge Living Project's tests by half to three quarters.** The branch adds 151 test files and 47.3k lines. One fixture, `dotnet/Pe.Shared.Portable.Tests/Fixtures/jcs-numbers.txt`, is 14,285 of them. 23 files were never touched after the commit that added them.
-
-Seed faults first and record which tests turn red: a valid observation ID with the wrong model, a malformed record ahead of a valid sync, a lookalike placeholder beside the draft, a hand edit before apply, a crash after the rehearsal commit. Then delete by rule, without reading each test:
-
-| Rule | Applies to |
+| Delete | Lines |
 |---|---|
-| Sample the fixture down | `jcs-numbers.txt` |
-| Delete what a driven journey already catches | `j*-proofs`, `j*-*.test.ts` duplicates of J0 to J11 |
-| Delete scaffolding whose fix landed | `preland-*`, `cut-*`, `gate3-*`, `scene-seam-*` |
-| Delete what the proof bar bans | mocks, synthetic wire snapshots |
+| `ts/apps/host/src/time/` (`desk.ts`, `deliver.ts`, `store.ts`, `compact.ts`, `assist.ts`) | 2,072 |
+| `ts/apps/web/src/activity/` (`draft.tsx`, `assist.tsx`, `band.tsx`, `model.ts`, `band.css`) | 3,227 |
+| `ts/apps/web/src/routes/activity.tsx`, `ts/apps/web/src/work/use-activity.ts`, `ts/apps/web/src/work/time-door.ts` | 526 |
+| `ts/packages/host-contracts/src/agent/time-entries.ts`, `ts/packages/host-contracts/src/calendar.ts`, their command-catalog and route-manifest entries | about 560 |
+| `ts/packages/mcps/src/aperture.ts` and every caller of The Current | 66 |
 
-Keep real `:memory:` SQLite harnesses, pure math, Revit proofs and repo guards. Falsifier: every seeded fault still turns something red, the journeys still pass, and the branch's verification growth is at most 23.6k lines, with 11.8k as the stretch. Never drop a data-integrity guard to reach the number.
+Delete their tests and browser drives with them. Keep `dotnet/Pe.Host.Tray/ActivityRecorder.cs`, `ts/apps/host/src/activity.ts`, `ts/apps/host/src/reads/shell-activity.ts` and `ts/packages/host-contracts/src/agent/shell-activity.ts`. Falsifier: the workspace suite and repo guards pass, no route or command names time entries, and the recorder tests still pass.
 
-**L2 · Prove the Revit exit fix on other PCs.** The fix is on main (`09b1d669f`). Its evidence is branch `land/revit-exit` (`424cb0a22`), cut from the Windows desk's older main with two desk-only commits beneath it and never built against current main: `dotnet/Pe.Host.Tray/RevitProcessWatch.cs`, `ts/apps/host/src/installed-tray.ts`, `dotnet/Pe.App/Analytics`, `ts/packages/host-contracts/src/agent/receipts.ts` and `docs/OBSERVABILITY.md`. Rebase it onto main and ship it in the next prerelease. Owner proof: on at least two coworker PCs, `revit_document_open` joins `revit_process_exit` for the same session, and no unfinished open is followed by a nonzero exit code. T0 reuses the Tray to Host pipe this adds.
+**C2 · Park IFC (`cut/ifc`).** Remove what merge `47cae06f2` and its follow-ups added: `dotnet/Pe.Space/Ifc/`, `tools/ifc-helper/`, `tools/ifc-parity/`, `dotnet/Pe.Space.Runner/IfcHelperClient.cs`, `dotnet/Pe.Revit.Space/IfcLinkDiscovery.cs`, `ts/packages/host-core/src/space/direct-ifc.ts`, the helper packaging in `build/Modules/CreateInstallerModule.cs` and `product.payloads.json`, and the IFC branches in `Scene.cs`, `Partition.cs`, `dispatch.ts` and `space-runner.ts`. Branch `t3/ifc-reader-parity` (`f41f739eb`) keeps the work. Falsifier: linked models draw through the native read exactly as on `fe9d37c86`, and the installer carries no IFC helper.
 
-**R0 · Freeze the obligations and take the baseline.** On the integration base a fresh agent adds a criterion nobody planned for: maximum lateral offset. Record every file it touches. The lab's static plan for a criterion like `autoJoinGapIn` was 14 production files in four packages:
+**C3 · Shrink the duct evidence code (`cut/duct-evidence`).** Two files grew through three review rounds each:
 
-| Package | Files |
-|---|---|
-| `dotnet/Pe.Shared.RevitData/Ducts` | `DuctContracts.cs`, `DuctHealth.cs` |
-| `ts/products/ducts/contract/src` | `criterion-words.neutral.ts`, `duct-inputs.ts`, `duct-systems/product.ts`, `reading.ts`, `system-work.ts` |
-| `ts/products/ducts/domain/src` | `calc/inputs.ts`, `fans/calc/walk.ts`, `write-evidence.ts` |
-| `ts/products/ducts/host/src` | `action-runtime.ts`, `duct-systems/index.ts`, `fans/fan-calc.ts`, `walk-owner.ts` |
+| File | Now | Limit | Keep |
+|---|---|---|---|
+| `ts/products/ducts/domain/src/capture.ts` | 640 | 300 | Canonical order and one content hash that skips the timing fields |
+| `dotnet/Pe.Shared.RevitData/Ducts/DuctEvidence.cs` with `dotnet/Pe.Revit.Global/Lib/Mep/DuctEvidenceModel.cs` | 1,061 | 600 | The write refuses when a target element differs from what the proposal saw |
 
-Record the behavior too: firm value, Work override, cleared override, warm against fresh read, retained historical answer, prices, explanation text, cache identity, write evidence and an unchanged native repair limit. Keep the record and discard the branch. R3 repeats this exact change.
+Drop the ledger that rejects in-process copies, deep freezing, and any re-measurement of elements the write does not touch. Each block that stays names an ordinary-use failure it prevents. This is the one slice that touches a native write: a non-author on a different provider reviews it once. Falsifier: the criterion trial still passes (`trial/raze-r3-independent`, three production files), the saved Chadds FC-4 capture replays to the same answers at 3 and 4 inches, and the portable duct suites pass. The Revit rows are in P1.
 
-**R4 · Guard the native write.** `DuctApplier.cs:152` checks only `_PE_DuctLosses.workRevision`. Check each target element against its expected state, plus `documentMark` and the ADR 0038 and 0052 holds, inside the C# apply. Falsifier: through the product path on a disposable Chadds R25, a 0.1 ft hand edit is refused with zero mutations and the edit survives; a clean apply lands within tolerance and leaves untouched elements alone. The lab proved this only through its own `ApplyHandoff.cs`.
+**S1 · Picture speed (`speed/picture`).** The tip carries two fixes merged minutes before the stop and never timed in Revit: scene reads that yield only new work (`d96d37458`) and geometry stored in SQLite (`fa1cb2cb2`). Run the eight-step picture journey from `tools/space-proof` on Cleremont and Chadds R25, three samples each on one day. Limits in settled seconds for overview, detailed and radius: Cleremont 9.4 / 5.8 / 4.8, Chadds 32 / 63 / 48. One round of fixes is allowed, driven by a per-read timing row, not by tuning read sizes. If Cleremont still misses, the first picture returns to the single direct read main uses and the saved copy is written after it. Remote main does not move until this passes. Observe `dotnet/Pe.Revit.Space`, `dotnet/Pe.Space.Runner`, `ts/packages/host-core/src/space` and `ts/apps/web/src/scene`.
 
-**R5 · Separate the loader lanes.** In `Pe.Revit.Sdk`. One user-wide `Pe.Revit.Sdk.Bootstrap` makes a dev build and an installed build invalidate each other. `pe-revit.dev.txt` ignores `--installed`. Stale adopt records linger. Check whether a narrow resolver fix beats a rewrite before starting one. Falsifier: a dev beta and an installed beta coexist, starting either leaves the other valid, and `session list` is clean in both lanes.
+**T1 · Open the activity record (`time/open`).** After C1. Three small changes:
 
-**T0 · Start recording.** A side track on disjoint files. The Tray samples foreground application and title, idle and lock into spans behind one observer interface. Revit is the first observer: saves, synchronizes, active document and view switches reach the Host (`SyncDigestStore.cs` and `MruViewBuffer.cs` hold them locally today). Keep a private bounded store with a stated cap; `host_fact` holds instants only and caps near 50,000 rows. Recording is on for the pilot, visible and stoppable from the Tray. Window titles never leave the machine and never reach PostHog. Use `t3/activity-tray-occam` (`c013e1c73`) as reference only. Write the ADR that supersedes its no-duration rule and ADR 0061's opt-in default.
+- Remove the refusal at `ts/apps/host/src/reads/shell-activity.ts:276` for the person's own Pea on the machine, and delete the plumbing that merges `532bd2cfb` and `9b0975dfb` added to keep activity out of Pea's answers (in `ts/packages/mcps/src/pea/capability-tools.ts`, `server.ts`, `shared/spill.ts` and `shared/tool.ts`). A remote session still gets nothing.
+- Add the activity record to `tools/diagnostics/Export-PeDiagnostics.ps1` and `ts/apps/host/src/receipt-export.ts`: applications and timings, never window titles. Check that the `tools/diagnostics/pe-update-diagnostics` Pod collects it.
+- Add one short Pea skill: asked for today's or yesterday's time entries, Pea reads the dated activity, uses the mail, chat and meeting context it already reaches, and answers in chat.
 
-Falsifier: a real designer's day on a pilot PC folds into spans with honest `unknown` gaps, lock and idle excluded, and the store under its cap. The owner's machine is unrepresentative. Optional, never a gate: a second observer for p3 and Host process readings over time (memory, CPU, handles, database size).
+Falsifier: on a recorded day, Pea answers with entries drawn from the record, and an export from that machine contains the same spans without a title.
 
-**R1 · C# measures.** `DuctHealth.cs:188` decides `auto` from `tolerances.AutoJoinGapIn` at capture and `walk.ts:471` consumes it. Emit signed `axial` and `lateral` offsets instead and drop the baked booleans. Drop the criterion from the capture request in `DuctContracts.cs` and from cache identity. Hash canonical capture bytes without `readAt` (`build.ts:134`). This breaks the unshipped capture format; no holder exists.
+**B1 · The band as a Pod page (`pod/band`).** After C1. One Pod under `examples/pods/`, one `index.html` page, reading the dated activity through the same read Pea uses. One lane per observer, honest unknown gaps. Start from the single-file prototype the stopped campaign recovered into its run folder (`ev/chronology-spike-20261219/band.html`). At most 500 lines, no build step. If a Pod page cannot reach the read today, record what is missing in the Pods ledger and stop; do not widen the Pod surface in this run. Never a gate.
 
-Falsifier: the saved Chadds FC-4 capture, replayed offline at 3 and at 4 inches, gives two different and correct answers. FR-1 sits 3.000 in behind the inlet and 2.575 in off axis, an overlap that scalar distance reported as a 3.954 in gap. Two reads of an unchanged model hash identically. Confirm in Revit 2025.
+**P1 · Run the Windows checks (`prove/windows`).** Driver only, one batch per desk window, after S1's samples:
 
-**R2 · One criterion pipeline.** Leave criterion-specific lines in three places: `duct-inputs.ts`, `criterion-words.neutral.ts` and the deciding domain function. Make the other eleven files in R0's table generic consumers. Ducts and Fans production lines end net negative.
+- The Revit exit evidence builds and installs; a document open joins its process exit.
+- On a disposable Chadds R25, a 0.1 ft hand edit before apply is refused with zero mutations and the edit survives; a clean apply lands and leaves neighbours alone.
+- The saved FC-4 capture replays, and two reads of an unchanged model hash identically.
+- The recorder on a real session: foreground, idle, lock, a document open and close, the Tray stop.
 
-**R3 · Repeat the change blind.** A fresh agent with no history adds R0's criterion again. Pass: criterion-specific edits appear only in the declaration, the wording and the decision. Nothing changes under `dotnet/`, `ts/products/ducts/host`, `ts/apps/host`, `host-core` or `host-contracts`. Every obligation R0 recorded matches. The result is byte-identical from a Node import, Chromium and a Revit readback. Count generated outputs separately. A criterion that needs a new measurement may edit C#. Three files in two packages is the secondary reading. A god-file or an untyped settings bag fails the trial.
+A failed row gets one fix of at most 150 lines, proven red then green on the same journey.
 
-**G1 · Wire the IFC reader.** Rebase `68e3ed3d8..267391425` onto the integration base: `dotnet/Pe.Space/Ifc/` and `tools/ifc-parity/`, with no product caller today. Ship the hybrid, the C# reader plus an IfcOpenShell helper as a separate process. The C# reader alone covers 4 of 11 projects; the hybrid reads 10 of 11 under 15 s. Record the LGPL packaging. Serve it behind `Pe.Space.Runner`. Label direct IFC geometry truthfully; it shows as Exact today. L0's speed work also edits `Pe.Space.Runner`, so the Runner wiring lands after it.
-
-Falsifier: on Chadds, time to first picture, Revit hold near zero, retained memory per process, and all 1,846 elements matching native geometry. An unsupported file falls back to the native read and says why.
-
-**G2 · Census the links.** Count the firm's project folders: Revit links, IFC files present, sizes. The 12-of-72 figure has no file behind it. The result prices G3.
-
-**G3 · Read Revit links in a disposable second Revit.** Untried. Measure on Cleremont's six links: hold in the designer's Revit, retained memory and cancel, against the worker's 91 to 97 s warm-up and 2.85 GiB. Cancel failed twice in the rehearsal worker. Keep only a measured end-to-end gain.
-
-**T1 · One dated read.** Answer what happened between two times, across documents and applications. Put it beside `ts/apps/host/src/reads/shell-timeline.ts`, register it in `desktop-reads.ts` and reach it through `pe_find` and `pe_read`. `shell.timeline` takes one document and 500 events today.
-
-**T2 · Draft the entries.** Pea drafts today's and yesterday's entries from T1 plus the mail, chat, meeting and drive context it already reaches. The person supplies only what Pea cannot know. Write accepted entries to The Current. Build against T0's real traces. Falsifier: a designer accepts a real day with few corrections.
-
-**T3 · Draw the band.** One lane per observer over T1. The rebuilt spike under `.artifacts/runs/chronology-spike-20261219/` is the visual reference.
+**R1 · Pre-release 0.7.45 (`ship/prerelease`).** When S1 passes, the Linux suite is green on the candidate and P1's rows are stamped: move main, build one installer candidate on Blacksmith, drive the upgrade from 0.7.44 in Windows Sandbox, and publish as a GitHub pre-release, never as Latest. 0.7.42 has an updater bug: nothing after it may be offered through auto-update until every machine is manually on 0.7.43 or later. Before publishing, show from `ts/apps/host/src/update-reader.ts` and the 0.7.42 tag that an installed 0.7.42 will not be offered this build; if it would, stop and queue the owner. Follow 0.7.43 and 0.7.44 as precedent. Owner proofs after it: the exit evidence on two coworker PCs, and one real designer day in an export.
 
 ## Deletion criteria
 
 | Retire at the owning cut | Evidence that must survive |
 |---|---|
-| R1 · Baked `autoJoin` and candidate booleans in `DuctHealth.cs`, the criterion in the capture request and in cache identity | Native repair limit, capture reuse across criteria, Chadds parity |
-| R2 · Criterion-specific lines in eleven contract, domain and host files, and the six copies of `autoJoinGapIn` | Firm and Work overrides, explanations, prices, write evidence, historical answers |
-| L1 · Half to three quarters of Living Project's tests | Every seeded fault still caught, journeys green |
-| L0 · The post-response recipe save and the second adoption transaction | Refusal before Revit on every incompatible build |
-| T0 · `t3/activity-tray-occam` once its recorder is rebuilt | Lock and idle exclusion, privacy of titles |
-| G1 · Turbo's IFC parser (`exp/mk-turbo-20261217`) | None; the reader supersedes it |
+| C1 · Time drafting, delivery, assisted drafting, the activity route and band in the web app, The Current client | Recorder tests, the dated read, Tray status and stop |
+| C2 · IFC reader, helper, reconciler and their packaging | Native link pictures unchanged; the work stays on `t3/ifc-reader-parity` |
+| C3 · Copy ledger, deep freeze and wide re-measurement in the duct evidence code | Refusal over a hand edit, FC-4 replay, the three-file criterion trial |
+| T1 · The refusal of Pea's own-machine read and the no-spill plumbing | A remote session is still refused |
 
-Record last caller and actual net change per cut. Carry no second owner for an experiment.
+Record the last caller and the actual net production change per cut.
 
 ## Risk tier per surface
 
-- **Critical** — native writes (R4), the installed loader (R5), adoption and rehearsal persistence (L0), recorded activity (T0). Use disposable models. A non-author reviews each before it lands.
-- **High** — the capture contract (R1), the test purge (L1), IFC transforms and the completeness label (G1). A dated or partial read never authorizes a write.
-- **Measured throughout** — first useful picture, total and longest Revit hold, retained memory, and files touched per change. Compare equal workloads on one machine on one day.
+- **Critical** — the native duct write (C3, P1) and the published installer (R1). Use disposable models and the Sandbox. A non-author reviews each once.
+- **High** — picture speed (S1) and the deletions that cross packages (C1, C2). The compiler, the guards and the suite are the review.
+- **Measured throughout** — production lines over `fe9d37c86`, first useful picture, total and longest Revit hold.
 
 ## Decision log
 
-- 2026-12-19 · The raze means cost of change. No combined production raze. Keep the resident Host, Work and journal, History and alternatives, and catalog authority; the lab's demolition table found no safe wholesale cut.
-- 2026-12-19 · Land Living Project whole. Line growth is accepted for now. Purge its tests by half to three quarters before substantial work.
-- 2026-12-19 · Greenfield. No data integrity is promised across updates for months. No schema freezes. Storage stays local with one writer.
-- 2026-12-19 · Priority when tracks compete for the Windows desk: Land, Rule, Geometry, Time.
-- 2026-12-19 · Ship the IfcOpenShell helper. Recording is on by default for the pilot.
-- 2026-12-19 · One campaign, four parallel tracks, finished as fast as possible. Estimates carry no weight. The staffing table is the campaign's to choose.
-- 2026-12-19 · The Revit exit evidence is absorbed into the Land track. Only coworker PCs remain to prove.
-- Open until G2 · Whether Revit links deserve a second Revit. Record the census and the measured choice here.
-- Open · Scope of p3 and Host resource readings. Useful for pilot debugging, never a gate.
+- 2026-12-19 · The first campaign was stopped by the owner at `fa1cb2cb2`. It reached 17,175 production lines over its base against a plan of about 4,000. Review rounds added about 5,000 and a self-imposed privacy rule about 5,000 more. It also raised its own line estimates in this file.
+- 2026-12-19 · Time has no screen yet. Ship the recorder silently, read exports from pilot machines, tune, then design a screen. The band is a Pod page.
+- 2026-12-19 · A person's own Pea may read their own activity. The opposite rule is withdrawn.
+- 2026-12-19 · The Current is out of scope. It is an idea repository, not a product.
+- 2026-12-19 · IFC is parked. The open question is where the IFC file sits relative to the Revit model, and it is answered in Revit with the owner.
+- 2026-12-19 · This run ends in a pre-release. Landing matters more than completeness.
+- 2026-12-19 · No OpenAI models in any role. Line limits are the owner's.
