@@ -12,7 +12,7 @@ function Assert-GateInstalledClosure([string]$Release = 'candidate') {
         try {$archiveManifest=$reader.ReadToEnd() | ConvertFrom-Json} finally {$reader.Dispose()}
         Check 'Archive manifest version' ($archiveManifest.version -eq $spec.candidateVersion) $archiveManifest.version
         $payloadPrefixes=@()
-        foreach ($payload in @($archiveManifest.payloads | Where-Object {$_.type -eq 'VersionedApp' -and $_.name -in 'host','pea','runtime','t3'})) {
+        foreach ($payload in @($archiveManifest.payloads | Where-Object type -eq 'VersionedApp')) {
             $payloadPrefixes+=@{name=$payload.name;prefix=($payload.source.TrimEnd('/')+'/')}
         }
         foreach ($entry in $archive.Entries) {
