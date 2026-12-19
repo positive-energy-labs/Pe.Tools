@@ -20,7 +20,7 @@ import { createInMemoryTestLayer } from "./in-memory-layer.ts";
 const DOC = documentKeySchema.parse("project:keep-bounds");
 /**
  * A read with no Space model state: these pin History's timeline itself. A `space.query` answer is
- * also kept only with the model state its evidence was read at (host `scene-seam-s4` tests).
+ * also kept only with the model state its evidence was read at.
  */
 const READ = "timeline.read";
 const MAX_BYTES = 4 * 1024 * 1024;
