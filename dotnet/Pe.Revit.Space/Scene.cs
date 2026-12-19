@@ -58,8 +58,6 @@ public static class Scene {
 
     /// <summary>Single direct picture read: projects PSC1 directly in Revit into private staging (no snapshot or geometry chunks).</summary>
     public static SceneArtifact WritePicture(Document document, SceneRequest request, System.Threading.CancellationToken cancellationToken) {
-        if (request.YieldOnLimit || request.Resume is not null)
-            throw new ArgumentException("A direct picture read cannot yield or resume.");
         using var staging = SpaceStaging.Begin();
         using var vertices = new MemoryStream();
         var metadata = Write(document, request, vertices, cancellationToken, staging: null, onRecorded: null);
@@ -580,8 +578,8 @@ public static class Scene {
         }
     }
 
-    /// <summary>In-process Revit test adapter: captures native evidence and projects through <see cref="SceneProjector" />.
-    /// Production RPC calls <see cref="ReadSlice" />.</summary>
+    /// <summary>Captures native evidence and projects through <see cref="SceneProjector" />: the direct picture read
+    /// (<see cref="WritePicture" />) and in-process Revit tests. Staged reads call <see cref="ReadSlice" />.</summary>
     public static SceneMetadata Write(
         Document document,
         SceneRequest request,

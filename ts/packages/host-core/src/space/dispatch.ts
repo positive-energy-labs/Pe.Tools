@@ -1,6 +1,6 @@
 /**
- * The one Space dispatch (model-knowledge J4): every Space question from Pea, a Pod, the web or
- * `/call` answers here, through the engine over retained evidence.
+ * The one Space dispatch (model-knowledge J4): every Space question from Pea, a Pod, `/call` or the
+ * web (bar its live observed picture, a direct Revit read) answers here, over retained evidence.
  *
  * - A dated or proposed ask (exact observation, basis, History point or alternative revision)
  *   uses only retained evidence, regardless of which documents are open.

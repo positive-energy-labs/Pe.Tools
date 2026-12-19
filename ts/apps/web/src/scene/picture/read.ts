@@ -25,8 +25,8 @@ type Kept = { scope: PictureScope; read: SourceRead };
  * The picture's scene as one Pe.Space scene question: forwards EVERY requested focus member
  * (resolved UniqueIds in `focus`, unresolved element IDs in `unresolvedElementIds`) so the browser
  * never silently drops a member before the engine sees it (`own-astra-web-focus-loss`).
- * Live acquisition is owned exclusively by the host (`space.query`). The selected design applies
- * through its one owner (`designAsk`): a proposed picture is the alternative's, never live.
+ * A live observed picture reads Revit directly; History points and designs ask `space.query`. The
+ * selected design applies through its one owner (`designAsk`): a proposed picture is never live.
  */
 export function sceneQuestion(
   document: DocumentKey,
@@ -70,8 +70,8 @@ export function sceneQuestion(
   if (!asked) return null;
   return {
     kind: "query",
-    // A proposed picture is immutable per revision: live model advances never re-ask it.
-    revision: design.kind === "proposed" ? designKey(design) : (point ?? revision),
+    // A proposed picture is immutable per revision; an observed ask here is at a History point.
+    revision: design.kind === "proposed" ? designKey(design) : point!,
     request: asked,
   };
 }
