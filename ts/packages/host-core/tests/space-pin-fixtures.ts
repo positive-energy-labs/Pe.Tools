@@ -224,6 +224,7 @@ const sceneArtifact = (bytes: Uint8Array, staging: unknown) => {
       ),
       completeness: {
         complete: true,
+        directIfc: false,
         acquisitionLimitedElements: 0,
         approximateElements: 0,
         class: "exact",
