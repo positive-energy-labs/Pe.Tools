@@ -20,6 +20,6 @@ Space reads feed the Ducts context picture, Pea's spatial verbs, Takeoff, and fu
 - **Pea routing.** Pea's spatial verbs (Sweep, Slice, Probe) and the router read meshes, never context boxes. A box answer is a broad-phase filter, not a clearance.
 - **Clash detection** needs full meshes on the same substrate. No representation choice may remove meshes from the substrate.
 - **Takeoff.** The band slices of [ADR 0011](0011-takeoff-on-space.md) stay mesh-based.
-- **Heavy links.** Most of the Chadds cost is the walk of a loaded IFC-derived link. Resolved 2026-10-27 (ledger): building geometry is always read; cost is cut by reading less of every source (per-element reach before iteration), never by dropping a source. The "link opt-in" bound above is superseded. Live frontier: [spatial MAP](../features/spatial/MAP.md).
+- **Heavy links.** Most of the Chadds cost is the walk of a loaded IFC-derived link. Resolved 2026-10-27 (ledger): building geometry is always read; cost is cut by reading less of every source (per-element reach before iteration), never by dropping a source. The "link opt-in" bound above is superseded. See the [spatial ledger](../features/spatial/LEDGER.md#owed).
 - **Not context geometry.** MEP centre-line helper elements, CAD links, and insulation elements are not context geometry. Insulation draws from its host.
 - **Cost.** IFC framing has no `Location`, so oriented boxes for it need symbol geometry. On MEP fittings that cost ≈82 KB per element, against ≈107 KB for a mesh. An exact oriented box is a fidelity tool, not a memory lever.
