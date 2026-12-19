@@ -102,6 +102,7 @@ Rebuilt 2026-11-15 as current truth at main 05f17a36, at the end of the pod-page
 
 ## Owed
 
+- 2026-12-19, activity band as a Pod Page (crusade cut-prerelease-20261219 B1): a Page cannot reach `shell.activity`, so the band Pod was not committed. `pe.read("shell.activity", …)` goes to the Page's own `/call`, which admits only catalog Read operations and refuses this built-in read (`Page /call allows only declared Read operations, not 'shell.activity'`, `ts/apps/host/src/pages-route.ts:1298`; `resolveOperationIntent` finds no row for it). That door also forces `readOnly: true`, which the read's `admit` refuses until it is deleted. The stateless door `pe.read({ read })` → `POST /pe/reads/value` is closed to a Page because its load works only under `/pages/<slug>/` (`page.use-page-door`, `loadOffItsPage` in `ts/apps/host/src/page-identity.ts`). Owed: let a Page's `/call` run built-in reads. The 209-line Page and the headless Chromium screenshots of both refusals are in `.artifacts/runs/cut-prerelease-20261219/ev/B1/` in the crusade checkout.
 - `O-PODS-UX` — The owner flagged poor discoverability in `/pods`. Schedule specs and capture are hidden behind a member click, `/pods` lacks a family-to-JSON capture button, and both `/pods` and One Find lack a manual script-run button.
 - `D-WB-2-patch` — Stage an authored Pod JSON patch directly into `/families` on handoff.
 - `DWB1-1` — Add negative tests for invalid staged `writeIntent`.
