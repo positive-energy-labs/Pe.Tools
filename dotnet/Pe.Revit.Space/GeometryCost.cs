@@ -81,10 +81,12 @@ internal static class GeometryLedger {
     // fallback needs geometry. A class filter alone does not justify a discount.
     internal sealed class Read(IReadOnlyList<ReachPlan> plans, bool overview = false) {
         private readonly HashSet<TessellatedElement> _before = Snapshot(plans.Select(p => p.Source.DocumentKey));
-        internal GeometryCost Report() {
-            var after = Snapshot(plans.Select(p => p.Source.DocumentKey));
-            var sources = plans.Select(p => new GeometrySourceCost(p.Source.Doc.Title, p.Source.LinkInstanceId,
+        private readonly string[] _keys = plans.Select(p => p.Source.DocumentKey).ToArray();
+        private readonly GeometrySourceCost[] _sources = plans.Select(p => new GeometrySourceCost(p.Source.Doc.Title, p.Source.LinkInstanceId,
                 p.Keep.Count, overview ? p.Keep.Count : 0, overview ? 0 : p.Keep.Count)).ToArray();
+        internal GeometryCost Report() {
+            var after = Snapshot(this._keys);
+            var sources = this._sources;
             return new GeometryCost(sources.Sum(p => p.Count), sources.Sum(p => p.Cost), sources,
                 after.Except(this._before).Count(), after.Count);
         }

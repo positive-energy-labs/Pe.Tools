@@ -35,16 +35,26 @@ internal sealed class Partition {
     public string DocumentKey { get; }
     internal IfcLinkDiscoveryResult DirectIfc { get; }
     internal Placement Placement { get; set; } = null!;
-    internal List<Acquisition> Outcomes { get; } = [];
-    internal Dictionary<string, Aabb> KnownBounds { get; } = new(StringComparer.Ordinal);
+    // Only the managed evidence follows an acquisition across API holds. Rebind the native
+    // partition from the newly attested world on every continuation.
+    internal sealed class SceneData {
+        internal readonly List<Acquisition> Outcomes = [];
+        internal readonly Dictionary<string, Aabb> KnownBounds = new(StringComparer.Ordinal);
+        internal readonly List<CapturedElement> Captured = [];
+        internal readonly List<IfcDirectPendingElement> PendingDirectIfc = [];
+        internal readonly HashSet<string> PendingGuids = new(StringComparer.Ordinal);
+        internal HashSet<string>? AmbiguousGuids;
+        internal bool DuplicateGuidFallback;
+    }
+    internal SceneData Data { get; set; } = new();
+    internal List<Acquisition> Outcomes => this.Data.Outcomes;
+    internal Dictionary<string, Aabb> KnownBounds => this.Data.KnownBounds;
     internal List<SpaceAcquisitionStore.RegionEntry> SessionEntries { get; } = [];
-    internal List<IfcDirectPendingElement> PendingDirectIfc { get; } = [];
-    internal bool HasDirectIfcDuplicateGuidFallback { get; private set; }
-    private readonly HashSet<string> _pendingDirectIfcGuids = new(StringComparer.Ordinal);
-    private HashSet<string>? _ambiguousDirectIfcGuids;
+    internal List<IfcDirectPendingElement> PendingDirectIfc => this.Data.PendingDirectIfc;
+    internal bool HasDirectIfcDuplicateGuidFallback => this.Data.DuplicateGuidFallback;
     /// <summary>Every element this operation read, with its whole source-local capture when it has one: what a staged
     ///     <see cref="SpaceSnapshot" /> exports, taken during the acquisition, never from evictable session memory later.</summary>
-    internal List<CapturedElement> Captured { get; } = [];
+    internal List<CapturedElement> Captured => this.Data.Captured;
     internal int SessionHits { get; private set; }
     internal bool CanUseSession => !this.Doc.IsModifiable;
     internal bool HasValidatedBasis => this._sessionScope is not null;
@@ -407,13 +417,13 @@ internal sealed class Partition {
         if (string.IsNullOrWhiteSpace(ifcGuid)) return false;
         if (this.LocalBounds(element) is not { } localBounds) return false;
 
-        this._ambiguousDirectIfcGuids ??= BuildAmbiguousDirectIfcGuids(this.Doc);
-        if (this._ambiguousDirectIfcGuids.Contains(ifcGuid!)) {
-            this.HasDirectIfcDuplicateGuidFallback = true;
+        this.Data.AmbiguousGuids ??= BuildAmbiguousDirectIfcGuids(this.Doc);
+        if (this.Data.AmbiguousGuids.Contains(ifcGuid!)) {
+            this.Data.DuplicateGuidFallback = true;
             return false;
         }
-        if (!this._pendingDirectIfcGuids.Add(ifcGuid!)) {
-            this.HasDirectIfcDuplicateGuidFallback = true;
+        if (!this.Data.PendingGuids.Add(ifcGuid!)) {
+            this.Data.DuplicateGuidFallback = true;
             return false;
         }
 

@@ -3,8 +3,7 @@
  * 1. `rev-s1-compose-gap-502`: a compose refusal over multi-capture EvidenceSet returns HTTP 200
  *    recoverable `status: "gap"`, NEVER HTTP 502 `space.runner-invalid`.
  * 2. Host-owned `NeededFocus` live acquisition (zero web `captureOnce`, zero unused PSC1 picture
- *    staged by capture) + bounded slice continuation (`sliceMaxElements`/`sliceMaxMilliseconds`,
- *    resuming on `slice-budget`, stopping cleanly on terminal no-progress).
+ *    staged by capture) and initial read limits.
  * 3. Live `overview` -> `meshes` upgrade composes cleanly without overview blocking meshes.
  */
 import { randomUUID } from "node:crypto";
@@ -25,7 +24,7 @@ const focusSubject = (uid: string) => ({
   subjectUniqueId: uid,
 });
 
-describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continuation", () => {
+describe("Slice 3: compose gap recovery, host NeededFocus, initial read limits", () => {
   test("rev-s1-compose-gap-502: compose refusal returns HTTP 200 gap, never 502", async () => {
     expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
     const stateRoot = join(tmpdir(), `pe-s3-compose-gap-${randomUUID()}`);
@@ -204,7 +203,7 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
     }
   }, 30000);
 
-  test("host fulfills NeededFocus with bounded slice continuation, stages no unused PSC1, and upgrades overview -> meshes", async () => {
+  test("host fulfills NeededFocus with a bounded read, stages no unused PSC1, and upgrades overview -> meshes", async () => {
     expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
     const stateRoot = join(tmpdir(), `pe-s3-focus-slice-${randomUUID()}`);
     const human = mintContext({ kind: "human", via: "local" });
@@ -217,7 +216,6 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
     });
 
     const requests: Array<Record<string, unknown>> = [];
-    let meshSlices = 0;
 
     const host = await bootSpaceHost({
       stateRoot,
@@ -283,68 +281,60 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
           };
         }
 
-        // Meshes capture simulates 3 bounded slices (deferred 4 -> 2 -> 0).
-        meshSlices++;
-        const deferred = meshSlices === 1 ? 4 : meshSlices === 2 ? 2 : 0;
-        const complete = deferred === 0;
         const snap = stage(host.stateDir, {
           snapshot: {
             ...snapshotOf({
-              token: `mesh-${meshSlices}`,
+              token: "mesh-3",
               revision: 9,
-              observedAt: `2026-12-17T10:1${meshSlices}:00Z`,
+              observedAt: "2026-12-17T10:13:00Z",
               reach: REACH_WIDE,
               sources: [hostSource(9)],
-              placed: complete
-                ? [
+              placed: [
+                {
+                  sourceIndex: 0,
+                  elements: [
                     {
-                      sourceIndex: 0,
-                      elements: [
-                        {
-                          elementId: 201,
-                          subjectUniqueId: "duct-focus",
-                          chunkSha256: duct.ref.sha256,
-                          outcome: "acquired",
-                          reason: "none",
-                          hostBox: BOX_FOCUS,
-                          category: "Ducts",
-                        },
-                      ],
+                      elementId: 201,
+                      subjectUniqueId: "duct-focus",
+                      chunkSha256: duct.ref.sha256,
+                      outcome: "acquired",
+                      reason: "none",
+                      hostBox: BOX_FOCUS,
+                      category: "Ducts",
                     },
-                  ]
-                : [],
-              chunks: complete ? [duct.ref] : [],
+                  ],
+                },
+              ],
+              chunks: [duct.ref],
             }),
-            searches: complete
-              ? [
-                  {
-                    boxes: [REACH_WIDE],
-                    detail: "mesh",
-                    rules: {
-                      sources: ["Host"],
-                      categories: [],
-                      kinds: ["Solid", "Mesh"],
-                      layers: [],
-                      exclusions: [],
-                      acquisitionRequested: true,
-                    },
-                    omissions: [],
-                  },
-                ]
-              : [],
-            focusReadings: complete
-              ? [{ subject: focusSubject("duct-focus"), status: "present", bounds: BOX_FOCUS }]
-              : [],
+            searches: [
+              {
+                boxes: [REACH_WIDE],
+                detail: "mesh",
+                rules: {
+                  sources: ["Host"],
+                  categories: [],
+                  kinds: ["Solid", "Mesh"],
+                  layers: [],
+                  exclusions: [],
+                  acquisitionRequested: true,
+                },
+                omissions: [],
+              },
+            ],
+            focusReadings: [
+              { subject: focusSubject("duct-focus"), status: "present", bounds: BOX_FOCUS },
+            ],
           },
-          chunks: complete ? [duct.chunk.bytes] : [],
+          chunks: [duct.chunk.bytes],
         });
         expect(snap.receipt.scene).toBeUndefined();
         return {
           scene: {
             completeness: {
-              complete,
-              deferredCandidates: deferred,
-              limitReason: complete ? null : "slice-budget",
+              complete: true,
+              deferredCandidates: 0,
+              limitReason: null,
             },
           },
           evidence: { documentKey: DOC, staging: snap.receipt },
@@ -381,7 +371,7 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
       );
       expect(ovBytes.status).toBe(200);
 
-      // 2. Second ask: upgrade same focus to meshes -> host fulfills NeededFocus(meshes) across 3 bounded slices!
+      // 2. Second ask: upgrade same focus to meshes -> host fulfills NeededFocus(meshes).
       const meshAns = await call("space.query", {
         documentKey: DOC,
         question: {
@@ -396,22 +386,14 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
       expect(meshAns.status, meshAns.text).toBe(200);
       expect(meshAns.json.status).toBe("answered");
       expect(meshAns.json.answer.artifact.scene.completeness.class).toBe("exact");
-      expect(meshSlices).toBe(3);
-      expect(requests).toHaveLength(4);
+      expect(requests).toHaveLength(2);
       expect(requests[1]!.uniqueIds).toEqual(["duct-focus"]);
       expect(requests[1]!.contextRepresentation).toBe("meshes");
-      // Both pictures start with one time-bounded read. Only a deferred capture pays
-      // for short continuations, each replaying the same focus and reach.
-      for (const first of requests.slice(0, 2)) {
+      for (const first of requests) {
         expect(first.sliceMaxElements).toBe(800);
         expect(first.sliceMaxMilliseconds).toBe(60_000);
+        expect(first.yieldOnLimit).toBe(true);
       }
-      for (const continuation of requests.slice(2))
-        expect(continuation).toEqual({
-          ...requests[1],
-          sliceMaxElements: 64,
-          sliceMaxMilliseconds: 4_000,
-        });
 
       // 3. Third ask: repeat meshes -> zero new Revit calls!
       const repeat = await call("space.query", {
@@ -427,7 +409,7 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
       });
       expect(repeat.status).toBe(200);
       expect(repeat.json.status).toBe("answered");
-      expect(requests).toHaveLength(4);
+      expect(requests).toHaveLength(2);
     } finally {
       await host.close();
       rmSync(stateRoot, { recursive: true, force: true });

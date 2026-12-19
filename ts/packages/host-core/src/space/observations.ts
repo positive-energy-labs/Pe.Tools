@@ -250,6 +250,8 @@ export type VerifiedSpaceObservation =
 
 /** Bytes for one capture: every distinct chunk payload once, plus the promised PSC1 scene. */
 export interface SpaceCapture {
+  /** Live acquisition only. Re-attest the native sources after writing bytes, before publishing any reference. */
+  readonly beforeCommit?: (manifest: SpaceObservationManifest) => Effect.Effect<void, Refused>;
   readonly supersedes?: readonly string[];
   readonly manifest: unknown;
   readonly chunks: ReadonlyArray<Uint8Array>;
@@ -425,6 +427,7 @@ export const makeSpaceObservations: Effect.Effect<
     const manifestRef = yield* put(textEncoder.encode(canonicalRouteInput(manifest)));
     const observationId = manifestRef.sha256;
 
+    if (capture.beforeCommit) yield* capture.beforeCommit(manifest);
     // Every await is behind us. Fence, then one synchronous transaction with nothing between.
     const after = yield* fenceOf;
     if (!after.open || after.discardedAt !== before.discardedAt)

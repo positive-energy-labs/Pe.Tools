@@ -12,13 +12,12 @@
  *
  * Portable: no Node module.
  */
-import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import { Effect } from "effect";
 import { z } from "zod";
 import { SpaceRunner, SpaceStagingInbox, type SpaceRunnerError } from "../contributions.ts";
 import { OBSERVED } from "../selection/schema.ts";
 import { Refused, RevitFleet } from "../services.ts";
-import { liveModelState, sourcesNowFresh, type LiveModelState } from "./live-state.ts";
+import { guardLiveCapture, type LiveModelState } from "./live-state.ts";
 import { sourcesKey, sourceObservationSchema } from "./sources.ts";
 import { evidenceOf, publishStagedCapture, stagingReceiptSchema } from "./staging.ts";
 
@@ -348,52 +347,20 @@ export const reconcileStagedDirectIfc = Effect.fn("Space.reconcileStagedDirectIf
         } satisfies ReconcileStagedDirectIfcOutcome;
       }
 
-      // Freshness recheck BEFORE committing to SpaceObservations: verify document opening, host revision,
-      // and live source inventory STILL match the captured EvidenceBasis (and check cancellation after
-      // every async step so cancellation during roster/status never commits rows or leaves orphan staging).
-      if (args.signal?.aborted) {
-        return yield* new Refused({
-          problem: "space.cancelled",
-          status: 499,
-          message: "Direct-IFC reconciliation was cancelled before freshness recheck.",
-        });
-      }
-
-      const currentOpening = liveModelState(yield* (yield* RevitFleet).roster, args.state.host.key);
-      if (args.signal?.aborted) {
-        return yield* new Refused({
-          problem: "space.cancelled",
-          status: 499,
-          message: "Direct-IFC reconciliation was cancelled during roster check.",
-        });
-      }
-
-      const hostStillMatches =
-        currentOpening !== null &&
-        currentOpening.kind === "open" &&
-        canonicalRouteInput(currentOpening.host) === canonicalRouteInput(args.state.host);
-      const freshSources = hostStillMatches ? yield* sourcesNowFresh(currentOpening) : null;
-      if (args.signal?.aborted) {
-        return yield* new Refused({
-          problem: "space.cancelled",
-          status: 499,
-          message: "Direct-IFC reconciliation was cancelled during freshness recheck.",
-        });
-      }
-
-      if (!hostStillMatches || freshSources === null || freshSources !== expectedSourcesKey) {
-        return {
-          kind: "stale",
-          reason:
-            "Model opening, host revision, or loaded link sources changed during direct-IFC reconciliation; discarded without committing.",
-        } satisfies ReconcileStagedDirectIfcOutcome;
-      }
-
-      const observationId = yield* publishStagedCapture(
+      const publication = yield* publishStagedCapture(
         answer.staging,
         OBSERVED,
         args.supersedes ?? [],
-      );
+        guardLiveCapture(yield* RevitFleet, args.state, expectedSourcesKey, args.signal),
+      ).pipe(Effect.result);
+      if (publication._tag === "Failure") {
+        if (publication.failure.problem !== "space.stale") return yield* publication.failure;
+        return {
+          kind: "stale",
+          reason: publication.failure.message,
+        } satisfies ReconcileStagedDirectIfcOutcome;
+      }
+      const observationId = publication.success;
       published = true;
       if (!observationId) {
         return {

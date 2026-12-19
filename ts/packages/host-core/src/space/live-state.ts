@@ -38,6 +38,7 @@ import {
   SpaceObservations,
   spaceObservationManifestSchema,
   type SpaceObservationRecord,
+  type SpaceObservationManifest,
 } from "./observations.ts";
 import { completeSource, sourceObservationSchema, sourceReadingOf, sourcesKey } from "./sources.ts";
 
@@ -174,6 +175,55 @@ export const sourcesNowFresh = Effect.fn("Space.sourcesNowFresh")(function* (
     sameBasis(host[0]!.basis, state.host)
     ? sourcesKey(observed!)
     : null;
+});
+
+/** Capture the service, never a roster snapshot. Direct IFC must compare against the original
+ * native inventory, since the reconciled snapshot carries the unverified representation marker. */
+export const guardLiveCapture = (
+  fleet: RevitFleet["Service"],
+  state: LiveModelState,
+  nativeSources?: string,
+  signal?: AbortSignal,
+) =>
+  Effect.fn("Space.guardLiveCapture")(function* (manifest: SpaceObservationManifest) {
+    if (!sameBasis(manifest.host, state.host)) return yield* staleCapture();
+    const expected = nativeSources ?? sourcesKey(manifest.replay.basis.sources);
+    yield* confirmLiveSources(fleet, state, expected, signal);
+  });
+
+const staleCapture = () =>
+  new Refused({
+    problem: "space.stale",
+    status: 409,
+    message:
+      "The model opening, revision or linked sources changed during scene acquisition. Read again.",
+  });
+
+export const confirmLiveSources = Effect.fn("Space.confirmLiveSources")(function* (
+  fleet: RevitFleet["Service"],
+  state: LiveModelState,
+  expected = readSources.get(state),
+  signal?: AbortSignal,
+) {
+  const cancelled = () =>
+    new Refused({
+      problem: "space.cancelled",
+      status: 499,
+      message: "Scene acquisition cancelled.",
+    });
+  if (signal?.aborted) return yield* cancelled();
+  const prior = readSources.get(state);
+  if (!expected || (prior && prior !== expected)) return yield* staleCapture();
+  const observed = yield* sourcesNowFresh(state);
+  if (signal?.aborted) return yield* cancelled();
+  const current = liveModelState(yield* fleet.roster, state.host.key, {
+    bridgeSessionId: state.open.sessionId,
+    documentFence: state.host.fence,
+  });
+  if (signal?.aborted) return yield* cancelled();
+  if (current?.kind !== "open" || !sameBasis(current.host, state.host) || observed !== expected)
+    return yield* staleCapture();
+  readSources.set(state, observed);
 });
 
 export const sourcesNow = Effect.fn("Space.sourcesNow")(function* (state: LiveModelState) {

@@ -27,14 +27,27 @@ import { z } from "zod";
 import { FactClock } from "../reads/fact-clock.ts";
 import { FeedDepsNoopLayer } from "../reads/index.ts";
 import { NO_INPUTS, observedLabel } from "../selection/schema.ts";
-import { CheckpointHistory, RevitFleet, RevitRead, type FleetDocument } from "../services.ts";
+import {
+  CheckpointHistory,
+  Refused,
+  RevitFleet,
+  RevitRead,
+  type FleetDocument,
+} from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
   hasPrivateDirectIfcStaging,
   reconcileStagedDirectIfc,
   sanitizeDiagnostic,
 } from "./direct-ifc.ts";
-import { activeSet, capturesNow, liveModelState, type LiveModelState } from "./live-state.ts";
+import {
+  activeSet,
+  capturesNow,
+  guardLiveCapture,
+  confirmLiveSources,
+  liveModelState,
+  type LiveModelState,
+} from "./live-state.ts";
 import { SpaceObservations } from "./observations.ts";
 import { evidenceOf, ingestSpaceStaging } from "./staging.ts";
 import {
@@ -87,19 +100,6 @@ const neededFocusSchema = z.strictObject({
   detail: neededDetailSchema,
 });
 
-const sliceCompletenessSchema = z.looseObject({
-  scene: z
-    .looseObject({
-      completeness: z
-        .looseObject({
-          limitReason: z.string().nullish(),
-          deferredCandidates: z.number().int().nonnegative().nullish(),
-        })
-        .nullish(),
-    })
-    .nullish(),
-});
-
 type CaptureRequest = OpRequestOf<"revit.detail.space-scene">;
 
 /** Translate engine `NeededBox` / `NeededFocus` / `NeededDetail` verbatim into a capture request. */
@@ -145,12 +145,8 @@ function captureRequestFromGap(
   return null;
 }
 
-/**
- * Capture `request` in the open document with bounded slice limits, looping continuation on
- * resumable `slice-budget` stops until complete, cancelled, or terminal no-progress. Each
- * continuation slice supersedes the previous intermediate slice of the same capture so partial
- * slices never accumulate or poison the completed observation.
- */
+/** The host owns the hold count. An unfinished read has a single-use native cursor and no
+ * staging receipt. Only the terminal read can replace evidence, including on conflict repair. */
 const acquire = Effect.fn("Space.acquire")(function* (
   state: LiveModelState,
   request: CaptureRequest,
@@ -159,99 +155,93 @@ const acquire = Effect.fn("Space.acquire")(function* (
 ) {
   const { open } = state;
   const read = yield* RevitRead;
-  /** The captures this acquisition committed: the only ones it may vouch for as read now. */
-  const acquired: string[] = [];
-  let prevDeferred: number | null = null;
-  let activeSupersedes = supersedes;
+  const guard = guardLiveCapture(yield* RevitFleet, state);
   let forceNative = pictureRound === null;
+  let resume: string | undefined;
+  let previous = Infinity;
   for (let slice = 0; slice < MAX_ACQUISITION_SLICES; slice++) {
     const sliceBudget = pictureRound === 0 && slice === 0 ? FIRST_PICTURE : SHORT_SLICE;
-    const representation = forceNative ? "native" : "prefer-direct";
-    let answer = yield* read
+    const yieldOnLimit = slice + 1 < MAX_ACQUISITION_SLICES;
+    const answer = yield* read
       .native("revit.detail.space-scene", {
         via: null,
         request: {
           ...request,
           ...sliceBudget,
-          ...(representation === "prefer-direct" ? { representation } : {}),
+          yieldOnLimit,
+          ...(resume ? { resume } : {}),
+          ...(pictureRound === null
+            ? {}
+            : { representation: forceNative ? "native" : "prefer-direct" }),
         },
         target: { kind: "document", ...open.act, session: open.sessionId },
       })
       .pipe(Effect.provide(FeedDepsNoopLayer));
-    // The projected scene's work describes replay. Keep the actual native holds here,
-    // including any completed slices of a subsequently cancelled picture.
-    const work = answer.body.scene?.work;
+    const { scene, continuation, progress } = answer.body;
+    const work = scene?.work;
+    const remaining = scene?.completeness?.deferredCandidates;
     if (pictureRound !== null && work)
       yield* Effect.logInfo(
-        `space.picture context=${request.contextRepresentation} slice=${slice + 1} totalMs=${work.cumulativeApiHoldMilliseconds} longestMs=${work.longestApiHoldMilliseconds}`,
+        `space.picture context=${request.contextRepresentation} slice=${slice + 1} totalMs=${work.cumulativeApiHoldMilliseconds} longestMs=${work.longestApiHoldMilliseconds} broad=${work.broadCandidates} extracted=${work.extractedElements} hits=${work.sessionHits} deferred=${remaining} newChunkBytes=${answer.body.stagedChunkBytes} phasesMs=${JSON.stringify(work.phaseMilliseconds)} bySource=${progress?.map((p) => [p.availability, p.broad, p.visitedThisRead, p.remaining].join("/")).join(",")}`,
       );
-
-    let ingestedId: string | null = null;
+    if (continuation != null) {
+      if (
+        !yieldOnLimit ||
+        !/^[0-9a-f]{32}$/.test(continuation) ||
+        evidenceOf(answer.body)?.staging ||
+        scene?.completeness?.limitReason !== "slice-budget" ||
+        remaining == null ||
+        remaining <= 0 ||
+        remaining >= previous
+      )
+        return yield* new Refused({
+          problem: "space.continuation",
+          status: 502,
+          message: "Scene read did not advance.",
+        });
+      resume = continuation;
+      previous = remaining;
+      continue;
+    }
     if (!forceNative && hasPrivateDirectIfcStaging(answer.body)) {
-      const ev = evidenceOf(answer.body);
       const reconciled = yield* reconcileStagedDirectIfc({
-        rawStaging: ev?.staging,
+        rawStaging: evidenceOf(answer.body)?.staging,
         state,
-        supersedes: activeSupersedes,
+        supersedes,
       });
       if (reconciled.kind === "reconciled") {
         yield* Effect.logInfo(
           `space.picture.direct-ifc route=${reconciled.route} observationId=${reconciled.observationId}`,
         );
-        ingestedId = reconciled.observationId;
-      } else if (reconciled.kind === "stale") {
-        yield* Effect.logInfo(`space.picture.ifc-stale reason=${reconciled.reason}`);
-        break;
-      } else {
-        yield* Effect.logInfo(
-          `space.picture.ifc-fallback reason=${reconciled.fallbackReason} detail=${reconciled.reasons[0] ?? "none"}`,
-        );
-        forceNative = true;
-        answer = yield* read
-          .native("revit.detail.space-scene", {
-            via: null,
-            request: {
-              ...request,
-              ...sliceBudget,
-              representation: "native",
-            },
-            target: { kind: "document", ...open.act, session: open.sessionId },
-          })
-          .pipe(Effect.provide(FeedDepsNoopLayer));
-        const nativeWork = answer.body.scene?.work;
-        if (pictureRound !== null && nativeWork)
-          yield* Effect.logInfo(
-            `space.picture context=${request.contextRepresentation} slice=${slice + 1} totalMs=${nativeWork.cumulativeApiHoldMilliseconds} longestMs=${nativeWork.longestApiHoldMilliseconds}`,
-          );
-        const ingested = yield* ingestSpaceStaging(answer.body as unknown, activeSupersedes);
-        ingestedId = (evidenceOf(ingested)?.observationId as string | null) ?? null;
+        return reconciled.observationId;
       }
-    } else {
-      if (representation === "prefer-direct") {
-        const discoveryReasons = (
-          work as { directIfcFallbackReasons?: ReadonlyArray<string> } | undefined
-        )?.directIfcFallbackReasons;
-        if (discoveryReasons && discoveryReasons.length > 0) {
-          yield* Effect.logInfo(
-            `space.picture.ifc-fallback reason=${sanitizeDiagnostic(discoveryReasons.join(","))} detail=native-discovery-fallback`,
-          );
-        }
-      }
-      const ingested = yield* ingestSpaceStaging(answer.body as unknown, activeSupersedes);
-      ingestedId = (evidenceOf(ingested)?.observationId as string | null) ?? null;
+      if (reconciled.kind === "stale")
+        return yield* new Refused({
+          problem: "space.stale",
+          status: 409,
+          message: reconciled.reason,
+        });
+      yield* Effect.logInfo(
+        `space.picture.ifc-fallback reason=${reconciled.fallbackReason} detail=${reconciled.reasons[0] ?? "none"}`,
+      );
+      // Native fallback is a different representation. Retry this hold without borrowing the
+      // IFC cursor, its staged bytes or a second first-picture allowance after a continuation.
+      forceNative = true;
+      resume = undefined;
+      previous = Infinity;
+      slice--;
+      continue;
     }
-
-    if (typeof ingestedId === "string" && ingestedId.length > 0) acquired.push(ingestedId);
-
-    const parsed = sliceCompletenessSchema.safeParse(answer.body);
-    const completeness = parsed.success ? parsed.data.scene?.completeness : null;
-    if (completeness?.limitReason !== "slice-budget") break;
-    const deferred = completeness.deferredCandidates ?? null;
-    if (deferred !== null && prevDeferred !== null && deferred >= prevDeferred) break;
-    prevDeferred = deferred;
-    activeSupersedes = typeof ingestedId === "string" && ingestedId.length > 0 ? [ingestedId] : [];
+    const discoveryReasons = work?.directIfcFallbackReasons;
+    if (!forceNative && discoveryReasons?.length)
+      yield* Effect.logInfo(
+        `space.picture.ifc-fallback reason=${sanitizeDiagnostic(discoveryReasons.join(","))} detail=native-discovery-fallback`,
+      );
+    const ingested = yield* ingestSpaceStaging(answer.body, supersedes, guard);
+    const id = evidenceOf(ingested)?.observationId;
+    return typeof id === "string" && id.length > 0 ? id : null;
   }
-  return acquired;
+  return null;
 });
 
 /** True when a scene answer came from an incomplete capture (deferred elements), not projection triangle truncation. */
@@ -348,7 +338,18 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
   const result =
     state.kind === "gap"
       ? gapResult(input.question.kind, observedLabel("live", null), null, state.gap)
-      : yield* askLive(input, state);
+      : yield* askLive(input, state).pipe(
+          Effect.catchIf(
+            (e) => e.problem === "space.stale",
+            (e) =>
+              Effect.succeed(
+                gapResult(input.question.kind, observedLabel("live", null), null, {
+                  kind: "incompatible-revision",
+                  reason: e.message,
+                }),
+              ),
+          ),
+        );
   yield* keep(state.kind === "gap" ? state.document : state.host.key, input, result);
   return result;
 });
@@ -359,8 +360,8 @@ const askLive = Effect.fn("Space.askLive")(function* (
 ) {
   const { open, host: basis } = state;
   const store = yield* SpaceObservations;
-  // What this ask acquired was read now, whatever Revit can report of its sources: exactly the
-  // observation IDs its own acquisitions returned, never another commit that landed meanwhile.
+  // The freshly validated native inventory also vouches for this ask's reconciled IFC
+  // observations. Their unverified representation marker deliberately differs from Revit's.
   const acquired = new Set<string>();
   const ask = Effect.fn("Space.askAtBasis")(function* (allowZeroEvidencePlan: boolean) {
     const fresh = (yield* store.getByBasis(basis)).filter((r) => acquired.has(r.observationId));
@@ -402,14 +403,17 @@ const askLive = Effect.fn("Space.askLive")(function* (
     if (!conflict && attempted.has(key)) return current;
     attempted.add(key);
     if (conflict) repaired = true;
-    for (const id of yield* acquire(
+    const id = yield* acquire(
       state,
       capture,
       conflict ?? [],
       input.question.kind === "scene" ? round : null,
-    ))
-      acquired.add(id);
+    );
+    if (id) acquired.add(id);
     current = yield* ask(false);
+    // Projection can outlive the revision that was current at publication. Keep the dated
+    // observation, but never save that answer as the new live one.
+    if (id && current.status === "answered") yield* confirmLiveSources(yield* RevitFleet, state);
   }
   return current;
 });

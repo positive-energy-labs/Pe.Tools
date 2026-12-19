@@ -10,7 +10,7 @@ namespace Pe.Revit.Space;
 ///     Stores only pure managed source-local geometry, lazily memoized <c>PESG</c> chunks on the same entry,
 ///     and completed <see cref="SearchedRegion" /> records — never Revit <c>Document</c>/<c>Element</c>/<c>World</c> references.
 /// </summary>
-internal static class SpaceAcquisitionStore {
+internal static partial class SpaceAcquisitionStore {
     internal static readonly Aabb WholeModelReach = new(-1e7, -1e7, -1e7, 1e7, 1e7, 1e7);
 
     private const int MaxRegionsPerOpening = 64;
@@ -561,6 +561,8 @@ internal static class SpaceAcquisitionStore {
     }
 
     private static void RemoveDocumentLocked(string documentKey) {
+        foreach (var token in Pending.Where(kv => kv.Value.Plan.Sources.Values.Any(s => s.DocumentKey == documentKey))
+                     .Select(kv => kv.Key).ToList()) Discard(token);
         Entries.RemoveDocument(documentKey);
         Overviews.RemoveDocument(documentKey);
         foreach (var key in Regions.Keys.Where(k => k.HostDocumentKey == documentKey).ToList())
