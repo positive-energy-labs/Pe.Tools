@@ -124,21 +124,6 @@ export const capture = (
   };
 };
 
-/** A retained PSC1 picture of the duct at `revision`: header only, the duct as its focus. */
-export const ductPicture = (doc: DocumentKey, revision: number) => {
-  const json = new TextEncoder().encode(
-    JSON.stringify({
-      evidence: { documentKey: doc, revision },
-      elements: [{ focus: true, handle: { uniqueId: duct.uniqueId } }],
-    }),
-  );
-  const bytes = new Uint8Array(8 + json.byteLength + 12);
-  bytes.set([0x50, 0x53, 0x43, 0x31]);
-  new DataView(bytes.buffer).setInt32(4, json.byteLength, true);
-  bytes.set(json, 8);
-  return bytes;
-};
-
 /** B's crossing: a vertical 0.5 ft sweep at (10, 5.5) through the duct (z 8..9). */
 export const CROSSING = [
   [10, 5.5, 6],
@@ -153,7 +138,3 @@ export const PIPE = {
     run: { start: [12, 15, 4], end: [18, 15, 4], profile: { kind: "round", diameterFt: 0.5 } },
   },
 };
-export const sweep = (polyline: number[][]) => ({
-  kind: "clearance",
-  clearance: { polyline, widthFt: 0.5, heightFt: 0.5, clearanceFt: 0 },
-});
