@@ -37,6 +37,7 @@ import {
 } from "../selection/resolver.ts";
 import {
   SpaceObservations,
+  spaceObservationManifestSchema,
   type SpaceObservationManifest,
   type VerifiedSpaceObservation,
 } from "./observations.ts";
@@ -140,6 +141,7 @@ export const planSpaceWithoutEvidence = Effect.fn("Space.planWithoutEvidence")(f
 export const querySpace = Effect.fn("Space.query")(function* (
   input: SpaceQueryInput,
   point: string | null,
+  scopeScene = false,
 ) {
   const kind = input.question.kind;
   if (input.alternative && (point !== null || input.basis))
@@ -258,9 +260,192 @@ export const querySpace = Effect.fn("Space.query")(function* (
     const result = yield* replaySet(input.question, resolution.records, label, null);
     return yield* rehearsedAnswer(label.alternative.run, result);
   }
-  const result = yield* replaySet(input.question, resolution.records, label, resolution.proposals);
+  const allowScope =
+    scopeScene || (input.observationId === undefined && input.observationIds === undefined);
+  const records =
+    allowScope && kind === "scene" && resolution.records.length > 1
+      ? yield* scopeSceneRecords(input.question, resolution.records, resolution.proposals !== null)
+      : resolution.records;
+  const result = yield* replaySet(input.question, records, label, resolution.proposals);
   // Picture bytes are disposable: what re-draws them is durable before the answer is given.
-  return yield* withRecipe(input.question, resolution.records, result);
+  return yield* withRecipe(input.question, records, result);
+});
+
+type Box = { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number };
+type WireEl = {
+  outcome: string;
+  hostBox?: Box | null;
+  run?: unknown;
+  orientedBox?: { frame?: string } | null;
+};
+type WireReading = { status: string; bounds?: Box | null };
+const overlaps = (a: Box, b: Box) =>
+  a.minX <= b.maxX &&
+  a.maxX >= b.minX &&
+  a.minY <= b.maxY &&
+  a.maxY >= b.minY &&
+  a.minZ <= b.maxZ &&
+  a.maxZ >= b.minZ;
+const contains = (o: Box, i: Box) =>
+  o.minX <= i.minX + 1e-4 &&
+  o.maxX >= i.maxX - 1e-4 &&
+  o.minY <= i.minY + 1e-4 &&
+  o.maxY >= i.maxY - 1e-4 &&
+  o.minZ <= i.minZ + 1e-4 &&
+  o.maxZ >= i.maxZ - 1e-4;
+const expand = (b: Box, p: number): Box => ({
+  minX: b.minX - p,
+  minY: b.minY - p,
+  minZ: b.minZ - p,
+  maxX: b.maxX + p,
+  maxY: b.maxY + p,
+  maxZ: b.maxZ + p,
+});
+const detailRank = (d: string) => (d === "outline" ? 0 : d === "mesh" ? 1 : 2);
+const subjectKey = (p: { hostDocumentKey: string; linkUniqueId?: string | null }, uid: string) =>
+  `${p.hostDocumentKey}\0${p.linkUniqueId ?? ""}\0${uid}`;
+
+/** Scope a multi-observation set to only what a `scene` question needs, checking manifests before reading chunks. */
+const scopeSceneRecords = Effect.fn("Space.scopeSceneRecords")(function* (
+  question: SpaceQueryInput["question"],
+  records: EvidenceSet,
+  hasProposals: boolean,
+): Effect.fn.Return<EvidenceSet, Refused, SpaceObservations> {
+  const scene = question.scene as
+    | {
+        focus?: ReadonlyArray<{
+          placement: { hostDocumentKey: string; linkUniqueId?: string | null };
+          subjectUniqueId: string;
+        }>;
+        bounds?: Box | null;
+        contextRepresentation?: "overview" | "none" | "meshes";
+        contextPaddingFt?: number;
+      }
+    | undefined;
+  const focus = scene?.focus ?? [];
+  const bounds = scene?.bounds ?? null;
+  if (!bounds && !focus.length) return records;
+  const mode = scene?.contextRepresentation ?? "overview";
+  const overview = mode === "overview";
+  const requiredRank = overview ? 0 : 1;
+  const effectivePad = overview
+    ? (scene?.contextPaddingFt ?? 15)
+    : Math.max(5, scene?.contextPaddingFt ?? 15);
+  const focusKeys = new Set(focus.map((f) => subjectKey(f.placement, f.subjectUniqueId)));
+
+  const store = yield* SpaceObservations;
+  const decoder = new TextDecoder();
+  const entries: Array<{
+    record: EvidenceSet[number];
+    readings: Map<string, WireReading>;
+    elements: Map<string, WireEl>;
+    searches: ReadonlyArray<SpaceObservationManifest["replay"]["searches"][number]>;
+  }> = [];
+
+  for (const record of records) {
+    const blob = yield* store.readVerifiedBlob(record.observationId, record.manifestSizeBytes);
+    if (blob.kind !== "verified") return records;
+    const parsed = spaceObservationManifestSchema.safeParse(
+      yield* Effect.try(() => JSON.parse(decoder.decode(blob.bytes)) as unknown).pipe(
+        Effect.orElseSucceed(() => undefined),
+      ),
+    );
+    if (!parsed.success) return records;
+    const { focusReadings, sources, searches } = parsed.data.replay;
+    const readings = new Map<string, WireReading>();
+    for (const r of focusReadings ?? [])
+      readings.set(subjectKey(r.subject.placement, r.subject.subjectUniqueId), r);
+    const elements = new Map<string, WireEl>();
+    for (const s of sources)
+      for (const el of s.elements)
+        elements.set(subjectKey(s.placement, el.subjectUniqueId), el as WireEl);
+    entries.push({
+      record,
+      readings,
+      elements,
+      searches: searches.filter((s) => detailRank(s.detail) >= requiredRank),
+    });
+  }
+
+  const satisfies = (el: WireEl | undefined, r: WireReading | undefined) => {
+    if (r?.status === "confirmed-absent") return true;
+    const ok =
+      !!el &&
+      (el.outcome === "acquired" ||
+        el.outcome === "empty" ||
+        el.outcome === "failed" ||
+        el.outcome === "partial");
+    if (el)
+      return overview
+        ? el.run != null || el.orientedBox != null || el.hostBox != null || ok
+        : mode === "none"
+          ? el.run != null || el.orientedBox?.frame === "symbol" || ok
+          : el.run != null || ok;
+    return r?.status === "present" && overview && r.bounds != null;
+  };
+  const isDeferred = (s: (typeof entries)[number]["searches"][number]) =>
+    s.omissions.some((o) => o.reason === "deferred");
+
+  if (!hasProposals) {
+    for (const entry of entries) {
+      let ok = true;
+      const needed: Box[] = bounds ? [bounds] : [];
+      for (const key of focusKeys) {
+        const el = entry.elements.get(key),
+          r = entry.readings.get(key);
+        if (!satisfies(el, r)) {
+          ok = false;
+          break;
+        }
+        if (r?.status !== "confirmed-absent" && mode !== "none" && !bounds) {
+          const box = el?.hostBox ?? r?.bounds ?? null;
+          if (!box) {
+            ok = false;
+            break;
+          }
+          needed.push(expand(box, effectivePad));
+        }
+      }
+      if (!ok) continue;
+      if (mode === "none" || needed.length === 0) return [entry.record];
+      if (!needed.every((nb) => entry.searches.some((s) => s.boxes.some((sb) => contains(sb, nb)))))
+        continue;
+      const otherCleaner =
+        entry.searches.some(isDeferred) &&
+        entries.some(
+          (o) =>
+            o !== entry &&
+            o.searches.some(
+              (s) => !isDeferred(s) && s.boxes.some((sb) => needed.some((nb) => overlaps(sb, nb))),
+            ),
+        );
+      if (!otherCleaner) return [entry.record];
+    }
+  }
+
+  const reachBoxes: Box[] = bounds ? [bounds] : [];
+  const chosen = new Set<EvidenceSet[number]>();
+  for (const entry of entries) {
+    for (const key of focusKeys) {
+      const el = entry.elements.get(key),
+        r = entry.readings.get(key);
+      if (!el && !r) continue;
+      chosen.add(entry.record);
+      if (!bounds && mode !== "none") {
+        const box = el?.hostBox ?? r?.bounds ?? null;
+        if (box) reachBoxes.push(expand(box, effectivePad));
+      }
+    }
+  }
+  if (mode !== "none" && reachBoxes.length > 0) {
+    for (const entry of entries)
+      if (
+        entry.searches.some((s) => s.boxes.some((sb) => reachBoxes.some((rb) => overlaps(sb, rb))))
+      )
+        chosen.add(entry.record);
+  }
+  const [first, ...rest] = records.filter((r) => chosen.has(r));
+  return first ? [first, ...rest] : [records[0]];
 });
 
 /** A recipe re-drawn over exactly its captures (no selection, no Revit): the digest drawn now. */

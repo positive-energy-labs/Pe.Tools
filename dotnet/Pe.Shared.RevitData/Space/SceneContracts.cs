@@ -36,7 +36,8 @@ public sealed record SceneRequest(
     IReadOnlyList<string>? UniqueIds = null,
     IReadOnlyList<SubjectExclusion>? LinkedFocus = null,
     bool YieldOnLimit = false,
-    string? Resume = null
+    string? Resume = null,
+    bool Picture = false
 );
 
 /// <summary>Straight physical run in host feet, including host insulation. Curved runs use native meshes.</summary>

@@ -25,7 +25,11 @@ internal sealed record CapturedElement(
 ///     is exported as <see cref="AcquisitionOutcome.Partial" />, so replay treats it as a gap.
 /// </summary>
 internal static class SpaceSnapshot {
-    internal sealed record Export(SpaceObservationSnapshot Snapshot, IReadOnlyList<EncodedGeometryChunk> Chunks);
+    internal sealed record Export(
+        SpaceObservationSnapshot Snapshot,
+        IReadOnlyList<EncodedGeometryChunk> Chunks,
+        IReadOnlyDictionary<string, DecodedGeometryChunk>? InMemoryChunks = null
+    );
 
     /// <summary>Builds an immutable observation snapshot export from the operation's world.
     /// Every retainable capture (including overview and focus-only) exports its exact <paramref name="searches" />
@@ -36,11 +40,13 @@ internal static class SpaceSnapshot {
         SpatialEvidence evidence,
         SceneLevels? levels,
         IReadOnlyList<SpaceSearch> searches,
-        IReadOnlyList<FocusReading>? focusReadings = null
+        IReadOnlyList<FocusReading>? focusReadings = null,
+        bool encodeChunks = true
     ) {
         var basis = world.EvidenceBasis;
         var focus = (focusReadings ?? []).Select(f => (f.Subject.Placement, f.Subject.SubjectUniqueId)).ToHashSet();
-        var byKey = new Dictionary<ObservationKey, EncodedGeometryChunk>();
+        var byKey = encodeChunks ? new Dictionary<ObservationKey, EncodedGeometryChunk>() : null;
+        var inMemoryByKey = encodeChunks ? null : new Dictionary<ObservationKey, (string Id, DecodedGeometryChunk Chunk)>();
         var sources = new List<PlacedSourceSnapshot>(basis.Sources.Count);
         for (var index = 0; index < basis.Sources.Count; index++) {
             var observed = basis.Sources[index];
@@ -86,28 +92,44 @@ internal static class SpaceSnapshot {
                         hostBox, category, categoryId, heightRole, run, orientedBox));
                     continue;
                 }
-                // One chunk per source-local element version, lazily memoized on the single SpaceAcquisitionStore entry.
-                if (!byKey.TryGetValue(key, out var chunk)) {
-                    chunk = SpaceAcquisitionStore.GetOrEncodeChunk(
-                        partition.SessionScope,
-                        key,
-                        category ?? local.Rows[0].Category,
-                        local,
-                        partition.CanUseSession);
-                    byKey[key] = chunk;
+                string chunkId;
+                if (byKey is not null) {
+                    // One chunk per source-local element version, lazily memoized on the single SpaceAcquisitionStore entry.
+                    if (!byKey.TryGetValue(key, out var chunk)) {
+                        chunk = SpaceAcquisitionStore.GetOrEncodeChunk(
+                            partition.SessionScope,
+                            key,
+                            category ?? local.Rows[0].Category,
+                            local,
+                            partition.CanUseSession);
+                        byKey[key] = chunk;
+                    }
+                    chunkId = chunk.Ref.Sha256;
+                } else {
+                    // Direct in-memory picture projection skips PESG encode/SHA-256/decode.
+                    if (!inMemoryByKey!.TryGetValue(key, out var entry)) {
+                        entry = ($"mem-{inMemoryByKey.Count}", new DecodedGeometryChunk(
+                            GeometryCoordinatePrecision.Float32,
+                            local.Rows,
+                            local.Triangles.Select(t => t.AsTriangle()).ToArray(),
+                            false));
+                        inMemoryByKey[key] = entry;
+                    }
+                    chunkId = entry.Id;
                 }
-                elements.Add(new PlacedElementRef(elementId, subject.Key, chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None,
+                elements.Add(new PlacedElementRef(elementId, subject.Key, chunkId, AcquisitionOutcome.Acquired, AcquisitionReason.None,
                     hostBox, category ?? local.Rows[0].Category, categoryId, heightRole, run, orientedBox));
             }
             sources.Add(new PlacedSourceSnapshot(index, partition.Kind, observed.Placement, partition.DocumentKey, elements,
                 partition.LinkInstanceId, partition.Doc.Title, PeDocumentIdentity.SourceOf(partition.Doc).Value));
         }
-        var chunks = byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
+        var chunks = byKey is not null ? byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray() : [];
+        var inMemoryChunks = inMemoryByKey?.Values.ToDictionary(v => v.Id, v => v.Chunk, StringComparer.OrdinalIgnoreCase);
         var readings = focusReadings is { Count: > 0 } ? focusReadings : null;
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", evidence.ObservedAt,
             SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searches, evidence.Coverage, sources,
             chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings);
-        return new Export(snapshot, chunks);
+        return new Export(snapshot, chunks, inMemoryChunks);
     }
 }
 

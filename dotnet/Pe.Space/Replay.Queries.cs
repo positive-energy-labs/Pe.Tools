@@ -408,7 +408,7 @@ public static partial class SpaceReplay {
 
         Aabb? linkedReach = null;
         var unobservedFocus = new List<SubjectExclusion>();
-        var presentFocusBoxes = new List<Aabb>();
+        var presentFocus = new List<(SubjectExclusion Subject, Aabb Box)>();
         var confirmedAbsentCount = 0;
         var removedBy = new List<string>();
 
@@ -424,11 +424,11 @@ public static partial class SpaceReplay {
                 && (string.IsNullOrEmpty(entry.Source.DocumentKey) || entry.Source.DocumentKey == focusSub.DocumentKey);
             if (hasElement && SatisfiesFocusDetail(entry.Element, contextMode)) {
                 var elBounds = PlacedBoundsOf(entry.Source, entry.Element) ?? (hasReading ? reading!.Bounds : null);
-                if (elBounds is { } b) presentFocusBoxes.Add(b);
+                if (elBounds is { } b) presentFocus.Add((focusSub, b));
                 continue;
             }
             if (hasReading && reading!.Status == FocusReadingStatus.Present && overview && reading.Bounds is { } rb) {
-                presentFocusBoxes.Add(rb);
+                presentFocus.Add((focusSub, rb));
                 continue;
             }
             // Linked outline bounds are already in host feet. A first read has only identity,
@@ -439,13 +439,42 @@ public static partial class SpaceReplay {
             unobservedFocus.Add(focusSub);
         }
 
+        var loadedKinds = (snapshot.Sources ?? [])
+            .Where(s => snapshot.Basis.Sources.Any(o => o.Placement == s.Placement && o.Availability == SceneSourceState.Loaded))
+            .Select(s => s.Kind)
+            .Distinct()
+            .ToArray();
+        var sceneRules = new SpaceCaptureRules(
+            loadedKinds.Length > 0 ? loadedKinds : [SourceKind.Host],
+            [],
+            [PrimKind.Solid, PrimKind.Mesh],
+            [],
+            [],
+            AcquisitionRequested: !overview);
+        var searchedBoxes = snapshot.SearchedBoxes();
+
+        List<SubjectExclusion> UncoveredFocus() {
+            var missing = new List<SubjectExclusion>();
+            foreach (var (subject, box) in presentFocus) {
+                var ask = new CoverageAsk(snapshot.Basis, box.Expand(effectivePadding), requiredDetail, sceneRules, AllowDisclosedOmissions: true);
+                if (!SpaceCoverage.Cover(snapshot.Basis, searchedBoxes, ask).IsCovered)
+                    missing.Add(subject);
+            }
+            return missing;
+        }
+
         if (unobservedFocus.Count > 0) {
+            // Include already-observed focus subjects (e.g., duct runs from overview) whose context
+            // reach is not yet covered at the asked detail so one capture satisfies both focus and context.
+            var neededSubjects = contextMode != SceneContextRepresentation.None && dedupReq.Bounds is null && presentFocus.Count > 0
+                ? DeduplicateFocus([.. unobservedFocus, .. UncoveredFocus()])
+                : unobservedFocus;
             return MakeGap(provenance, clock, SpaceReplayGapKind.OutsideReach,
                 $"Requested focus subject(s) have not been observed at the required detail ({contextMode}).",
                 RegionGap.OutsideReach,
                 // Multiple subjects plan independent boxes in native capture, never a hull.
-                neededBox: dedupReq.Bounds ?? (unobservedFocus.Count == 1 ? linkedReach : null),
-                neededFocus: new SpaceReplayNeededFocus(unobservedFocus, dedupReq.ContextPaddingFt, contextMode, requiredDetail),
+                neededBox: dedupReq.Bounds ?? (neededSubjects.Count == 1 ? linkedReach : null),
+                neededFocus: new SpaceReplayNeededFocus(neededSubjects, dedupReq.ContextPaddingFt, contextMode, requiredDetail),
                 neededDetail: requiredDetail);
         }
 
@@ -466,23 +495,10 @@ public static partial class SpaceReplay {
             if (dedupReq.Bounds is { } explicitBounds) {
                 requiredBoxes.Add(explicitBounds);
             } else {
-                foreach (var fb in presentFocusBoxes)
+                foreach (var (_, fb) in presentFocus)
                     requiredBoxes.Add(fb.Expand(effectivePadding));
             }
         }
-
-        var loadedKinds = (snapshot.Sources ?? [])
-            .Where(s => snapshot.Basis.Sources.Any(o => o.Placement == s.Placement && o.Availability == SceneSourceState.Loaded))
-            .Select(s => s.Kind)
-            .Distinct()
-            .ToArray();
-        var sceneRules = new SpaceCaptureRules(
-            loadedKinds.Length > 0 ? loadedKinds : [SourceKind.Host],
-            [],
-            [PrimKind.Solid, PrimKind.Mesh],
-            [],
-            [],
-            AcquisitionRequested: !overview);
 
         var coverAsk = new CoverageAsk(
             snapshot.Basis,
@@ -491,8 +507,20 @@ public static partial class SpaceReplay {
             sceneRules,
             Boxes: requiredBoxes,
             AllowDisclosedOmissions: true);
-        var covered = SpaceCoverage.Cover(snapshot.Basis, snapshot.SearchedBoxes(), coverAsk);
+        var covered = SpaceCoverage.Cover(snapshot.Basis, searchedBoxes, coverAsk);
         if (!covered.IsCovered) {
+            // Focus-based scene gaps name the uncovered focus subjects so native capture plans
+            // per-element reach boxes instead of a single hull bounding box.
+            if (covered.Gap?.Kind == SpaceReplayGapKind.OutsideReach
+                && dedupReq.Bounds is null && contextMode != SceneContextRepresentation.None && presentFocus.Count > 0) {
+                var uncovered = UncoveredFocus();
+                if (uncovered.Count > 0) {
+                    return MakeGap(provenance, clock, SpaceReplayGapKind.OutsideReach, covered.Gap.Reason, RegionGap.OutsideReach,
+                        neededBox: uncovered.Count == 1 ? covered.Gap.NeededBox : null,
+                        neededFocus: new SpaceReplayNeededFocus(uncovered, dedupReq.ContextPaddingFt, contextMode, requiredDetail),
+                        neededDetail: requiredDetail);
+                }
+            }
             return new SpaceReplayResponse(
                 SpaceReplayProtocol.SchemaVersion,
                 SpaceReplayStatus.Gap,

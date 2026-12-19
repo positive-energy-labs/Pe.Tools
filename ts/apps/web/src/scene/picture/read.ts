@@ -36,6 +36,11 @@ export function sceneQuestion(
   point: string | null,
   design: Design,
 ): SceneAsk | null {
+  // Live observed pictures use main's single direct read (`revit.detail.space-scene` → PSC1)
+  // without snapshot/SQLite/runner staging; History points and proposed designs use `space.query`.
+  if (point === null && design.kind === "observed") {
+    return request.elementIds.length ? { kind: "direct", document, revision, request } : null;
+  }
   const subjects: string[] = [];
   const unresolvedElementIds: number[] = [];
   for (const id of request.elementIds) {
