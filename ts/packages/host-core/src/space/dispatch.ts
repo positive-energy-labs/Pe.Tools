@@ -22,7 +22,7 @@
  */
 import { canonicalRouteInput, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import type { HostSessionScope, OpRequestOf } from "@pe/host-contracts/operation-types";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { z } from "zod";
 import { FactClock } from "../reads/fact-clock.ts";
 import { FeedDepsNoopLayer } from "../reads/index.ts";
@@ -158,29 +158,37 @@ const acquire = Effect.fn("Space.acquire")(function* (
   let prevDeferred: number | null = null;
   let activeSupersedes = supersedes;
   for (let slice = 0; slice < MAX_ACQUISITION_SLICES; slice++) {
+    const budget = pictureRound === 0 && slice === 0 ? FIRST_PICTURE : SHORT_SLICE;
+    const started = yield* Clock.currentTimeMillis;
     const answer = yield* read
       .native("revit.detail.space-scene", {
         via: null,
-        request: {
-          ...request,
-          ...(pictureRound === 0 && slice === 0 ? FIRST_PICTURE : SHORT_SLICE),
-        },
+        request: { ...request, ...budget },
         target: { kind: "document", ...open.act, session: open.sessionId },
       })
       .pipe(Effect.provide(FeedDepsNoopLayer));
     // The projected scene's work describes replay. Keep the actual native holds here,
     // including any completed slices of a subsequently cancelled picture.
+    const returned = yield* Clock.currentTimeMillis;
+    const parsed = sliceCompletenessSchema.safeParse(answer.body);
+    const completeness = parsed.success ? parsed.data.scene?.completeness : null;
     const work = answer.body.scene?.work;
-    if (pictureRound !== null && work)
+    if (pictureRound !== null && work) {
+      const phases = work.phaseMilliseconds;
+      const focus = (request.uniqueIds?.length ?? 0) + (request.linkedFocus?.length ?? 0);
       yield* Effect.logInfo(
-        `space.picture context=${request.contextRepresentation} slice=${slice + 1} totalMs=${work.cumulativeApiHoldMilliseconds} longestMs=${work.longestApiHoldMilliseconds}`,
+        `space.picture context=${request.contextRepresentation} slice=${slice + 1} totalMs=${work.cumulativeApiHoldMilliseconds} longestMs=${work.longestApiHoldMilliseconds}` +
+          ` round=${pictureRound + 1} focus=${focus} bounds=${Number(!!request.bounds)} cap=${budget.sliceMaxElements} callMs=${returned - started}` +
+          ` budgetStop=${Number(completeness?.limitReason === "slice-budget")} deferred=${completeness?.deferredCandidates ?? -1}` +
+          ` broad=${work.broadCandidates} hits=${work.sessionHits} extracted=${work.extractedElements} geometryCalls=${work.nativeGeometryCalls}` +
+          ` focusMs=${phases?.focus ?? -1} planMs=${phases?.plan ?? -1} reachMs=${phases?.reach ?? -1} ledgerMs=${phases?.ledger ?? -1}` +
+          ` contextMs=${phases?.uncachedContext ?? -1} limitMs=${budget.sliceMaxMilliseconds} snapshotMs=${phases?.snapshot ?? -1} finishStagingMs=${phases?.finishStaging ?? -1}`,
       );
+    }
     const ingested = yield* ingestSpaceStaging(answer.body as unknown, activeSupersedes);
     const ingestedId = evidenceOf(ingested)?.observationId ?? null;
     if (typeof ingestedId === "string" && ingestedId.length > 0) acquired.push(ingestedId);
 
-    const parsed = sliceCompletenessSchema.safeParse(answer.body);
-    const completeness = parsed.success ? parsed.data.scene?.completeness : null;
     if (completeness?.limitReason !== "slice-budget") break;
     const deferred = completeness.deferredCandidates ?? null;
     if (deferred !== null && prevDeferred !== null && deferred >= prevDeferred) break;
@@ -281,11 +289,17 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
       ? liveModelState(yield* (yield* RevitFleet).roster, key.data, scope)
       : null;
   if (!state) return yield* querySpace(input, point);
+  const started = yield* Clock.currentTimeMillis;
   const result =
     state.kind === "gap"
       ? gapResult(input.question.kind, observedLabel("live", null), null, state.gap)
       : yield* askLive(input, state);
+  const answered = yield* Clock.currentTimeMillis;
   yield* keep(state.kind === "gap" ? state.document : state.host.key, input, result);
+  if (input.question.kind === "scene")
+    yield* Effect.logInfo(
+      `space.picture.done askMs=${answered - started} keepMs=${(yield* Clock.currentTimeMillis) - answered}`,
+    );
   return result;
 });
 

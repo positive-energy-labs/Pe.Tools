@@ -23,7 +23,7 @@ import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-typ
 import { isPsc1, readPsc1Header } from "./psc1.ts";
 import type { Proposals } from "../selection/proposals.ts";
 import { OBSERVED, observedLabel, type SelectionLabel } from "../selection/schema.ts";
-import { Effect, Option } from "effect";
+import { Clock, Effect, Option } from "effect";
 import { z } from "zod";
 import { bytesCacheCodec } from "../cache/heavy-read-cache.ts";
 import { sha256Hex } from "../sha256.ts";
@@ -103,6 +103,7 @@ export const planSpaceWithoutEvidence = Effect.fn("Space.planWithoutEvidence")(f
   basis: DocumentBasisRef,
 ) {
   const kind = input.question.kind;
+  const started = yield* Clock.currentTimeMillis;
   const response = (yield* (yield* SpaceRunner)
     .replay({
       request: {
@@ -119,6 +120,10 @@ export const planSpaceWithoutEvidence = Effect.fn("Space.planWithoutEvidence")(f
     status?: unknown;
     gap?: EvidenceGap | null;
   };
+  if (kind === "scene")
+    yield* Effect.logInfo(
+      `space.picture.plan runnerMs=${(yield* Clock.currentTimeMillis) - started}`,
+    );
   if (response.status !== "gap")
     return yield* refused(
       "space.runner-invalid",
@@ -303,6 +308,7 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
   proposals: Proposals | null,
 ) {
   const kind = question.kind;
+  const started = yield* Clock.currentTimeMillis;
   const store = yield* SpaceObservations;
   const verified: Array<Extract<VerifiedSpaceObservation, { kind: "verified" }>> = [];
   for (const record of records) {
@@ -341,9 +347,14 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
     ...manifest.replay,
     observationId: record.observationId,
   });
+  let chunkBytes = 0;
   const chunks = [
     ...new Map(verified.flatMap((o) => o.chunks.map((c) => [c.chunk.sha256, c.bytes] as const))),
-  ].map(([sha256, bytes]) => ({ sha256, bytes }));
+  ].map(([sha256, bytes]) => {
+    chunkBytes += bytes.byteLength;
+    return { sha256, bytes };
+  });
+  const prepared = yield* Clock.currentTimeMillis;
   const response = (yield* (yield* SpaceRunner)
     .replay({
       request: {
@@ -373,6 +384,10 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
   const expectedId = ids.length === 1 ? ids[0] : sha256Hex(ids.join("|"));
   const reportedId = response.provenance?.observationId;
   const answered = response.status === "answered";
+  if (kind === "scene")
+    yield* Effect.logInfo(
+      `space.picture.replay records=${records.length} chunks=${chunks.length} chunkBytes=${chunkBytes} prepareMs=${prepared - started} runnerMs=${(yield* Clock.currentTimeMillis) - prepared} answered=${Number(answered)}`,
+    );
   if (reportedId !== expectedId && (answered || reportedId !== ids[0]))
     return yield* refused("space.runner-invalid", 502, "Replay answered for other evidence");
   const askedProposals = label.origin === "proposed" ? label.alternative.proposalsSha256 : null;
@@ -395,7 +410,12 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
       response.gap ?? { kind: "invalid-snapshot", reason: "No answer" },
     );
   const raw = response[kind] ?? null;
+  const projecting = yield* Clock.currentTimeMillis;
   const answer = kind === "scene" ? yield* publishProjection(records, raw) : raw;
+  if (kind === "scene")
+    yield* Effect.logInfo(
+      `space.picture.project publishMs=${(yield* Clock.currentTimeMillis) - projecting}`,
+    );
   return {
     kind,
     status: "answered",

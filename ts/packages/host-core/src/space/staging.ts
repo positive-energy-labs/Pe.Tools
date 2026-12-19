@@ -7,7 +7,7 @@
  * Portable: no Node module.
  */
 import { documentKeySchema } from "@pe/host-contracts/agent";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { z } from "zod";
 import { bytesCacheCodec } from "../cache/heavy-read-cache.ts";
 import { SpaceStagingInbox, type SpaceStagingReceipt } from "../contributions.ts";
@@ -107,6 +107,7 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
   /** Captures this one replaces (a fresh live read resolving a digest conflict). */
   supersedes: readonly string[] = [],
 ) {
+  const started = yield* Clock.currentTimeMillis;
   const parsed = stagingReceiptSchema.safeParse(raw);
   if (!parsed.success)
     return yield* refused("native.staging", 502, `Space staging receipt: ${parsed.error.message}`);
@@ -118,6 +119,7 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
   const scene = rehearsed ? null : receipt.scene;
   const staged = rehearsed ? { ...taken, scene: null } : taken;
   if (staged.snapshot) {
+    const takenAt = yield* Clock.currentTimeMillis;
     const manifest = yield* Effect.try({
       try: () =>
         manifestOfSnapshot(JSON.parse(textDecoder.decode(staged.snapshot!)), scene, origin),
@@ -129,6 +131,10 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
       chunks: staged.chunks,
       scene: staged.scene,
     });
+    if (!rehearsed)
+      yield* Effect.logInfo(
+        `space.capture snapshotBytes=${staged.snapshot.byteLength} chunks=${staged.chunks.length} takeMs=${takenAt - started} publishMs=${(yield* Clock.currentTimeMillis) - takenAt}`,
+      );
     return published.record.observationId;
   }
   if (staged.scene && scene)

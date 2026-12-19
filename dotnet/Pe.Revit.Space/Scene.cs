@@ -460,15 +460,19 @@ public static class Scene {
             }
 
             var evidence = world.EvidenceFor(world.Partitions, Filter.Default);
-            var export = SpaceSnapshot.Build(world, evidence, levels, searches, focusReadings);
+            var export = Timed("snapshot", () => SpaceSnapshot.Build(world, evidence, levels, searches, focusReadings));
             SpaceStagingReceipt? stagingReceipt = null;
             if (staging is not null && !document.IsModifiable) {
-                staging.Snapshot(export);
-                stagingReceipt = staging.Complete();
+                stagingReceipt = Timed("finishStaging", () => {
+                    staging.Snapshot(export);
+                    return staging.Complete();
+                });
             }
 
             // Close the API hold ONLY AFTER staging completes, measuring the full synchronous native callback exit.
             apiHold.Dispose();
+            // Nested in the hold. This is the exact clock used by EvaluateSliceStop.
+            phases["uncachedContext"] = budget.Slice.UncachedWorkMilliseconds;
             phases["ledger"] = world.Partitions.Sum(p => p.LedgerMilliseconds);
             var basisValidations = world.Partitions.Count(p => p.HasValidatedBasis);
             var ledgerTouches = world.Partitions.Sum(p => p.LedgerTouches);
