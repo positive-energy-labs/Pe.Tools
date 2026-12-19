@@ -232,7 +232,7 @@ export const timelineDesign = Effect.fn("Shell.timelineDesign")(function* (
     for (const gap of view.value.gaps)
       unreadable(gap.subject, `Work ${gap.subject} is ${gap.reason}`);
     const outcomes = yield* rehearsals.ofRevision({ id, revision });
-    const standing = outcomes.rehearsal ?? outcomes.runs[0];
+    const standing = outcomes.standing;
     if (standing)
       evidence.push({
         kind: "rehearsal",

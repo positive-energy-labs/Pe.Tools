@@ -8,10 +8,12 @@ import {
   adoptionRecordSchema,
   documentKeySchema,
   type alternativeListSchema,
+  type WorkKey,
   workKeySchema,
 } from "@pe/host-contracts/agent";
 import { and, asc, eq, gte, lt } from "drizzle-orm";
 import { z } from "zod";
+import type { WorkAdoption } from "../services.ts";
 import type { CoreDb } from "../ports.ts";
 import { padSeq } from "./answer-timeline.ts";
 import { historyKv } from "./schema.ts";
@@ -108,6 +110,35 @@ export const insert = (tx: CoreDb, ns: string, key: string, value: unknown) =>
     .values({ ns, key, value: typeof value === "string" ? value : JSON.stringify(value) })
     .returning({ key: historyKv.key })
     .all();
+/** Work owns the transaction and supplies the revisions it actually wrote. */
+export const adoptionHead = (
+  tx: CoreDb,
+  { alternativeId, revision }: WorkAdoption["alternative"],
+) => {
+  const row = tx
+    .select({ value: historyKv.value })
+    .from(historyKv)
+    .where(and(eq(historyKv.ns, NS_HEAD), eq(historyKv.key, alternativeId)))
+    .get();
+  const head = parseRow(headSchema, row?.value);
+  return head?.alternativeId === alternativeId && head.latest === revision ? head : null;
+};
+export const recordAdoption = (
+  tx: CoreDb,
+  { alternative: { alternativeId, revision }, skipped }: WorkAdoption,
+  written: ReadonlyArray<{ readonly key: WorkKey; readonly revision: number }>,
+  atMs: number,
+) => {
+  const record = adoptionRecordSchema.parse({
+    kind: skipped.length ? "adopted-with-skips" : "adopted",
+    revision,
+    atMs,
+    skipped,
+    published: written.map(({ key, revision }) => ({ key, revision })),
+  });
+  insert(tx, NS_ADOPT, revKey(alternativeId, between(tx, NS_ADOPT, alternativeId).length), record);
+};
+
 export const upsert = (tx: CoreDb, ns: string, key: string, value: unknown) => {
   const text = JSON.stringify(value);
   tx.insert(historyKv)

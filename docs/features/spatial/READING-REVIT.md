@@ -2,7 +2,7 @@
 
 This doc is the authority for every Pe.* read of Revit geometry: Space, Ducts context, Pea's spatial verbs, Takeoff and clash detection. The decision is [ADR 0025](../../adr/0025-accurate-geometry-first.md). Open work lives in the [spatial ledger](LEDGER.md). Source: `.artifacts/accept/revit-read-lessons-20261027/MINED.md`. The R, U and M ids below point into it. Written 2026-10-27.
 
-**Scope.** The original census is the cloud Chadds clone, Revit 2025, with one loaded IFC-derived RVT link. Later rows identify Manuella and Cleremont local copies explicitly; U16 records their different link and cost behaviour. The levels read uses the certified Chadds clone copy named in [MAP.md](MAP.md), not the older linkless standalone. Measurements remain scoped to their named model, source state, lane and version. The older `MEP_YoramLePairArchitects_ChaddsFord_R25_standalone_20261019.rvt` is a different, linkless model.
+**Scope.** The original census is the cloud Chadds clone, Revit 2025, with one loaded IFC-derived RVT link. Later rows identify Manuella and Cleremont local copies explicitly; U16 records their different link and cost behaviour. The levels read uses the certified Chadds clone copy described under [representation premises](#representation-premises-2026-10-28). Measurements remain scoped to their named model, source state, lane and version. The older `MEP_YoramLePairArchitects_ChaddsFord_R25_standalone_20261019.rvt` is a different, linkless model.
 
 ## Truth rules (kaitpw)
 

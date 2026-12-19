@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import type { Safety } from "@pe/host-contracts/agent";
 import type { CatalogReadKey, ReadHandle } from "@pe/host-contracts/agent/handle";
 import type { HostOwnedNativeKey } from "@pe/host-contracts/operation-types";
@@ -6,6 +7,7 @@ import type { HostOwnedNativeKey } from "@pe/host-contracts/operation-types";
 // in their own folder (`fleet/`, `journal/`, `cache/`, `history/`, `reads/`, `homes/`), never here.
 import type {
   ActionReceipt,
+  adoptedSchema,
   Address,
   Caller,
   Claim,
@@ -518,6 +520,10 @@ export interface WorkCensus {
   }>;
   readonly truncated: boolean;
 }
+export interface WorkAdoption {
+  readonly alternative: z.infer<typeof adoptedSchema>["alternative"];
+  readonly skipped: ReadonlyArray<z.infer<typeof adoptedSchema>["skipped"][number]>;
+}
 export type WorkPut = (
   | { readonly doc: unknown; readonly patches?: never }
   | { readonly patches: ReadonlyArray<RouteStatePatch>; readonly doc?: never }
@@ -564,11 +570,12 @@ export class WorkWrite extends Context.Service<
     ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused>;
     /**
      * Publishes several Work together in one transaction: every put is fenced and checked first,
-     * so one refusal writes none of them (ADR 0075 adoption).
+     * so one refusal writes none of them. Adoption commits its provenance in that transaction.
      */
     readonly putAll: (
       puts: ReadonlyArray<{ readonly key: WorkKey; readonly update: WorkPut }>,
       by: Writer,
+      adoption?: WorkAdoption,
     ) => Effect.Effect<
       ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown; readonly revision: number }>,
       Refused

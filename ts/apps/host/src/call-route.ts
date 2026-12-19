@@ -55,7 +55,6 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { rememberRehearsedRecipe } from "./local/build-dispatch.ts";
 import { dispatchRehearsal } from "./local/rehearsal-dispatch.ts";
 import {
   compareDecisions,
@@ -441,10 +440,7 @@ const hasLocalReadEntry = (key: string): key is keyof typeof localReadEntries =>
  * `rehearsal.run` is bound, routed, kept and re-spelled by its one dispatch, never passed raw.
  */
 const targetedReadEntries = {
-  "rehearsal.run": (request: unknown, target: ExecutionTarget) =>
-    dispatchRehearsal(request, target).pipe(
-      Effect.tap((answer) => rememberRehearsedRecipe(request, answer)),
-    ),
+  "rehearsal.run": dispatchRehearsal,
 } satisfies Record<
   TargetedLocalReadKey,
   (request: unknown, target: ExecutionTarget) => Effect.Effect<unknown, unknown, unknown>

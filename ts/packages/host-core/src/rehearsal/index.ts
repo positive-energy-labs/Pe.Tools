@@ -22,6 +22,8 @@ export {
 export {
   RehearsalOutcomes,
   rehearsalOutcomesLayer,
+  rehearsedPlacementSchema,
+  type RehearsedPlacement,
   type RehearsalBindingIncidentRecord,
   type RevisionRehearsals,
 } from "./store.ts";
