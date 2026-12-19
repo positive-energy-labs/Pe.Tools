@@ -3,8 +3,9 @@ import { Option, Schema } from "effect";
 /** Pea's tool registration shared by stdio and HTTP transports. */
 import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
 import { peaProductTools } from "./pea/index.ts";
+import { isActivityCall } from "./pea/capability-tools.ts";
 import { peaAgentInstructions } from "./pea/instructions.ts";
-import { capResultText } from "./shared/spill.ts";
+import { capResultText, RESULT_CAP_CHARS } from "./shared/spill.ts";
 import type { McpTool, PeaToolHost } from "./shared/tool.ts";
 
 /** The engine's own name for one tool call: Claude's tool-use id, or Codex's call id (0.162+). */
@@ -18,8 +19,40 @@ const engineCallId = (meta: unknown) =>
     onSome: (call) => ("callId" in call ? call.callId : call["claudecode/toolUseId"]),
   });
 
-/** A tool result as MCP content: model output parts when the tool shapes them, else JSON text. */
-export function toContent(tool: McpTool, result: unknown): CallToolResult {
+const activityError = (
+  text = "Activity read refused. Use pe_read on the local desktop or terminal.",
+): CallToolResult => ({ isError: true, content: [{ type: "text", text }] });
+
+/** Bound the complete MCP content after JSON escaping. Never send diagnostics, a file,
+ * an excerpt or a fallback body on a private failure. */
+function activityContent(result: unknown): CallToolResult {
+  const answer = result as
+    | { ok?: unknown; result?: { error?: { details?: { problem?: unknown } } } }
+    | undefined;
+  if (answer?.ok !== true) {
+    switch (answer?.result?.error?.details?.problem) {
+      case "activity.changed":
+        return activityError("activity.changed: Restart the activity read without after.");
+      case "activity.size":
+        return activityError("activity.size: One observation exceeds the page limit.");
+      case "activity.unavailable":
+        return activityError("activity.unavailable: Local activity could not be read.");
+      case "activity.local-only":
+        return activityError("activity.local-only: Activity requires a local desktop or terminal.");
+      case "read.input":
+        return activityError("Invalid activity window or cursor.");
+      default:
+        return activityError();
+    }
+  }
+  const content: CallToolResult = { content: [{ type: "text", text: JSON.stringify(result) }] };
+  return Buffer.byteLength(JSON.stringify(content)) <= RESULT_CAP_CHARS
+    ? content
+    : activityError("activity.size: The activity response is too large. Request a smaller window.");
+}
+
+/** A spillable tool result as MCP content: model output parts when the tool shapes them, else JSON text. */
+function toContent(tool: McpTool, result: unknown): CallToolResult {
   const modelOutput = tool.toModelOutput?.(result) as
     | {
         type: "content";
@@ -87,6 +120,7 @@ export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpSer
       { description: tool.description, inputSchema: tool.inputSchema },
       async (input: unknown, ctx: ServerContext): Promise<CallToolResult> => {
         const { id: requestId, signal, _meta } = ctx.mcpReq;
+        const activity = isActivityCall(input);
         let release: (() => void) | undefined;
         try {
           signal.throwIfAborted();
@@ -109,16 +143,15 @@ export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpSer
             id = randomUUID();
             calls.set(key, id);
           }
-          return toContent(
-            tool,
-            await tool.execute(input as never, {
-              agent: { toolCallId: id },
-              // v2 moved the request id to ctx.mcpReq.id; tools still read the v1-shaped extra.requestId.
-              mcp: { extra: { requestId } },
-              host,
-            }),
-          );
+          const result = await tool.execute(input as never, {
+            agent: { toolCallId: id },
+            // v2 moved the request id to ctx.mcpReq.id; tools still read the v1-shaped extra.requestId.
+            mcp: { extra: { requestId } },
+            host,
+          });
+          return activity ? activityContent(result) : toContent(tool, result);
         } catch (error) {
+          if (activity) return activityError();
           return {
             isError: true,
             content: [

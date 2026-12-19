@@ -82,7 +82,6 @@ import {
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
 import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
-import { activityReader } from "./reads/shell-activity.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
 import {
   projectShellTimeline,
@@ -577,7 +576,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime.journal = journal;
   readRuntime.fleet = fleet;
   readRuntime.openDocuments = navigationSources.documents;
-  readRuntime.shellActivity = activityReader(authorityDb, facts);
   readRuntime.shellTimeline = async (rawArgs, access) => {
     const { document } = shellTimelineArgsSchema.parse(rawArgs);
     const { entries } = facts.read(0, (entry) => shellTimelineLogFact(entry));
