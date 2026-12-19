@@ -54,12 +54,14 @@ import { productReads } from "../product-executors.generated.ts";
 import { readSchedule } from "../schedule-actions.ts";
 import type { DocumentRow } from "../session-inventory.ts";
 import type { openThreadPointers } from "../thread-pointers.ts";
+import { shellActivityRead, type activityReader } from "./shell-activity.ts";
 import { shellTimelineRead } from "./shell-timeline.ts";
 import { workTimelineRead } from "./work-timeline.ts";
 
 type ResourceRequest = z.output<typeof readingRequestSchema>;
 export type Resource = (request: ResourceRequest) => Effect.Effect<unknown, Refused, ReadR>;
 export interface DesktopReadRuntime {
+  shellActivity?: ReturnType<typeof activityReader>;
   resource?: Resource;
   resourceTimeoutMs?: number;
   productFile?: typeof ProductFileRead.Service;
@@ -328,6 +330,7 @@ export function makeDesktopReadDefinitions(
     resource,
     workTimelineRead(runtime),
     shellTimelineRead(runtime),
+    shellActivityRead(runtime),
     ...familiesReads(resourceValue),
     ...controlsReads(resourceValue),
     ...opsReads(resourceValue),

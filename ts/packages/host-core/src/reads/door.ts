@@ -129,7 +129,12 @@ export const ReadDoorLive: Layer.Layer<
     ): Effect.Effect<Flight<O>, Refused, RequestIdentity> =>
       Effect.gen(function* () {
         const identity = yield* RequestIdentity;
-        const callerKey = canonicalRouteInput(identity.caller);
+        // Do not coalesce an admitted local read with a read-only or unverified caller.
+        const callerKey = canonicalRouteInput([
+          identity.caller,
+          identity.readOnly === false,
+          identity.localOwner === true,
+        ]);
         const flightKey = sha256Hex(
           canonicalRouteInput([definition.key, canonicalArgs, callerKey, seq]),
         );
@@ -203,6 +208,7 @@ export const ReadDoorLive: Layer.Layer<
 
     const value: ReadDoor["Service"]["value"] = Effect.fn("ReadDoor.value")(function* (request) {
       const definition = registry.get(request.read);
+      if (definition?.admit) yield* definition.admit;
       let normalizedArgs: unknown = request.args;
       if (definition?.input) {
         const parsed = definition.input.safeParse(request.args);
@@ -307,6 +313,7 @@ export const ReadDoorLive: Layer.Layer<
             status: 400,
             message: `Host read is not registered: ${source.key}`,
           });
+        if (definition.admit) yield* definition.admit;
         const normalized = definition.input?.safeParse(input);
         if (normalized && !normalized.success)
           return yield* new Refused({

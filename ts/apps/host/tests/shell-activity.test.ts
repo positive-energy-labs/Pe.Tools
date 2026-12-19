@@ -1,0 +1,488 @@
+import { shellActivity } from "@pe/host-contracts/agent";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import {
+  ActionJournal,
+  AuthorityDb,
+  identify,
+  ReadDoor,
+  RequestIdentity,
+  type RequestIdentityValue,
+} from "@pe/host-core";
+import { sharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { Context, Effect, Layer } from "effect";
+import { TestClock } from "effect/testing";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect } from "vite-plus/test";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
+import { ActivityHistory } from "../src/activity.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { HostFacts } from "../src/host-facts.ts";
+import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { activityReader } from "../src/reads/shell-activity.ts";
+import { createReceiptExport } from "../src/receipt-export.ts";
+import { RevitObservations } from "../src/revit-observations.ts";
+import { importSyncSpool } from "../src/sync-handoff.ts";
+import { NS_RECORD } from "../src/sync-store.ts";
+import { effectTest } from "./effect-test.ts";
+import { settle } from "./settle.ts";
+import { basis, local1, local2, spool } from "./sync-spool-fixtures.ts";
+
+const fromMs = 1_800_000_000_000;
+const window = { fromMs, toMs: fromMs + 60000 };
+const owner: RequestIdentityValue = {
+  caller: { kind: "human", via: "cli" },
+  requestId: randomUUID(),
+  readOnly: false,
+  localOwner: true,
+};
+const title = "private-" + randomUUID();
+const processId = { pid: 18, processStartMs: fromMs - 20000 };
+const app = { ...processId, kind: "foreground", app: "Revit", title };
+const target = { key: local1, fence: basis(1).fence };
+
+function tray(history: ActivityHistory) {
+  let sequence = 0;
+  const session = randomUUID();
+  return (
+    ms: number,
+    event: typeof app | { kind: "locked" | "idle" | "stop" } = app,
+    lastInput = ms,
+  ) =>
+    history.line(
+      JSON.stringify({
+        source: "tray",
+        session,
+        sequence: ++sequence,
+        at: fromMs + ms,
+        event:
+          event.kind === "foreground" || event.kind === "idle"
+            ? { ...event, lastInputMs: fromMs + lastInput }
+            : event,
+      }),
+    );
+}
+
+const open = Effect.fn("ActivityTest.open")(function* () {
+  const rootPath = mkdtempSync(join(tmpdir(), "pe-dated-"));
+  const config = {
+    ...resolveDesktopHostConfig(["--no-revit"]),
+    rootPath,
+    stateTree: () => stateTree(rootPath),
+  };
+  const runtime: DesktopReadRuntime = {};
+  const ctx = yield* Layer.build(desktopHostLayer(config, { readRuntime: runtime }));
+  const db = sharedPeDb(desktopPeDbPath(config));
+  const facts = new HostFacts(() => db, Date.now);
+  yield* Effect.addFinalizer(() => Effect.promise(() => facts.close()));
+  const authority = Context.get(ctx, AuthorityDb);
+  const door = Context.get(ctx, ReadDoor);
+  const read = (args: unknown = window, identity = owner) =>
+    door
+      .value({ read: shellActivity.key, args })
+      .pipe(Effect.provideService(RequestIdentity, identity));
+  const page = (args: unknown = window) =>
+    read(args).pipe(
+      Effect.map((answer) => {
+        expect(JSON.stringify(answer)).not.toContain(title);
+        expect(JSON.stringify(answer)).not.toContain('"title"');
+        return shellActivity.data.parse(answer.value);
+      }),
+    );
+  const connect = () => {
+    runtime.shellActivity = activityReader(authority, facts);
+  };
+  return { db, facts, ctx, read, page, connect, authority, rootPath };
+});
+
+effectTest(
+  "the local owner reads one partition, exact openings, Pea instants and delayed syncs without Revit",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(fromMs + 33000);
+      const { db, facts, ctx, page, connect, authority, rootPath } = yield* open();
+      const history = new ActivityHistory(db);
+      const observe = new RevitObservations(facts, history);
+      const sample = tray(history);
+      sample(-5000);
+      sample(5000);
+      sample(11000, app, 10000);
+      sample(12000, { kind: "stop" });
+      sample(15000, { kind: "idle" });
+      sample(20000, { kind: "idle" });
+      sample(25000, { kind: "locked" });
+      sample(30000, { kind: "locked" });
+      sample(35000);
+      sample(45000);
+      const view = { kind: "view" as const, viewId: "9999999999999999999" };
+      yield* Effect.promise(() =>
+        observe.native({ source: "revit", at: fromMs + 48000, target, event: view }, processId),
+      );
+      yield* Effect.promise(() =>
+        observe.native(
+          { source: "revit", at: fromMs, target, event: { kind: "saved", saveAs: true } },
+          processId,
+        ),
+      );
+      yield* Effect.promise(() =>
+        observe.native(
+          { source: "revit", at: window.toMs, target, event: { kind: "closed" } },
+          processId,
+        ),
+      );
+      const lifetime = JSON.stringify([target.fence.incarnationId, target.fence.openId]);
+      yield* Effect.promise(() =>
+        facts.appendAll(
+          [
+            {
+              kind: "document-lifecycle",
+              action: "document-moved",
+              document: local1,
+              next: local2,
+              lifetime,
+            },
+            {
+              kind: "document-lifecycle",
+              action: "document-opened",
+              document: local1,
+              next: local1,
+              lifetime: JSON.stringify(["another", "opening"]),
+            },
+          ],
+          fromMs + 13500,
+        ),
+      );
+      const receipts = createReceiptExport(
+        authority,
+        Context.get(ctx, ActionJournal),
+        { host: null, web: null },
+        0,
+        undefined,
+        settle,
+      );
+      const run = { thread: "test-thread", turn: "test-run" };
+      yield* Effect.addFinalizer(() => Effect.promise(receipts.close));
+      yield* receipts.recordTurnDocumentRead(
+        { kind: "pea", context: "test", thread: run.thread, run },
+        target,
+      );
+      const spoolRoot = join(rootPath, "spool");
+      const sync = {
+        at: new Date(fromMs + 22500).toISOString(),
+        after: basis(5, local2),
+        status: "cancelled",
+      };
+      const first = spool(spoolRoot, sync);
+      yield* importSyncSpool(spoolRoot).pipe(Effect.provide(ctx));
+      spool(spoolRoot, { ...sync, id: first });
+      const second = spool(spoolRoot, { ...sync, status: "failed", capture: "abandoned" });
+      yield* importSyncSpool(spoolRoot).pipe(Effect.provide(ctx));
+      yield* TestClock.setTime(window.toMs);
+      // Corruption, a mismatched UUID and an ambiguous date cannot hide valid imports.
+      const persisted = db.db
+        .select()
+        .from(peDbSchema.kv)
+        .all()
+        .find((r) => r.ns === NS_RECORD && r.key === first)!;
+      const undated = randomUUID();
+      db.transaction("activity-test.damage", (tx) =>
+        tx
+          .insert(peDbSchema.kv)
+          .values([
+            { ...persisted, key: randomUUID(), value: "{" },
+            { ...persisted, key: randomUUID() },
+            {
+              ...persisted,
+              key: undated,
+              value: JSON.stringify({ ...JSON.parse(persisted.value), id: undated, at: "2026" }),
+            },
+          ])
+          .run(),
+      );
+      expect(
+        db.db
+          .select()
+          .from(peDbSchema.kv)
+          .all()
+          .some((r) => r.value.includes(title)),
+      ).toBe(true);
+      connect();
+      const { rows, coverage } = yield* page();
+      expect(coverage).toMatchObject({
+        skippedSyncs: 3,
+        truncated: false,
+        foregroundMs: 20000,
+        excludedMs: 10000,
+        unknownMs: 30000,
+        conflictMs: 0,
+      });
+      expect(
+        rows
+          .filter((r) => r.source === "attention")
+          .map((r) => [r.event.kind, r.at - fromMs, r.through - fromMs]),
+      ).toEqual([
+        ["foreground", 0, 10000],
+        ["unknown", 10000, 15000],
+        ["idle", 15000, 20000],
+        ["unknown", 20000, 25000],
+        ["locked", 25000, 30000],
+        ["unknown", 30000, 35000],
+        ["foreground", 35000, 45000],
+        ["unknown", 45000, 60000],
+      ]);
+      expect(rows.filter((r) => r.source === "tray")).toMatchObject([
+        { at: fromMs - 5000, end: "ended", clip: { fromMs, toMs: fromMs + 10000 } },
+        {},
+        {},
+        { end: "unknown", through: fromMs + 45000 },
+      ]);
+      expect(rows.filter((r) => r.source === "document")).toMatchObject([
+        {
+          document: local1,
+          next: local2,
+          lifetime: [target.fence.incarnationId, target.fence.openId],
+        },
+        { document: local1, lifetime: ["another", "opening"] },
+      ]);
+      expect(rows.filter((r) => r.source === "save")).toMatchObject([
+        { at: fromMs, fence: target.fence },
+      ]);
+      expect(rows.filter((r) => r.source === "document-read")).toMatchObject([
+        { at: fromMs + 33000, run, target },
+      ]);
+      expect(rows.filter((r) => r.source === "revit")).toMatchObject([
+        { ...processId, target, event: view },
+      ]);
+      const syncs = rows.filter((r) => r.source === "sync");
+      expect(syncs.map((r) => r.id).sort()).toEqual([first, second].sort());
+      expect(syncs.find((r) => r.id === second)).toMatchObject({
+        at: fromMs + 22500,
+        status: "failed",
+        captureOutcome: "failed",
+        after: sync.after,
+      });
+      expect((yield* page({ fromMs: fromMs + 45000, toMs: fromMs + 48000 })).rows).toMatchObject([
+        { source: "attention", event: { kind: "unknown" } },
+      ]);
+      expect((yield* page({ fromMs: fromMs + 36000, toMs: fromMs + 40000 })).rows[0]).toMatchObject(
+        {
+          source: "tray",
+          at: fromMs + 35000,
+          through: fromMs + 40000,
+          end: "unknown",
+          clip: { fromMs: fromMs + 36000, toMs: fromMs + 40000 },
+        },
+      );
+    }),
+);
+
+effectTest(
+  "overlap, reused PID and exclusions cannot double count, and a single point survives",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(window.toMs);
+      const { db, connect, page } = yield* open();
+      connect();
+      const history = new ActivityHistory(db);
+      for (const [start, end, event] of [
+        [0, 10000, app],
+        [1000, 8000, app],
+        [2000, 9000, { ...app, processStartMs: fromMs - 5000 }],
+        [3000, 5000, { kind: "idle" }],
+        [4000, 6000, { kind: "locked" }],
+        [12000, 12000, app],
+      ] as const) {
+        const sample = tray(history);
+        sample(start, event);
+        sample(end, event);
+      }
+      const result = yield* page();
+      expect(result.coverage).toMatchObject({
+        foregroundMs: 3000,
+        conflictMs: 4000,
+        excludedMs: 3000,
+        unknownMs: 50000,
+      });
+      expect(result.rows.at(-1)).toMatchObject({
+        source: "tray",
+        at: fromMs + 12000,
+        through: fromMs + 12000,
+      });
+    }),
+);
+
+effectTest(
+  "a read-only, remote or unverified caller cannot join an owner's evaluation, even on a reused thread",
+  () =>
+    Effect.gen(function* () {
+      const { read, connect, ctx } = yield* open();
+      const agent = {
+        kind: "agent",
+        thread: "same",
+        turn: "same",
+        ancestors: [],
+        stopRequested: false,
+      } as const;
+      const ids = yield* Effect.all([
+        identify({ kind: "person", role: "owner" }, randomUUID(), "tailnet"),
+        identify({ kind: "person", role: "client" }, randomUUID(), "local"),
+        identify({ kind: "person", role: "owner", device: "pair" }, randomUUID(), "local"),
+        identify({ ...agent, initiator: "owner" }, randomUUID(), "local"),
+        identify({ ...agent, initiator: "client" }, randomUUID(), "local"),
+        identify({ kind: "absent" }, randomUUID(), "local"),
+      ]).pipe(Effect.provide(ctx));
+      const callers: RequestIdentityValue[] = [
+        ...ids,
+        { ...owner, readOnly: true },
+        { ...owner, localOwner: undefined },
+        {
+          caller: { kind: "page", page: "page:@demo/test" },
+          readOnly: false,
+          requestId: randomUUID(),
+        },
+        { caller: { kind: "service", service: "test" }, readOnly: false, requestId: randomUUID() },
+        {
+          caller: { kind: "external-mcp", label: "test", context: "test" },
+          readOnly: false,
+          requestId: randomUUID(),
+        },
+      ];
+      const refused = (identity: RequestIdentityValue) =>
+        Effect.flip(read(window, identity)).pipe(Effect.map((e) => e.status));
+      expect(yield* refused(owner)).toBe(503);
+      expect(yield* Effect.forEach(callers, refused)).toEqual(callers.map(() => 403));
+      connect();
+      for (const id of callers) {
+        const yes = read().pipe(Effect.as(200));
+        const no = refused(id);
+        expect(yield* Effect.all([yes, no, no, yes], { concurrency: "unbounded" })).toEqual([
+          200, 403, 403, 200,
+        ]);
+      }
+      for (const args of [
+        { ...window, fromMs: window.toMs },
+        { ...window, toMs: fromMs - 1 },
+        { ...window, fromMs: 1.5 },
+        { ...window, toMs: Number.MAX_SAFE_INTEGER + 1 },
+        { ...window, asOfMs: fromMs },
+        { ...window, document: local1 },
+        { ...window, title },
+      ])
+        expect((yield* Effect.flip(read(args))).status).toBe(400);
+    }),
+);
+
+effectTest(
+  "a live cursor survives continuing samples but refuses changed evidence, a new window and eviction",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(fromMs + 7500);
+      const { db, facts, connect, read, page } = yield* open();
+      connect();
+      const history = new ActivityHistory(db, 602);
+      const sample = tray(history);
+      sample(0);
+      for (let i = 0; i < 600; i++)
+        history.observe({
+          source: "revit",
+          at: fromMs,
+          target,
+          event: { kind: "active" },
+          ...processId,
+        });
+      sample(5000);
+      const first = yield* page();
+      expect(first.asOfMs).toBe(fromMs + 5000);
+      expect(first.next?.asOfMs).toBe(first.asOfMs);
+      expect(first.coverage).toMatchObject({ foregroundMs: 5000, unknownMs: 0, truncated: true });
+      const ids = new Set<string>();
+      let result = first;
+      let t = 5000;
+      while (true) {
+        expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(18000);
+        for (const row of result.rows) {
+          expect(row.at).toBeLessThanOrEqual(first.asOfMs);
+          if (row.source === "revit") ids.add(row.id);
+          if (row.source === "tray" || row.source === "attention")
+            expect(row.through).toBeLessThanOrEqual(first.asOfMs);
+        }
+        if (!result.next) break;
+        t += 5000;
+        yield* TestClock.setTime(fromMs + t);
+        sample(t);
+        if (t === 10000)
+          yield* Effect.promise(() =>
+            facts.appendAll(
+              [{ kind: "document-saved", document: local1, fence: target.fence, saveAs: false }],
+              fromMs + t,
+            ),
+          );
+        result = yield* page({ ...window, after: result.next });
+        expect(result.version).toBe(first.version);
+        expect(result.coverage).toEqual(first.coverage);
+      }
+      expect(ids.size).toBe(600);
+      const resume = { ...window, after: first.next };
+      expect((yield* Effect.flip(read({ ...resume, toMs: window.toMs + 1 }))).status).toBe(409);
+      expect(
+        (yield* Effect.flip(
+          read({ ...window, after: { ...first.next, asOfMs: first.asOfMs - 1 } }),
+        )).status,
+      ).toBe(409);
+      const current = yield* page();
+      expect(current.coverage.foregroundMs).toBe(t);
+      sample(t + 1000, { kind: "stop" });
+      // Stop changes end evidence at the current boundary, but not inside the earlier one.
+      expect((yield* Effect.flip(read({ ...window, after: current.next }))).status).toBe(409);
+      expect((yield* page(resume)).version).toBe(first.version);
+      yield* Effect.promise(() =>
+        facts.appendAll(
+          [{ kind: "document-saved", document: local2, fence: target.fence, saveAs: true }],
+          first.asOfMs,
+        ),
+      );
+      expect((yield* Effect.flip(read(resume))).status).toBe(409);
+      const beforeEviction = yield* page();
+      sample(t + 2000, { kind: "locked" });
+      sample(t + 3000);
+      expect((yield* Effect.flip(read({ ...window, after: beforeEviction.next }))).status).toBe(
+        409,
+      );
+      expect((yield* page()).coverage.activity).toBe("evicted");
+    }),
+);
+
+effectTest("the horizon hides later points, syncs and ends without inventing future gaps", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(fromMs - 1);
+    const { db, ctx, rootPath, connect, page } = yield* open();
+    const sample = tray(new ActivityHistory(db));
+    sample(0);
+    sample(10000);
+    sample(11000, { kind: "stop" });
+    const spoolRoot = join(rootPath, "spool");
+    spool(spoolRoot, { at: new Date(fromMs + 6000).toISOString(), after: basis(1, local1) });
+    yield* importSyncSpool(spoolRoot).pipe(Effect.provide(ctx));
+    connect();
+    expect(yield* page()).toMatchObject({
+      rows: [],
+      next: null,
+      coverage: { totalRows: 0, unknownMs: 0, truncated: true },
+    });
+    yield* TestClock.setTime(fromMs + 5000);
+    const clipped = yield* page();
+    expect(clipped.rows).toMatchObject([
+      { source: "tray", through: fromMs + 5000, end: "unknown" },
+      { source: "attention", through: fromMs + 5000 },
+    ]);
+    yield* TestClock.setTime(window.toMs);
+    expect((yield* page()).rows).toMatchObject([
+      { source: "tray", through: fromMs + 10000, end: "ended" },
+      { source: "attention", through: fromMs + 10000 },
+      { source: "sync", at: fromMs + 6000 },
+      { source: "attention", event: { kind: "unknown" } },
+    ]);
+  }),
+);
