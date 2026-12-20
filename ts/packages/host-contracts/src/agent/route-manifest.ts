@@ -31,7 +31,8 @@ const pictureFields = {
     ...set(pose.sceneView),
     onSubject: (view: unknown) => ({ ...pose.sceneView.parse(view), section: null }),
   },
-  viewport: set(viewport),
+  // ADR 0027 rule 7: a subject change frames the picture (null fits the new subject).
+  viewport: { ...set(viewport), onSubject: () => null },
   context: set(pose.context),
   layers: set(pose.layers),
   encoding: set(pose.encoding),
