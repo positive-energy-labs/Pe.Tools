@@ -50,6 +50,7 @@ internal sealed class Partition {
     ///     <see cref="SpaceSnapshot" /> exports, taken during the acquisition, never from evictable session memory later.</summary>
     internal List<CapturedElement> Captured => this.Data.Captured;
     internal int SessionHits { get; private set; }
+    internal string? IfcMode => !this._ifcResolved || this.Kind != SourceKind.IfcLink ? null : this._ifcDoc is not null ? "ifc-direct" : "native-fallback";
     internal string? IfcFallbackReason { get; private set; }
     internal bool CanUseSession => !this.Doc.IsModifiable;
 

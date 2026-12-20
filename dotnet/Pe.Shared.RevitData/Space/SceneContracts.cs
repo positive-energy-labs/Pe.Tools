@@ -73,10 +73,11 @@ public sealed record SceneSource(Placement Placement, string DocumentKey, long? 
 /// <param name="RejectedAfterLoad">Passed every quick filter, then refused by the managed gate: loaded for nothing.</param>
 /// <param name="CutByBound">Kept elements left out by a bound or a failed native read: missing native bounds, the triangle or acquisition budget, or a geometry read that threw.</param>
 /// <param name="QueryMilliseconds">The reach query; ExcludeMilliseconds the exclusion-class queries; IterateMilliseconds the element loads.</param>
-/// <param name="IfcFallbackReason">Named reason direct IFC capture fell back to native Revit geometry on an IFC link; null when direct IFC passed or not applicable.</param>
+/// <param name="IfcMode">For an IFC link read: <c>ifc-direct</c> when the direct IFC reader passed M1-e, <c>native-fallback</c> when it fell back to Revit, or null for non-IFC sources.</param>
+/// <param name="IfcFallbackReason">Named reason direct IFC capture fell back to native Revit geometry; null when direct IFC passed or not applicable.</param>
 public sealed record SceneSourceRead(int Counted, int Kept, IReadOnlyDictionary<string, int> Excluded, int RejectedAfterLoad,
     int CutByBound, double Milliseconds, double QueryMilliseconds, double ExcludeMilliseconds, double IterateMilliseconds,
-    string? IfcFallbackReason = null);
+    string? IfcMode = null, string? IfcFallbackReason = null);
 public sealed record SceneUnavailableElement(long ElementId, string? UniqueId, string? Category, string Reason);
 public sealed record SceneMetadata(string Format, SpatialEvidence Evidence, Aabb Bounds, int Triangles,
     IReadOnlyList<SceneElement> Elements, IReadOnlyList<long> RequestedElementIds, int OmittedElements,
@@ -147,7 +148,7 @@ public sealed record SceneReceipt(string Format, string Frame, string HostDocume
     SceneWork Work, SceneCompleteness Completeness, SceneLevelReceipt Levels);
 /// <summary>Context inventory per placement, including sources no context read has reached yet.</summary>
 public sealed record SceneReadProgress(Placement Placement, SceneSourceState Availability, int Broad, int VisitedThisRead, int Remaining,
-    string? IfcFallbackReason = null);
+    string? IfcMode = null, string? IfcFallbackReason = null);
 public sealed record SceneArtifact(SceneReceipt Scene, SceneEvidence Evidence) : IEvidenced<SceneEvidence> {
     /// <summary>Single-use continuation for an unfinished capture. A yield never carries a staging receipt.</summary>
     public string? Continuation { get; init; }

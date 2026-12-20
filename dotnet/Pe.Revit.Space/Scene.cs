@@ -446,7 +446,7 @@ public static class Scene {
                     }
                     reads.Add(p.Placement, new SceneSourceRead(read.Counted, kept, read.Excluded, read.RejectedAfterLoad,
                         failed, read.Milliseconds, read.QueryMilliseconds, read.ExcludeMilliseconds, read.IterateMilliseconds,
-                        p.IfcFallbackReason));
+                        p.IfcMode, p.IfcFallbackReason));
                 }
             }
             plan.Cursor = new SceneAcquisitionCursor(request, world.EvidenceBasis, members, plan.FocusIndex, crop);
@@ -625,7 +625,7 @@ public static class Scene {
                     var p = world.Partitions.FirstOrDefault(part => part.Placement == src.Placement);
                     var unread = world.Unread.FirstOrDefault(u => u.PlacementChainUniqueId == src.Placement.LinkUniqueId);
                     var srcRead = p is not null && reads.TryGetValue(p.Placement, out var r)
-                        ? (p.IfcFallbackReason is { } fb && r.IfcFallbackReason is null ? r with { IfcFallbackReason = fb } : r)
+                        ? (p.IfcMode is { } m ? r with { IfcMode = m, IfcFallbackReason = p.IfcFallbackReason } : r)
                         : null;
                     return new SceneSource(src.Placement, src.DocumentKey ?? "", p?.LinkInstanceId ?? unread?.LinkInstanceId,
                         src.ToHost, src.Availability, p?.Doc.Title ?? unread?.Name ?? "", srcRead,
@@ -662,7 +662,7 @@ public static class Scene {
                     var readInfo = reads.GetValueOrDefault(o.Placement);
                     return new SceneReadProgress(o.Placement, o.Availability, readInfo?.Counted ?? 0,
                         visited.GetValueOrDefault(o.Placement), cursor.RemainingAt(o.Placement),
-                        p?.IfcFallbackReason ?? readInfo?.IfcFallbackReason);
+                        p?.IfcMode ?? readInfo?.IfcMode, p?.IfcMode is not null ? p.IfcFallbackReason : readInfo?.IfcFallbackReason);
                 }).ToArray()
             };
             if (export is null) return (artifact, null, null);
