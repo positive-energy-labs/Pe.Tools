@@ -382,15 +382,17 @@ export function Picture<L extends string, F extends string>({
   useMembers(doc, members);
 
   const cameraScope = `${pictureKey}/${page.picture}`;
+  // The first fit is the subject's: a direct switch fits the new meshes, never held ones (M1-f).
+  const fitScope = `${cameraScope}/${JSON.stringify(content.focus)}`;
   const initial = useRef<{ scope: string; pose: OrbitViewport | null }>({
-    scope: cameraScope,
+    scope: fitScope,
     pose: null,
   });
-  if (initial.current.scope !== cameraScope) initial.current = { scope: cameraScope, pose: null };
-  if (!initial.current.pose) initial.current.pose = poseOf(null, bounds, pictureSize);
+  if (initial.current.scope !== fitScope) initial.current = { scope: fitScope, pose: null };
+  if (!initial.current.pose && !holding) initial.current.pose = poseOf(null, bounds, pictureSize);
   const pose = useMemo(
     () => (page.viewport ? poseOf(page.viewport, bounds, pictureSize) : initial.current.pose),
-    [page.viewport, bounds, pictureSize, cameraScope],
+    [page.viewport, bounds, pictureSize, fitScope, !holding],
   );
   const landing = useRef<(() => void) | null>(null);
   const pictureJump = useRef<((key: SubjectKey) => void) | null>(null);
