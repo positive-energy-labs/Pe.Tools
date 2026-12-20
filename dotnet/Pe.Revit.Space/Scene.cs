@@ -245,7 +245,7 @@ public static class Scene {
         void ResolveLinkIfc(Partition link) {
             if (!allowIfc || overview || link.Kind != SourceKind.IfcLink || link.IfcResolved) return;
             using var source = budget.Within(link.Placement);
-            Timed("ifcResolve", () => link.ResolveIfc(cancellationToken));
+            Timed("ifcResolve", () => link.ResolveIfc(budget, cancellationToken));
             budget.Observe();
         }
         void Warm(Partition link, IEnumerable<Element> elements) {
