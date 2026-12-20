@@ -150,13 +150,13 @@ test("a Page reads the activity record and every Host read Pea reads; the Autode
   expect([200, 202], published.text).toContain(published.status);
   const load = mintPageLoad(`page:@pages/${slug}`, null, Date.now(), null, false);
   // What `pe.read(key, request)` sends from a served Page: its own door, its load, an opaque origin.
-  const call = async (key: string, request: unknown) => {
+  const call = async (key: string, request: unknown, opened = load) => {
     const res = await fetch(`${host.baseUrl}/pages/${slug}/call`, {
       method: "POST",
       headers: {
         origin: "null",
         "content-type": "application/json",
-        [PAGE_LOAD_HEADER]: reveal(load),
+        [PAGE_LOAD_HEADER]: reveal(opened),
       },
       body: JSON.stringify({ key, request }),
     });
@@ -174,6 +174,20 @@ test("a Page reads the activity record and every Host read Pea reads; the Autode
   const pointers = await call("host.resource", { kind: "thread-pointers", thread: "t" });
   expect(pointers.status, pointers.text).toBe(200);
   expect(JSON.parse(pointers.text)).toMatchObject({ threadId: "t", pointers: [] });
+  // A Host read naming a document, at any depth, works only on the Page's own (ADR 0062 rule 2).
+  const binding = { binding: "document", route: "ducts", target: target.key };
+  for (const [key, request] of [
+    ["host.resource", { kind: "capabilities", doc: target.key }],
+    ["host.resource", { kind: "work-acks", work: binding }],
+    ["work.timeline", { works: [binding] }],
+  ] as const) {
+    const other = await call(key, request);
+    expect(other.status, other.text).toBe(403);
+    expect(other.refusal, other.text).toBe("page.other-document");
+  }
+  const onDocument = mintPageLoad(`page:@pages/${slug}`, target.key, Date.now(), null, false);
+  const own = await call("host.resource", { kind: "capabilities", doc: target.key }, onDocument);
+  expect(own.status, own.text).toBe(200);
   // The one refusal left: a Page never gets the Autodesk token.
   const token = await call("aps.auth.token", {});
   expect(token.status, token.text).toBe(403);

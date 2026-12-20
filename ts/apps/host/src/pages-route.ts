@@ -35,7 +35,6 @@ import { readFile, realpath } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classicRevit } from "./pages/classic.ts";
-import { documentKeyOfArgs } from "./reads/door.ts";
 
 import { stateDirectory } from "@pe/host-contracts/node/service-identity";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
@@ -317,6 +316,26 @@ export const pageLibrary = (path: string, config?: PageLibraryConfig): string | 
 };
 
 /** One file segment: a leading dot is refused, so editor droppings stay private. */
+/**
+ * Every document a Host read's args name, at any depth: a `target`, `document` or `doc` string (a
+ * Work binding's `target` among them) and an execution target's `{ kind: "document", key }`.
+ */
+const documentsNamedIn = (args: unknown): string[] => {
+  if (Array.isArray(args)) return args.flatMap(documentsNamedIn);
+  if (typeof args !== "object" || args === null) return [];
+  const record = args as Record<string, unknown>;
+  return [
+    ...(record.kind === "document" && typeof record.key === "string" ? [record.key] : []),
+    ...Object.entries(record).flatMap(([field, value]) =>
+      typeof value !== "string"
+        ? documentsNamedIn(value)
+        : ["target", "document", "doc"].includes(field)
+          ? [value]
+          : [],
+    ),
+  ];
+};
+
 const SEGMENT = /^[a-z0-9_-][a-z0-9_.-]*$/i;
 const HEARTBEAT_MS = 15_000;
 const isMissing = (error: unknown) => (error as { code?: string } | null)?.code === "ENOENT";
@@ -1302,8 +1321,11 @@ export function createPagesHandler(
           const args = body.data.request ?? {};
           if (body.data.expectedDocument)
             return problem(400, `'${bare}' selects its evidence in its request`);
-          const doc = documentOf(caller, documentKeyOfArgs(args), at);
-          if (doc instanceof Response) return doc;
+          // A Page works on its address's document only, however deep a read names one (ADR 0062).
+          const refusal = [null, ...documentsNamedIn(args)]
+            .map((named) => documentOf(caller, named, at))
+            .find((doc): doc is Response => doc instanceof Response);
+          if (refusal) return refusal;
           const point = request.headers.get(HISTORY_POINT_HEADER);
           const answer = await cross(
             request.signal,
