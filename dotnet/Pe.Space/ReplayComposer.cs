@@ -287,8 +287,7 @@ public static partial class SpaceReplay {
         var composed = new SpaceObservationSnapshot(
             SpaceReplayProtocol.SchemaVersion, obsId, latestObservedAt, baseRuleVersion,
             SpatialEvidence.HostInternalFt, baseBasis, searches, mergedCoverage,
-            mergedSources, chunksBySha.Values.ToArray(), mergedLevels, mergedFocusReadings,
-            Remembered: snapshots.Any(s => s.Remembered));
+            mergedSources, chunksBySha.Values.ToArray(), mergedLevels, mergedFocusReadings);
         return new(composed, null);
     }
 

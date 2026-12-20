@@ -83,7 +83,6 @@ public sealed record SceneMetadata(string Format, SpatialEvidence Evidence, Aabb
     /// <summary>Detailed requests below 5 ft are raised; overview keeps the requested reach.</summary>
     public double RequestedContextPaddingFt { get; init; }
     public double EffectiveContextPaddingFt { get; init; }
-    public bool Remembered { get; init; }
 }
 /// <summary>Named completeness class so the picture and Pea agree on what is exact, approximate, or limited.</summary>
 public enum SceneCompletenessClass {

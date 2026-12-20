@@ -3,13 +3,7 @@ import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { receiptProducerSchema } from "./host-facts.ts";
 import { computeBridgeSessionId } from "./sdk-document-identity.ts";
 
-import {
-  HostConfig,
-  RequestIdentity,
-  RevitFleet,
-  SpaceObservations,
-  type RememberedLinkHit,
-} from "@pe/host-core";
+import { HostConfig, RequestIdentity, RevitFleet, SpaceObservations } from "@pe/host-core";
 import { ByteSize, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { z } from "zod";
@@ -25,20 +19,6 @@ const producer = z.strictObject({
 });
 const receipt = producer.extend({ fact: receiptProducerSchema });
 const observation = producer.extend({ observation: revitObservationSchema });
-
-const encodeHits = (hits: ReadonlyArray<RememberedLinkHit>): Uint8Array => {
-  const out = Buffer.allocUnsafe(hits.reduce((n, h) => n + 72 + h.bytes.byteLength, 4));
-  out.writeUInt32LE(hits.length, 0);
-  let off = 4;
-  for (const h of hits) {
-    out.writeUInt32LE(h.index, off);
-    out.write(h.sha256, off + 4, 64, "ascii");
-    out.writeUInt32LE(h.bytes.byteLength, off + 68);
-    out.set(h.bytes, off + 72);
-    off += 72 + h.bytes.byteLength;
-  }
-  return out;
-};
 
 export const nativeReceiptsRoute = (observations: RevitObservations) =>
   Layer.unwrap(
@@ -79,8 +59,12 @@ export const nativeReceiptsRoute = (observations: RevitObservations) =>
           if (typeof got === "number") return Response.empty({ status: got });
           const res = yield* Effect.result(space.lookupLinkMemory(got.value));
           if (res._tag === "Failure") return Response.empty({ status: res.failure.status });
-          return Response.uint8Array(encodeHits(res.success), {
-            contentType: "application/octet-stream",
+          return Response.jsonUnsafe({
+            hits: res.success.map((h) => ({
+              index: h.index,
+              sha256: h.sha256,
+              bytes: Buffer.from(h.bytes).toString("base64"),
+            })),
           });
         });
       const handle =

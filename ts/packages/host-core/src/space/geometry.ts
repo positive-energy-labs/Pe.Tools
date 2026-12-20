@@ -15,17 +15,26 @@ export type RememberedLinkHit = {
   readonly bytes: Uint8Array;
 };
 const neStr = z.string().min(1);
-const nativeRep = z.enum(["native-mesh", "native-curves"]);
-const linkLookupSchema = z.strictObject({
-  revitBuild: neStr,
-  extractorVersion: neStr,
-  sourceDocumentKey: documentKeySchema,
-  documentVersion: neStr,
-  openWorksets: z.string(),
-  elements: z.array(
-    z.strictObject({ uniqueId: neStr, versionGuid: neStr, representation: nativeRep }),
-  ),
-});
+const linkLookupSchema = z
+  .strictObject({
+    revitBuild: neStr,
+    extractorVersion: neStr,
+    sourceDocumentKey: documentKeySchema,
+    documentVersion: neStr,
+    openWorksets: z.string(),
+    keys: z.array(
+      z.strictObject({
+        sourceDocumentKey: documentKeySchema,
+        uniqueId: neStr,
+        versionGuid: neStr,
+        representation: z.enum(["native-mesh", "native-curves"]),
+      }),
+    ),
+  })
+  .refine(
+    (q) => q.keys.every((k) => k.sourceDocumentKey === q.sourceDocumentKey),
+    "Key sourceDocumentKey mismatch",
+  );
 const linkKey = (h: string, u: string, v: string, r: string) => `${h}|${JSON.stringify([u, v, r])}`;
 
 // Bound SQL parameters per transaction. A larger indivisible chunk travels alone.
@@ -202,30 +211,41 @@ export const readGeometry = Effect.fn("Space.readGeometry")(function* (
 
 export function indexLinkMemory(tx: CoreDb, m: SpaceObservationManifest): number {
   const { revitBuild: rb, extractorVersion: ev } = m.replay as Record<string, unknown>;
-  if (m.origin.kind !== "observed" || !m.chunks.length) return 0;
-  if (typeof rb !== "string" || !rb || typeof ev !== "string" || !ev) return 0;
+  if (
+    m.origin.kind !== "observed" ||
+    !m.chunks.length ||
+    typeof rb !== "string" ||
+    !rb ||
+    typeof ev !== "string" ||
+    !ev
+  )
+    return 0;
   const eligible = new Map<string, readonly [string, string]>();
   for (const s of m.replay.basis.sources) {
-    const lid = s.placement.linkUniqueId;
-    const dk = s.documentKey;
+    const { linkUniqueId: lid, hostDocumentKey: hdk } = s.placement;
+    const { documentKey: dk, openWorksets: ws } = s;
     const dv = s.revision.version;
     if (lid && s.availability === "loaded" && dk && dk !== m.host.key && dv)
-      eligible.set(`${s.placement.hostDocumentKey}\0${lid}`, [
-        dk,
-        JSON.stringify([rb, ev, dk, dv, s.openWorksets]),
-      ]);
+      eligible.set(`${hdk}\0${lid}`, [dk, JSON.stringify([rb, ev, dk, dv, ws])]);
   }
   const bySha = new Map(m.chunks.map((c) => [c.sha256 as string, c]));
   const rows = new Map<string, string>();
   for (const src of m.replay.sources) {
-    const lid = src.placement.linkUniqueId;
-    const meta = lid ? eligible.get(`${src.placement.hostDocumentKey}\0${lid}`) : null;
+    const meta = src.placement.linkUniqueId
+      ? eligible.get(`${src.placement.hostDocumentKey}\0${src.placement.linkUniqueId}`)
+      : null;
     if (!meta) continue;
     for (const el of src.elements) {
-      if (el.outcome !== "acquired" || el.reason !== "none") continue;
-      const c = el.chunkSha256 ? bySha.get(el.chunkSha256) : null;
-      if (!c || c.sourceDocumentKey !== meta[0] || !c.versionGuid) continue;
-      if (c.representation === "native-mesh" || c.representation === "native-curves")
+      const c =
+        el.outcome === "acquired" && el.reason === "none" && el.chunkSha256
+          ? bySha.get(el.chunkSha256)
+          : null;
+      if (
+        c &&
+        c.sourceDocumentKey === meta[0] &&
+        c.versionGuid &&
+        (c.representation === "native-mesh" || c.representation === "native-curves")
+      )
         rows.set(
           linkKey(meta[1], c.uniqueId, c.versionGuid, c.representation),
           `${c.sha256}:${c.sizeBytes}`,
@@ -255,7 +275,7 @@ export const lookupLinkMemory = Effect.fn("Space.lookupLinkMemory")(function* (
       message: z.prettifyError(parsed.error),
     });
   const q = parsed.data;
-  if (!q.elements.length) return [];
+  if (!q.keys.length) return [];
   const head = JSON.stringify([
     q.revitBuild,
     q.extractorVersion,
@@ -263,7 +283,7 @@ export const lookupLinkMemory = Effect.fn("Space.lookupLinkMemory")(function* (
     q.documentVersion,
     q.openWorksets,
   ]);
-  const keys = q.elements.map((e) => linkKey(head, e.uniqueId, e.versionGuid, e.representation));
+  const keys = q.keys.map((k) => linkKey(head, k.uniqueId, k.versionGuid, k.representation));
   const found = new Map<string, [Sha256, number]>();
   for (let i = 0; i < keys.length; i += 500) {
     const where = and(

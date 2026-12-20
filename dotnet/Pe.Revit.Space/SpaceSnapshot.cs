@@ -40,7 +40,6 @@ internal static class SpaceSnapshot {
         SceneLevels? levels,
         IReadOnlyList<SpaceSearch> searches,
         IReadOnlyList<FocusReading>? focusReadings = null,
-        bool remembered = false,
         bool linkChunksOnly = false
     ) {
         var basis = world.EvidenceBasis;
@@ -117,7 +116,6 @@ internal static class SpaceSnapshot {
             SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searches,
             linkChunksOnly ? [] : evidence.Coverage, sources,
             chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings,
-            Remembered: remembered,
             RevitBuild: SpaceGeometryMemory.RevitBuildOf(world.HostDocument),
             ExtractorVersion: SpaceGeometryMemory.ExtractorVersion);
         return new Export(snapshot, chunks);

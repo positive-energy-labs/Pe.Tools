@@ -1,13 +1,13 @@
-using System.IO;
-using System.Text;
 using System.Threading;
 using Newtonsoft.Json;
 
 namespace Pe.Revit.Space;
 
 public static class SpaceGeometryMemory {
-    public const string ExtractorVersion = "pe-space-native/1";
-    public static Func<string, CancellationToken, byte[]?>? Fetch { get; set; }
+    private static readonly JsonSerializerSettings WireJson = SpaceReplayProtocol.CreateJsonSettings();
+    public static readonly string ExtractorVersion =
+        $"pe-space-native/{typeof(SpaceGeometryMemory).Assembly.ManifestModule.ModuleVersionId:N}:{typeof(SpaceGeometryChunkCodec).Assembly.ManifestModule.ModuleVersionId:N}:{SpaceReplayProtocol.ChunkFormatVersion}";
+    public static Func<string, CancellationToken, string?>? Fetch { get; set; }
 
     internal static string? RevitBuildOf(Document d) {
         try { return string.IsNullOrWhiteSpace(d.Application.VersionBuild) ? null : $"{d.Application.VersionNumber}:{d.Application.VersionBuild}"; }
@@ -29,25 +29,21 @@ public static class SpaceGeometryMemory {
             .Select(e => SpaceAcquisitionStore.KeyOf(p.DocumentKey, e, false))
             .Where(k => k.Representation == RepresentationKind.NativeMesh && !SpaceAcquisitionStore.Contains(session, k)).Distinct().ToList();
         if (keys.Count == 0) return 0;
-        var body = JsonConvert.SerializeObject(new {
-            revitBuild, extractorVersion = ExtractorVersion, sourceDocumentKey = p.DocumentKey, documentVersion = docVersion,
-            openWorksets = session.OpenWorksets, elements = keys.Select(k => new { uniqueId = k.UniqueId, versionGuid = k.VersionGuid, representation = "native-mesh" })
-        });
-        byte[]? raw;
-        try { raw = fetch(body, ct); } catch (OperationCanceledException) { throw; } catch { return 0; }
-        if (raw is not { Length: >= 4 }) return 0;
-        using var r = new BinaryReader(new MemoryStream(raw, false), Encoding.ASCII);
-        var (count, warmed) = (r.ReadInt32(), 0);
-        for (var i = 0; i < count && count <= keys.Count && r.BaseStream.Length - r.BaseStream.Position >= 72; i++) {
+        var body = JsonConvert.SerializeObject(
+            new SpaceLinkMemoryRequest(revitBuild, ExtractorVersion, p.DocumentKey, docVersion, session.OpenWorksets, keys), WireJson);
+        SpaceLinkMemoryResponse? reply;
+        try { reply = fetch(body, ct) is { Length: > 0 } raw ? JsonConvert.DeserializeObject<SpaceLinkMemoryResponse>(raw, WireJson) : null; }
+        catch (OperationCanceledException) { throw; } catch { return 0; }
+        if (reply?.Hits is not { Count: > 0 } hits) return 0;
+        var warmed = 0;
+        foreach (var hit in hits) {
             ct.ThrowIfCancellationRequested();
-            var (idx, sha, len) = (r.ReadInt32(), Encoding.ASCII.GetString(r.ReadBytes(64)), r.ReadInt32());
-            if (len <= 0 || len > r.BaseStream.Length - r.BaseStream.Position) break;
-            var bytes = r.ReadBytes(len);
-            if (idx < 0 || idx >= keys.Count || !SpaceGeometryChunkCodec.TryDecodeVerified(bytes, sha, out var d, out _)
-                || d is not { Rows.Length: > 0 } || d.HasCurves || !d.Rows.All(row => row.UniqueId == keys[idx].UniqueId)) continue;
-            var key = keys[idx];
+            if (hit.Index < 0 || hit.Index >= keys.Count || hit.Bytes is not { Length: > 0 }
+                || !SpaceGeometryChunkCodec.TryDecodeVerified(hit.Bytes, hit.Sha256, out var d, out _)
+                || d is not { Rows.Length: > 0 } || d.HasCurves || !d.Rows.All(row => row.UniqueId == keys[hit.Index].UniqueId)) continue;
+            var key = keys[hit.Index];
             var tris = d.Triangles.Select(t => new Tri { A = Triangle3.Pack(t.A), B = Triangle3.Pack(t.B), C = Triangle3.Pack(t.C), Prim = t.Prim }).ToArray();
-            var chunk = new EncodedGeometryChunk(bytes, new(sha.ToLowerInvariant(), bytes.LongLength, key, d.Rows[0].Category, d.Precision, d.Rows.Length, d.Triangles.Length, false, SpaceReplayProtocol.ChunkFormatVersion));
+            var chunk = new EncodedGeometryChunk(hit.Bytes, new(hit.Sha256.ToLowerInvariant(), hit.Bytes.LongLength, key, d.Rows[0].Category, d.Precision, d.Rows.Length, d.Triangles.Length, false, SpaceReplayProtocol.ChunkFormatVersion));
             if (SpaceAcquisitionStore.RecordRemembered(session, key, new(d.Rows, tris, AcquisitionOutcome.Acquired, AcquisitionReason.None), chunk)) warmed++;
         }
         return warmed;

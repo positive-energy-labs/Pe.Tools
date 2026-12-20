@@ -162,10 +162,15 @@ public sealed record SpaceObservationSnapshot(
     IReadOnlyList<GeometryChunkRef> Chunks,
     SceneLevels? Levels = null,
     IReadOnlyList<FocusReading>? FocusReadings = null,
-    bool Remembered = false,
     string? RevitBuild = null,
     string? ExtractorVersion = null
 );
+
+/// <summary>Batch loopback lookup of cross-session remembered native link chunks in the Host's existing store.</summary>
+public sealed record SpaceLinkMemoryRequest(string RevitBuild, string ExtractorVersion, string SourceDocumentKey,
+    string DocumentVersion, string OpenWorksets, IReadOnlyList<ObservationKey> Keys);
+public sealed record SpaceLinkMemoryHit(int Index, string Sha256, byte[] Bytes);
+public sealed record SpaceLinkMemoryResponse(IReadOnlyList<SpaceLinkMemoryHit> Hits);
 
 /// <summary>One staged file: lowercase SHA-256 and exact byte length of what Revit wrote.</summary>
 public sealed record SpaceStagedFile(string Sha256, long ByteLength);

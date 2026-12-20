@@ -23,6 +23,5 @@ export {
   type VerifiedSpaceObservation,
 } from "./observations.ts";
 export { SPACE_SNAPSHOT_INPUT_SCHEMA, ingestSpaceStaging, manifestOfSnapshot } from "./staging.ts";
-export type { RememberedLinkHit } from "./geometry.ts";
 export { querySpace, readSpaceScene, type SpaceQueryInput } from "./replay.ts";
 export { spaceSceneCacheKey } from "./recipes.ts";

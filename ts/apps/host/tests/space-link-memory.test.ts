@@ -6,10 +6,11 @@
  * 2. Unsaved edits (version null) and the host document are never remembered or served.
  * 3. Rehearsals and non-acquired (approximate) captures are never remembered or served.
  * 4. Remembered linked chunks survive Host restart (same pe.db) and round-trip byte-identical via
- *    both full observation staging (`ReadSlice`) and direct-picture link staging (`WritePicture`),
- *    while tampered chunks in pe.db are refused.
- * 5. Re-projected pictures via `space.query` carry `remembered: true` alongside `exact` / `observed`.
- * 6. Loopback security boundary refuses anonymous, wrong service header, and browser `Origin`.
+ *    standard JSON (`SpaceLinkMemoryRequest` / `SpaceLinkMemoryResponse`) on both full observation
+ *    staging and direct-picture link staging (`WritePicture`), while tampered chunks in pe.db are refused.
+ * 5. Stored observations ingested after a memory-present restart stay native (re-projected `space.query`
+ *    pictures have `remembered: false`, `rememberedHits: 0`, `exact` / `observed`).
+ * 6. Loopback security boundary refuses anonymous, wrong service header, browser `Origin`, and cross-doc keys.
  */
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
@@ -68,22 +69,6 @@ const loadedLinkSource = (
   }) as SnapshotSource;
 
 type DecodedHit = { index: number; sha256: string; bytes: Uint8Array };
-function decodeBinaryHits(buf: Uint8Array): DecodedHit[] {
-  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  const count = view.getUint32(0, true);
-  const hits: DecodedHit[] = [];
-  let off = 4;
-  for (let i = 0; i < count; i++) {
-    const index = view.getUint32(off, true);
-    const sha256 = new TextDecoder("ascii").decode(buf.subarray(off + 4, off + 68));
-    const len = view.getUint32(off + 68, true);
-    const bytes = buf.subarray(off + 72, off + 72 + len);
-    hits.push({ index, sha256, bytes });
-    off += 72 + len;
-  }
-  expect(off).toBe(buf.byteLength);
-  return hits;
-}
 
 async function queryMemory(
   host: { readonly baseUrl: string; readonly serviceName: string },
@@ -101,8 +86,18 @@ async function queryMemory(
     },
     body: JSON.stringify(body),
   });
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  return { status: res.status, bytes, hits: res.status === 200 ? decodeBinaryHits(bytes) : [] };
+  let hits: DecodedHit[] = [];
+  if (res.status === 200) {
+    const json = (await res.json()) as {
+      hits: Array<{ index: number; sha256: string; bytes: string }>;
+    };
+    hits = json.hits.map((h) => ({
+      index: h.index,
+      sha256: h.sha256,
+      bytes: new Uint8Array(Buffer.from(h.bytes, "base64")),
+    }));
+  }
+  return { status: res.status, hits };
 }
 
 describe("N1: cross-session remembered linked geometry in Host's existing store", () => {
@@ -300,18 +295,21 @@ describe("N1: cross-session remembered linked geometry in Host's existing store"
         sourceDocumentKey: LINK,
         documentVersion: DOC_VERSION,
         openWorksets: OPEN_WORKSETS,
-        elements: [
+        keys: [
           {
+            sourceDocumentKey: LINK,
             uniqueId: "link-beam-1",
             versionGuid: linkChunk.ref.key.versionGuid,
             representation: "native-mesh",
           },
           {
+            sourceDocumentKey: LINK,
             uniqueId: "link-approx-1",
             versionGuid: approxChunk.ref.key.versionGuid,
             representation: "native-mesh",
           },
           {
+            sourceDocumentKey: LINK,
             uniqueId: "link-rehearsal-1",
             versionGuid: `ver-link-rehearsal-1`,
             representation: "native-mesh",
@@ -373,14 +371,20 @@ describe("N1: cross-session remembered linked geometry in Host's existing store"
         ).hits,
       ).toHaveLength(0);
 
-      // Different element VersionGuid or representation forces a miss.
+      // Different element VersionGuid or representation forces a miss; mismatched key sourceDocumentKey returns 400.
       expect(
         (
           await queryMemory(host2, human, {
             ...baseAsk,
-            elements: [
-              { uniqueId: "link-beam-1", versionGuid: "lv-changed", representation: "native-mesh" },
+            keys: [
               {
+                sourceDocumentKey: LINK,
+                uniqueId: "link-beam-1",
+                versionGuid: "lv-changed",
+                representation: "native-mesh",
+              },
+              {
+                sourceDocumentKey: LINK,
                 uniqueId: "link-beam-1",
                 versionGuid: linkChunk.ref.key.versionGuid,
                 representation: "native-curves",
@@ -389,6 +393,14 @@ describe("N1: cross-session remembered linked geometry in Host's existing store"
           })
         ).hits,
       ).toHaveLength(0);
+      expect(
+        (
+          await queryMemory(host2, human, {
+            ...baseAsk,
+            keys: [{ ...baseAsk.keys[0]!, sourceDocumentKey: DOC }],
+          })
+        ).status,
+      ).toBe(400);
 
       // Host document is NEVER served (even under its own saved version & worksets).
       expect(
@@ -398,8 +410,9 @@ describe("N1: cross-session remembered linked geometry in Host's existing store"
             sourceDocumentKey: DOC,
             documentVersion: "v1",
             openWorksets: "",
-            elements: [
+            keys: [
               {
+                sourceDocumentKey: DOC,
                 uniqueId: "host-duct-1",
                 versionGuid: hostChunk.ref.key.versionGuid,
                 representation: "native-mesh",
@@ -419,8 +432,9 @@ describe("N1: cross-session remembered linked geometry in Host's existing store"
             ...baseAsk,
             sourceDocumentKey: "doc-space-unsaved-link",
             documentVersion: "any/1",
-            elements: [
+            keys: [
               {
+                sourceDocumentKey: "doc-space-unsaved-link",
                 uniqueId: "unsaved-beam-1",
                 versionGuid: "ver-unsaved-beam-1",
                 representation: "native-mesh",
@@ -511,8 +525,9 @@ describe("N1: cross-session remembered linked geometry in Host's existing store"
       );
       const picHit = await queryMemory(host2, human, {
         ...baseAsk,
-        elements: [
+        keys: [
           {
+            sourceDocumentKey: LINK,
             uniqueId: "link-pic-only-1",
             versionGuid: picLinkChunk.ref.key.versionGuid,
             representation: "native-mesh",
@@ -520,12 +535,14 @@ describe("N1: cross-session remembered linked geometry in Host's existing store"
         ],
       });
       expect(picHit.hits).toHaveLength(1);
+      expect(picHit.hits[0]!.sha256).toBe(picLinkChunk.ref.sha256);
       expect(Buffer.compare(picHit.hits[0]!.bytes, picLinkChunk.chunk.bytes)).toBe(0);
 
-      // Re-projected picture from a stored snapshot with remembered=true preserves the flag + exact/observed label.
-      const remSnap = {
+      // N1-R2 Host witness: stored observations ingested after a memory-present restart always stay
+      // native (no remembered flag on snapshot; re-projected space.query reports remembered=false).
+      const obsSnap = {
         ...snapshotOf({
-          token: "n1-rem-reproj",
+          token: "n1-obs-native",
           revision: 9,
           observedAt: "2026-12-20T12:10:00Z",
           reach: REACH,
@@ -573,29 +590,28 @@ describe("N1: cross-session remembered linked geometry in Host's existing store"
             bounds: HOST_BOX,
           },
         ],
-        remembered: true,
         revitBuild: REVIT_BUILD,
         extractorVersion: EXTRACTOR,
       };
-      const remStaged = stage(host2.stateDir, {
-        snapshot: remSnap,
+      const obsStaged = stage(host2.stateDir, {
+        snapshot: obsSnap,
         chunks: [hostChunk.chunk.bytes, linkChunk.chunk.bytes],
       });
-      nextReply = { evidence: { documentKey: DOC, staging: remStaged.receipt } };
-      const remIngest = await host2.http(
+      nextReply = { evidence: { documentKey: DOC, staging: obsStaged.receipt } };
+      const obsIngest = await host2.http(
         "/call",
         { key: "revit.detail.space-scene", request: { uniqueIds: ["host-duct-1"] } },
         human,
         { document: DOC },
       );
-      expect(remIngest.status, remIngest.text).toBe(200);
+      expect(obsIngest.status, obsIngest.text).toBe(200);
       const reproj = await host2.http(
         "/call",
         {
           key: "space.query",
           request: {
             documentKey: DOC,
-            observationId: remIngest.json.evidence.observationId,
+            observationId: obsIngest.json.evidence.observationId,
             question: {
               kind: "scene",
               scene: {
@@ -618,7 +634,8 @@ describe("N1: cross-session remembered linked geometry in Host's existing store"
       expect(reproj.status, reproj.text).toBe(200);
       expect(reproj.json.status).toBe("answered");
       expect(reproj.json.selection.origin).toBe("observed");
-      expect(reproj.json.answer.artifact.scene.remembered).toBe(true);
+      expect(reproj.json.answer.artifact.scene.remembered).toBe(false);
+      expect(reproj.json.answer.artifact.scene.work.rememberedHits).toBe(0);
       expect(reproj.json.answer.artifact.scene.completeness.class).toBe("exact");
 
       // Tampering 1 byte of a stored chunk in pe.db (same length!) causes verified lookup to refuse it.

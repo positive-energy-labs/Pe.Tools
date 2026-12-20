@@ -142,7 +142,7 @@ public static class Scene {
             SpaceAcquisitionStore.CapturedGeometry captured;
             var started = SceneBudget.Timestamp();
             try {
-                captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, out var hit, out var cached, out var remembered, onRecorded);
+                captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, writer is not null, out var hit, out var cached, out var remembered, onRecorded);
                 if (remembered) rememberedHits++;
                 if (hit) sessionHits++;
                 else {
@@ -322,7 +322,7 @@ public static class Scene {
             var focusRunBoxes = new List<Aabb>();
             var focusEmits = writer is not null ? new List<(Partition Source, Element Element, Aabb Bounds, SceneRun? Run, SceneOrientedBox? Box, SpaceAcquisitionStore.CapturedGeometry? Mesh)>() : null;
             // 1. Acquire focus elements and record FocusReadings.
-            if (!overview)
+            if (writer is not null && !overview)
                 foreach (var g in resolvedFocusElements.Where(e => e.Source.Kind != SourceKind.Host).GroupBy(e => e.Source))
                     Timed("remembered", () => SpaceGeometryMemory.WarmLink(g.Key, g.Select(e => e.Element), cancellationToken));
             var drawnFocusCount = 0;
@@ -433,7 +433,7 @@ public static class Scene {
                     var p = planned.Source;
                     budget.Check();
                     var read = Timed("reach", () => p.Load(planned));
-                    if (!overview && p.Kind != SourceKind.Host)
+                    if (writer is not null && !overview && p.Kind != SourceKind.Host)
                         Timed("remembered", () => SpaceGeometryMemory.WarmLink(p, read.Kept, cancellationToken));
                     var kept = 0;
                     var failed = 0;
@@ -604,7 +604,7 @@ public static class Scene {
             } else if (writer is null || (staging is not null && !document.IsModifiable && newCleanLinkCaptures > 0)) {
                 var linkOnly = writer is not null;
                 export = Timed("snapshot", () => SpaceSnapshot.Build(world, evidence, linkOnly ? null : levels,
-                    linkOnly ? [] : searches, linkOnly ? null : focusReadings, rememberedHits > 0, linkOnly));
+                    linkOnly ? [] : searches, linkOnly ? null : focusReadings, linkOnly));
                 stagingStart = clock.Elapsed.TotalMilliseconds;
             }
             if (export is not null && staging is not null && !document.IsModifiable) {
@@ -642,8 +642,7 @@ public static class Scene {
                     sceneElements!, plan.RequestedIds, omitted, sceneSources,
                     context == SceneContextRepresentation.None ? "focus" : "context",
                     extraUnavailable, work, completeness, detached, levels) {
-                    RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = effectivePadding,
-                    Remembered = rememberedHits > 0
+                    RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = effectivePadding
                 });
             }
             var totalElements = export?.Snapshot.Sources.Sum(s => s.Elements.Count) ?? world.Partitions.Sum(p => p.Captured.Count);
@@ -658,7 +657,7 @@ public static class Scene {
                 ids.Count + uniqueIds.Count + (request.LinkedFocus?.Count ?? 0), 0, extraUnavailable.Count,
                 evidence.Sources.Count, evidence.Sources.Count(s => s.Availability != SceneSourceState.Loaded),
                 0, context == SceneContextRepresentation.None ? "focus" : "context",
-                work, completeness, levelReceipt, rememberedHits > 0);
+                work, completeness, levelReceipt);
             // Capture draws NO unused PSC1 picture; Artifact ref is empty until Pe.Space projects on demand.
             var sceneEvidence = SceneEvidence.From(evidence, new SceneArtifactReference("", "", 0)) with {
                 Staging = stagingReceipt

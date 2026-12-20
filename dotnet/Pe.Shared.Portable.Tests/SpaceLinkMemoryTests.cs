@@ -1,5 +1,5 @@
 using System.IO;
-using System.Text;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Space;
@@ -36,7 +36,28 @@ public sealed class SpaceLinkMemoryTests {
     }
 
     [Test]
-    public void ReprojectedPictureCarriesRememberedFlagWithNativeExactLabelAndComposePreservesIt() {
+    public void TypedLookupRequestAndResponseRoundTripAndSingleReceiptFlagReflectsRememberedHits() {
+        var settings = SpaceReplayProtocol.CreateJsonSettings();
+        var key = new ObservationKey("link-doc", "beam-1", "v1", RepresentationKind.NativeMesh);
+        var req = new SpaceLinkMemoryRequest("2025:20250410", "pe-space-native/mvid", "link-doc", "doc-ver/7", "0,12", [key]);
+        var reqJson = JObject.Parse(JsonConvert.SerializeObject(req, settings));
+        Assert.That((string?)reqJson["keys"]?[0]?["sourceDocumentKey"], Is.EqualTo("link-doc"));
+        Assert.That((string?)reqJson["keys"]?[0]?["representation"], Is.EqualTo("native-mesh"));
+
+        var box = new Aabb(0, 0, 0, 2, 2, 2);
+        var encoded = SpaceGeometryChunkCodec.Encode(
+            key, "Structural Framing",
+            [new PrimRow(0, 42, "beam-1", "Structural Framing", PrimKind.Mesh, box, 1)],
+            [new Triangle3(new Vec3(0, 0, 0), new Vec3(2, 0, 0), new Vec3(0, 2, 0))],
+            GeometryCoordinatePrecision.Float32);
+        var wireReply = new SpaceLinkMemoryResponse([new SpaceLinkMemoryHit(0, encoded.Ref.Sha256, encoded.Bytes)]);
+        var roundTripped = JsonConvert.DeserializeObject<SpaceLinkMemoryResponse>(
+            JsonConvert.SerializeObject(wireReply, settings), settings)!;
+        Assert.That(roundTripped.Hits, Has.Count.EqualTo(1));
+        Assert.That(roundTripped.Hits[0].Sha256, Is.EqualTo(encoded.Ref.Sha256));
+        Assert.That(roundTripped.Hits[0].Bytes, Is.EqualTo(encoded.Bytes));
+
+        // Receipt flag derives solely from Work.RememberedHits > 0; stored observation replay stays native (Remembered == false).
         var hostKey = "host-doc";
         var linkKey = "link-doc";
         var hostPlacement = new Placement(hostKey, null);
@@ -50,67 +71,42 @@ public sealed class SpaceLinkMemoryTests {
         };
         var basis = new EvidenceBasis(hostKey, HostFence, 1, sources);
         var focusBox = new Aabb(0, 0, 0, 2, 2, 2);
-        var linkBox = new Aabb(3, 0, 0, 5, 2, 2);
         var reach = new Aabb(-10, -10, -10, 15, 15, 15);
         var focusChunk = SpaceGeometryChunkCodec.Encode(
             new ObservationKey(hostKey, "duct-1", "fv1", RepresentationKind.NativeMesh), "Ducts",
             [new PrimRow(0, 10, "duct-1", "Ducts", PrimKind.Mesh, focusBox, 1)],
             [new Triangle3(new Vec3(0, 0, 0), new Vec3(2, 0, 0), new Vec3(0, 2, 0))], GeometryCoordinatePrecision.Float32);
-        var linkChunk = SpaceGeometryChunkCodec.Encode(
-            new ObservationKey(linkKey, "beam-1", "lv1", RepresentationKind.NativeMesh), "Structural Framing",
-            [new PrimRow(0, 20, "beam-1", "Structural Framing", PrimKind.Mesh, linkBox, 1)],
-            [new Triangle3(new Vec3(3, 0, 0), new Vec3(5, 0, 0), new Vec3(3, 2, 0))], GeometryCoordinatePrecision.Float32);
-
         var rules = new SpaceCaptureRules([SourceKind.Host, SourceKind.RevitLink], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true);
         var search = new SpaceSearch([reach], SpaceDetail.Mesh, rules, []);
         var focusSubject = new SubjectExclusion(hostKey, hostPlacement, "duct-1");
-        var snapRemembered = new SpaceObservationSnapshot(
-            SpaceReplayProtocol.SchemaVersion, "obs-rem", FixedAt, SpaceReplayProtocol.DefaultRuleVersion,
+        var snap = new SpaceObservationSnapshot(
+            SpaceReplayProtocol.SchemaVersion, "obs-nat", FixedAt, SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt, basis, [search], [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, hostPlacement, hostKey,
                     [new PlacedElementRef(10, "duct-1", focusChunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, focusBox, "Ducts")]),
                 new PlacedSourceSnapshot(1, SourceKind.RevitLink, linkPlacement, linkKey,
-                    [new PlacedElementRef(20, "beam-1", linkChunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, linkBox, "Structural Framing")])
+                    [new PlacedElementRef(20, "beam-1", encoded.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, box, "Structural Framing")])
             ],
-            [focusChunk.Ref, linkChunk.Ref],
+            [focusChunk.Ref, encoded.Ref],
             FocusReadings: [new FocusReading(focusSubject, FocusReadingStatus.Present, focusBox)],
-            Remembered: true, RevitBuild: "2025:20250410", ExtractorVersion: "pe-space-native/1");
-        var snapNative = snapRemembered with { ObservationId = "obs-nat", Remembered = false };
+            RevitBuild: "2025:20250410", ExtractorVersion: "pe-space-native/mvid");
 
-        var composed = SpaceReplay.Compose([snapNative, snapRemembered]);
-        Assert.That(composed.Gap, Is.Null);
-        Assert.That(composed.Snapshot!.Remembered, Is.True, "Composing a native and a remembered capture preserves Remembered.");
-        Assert.That(SpaceReplay.Compose([snapNative, snapNative with { ObservationId = "obs-nat2" }]).Snapshot!.Remembered, Is.False);
+        var replayReq = new SceneReplayRequest([focusSubject], 5, SceneContextRepresentation.Meshes);
+        var chunks = new Dictionary<string, byte[]> { [focusChunk.Ref.Sha256] = focusChunk.Bytes, [encoded.Ref.Sha256] = encoded.Bytes };
+        var replayed = SpaceReplay.Execute(new SpaceReplayRequest(1, snap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene, Scene: replayReq)), chunks);
+        Assert.That(replayed.Status, Is.EqualTo(SpaceReplayStatus.Answered));
+        Assert.That(replayed.Scene!.Artifact.Scene.Remembered, Is.False);
+        Assert.That(replayed.Scene.Artifact.Scene.Work.RememberedHits, Is.EqualTo(0));
+        Assert.That(replayed.Scene.Artifact.Scene.Completeness.Class, Is.EqualTo(SceneCompletenessClass.Exact));
 
-        var req = new SceneReplayRequest([focusSubject], 5, SceneContextRepresentation.Meshes);
-        var chunks = new Dictionary<string, byte[]> {
-            [focusChunk.Ref.Sha256] = focusChunk.Bytes,
-            [linkChunk.Ref.Sha256] = linkChunk.Bytes
-        };
-        var remResp = SpaceReplay.Execute(new SpaceReplayRequest(1, snapRemembered, new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene, Scene: req)), chunks);
-        var natResp = SpaceReplay.Execute(new SpaceReplayRequest(1, snapNative, new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene, Scene: req)), chunks);
-
-        Assert.That(remResp.Status, Is.EqualTo(SpaceReplayStatus.Answered));
-        Assert.That(natResp.Status, Is.EqualTo(SpaceReplayStatus.Answered));
-        Assert.That(remResp.Scene!.Artifact.Scene.Remembered, Is.True);
-        Assert.That(natResp.Scene!.Artifact.Scene.Remembered, Is.False);
-        Assert.That(remResp.Scene.Artifact.Scene.Completeness.Class, Is.EqualTo(SceneCompletenessClass.Exact));
-        Assert.That(remResp.Scene.Artifact.Scene.Triangles, Is.EqualTo(natResp.Scene.Artifact.Scene.Triangles));
-
-        // Verify SceneEncoder writes Remembered into PSC1 metadata identically to native except for the remembered flag.
         using var vertices = new MemoryStream();
         var cover = SpaceCoverage.Cover(basis, [new SearchedBox(reach, SpaceDetail.Mesh, rules, [])], new CoverageAsk(basis, reach, SpaceDetail.Mesh, rules, [reach], true));
         Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(focusChunk.Bytes, focusChunk.Ref, out var df, out _), Is.True);
-        Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(linkChunk.Bytes, linkChunk.Ref, out var dl, out _), Is.True);
-        var projected = SceneProjector.Project(snapRemembered, new Dictionary<string, DecodedGeometryChunk> { [focusChunk.Ref.Sha256] = df!, [linkChunk.Ref.Sha256] = dl! }, req, cover.Covered!, vertices);
-        using var psc1 = new MemoryStream();
-        vertices.Position = 0;
-        SceneEncoder.Write(projected.Metadata, vertices, psc1);
-        var buf = psc1.ToArray();
-        var jsonLen = BitConverter.ToInt32(buf, 4);
-        var header = JObject.Parse(Encoding.UTF8.GetString(buf, 8, jsonLen));
-        Assert.That((bool?)header["remembered"], Is.True);
-        Assert.That((string?)header["completeness"]?["class"], Is.EqualTo("exact"));
+        Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(encoded.Bytes, encoded.Ref, out var dl, out _), Is.True);
+        var projected = SceneProjector.Project(snap, new Dictionary<string, DecodedGeometryChunk> { [focusChunk.Ref.Sha256] = df!, [encoded.Ref.Sha256] = dl! }, replayReq, cover.Covered!, vertices);
+        var staged = new SpaceStagedFile("a".PadLeft(64, 'a'), 128);
+        Assert.That(SceneEncoder.Receipt(projected.Metadata, staged).Scene.Remembered, Is.False);
+        Assert.That(SceneEncoder.Receipt(projected.Metadata with { Work = projected.Metadata.Work with { RememberedHits = 1 } }, staged).Scene.Remembered, Is.True);
     }
 }
