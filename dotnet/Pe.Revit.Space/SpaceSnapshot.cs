@@ -25,10 +25,7 @@ internal sealed record CapturedElement(
 ///     is exported as <see cref="AcquisitionOutcome.Partial" />, so replay treats it as a gap.
 /// </summary>
 internal static class SpaceSnapshot {
-    internal sealed record Export(
-        SpaceObservationSnapshot Snapshot,
-        IReadOnlyList<EncodedGeometryChunk> Chunks
-    );
+    internal sealed record Export(SpaceObservationSnapshot Snapshot, IReadOnlyList<EncodedGeometryChunk> Chunks, bool LinkMemoryOnly);
 
     /// <summary>Builds an immutable observation snapshot export from the operation's world.
     /// Every retainable capture (including overview and focus-only) exports its exact <paramref name="searches" />
@@ -118,7 +115,7 @@ internal static class SpaceSnapshot {
             chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings,
             RevitBuild: SpaceGeometryMemory.RevitBuildOf(world.HostDocument),
             ExtractorVersion: SpaceGeometryMemory.ExtractorVersion);
-        return new Export(snapshot, chunks);
+        return new Export(snapshot, chunks, linkChunksOnly);
     }
 }
 
@@ -138,6 +135,7 @@ public sealed class SpaceStaging : IDisposable {
 
     private readonly Dictionary<string, SpaceStagedFile> _chunks = new(StringComparer.Ordinal);
     private SpaceStagedFile? _snapshot;
+    private bool _linkMemoryOnly;
     private SpaceStagedFile? _scene;
     private bool _completed;
 
@@ -180,6 +178,7 @@ public sealed class SpaceStaging : IDisposable {
             throw new InvalidOperationException("Staged geometry disagrees with the final snapshot.");
         // Streamed: a large capture never asks Revit's managed heap for the whole document as one string.
         var snapshot = export.Snapshot with { ObservationId = this.Token };
+        this._linkMemoryOnly = export.LinkMemoryOnly;
         this._snapshot = this.WriteStreamed("snapshot.json", output => SpaceReplayProtocol.WriteJson(output, snapshot));
     }
 
@@ -193,7 +192,7 @@ public sealed class SpaceStaging : IDisposable {
     public SpaceStagingReceipt? Complete() {
         if (this._snapshot is null && this._scene is null) return null;
         this._completed = true;
-        return new SpaceStagingReceipt(this.Token, this._snapshot, this._chunks.Values.ToArray(), this._scene);
+        return new SpaceStagingReceipt(this.Token, this._snapshot, this._chunks.Values.ToArray(), this._scene, this._linkMemoryOnly);
     }
 
     public void Dispose() {
