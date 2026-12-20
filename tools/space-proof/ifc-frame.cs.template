@@ -69,7 +69,7 @@ foreach (var group in instances.GroupBy(i => i.GetTypeId())) {
         // Non-IFC links still report Revit's element count (M1-g compares it with what the picture shows).
         skipped.Add(new { name = first.Name, loaded = linkDoc is not null, ifc = path.EndsWith(".ifc.RVT", StringComparison.OrdinalIgnoreCase),
             instances = group.Count(), elementCount = linkDoc is null ? 0 : new FilteredElementCollector(linkDoc).WhereElementIsNotElementType()
-                .Count(e => e.Category is not null && !e.ViewSpecific && e.get_BoundingBox(null) is not null) });
+                .Count(e => e.Category is { CategoryType: CategoryType.Model } && !e.ViewSpecific && e is not View && e.get_BoundingBox(null) is not null) });
         continue;
     }
     var ifcPath = path[..^4];
@@ -79,7 +79,8 @@ foreach (var group in instances.GroupBy(i => i.GetTypeId())) {
     var hydrated = ifc.Exists && (ifc.Attributes & (FileAttributes.Offline | (FileAttributes)0x400000)) == 0;  // 0x400000 = RECALL_ON_DATA_ACCESS
     var rows = new List<(Element e, BoundingBoxXYZ b)>();
     foreach (var e in new FilteredElementCollector(linkDoc).WhereElementIsNotElementType()) {
-        if (e.Category is null || e.ViewSpecific) continue;
+        // Views, sheets, schedules and scope boxes carry boxes too; only model geometry may set the link's far corners.
+        if (e.Category is not { CategoryType: CategoryType.Model } || e.ViewSpecific || e is View) continue;
         var b = e.get_BoundingBox(null);
         if (b is not null) rows.Add((e, b));
     }

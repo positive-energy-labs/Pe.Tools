@@ -191,7 +191,10 @@ def compare(capture_path: str, out_path: str, dirs: list[str]) -> int:
         for e in link["elements"]:
             row = {"elementId": e["elementId"], "ifcGuid": e["ifcGuid"], "corners": e["corners"], "revitCurved": e["curved"]}
             rows.append(row)
-            product = ifc.f.by_guid(e["ifcGuid"]) if e["ifcGuid"] else None
+            try:
+                product = ifc.f.by_guid(e["ifcGuid"]) if e["ifcGuid"] else None
+            except RuntimeError:  # a GUID Revit carries that the file does not hold is a finding, not a crash
+                product = None
             if product is None or e["box"] is None:
                 row["status"] = "no product" if e["box"] else "no Revit vertices"
                 continue
