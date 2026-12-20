@@ -95,7 +95,10 @@ export class BlobStore extends Context.Service<
 export class CacheBlobStore extends Context.Service<
   CacheBlobStore,
   {
-    readonly put: (bytes: Uint8Array) => Effect.Effect<BlobRef, BlobError>;
+    /** Stored under `sha256` without re-hashing: `HeavyReadCache` names the digest it computed, or
+     *  the one the Host verified at the process boundary (a staged file). `get` verifies, so a wrong
+     *  name reads back as a miss, never as wrong bytes. */
+    readonly put: (sha256: Sha256, bytes: Uint8Array) => Effect.Effect<BlobRef, BlobError>;
     /** Verified on read: a hash mismatch is `corrupt`, never returned bytes. Missing is `None`. */
     readonly get: (sha256: Sha256) => Effect.Effect<Option.Option<Uint8Array>, BlobError>;
     readonly stat: (sha256: Sha256) => Effect.Effect<Option.Option<BlobRef>, BlobError>;

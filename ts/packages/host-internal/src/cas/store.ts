@@ -44,6 +44,8 @@ export interface CasPutOptions {
    * `synchronous=NORMAL`, while heals of corrupt blobs always sync.
    */
   readonly sync?: boolean;
+  /** The digest the caller already holds for these exact bytes (computed or verified); skips hashing. */
+  readonly sha256?: string;
 }
 
 export interface CasBlobStat {
@@ -243,7 +245,7 @@ export function createCasStore(rootDir: string): CasStore {
     // Copy caller bytes synchronously before hashing or yielding so post-call mutations
     // cannot publish mismatched bytes over a concurrent repair.
     const snapshot = new Uint8Array(bytes);
-    const sha256 = sha256Hex(snapshot);
+    const sha256 = options?.sha256 ?? sha256Hex(snapshot);
     const target = pathOf(sha256);
     const existing = await inspectBlobAsync(target, sha256, snapshot.byteLength);
     if (existing === "intact") {

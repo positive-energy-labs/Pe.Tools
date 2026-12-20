@@ -466,10 +466,10 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     const pool = new Map<Sha256, Uint8Array>();
     latestCachePool = pool;
     return CacheBlobStore.of({
-      put: (bytes) =>
+      // Stored under the caller's digest, as the desktop pool does; `get` below verifies it.
+      put: (sha256, bytes) =>
         Effect.sync((): BlobRef => {
           const snapshot = new Uint8Array(bytes);
-          const sha256 = sha256Hex(snapshot);
           if (pool.get(sha256) === undefined || sha256Hex(pool.get(sha256)!) !== sha256)
             pool.set(sha256, snapshot);
           return { sha256, sizeBytes: snapshot.byteLength };

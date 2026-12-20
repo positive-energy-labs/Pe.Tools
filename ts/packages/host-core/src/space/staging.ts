@@ -9,7 +9,7 @@
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { Effect } from "effect";
 import { z } from "zod";
-import { bytesCacheCodec } from "../cache/heavy-read-cache.ts";
+import type { Sha256 } from "../ports.ts";
 import { SpaceStagingInbox, type SpaceStagingReceipt } from "../contributions.ts";
 import { OBSERVED, type SelectionOrigin } from "../selection/schema.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
@@ -135,9 +135,9 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
     return published.record.observationId;
   }
   if (staged.scene && scene)
-    yield* (yield* HeavyReadCache).put(
+    yield* (yield* HeavyReadCache).putVerified(
       spaceSceneCacheKey(scene.sha256),
-      bytesCacheCodec,
+      scene.sha256 as Sha256,
       staged.scene,
     );
   return null;
