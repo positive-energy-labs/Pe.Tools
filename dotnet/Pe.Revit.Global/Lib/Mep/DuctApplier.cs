@@ -568,8 +568,11 @@ public static class DuctApplier {
     private static string Unit(Element e) =>
         e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString() is { Length: > 0 } mark ? $"{mark} ({e.Id.Value()})" : $"{e.Id.Value()}";
 
-    /// <summary>The same instance-first native ownership as apply, with every document instance of a type.</summary>
-    public static DuctFanParameterCohort? ParameterCohort(Document doc, long elementId, string name, string basis) {
+    /// <summary>
+    ///     The same instance-first native ownership as apply, with every document instance of a type. A caller asking for
+    ///     many units passes <paramref name="membersOf" /> to find each type's instances once.
+    /// </summary>
+    public static DuctFanParameterCohort? ParameterCohort(Document doc, long elementId, string name, string basis, Func<FamilySymbol, IList<Element>>? membersOf = null) {
         var e = doc.GetElement(elementId.ToElementId());
         if (e is null) return null;
         var p = ResolveFanParameter(e, name);
@@ -577,14 +580,19 @@ public static class DuctApplier {
         var owner = p.Element;
         var instance = owner.Id == e.Id;
         var members = instance ? new List<Element> { e }
-            : owner is FamilySymbol type
-                ? new FilteredElementCollector(doc).WherePasses(new FamilyInstanceFilter(doc, type.Id)).ToElements().ToList()
-                : new List<Element>();
+            : owner is FamilySymbol type ? (membersOf ?? (t => TypeMembers(doc, t)))(type) : new List<Element>();
         return new DuctFanParameterCohort(p.Definition.Name,
             new DuctParameterOwner(instance ? DuctParameterOwnerKind.Instance : DuctParameterOwnerKind.Type, owner.Id.Value()),
             members.OrderBy(m => m.Id.Value()).Select(m => new DuctParameterMember(m.Id.Value(), m.UniqueId)).ToList(),
             basis, members.Count > 0 && members.Any(m => m.Id == e.Id));
     }
+
+    /// <summary>
+    ///     Every document instance of a family type. An instance's category is its family's, so the quick category filter
+    ///     drops no member and spares the slow filter the whole document (Chadds: ~111 ms per type without it).
+    /// </summary>
+    internal static IList<Element> TypeMembers(Document doc, FamilySymbol type) =>
+        new FilteredElementCollector(doc).OfCategoryId(type.Category.Id).WherePasses(new FamilyInstanceFilter(doc, type.Id)).ToElements();
 
     private static Item Equipment(Document doc, DuctEquipmentWrite w, DuctParameterSlots slots) =>
         FanParameter(doc, "equipment", w.Id, w.ExternalStaticInWg, slots.RequiredEsp!, nameof(DuctParameterSlots.RequiredEsp), SpecTypeId.HvacPressure, InWg, "in-wg", "static");
