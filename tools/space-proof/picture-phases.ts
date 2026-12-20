@@ -13,14 +13,17 @@
 // geometry (owner ruling 2026-12-20: every geometry row reports the geometry read by itself): from the scene call's
 // scene.work, readMs = the uncachedContext phase (the native read of context not already in the session store), native and
 // context geometry calls, elements/triangles extracted, and Revit private memory change over the call (end-start and
-// peak-start, GiB). SceneWork aggregates the host and every link, so each row covers "all sources".
+// peak-start, GiB) over all sources; a second table splits seconds, native calls and memory by source
+// (scene.work.sources, one row per placement; memoryMB sums per-element sample changes, not residency).
 import { readFile, writeFile } from "node:fs/promises";
 
 type Call = { requestId: string; operation?: string; url: string; startMs: number; endMs?: number; bytes?: number; error?: string;
   artifact?: string; work?: { nativeMilliseconds?: number; phaseMilliseconds?: Record<string, number>; nativeGeometryCalls?: number;
     contextGeometryCalls?: number; extractedElements?: number; extractedTriangles?: number;
-    memory?: { startPrivateBytes: number; endPrivateBytes: number; peakPrivateBytes: number } };
+    memory?: { startPrivateBytes: number; endPrivateBytes: number; peakPrivateBytes: number }; sources?: SourceWork[] };
   cdp?: { timing?: { sendStart?: number; receiveHeadersEnd?: number } } };
+// scene.work.sources (SceneContracts.cs SceneSourceWork): the geometry read split by placement; host = no linkUniqueId.
+type SourceWork = { placement: { linkUniqueId?: string | null }; milliseconds: number; nativeCalls: number; memoryBytes: number };
 type Mark = { name: string; at: number; detail?: Record<string, unknown> };
 type Drain = { marks: Mark[]; resources: { url: string; responseEnd: number }[] };
 type Step = { name: string; ms: number; settledMs?: number; proof: { requests: (string | null)[] };
@@ -101,8 +104,12 @@ const rows = receipt.steps.map(st => {
     normalsEdgesVeil: st.phases?.trace && !st.phases.trace.startsWith("trace failed") ? "trace-only, not decoded" : "n/a",
     revitPhases: capture?.work?.phaseMilliseconds,
     geometry: geometry(capture),
+    bySource: capture?.work?.sources?.map(s => ({ step: st.name, source: s.placement.linkUniqueId ?? "host",
+      ms: round(s.milliseconds), calls: s.nativeCalls, memoryMB: +(s.memoryBytes / 1e6).toFixed(1) })),
   };
 });
-console.table(rows.map(({ revitPhases: _, geometry: __, ...r }) => r));
+console.table(rows.map(({ revitPhases: _, geometry: __, bySource: ___, ...r }) => r));
 console.table(rows.map(r => ({ step: r.step, ...(typeof r.geometry === "object" ? r.geometry : { geometry: r.geometry }) })));
+const sources = rows.flatMap(r => r.bySource ?? []);
+if (sources.length) console.table(sources);
 if (out) await writeFile(out, JSON.stringify({ receipt: receiptPath, hostLog: hostLog ?? null, rows }, null, 2));

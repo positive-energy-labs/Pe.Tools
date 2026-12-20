@@ -140,6 +140,7 @@ public static class Scene {
 
         SpaceAcquisitionStore.CapturedGeometry CaptureWhole(Partition partition, Element element, Aabb? elementBounds = null) {
             SpaceAcquisitionStore.CapturedGeometry captured;
+            using var source = budget.Within(partition.Placement);
             var started = SceneBudget.Timestamp();
             try {
                 captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, writer is not null, out var hit, out var cached, out var remembered, onRecorded);
@@ -238,6 +239,10 @@ public static class Scene {
         }
 
         var focusGeometryCalls = 0;
+        void Warm(Partition link, IEnumerable<Element> elements) {
+            using var source = budget.Within(link.Placement);
+            Timed("remembered", () => SpaceGeometryMemory.WarmLink(link, elements, cancellationToken));
+        }
         void Plan() {
             plan.Levels = Timed("levels", () => Levels.Read(document, cancellationToken));
             plan.ObservedAt = world.BuiltUtc;
@@ -324,7 +329,7 @@ public static class Scene {
             // 1. Acquire focus elements and record FocusReadings.
             if (writer is not null && !overview)
                 foreach (var g in resolvedFocusElements.Where(e => e.Source.Kind != SourceKind.Host).GroupBy(e => e.Source))
-                    Timed("remembered", () => SpaceGeometryMemory.WarmLink(g.Key, g.Select(e => e.Element), cancellationToken));
+                    Warm(g.Key, g.Select(e => e.Element));
             var drawnFocusCount = 0;
             foreach (var (source, element) in resolvedFocusElements) {
                 budget.Check();
@@ -351,7 +356,9 @@ public static class Scene {
                     continue;
                 }
                 if (bounds is { } frameBounds && request.ContextRepresentation != SceneContextRepresentation.Meshes) {
+                    var frameScope = budget.Within(source.Placement);
                     var frame = overview ? SceneProjector.OverviewBox(frameBounds) : oriented.Family(element, source.Transform, source.DocumentKey);
+                    frameScope.Dispose();
                     if (frame is not null) {
                         RecordPrimitive(source, element, frameBounds, null, frame);
                         focusReadings.Add(new FocusReading(subject, FocusReadingStatus.Present, frameBounds));
@@ -434,7 +441,7 @@ public static class Scene {
                     budget.Check();
                     var read = Timed("reach", () => p.Load(planned));
                     if (writer is not null && !overview && p.Kind != SourceKind.Host)
-                        Timed("remembered", () => SpaceGeometryMemory.WarmLink(p, read.Kept, cancellationToken));
+                        Warm(p, read.Kept);
                     var kept = 0;
                     var failed = 0;
                     foreach (var element in read.Kept) {
@@ -491,9 +498,12 @@ public static class Scene {
                     throw new InvalidOperationException("Scene member changed. Start a new capture.");
                 if (overview) {
                     var started = SceneBudget.Timestamp();
-                    if (!SpaceAcquisitionStore.TryCaptureOverview(partition, element, prefix,
-                            () => Timed("runs", () => ReadRun(element, Transform.Identity)),
-                            out var ovBox, out var ovRun, out var ovHit, out var ovCached)) {
+                    var ovScope = budget.Within(partition.Placement);
+                    var ovRead = SpaceAcquisitionStore.TryCaptureOverview(partition, element, prefix,
+                        () => Timed("runs", () => ReadRun(element, Transform.Identity)),
+                        out var ovBox, out var ovRun, out var ovHit, out var ovCached);
+                    ovScope.Dispose();
+                    if (!ovRead) {
                         plan.Limit ??= "missing-bounds";
                         Cut(partition);
                         partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Failed, AcquisitionReason.Unsupported));
@@ -625,7 +635,7 @@ public static class Scene {
                 budget.PeakRetainedTriangles, budget.NativeCalls, budget.Diagnostics(), budget.NativeTriangles,
                 budget.GeometryCalls - focusGeometryCalls, phases,
                 budget.Slice.LongestHoldMilliseconds, budget.Slice.CumulativeHoldMilliseconds, budget.Slice.HoldCount,
-                basisValidations, ledgerTouches, sessionHits, rememberedHits);
+                basisValidations, ledgerTouches, sessionHits, rememberedHits, budget.Sources.Records());
 
             var completeness = SceneCompleteness.From(evidence, deferred, plan.Limited, limit, focusOutcomes,
                 exactDetail: detail != SpaceDetail.Outline);
