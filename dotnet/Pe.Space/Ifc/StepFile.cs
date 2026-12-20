@@ -29,7 +29,7 @@ internal sealed class StepFile : IDisposable {
     }
 
     internal static StepFile Open(string path) {
-        var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20);
+        var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096);
         try { return new StepFile(fs, fs.Length); }
         catch { fs.Dispose(); throw; }
     }
