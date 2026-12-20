@@ -63,7 +63,7 @@ internal static class IfcLinkSource {
                 ct.ThrowIfCancellationRequested();
                 opened = IfcDocument.Open(probe.IfcPath);
             }
-            var check = RunFrameCheck(partition.Doc, opened);
+            var check = RunFrameCheck(partition, opened);
             var state = new LinkCheckState(check, probe.Frame, probe.File, check.Passed ? opened : null);
             if (!check.Passed) { opened.Dispose(); opened = null; }
             lock (Sync) { if (Checks.TryGetValue(probe.Key, out var race)) race.Document?.Dispose(); Checks[probe.Key] = state; }
@@ -113,13 +113,14 @@ internal static class IfcLinkSource {
         return Str(element.get_Parameter(BuiltInParameter.IFC_GUID)) ?? Str(element.LookupParameter("IfcGUID"));
     }
 
-    private static IfcFrameCheckResult RunFrameCheck(Document linkDoc, IfcDocument ifcDoc) {
+    private static IfcFrameCheckResult RunFrameCheck(Partition partition, IfcDocument ifcDoc) {
+        var linkDoc = partition.Doc;
         IList<ElementId> allIds;
         using (var col = new FilteredElementCollector(linkDoc).WhereElementIsNotElementType())
             allIds = col.ToElementIds().OrderBy(id => id.Value()).ToList();
         if (allIds.Count == 0) return new(false, "too-few-matches", 0, 0);
 
-        var candidates = new List<(string GlobalId, IfcProductInfo Product, Aabb RevitBox)>(128);
+        var candidates = new List<(Element Element, string GlobalId, IfcProductInfo Product, Aabb CoarseBox)>(128);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var targetBudget in new[] { 256, 1024, allIds.Count }) {
             var stride = Math.Max(1, allIds.Count / Math.Max(1, targetBudget));
@@ -129,14 +130,24 @@ internal static class IfcLinkSource {
                 var guid = ReadIfcGuid(el);
                 if (string.IsNullOrEmpty(guid) || !seen.Add(guid!)) continue;
                 if (!ifcDoc.TryGetProduct(guid!, out var prod) || prod.IsAssembly || !ifcDoc.IsExactlyFaceted(prod)) continue;
-                if (el.ElementBounds(Transform.Identity) is { } revitBox) candidates.Add((guid!, prod, revitBox));
+                if (el.ElementBounds(Transform.Identity) is { } coarseBox) candidates.Add((el, guid!, prod, coarseBox));
             }
             if (candidates.Count >= 32 || allIds.Count <= targetBudget) break;
         }
         var samples = new List<IfcFrameSample>(IfcFrameCheck.TargetSamples);
-        foreach (var (guid, prod, revitBox) in IfcFrameCheck.SelectCornerCandidates(candidates, static c => c.RevitBox)) {
+        var tris = new List<Tri>();
+        var rows = new List<PrimRow>();
+        foreach (var (el, guid, prod, _) in IfcFrameCheck.SelectCornerCandidates(candidates, static c => c.CoarseBox)) {
             var geom = ifcDoc.Tessellate(prod);
-            if (geom.Omission == IfcOmissionReason.None && geom.Triangles.Length > 0) samples.Add(new(guid, revitBox, geom.Bounds));
+            if (geom.Omission != IfcOmissionReason.None || geom.Triangles.Length == 0) continue;
+            tris.Clear(); rows.Clear();
+            var read = new GeometryRead();
+            // Exact native triangle-vertex box (not get_BoundingBox, which is loose on some faceted Revit elements); budget: null keeps scene NativeCalls clean.
+            Ingest.Element(el, 0, 0, tris, Transform.Identity, rows, read, includeCurves: false, ledger: partition.Ledger);
+            if (tris.Count == 0 || read.Failed) continue;
+            var revitBox = Aabb.Empty;
+            foreach (var t in tris) revitBox = revitBox.Include(t.A).Include(t.B).Include(t.C);
+            samples.Add(new(guid, revitBox, geom.Bounds));
         }
         return IfcFrameCheck.Evaluate(samples);
     }
