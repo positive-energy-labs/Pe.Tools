@@ -518,13 +518,13 @@ Artifact proof for `pack pea` touches no Revit. It proves archive shape and port
 
 ### PATH-visible CLI decision
 
-`pea` is the product/operator CLI. Installed shims under `%LOCALAPPDATA%\Positive Energy\Pe.Tools\shims\` always run the installed product; checkout tools run directly from the checkout (`dotnet tool run pe-revit -- ...` and `pnpm --dir ts --filter @pe/pea pea -- ...`). (There is no separate `peco` dev CLI anymore; SDK `pe-revit` owns dev-session mechanics.)
+`pea` is the product/operator CLI. Installed shims under `%LOCALAPPDATA%\Positive Energy\Pe.Tools\shims\` always run the installed product; checkout tools run directly from the checkout (`dotnet tool run pe-revit -- ...` and `pnpm --dir ts --filter @pe/pea pea ...`). (There is no separate `peco` dev CLI anymore; SDK `pe-revit` owns dev-session mechanics.)
 
 The clean CLI split is:
 
 - `pnpm --dir ts --filter @pe/pea pea` launches the checkout Pea Revit/operator agent TUI from `ts/apps/pea/src/main.ts` (using `vp exec jiti src/main.ts` on the mise-pinned Node so `jiti` resolves the repo's `.js` source specifiers back to `.ts`).
 - `vp run dev` from `ts` starts the checkout's host and its separately owned Vite frontend.
-- `pea <subcommand> ...` stays available on the installed shim (and via `pnpm --dir ts --filter @pe/pea pea -- <subcommand> ...` from a checkout) for product/operator commands such as `host` and `script`.
+- `pea <subcommand> ...` stays available on the installed shim (and via `pnpm --dir ts --filter @pe/pea pea <subcommand> ...` from a checkout) for product/operator commands such as `host` and `script`.
 - `pea --prompt "..." [--thread <id>] [--json]` runs one headless Pea turn and prints `{ threadId, response }` — the black-box product probe lane.
 - `pea --installed ...` is accepted by the installed shim as an explicit installed-lane selector (the shim always runs the installed payload and rejects the retired `--dev` flag with `shim.dev-retired`).
 - `Pe.App` captures startup ownership through `PePayloadContext`: a verified `SourceRoot` selects that checkout; installed payload provenance selects `InstallRoot` and its fixed host layout (`bin\host\Pe.Host.exe`). Missing checkout metadata is not permission to guess an installed owner. Environment overrides cannot change that startup identity.
@@ -563,7 +563,7 @@ pea --installed --help                    # installed shim
 PATH management is SDK-owned (`pe-revit path`). The installed shims directory is the single
 product PATH entry and installed shims always run the installed product (`pe-revit dev link`,
 `--dev`, and `{name}.dev.txt` shim redirects are retired). Run checkout tools directly from the
-checkout (`dotnet tool run pe-revit -- ...` and `pnpm --dir ts --filter @pe/pea pea -- ...`).
+checkout (`dotnet tool run pe-revit -- ...` and `pnpm --dir ts --filter @pe/pea pea ...`).
 
 Worktree identity comes from the actual module checkout (`.git` + `Pe.Tools.slnx`); caller location
 and spawn plumbing must agree. `PE_LANE` and `PE_TOOLS_SOURCE_ROOT` are checked spawn

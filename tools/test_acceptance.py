@@ -612,6 +612,16 @@ class DevSessionStartupTests(unittest.TestCase):
         sdk.assert_called_once()
         save.assert_not_called()
 
+        mismatch_plan = {
+            "exitCode": 2,
+            "diagnostics": [{"code": "session.bad-invocation", "detail": "configuration 'Release.R25' targets Revit 2025, not 2026"}],
+            "result": {},
+        }
+        with (patch.object(a, "sdk", side_effect=[mismatch_plan]), patch.object(a, "save") as save):
+            with self.assertRaisesRegex(SystemExit, "targets Revit 2025, not 2026"):
+                a.dev_session("fixture", {"docs": ["sample.rvt"], "sessions": []}, ["--configuration", "Release.R25"])
+        save.assert_not_called()
+
         good_plan = {"exitCode": 0, "result": {
             "phase": "planned", "shape": {"quarantine": True}, "configuration": "Release.R26",
         }}

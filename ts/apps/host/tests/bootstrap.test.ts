@@ -132,3 +132,21 @@ bootstrapTest(
     }),
   30000,
 );
+
+bootstrapTest("installed hosts refuse dev bootstrap alignment", () =>
+  Effect.gen(function* () {
+    const installedConfig = {
+      lane: "installed",
+      installedRoot: "/tmp/installed",
+      revitState: { kind: "machine" },
+    } as const;
+    const error = yield* Effect.flip(
+      bootstrapExecutor(installedConfig).bind({
+        id: "installed-refuse",
+        year: "2026",
+        confirmedVersion: GENERATED_FROM,
+      }),
+    );
+    expect(error.message).toContain("self-host");
+  }),
+);

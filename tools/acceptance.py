@@ -693,7 +693,7 @@ def setup(run: str, args: list[str]) -> None:
         if "launcher" in host and pending and not prior["sessions"]:
             if prior.get("devYear", DEV_REVIT_YEAR) != year:
                 sys.exit("Resume with the same Revit year as the original run")
-            if prior.get("configuration") != configuration:
+            if (prior.get("configuration") or "").lower() != (configuration or "").lower():
                 sys.exit("Resume with the same --configuration setting as the original run")
             if prior.get("hostOnly", False) != host_only:
                 sys.exit("Resume with the same --host-only setting as the original run")
@@ -869,7 +869,12 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
     plan = sdk(run, "session-start-plan", [*start, "--plan"])
     result = plan.get("result") or {}
     if not sdk_ok(plan) or result.get("phase") != "planned" or (result.get("shape") or {}).get("quarantine") is not private_addins:
-        sys.exit("The start plan must confirm the requested add-ins policy before launch")
+        detail = "; ".join(
+            f"{d.get('code')}: {d.get('detail')}" if d.get("code") else str(d.get("detail"))
+            for d in (plan.get("diagnostics") or []) if d.get("detail")
+        )
+        suffix = f": {detail}" if detail else ""
+        sys.exit(f"The start plan must confirm the requested add-ins policy before launch{suffix}")
     if configuration:
         planned_config = result.get("configuration")
         if not isinstance(planned_config, str) or planned_config.lower() != configuration.lower():
