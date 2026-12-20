@@ -1,6 +1,6 @@
 """Native acceptance harness: dev or installed runtime, one controlled Revit on model copies.
 
-    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
     python tools/acceptance.py census <run> [label]
@@ -12,6 +12,7 @@ The isolated dev product home lives under the system temp directory, outside the
 Without --model, setup copies the Chadds model from the main checkout's .artifacts/revit/detached, or refuses.
 Dev copies the product home. Installed uses the actual MSI and product home; its writes are censused.
 Dev defaults to 2026. For native 2025 fixtures pass --year 2025 --all-addins since private startup is unproven there.
+--configuration selects a checkout build configuration (e.g. Release.R25); non-Debug implies snapshot.
 --host-only starts a dev host with an empty isolated home and no pre-launched Revit or models.
 --web uses the pinned T3 runtime and Pe plugin on one listener, with private T3 state.
 --t3-dir overrides the pin with a built p3 checkout for co-development.
@@ -667,6 +668,11 @@ def setup(run: str, args: list[str]) -> None:
     year = years[0] if years else DEV_REVIT_YEAR
     if year == "2025" and "--all-addins" not in args:
         sys.exit("Revit 2025 requires --all-addins because private startup is unproven")
+    configs = value_list(args, "--configuration")
+    if "--configuration" in args and (installed or host_only or args.count("--configuration") != 1
+                                      or not configs or not configs[0].strip() or configs[0].startswith("-")):
+        sys.exit("--configuration requires one non-empty dev build configuration (e.g. Release.R25)")
+    configuration = configs[0].strip() if configs else None
     t3_dirs = value_list(args, "--t3-dir")
     if "--t3-dir" in args and (len(t3_dirs) != 1 or installed):
         sys.exit("--t3-dir requires one built T3 directory and a dev setup")
@@ -687,6 +693,8 @@ def setup(run: str, args: list[str]) -> None:
         if "launcher" in host and pending and not prior["sessions"]:
             if prior.get("devYear", DEV_REVIT_YEAR) != year:
                 sys.exit("Resume with the same Revit year as the original run")
+            if prior.get("configuration") != configuration:
+                sys.exit("Resume with the same --configuration setting as the original run")
             if prior.get("hostOnly", False) != host_only:
                 sys.exit("Resume with the same --host-only setting as the original run")
             if bool(prior.get("t3Port")) != web:
@@ -773,6 +781,8 @@ def setup(run: str, args: list[str]) -> None:
     state["t3Dir"] = str(t3_dir) if t3_dir else None
     if not installed and not host_only:
         state["devYear"] = year
+        if configuration:
+            state["configuration"] = configuration
     save(run, state)
     log(run, f"setup {run} at {state['commit']}: home {home}, docs {docs}, Revit before {state['revitBefore']}")
 
@@ -850,13 +860,20 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
     window = [] if "--foreground" in args else ["--background"]
     all_addins = "--all-addins" in args
     private_addins = not all_addins
+    configs = value_list(args, "--configuration")
+    configuration = configs[0].strip() if configs else state.get("configuration")
     # Revit 2026 is the SDK's proven year for private startup.
     start = ["session", "start", "--id", session, "--year", state.get("devYear", DEV_REVIT_YEAR),
+             *(["--configuration", configuration] if configuration else []),
              *(["--all-addins"] if all_addins else []), *window]
     plan = sdk(run, "session-start-plan", [*start, "--plan"])
     result = plan.get("result") or {}
     if not sdk_ok(plan) or result.get("phase") != "planned" or (result.get("shape") or {}).get("quarantine") is not private_addins:
         sys.exit("The start plan must confirm the requested add-ins policy before launch")
+    if configuration:
+        planned_config = result.get("configuration")
+        if not isinstance(planned_config, str) or planned_config.lower() != configuration.lower():
+            sys.exit(f"The start plan must confirm requested configuration {configuration} before launch")
     state["sessions"].append(session)
     save(run, state)
     started = sdk(run, "session-start", start)
@@ -866,6 +883,10 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
         sys.exit("Start did not establish a controlled-active session; inspect receipts and use acceptance teardown")
     if (session_row.get("shape") or {}).get("quarantine") is not private_addins:
         sys.exit("The session did not start with the requested add-ins policy; use acceptance teardown")
+    if configuration:
+        actual_config = (session_row.get("receipt") or {}).get("configuration")
+        if not isinstance(actual_config, str) or actual_config.lower() != configuration.lower():
+            sys.exit(f"The session did not start with requested configuration {configuration}; use acceptance teardown")
     for i, doc in enumerate(docs):
         # Copied models keep their link paths; a link that did not travel stays unloaded.
         label = f"doc-open-{i}"

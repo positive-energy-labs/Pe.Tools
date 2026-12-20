@@ -150,7 +150,7 @@ Verified mechanics:
 
 ## SDK pin and release feed
 
-`pe-revit sdk adopt <version> --plan` shows the adoption steps; `pe-revit sdk adopt <version>` applies them. The verb repins `global.json` and `.config/dotnet-tools.json`, points `nuget.config` at the release feed, restores the tool, regenerates the vendored TypeScript contract, reports removed exports, installs the bootstrap for the manifest's years, and writes a receipt. Review removed exports and cut consumers over before claiming acceptance. The bootstrap install is machine-wide: adopting in one worktree breaks every other checkout still pinned to the old beta (`session.bootstrap-mismatch`, the owner's tray on 2026-10-13). A wave releases to the feed and asks counsel, who lands the pin on main and the tray in one step.
+`pe-revit sdk adopt <version> --plan` shows the adoption steps; `pe-revit sdk adopt <version>` applies them. The verb copies the verified TypeScript client tarball into `sdk/`, repins `global.json`, `.config/dotnet-tools.json`, `ts/packages/host-contracts/package.json`, and `dotnet/Pe.Shared.HostContracts/Pe.Shared.HostContracts.csproj`, points `nuget.config` at the release feed, restores the tool and client packages, verifies both client contracts, reports `bootstrap verify` status, and writes a receipt (also update `ts/apps/host/package.json`'s `@pe/revit-client` pin and regenerate `pe-revit-wire.ts` and `product.g.ts`). Review removed exports and cut consumers over before claiming acceptance. Because the frozen dev bootstrap stub selects each session's own loader and bridge from its receipt and installed builds self-host their own `.addin`, checkouts pinned to different SDK versions coexist on one frozen stub; lay or refresh the dev stub once with `dotnet tool run pe-revit -- bootstrap install` when a non-private year lacks it or still has a leftover `Pe.Revit.Bridge.addin`.
 
 The default feed is `%USERPROFILE%\source\feeds\pe-revit-sdk`, with each release in `<feed>/<version>/`. `product.payloads.json` sets `sdk.feed` to override the feed and `sdk.clientDir` to name the generated client directory. Pe.Tools uses a null feed and `ts/packages/host-contracts/src/vendor/generated`. `eng/sdk-feed` is no longer a package source; its copied nupkgs are gitignored and disposable. Fresh worktrees use the same feed folder.
 
@@ -500,7 +500,7 @@ Installed Pea ships at a fixed path; the installer lays it and MSI replaces it i
 
 ```text
 %LOCALAPPDATA%\Positive Energy\Pe.Tools\
-  shims\pea.exe                       # the PATH-visible launcher (dev when pea.dev.txt present)
+  shims\pea.exe                       # the PATH-visible installed launcher
   bin\pea\
     pea.exe                           # the CLI launcher
     main.mjs                          # bundled Pea CLI
@@ -508,7 +508,7 @@ Installed Pea ships at a fixed path; the installer lays it and MSI replaces it i
     pdfium.dll
 ```
 
-The installed launcher starts Node at `bin/t3/dist/bin.mjs`. On first use this bootstrap verifies `bin/t3/runtime.tar.gz` and extracts it to `cache/t3-runtime/<sha256>`. Node runs the fork's original entry point from that tree in the same process and loads `bin/host/pe-plugin.mjs`. T3 owns provider setup. A `pea.dev.txt` marker from `pe-revit dev link` routes the SDK CLI shim to the checkout. `pea --installed` selects the Pea payload at its fixed path.
+The installed launcher starts Node at `bin/t3/dist/bin.mjs`. On first use this bootstrap verifies `bin/t3/runtime.tar.gz` and extracts it to `cache/t3-runtime/<sha256>`. Node runs the fork's original entry point from that tree in the same process and loads `bin/host/pe-plugin.mjs`. T3 owns provider setup. Installed shims (`shims\pea.exe`, `shims\pe-revit.exe`) always run the installed product; `pea --installed` remains accepted as an explicit installed-lane selector.
 
 The first unfiltered `pe_find` verifies the build commit and extracts `bin/host/src.tar.gz` into `cache/src/<sha256>`. Both caches publish a completed directory by renaming it. Older directories remain available to processes that still use them.
 
@@ -518,23 +518,18 @@ Artifact proof for `pack pea` touches no Revit. It proves archive shape and port
 
 ### PATH-visible CLI decision
 
-`pea` is the product/operator CLI. In the source-linked dev lane it is a PATH-visible launcher command under the installed-shaped `bin\pea` root, but it executes TypeScript sources from `ts/apps` instead of an installer payload. (There is no separate `peco` dev CLI anymore; SDK `pe-revit` owns dev-session mechanics.)
+`pea` is the product/operator CLI. Installed shims under `%LOCALAPPDATA%\Positive Energy\Pe.Tools\shims\` always run the installed product; checkout tools run directly from the checkout (`dotnet tool run pe-revit -- ...` and `pnpm --dir ts --filter @pe/pea pea -- ...`). (There is no separate `peco` dev CLI anymore; SDK `pe-revit` owns dev-session mechanics.)
 
-The clean source-linked CLI model is:
+The clean CLI split is:
 
-- Bare `pea` launches the Pea Revit/operator agent TUI from `ts/apps/pea/src/main.ts`.
-- The source-linked `pea` package script uses `vp exec jiti src/main.ts`. This runs on the mise-pinned Node while letting `jiti` handle the repo's TypeScript/NodeNext source graph. Raw `vp exec node src/main.ts` is not enough for this source graph because Node's built-in TypeScript support is still strip/transform limited and does not resolve the repo's `.js` source specifiers back to `.ts`.
+- `pnpm --dir ts --filter @pe/pea pea` launches the checkout Pea Revit/operator agent TUI from `ts/apps/pea/src/main.ts` (using `vp exec jiti src/main.ts` on the mise-pinned Node so `jiti` resolves the repo's `.js` source specifiers back to `.ts`).
 - `vp run dev` from `ts` starts the checkout's host and its separately owned Vite frontend.
-- `pea <subcommand> ...` stays available for product/operator commands such as `host` and `script`.
+- `pea <subcommand> ...` stays available on the installed shim (and via `pnpm --dir ts --filter @pe/pea pea -- <subcommand> ...` from a checkout) for product/operator commands such as `host` and `script`.
 - `pea --prompt "..." [--thread <id>] [--json]` runs one headless Pea turn and prints `{ threadId, response }` — the black-box product probe lane.
-- `pea --installed ...` is the explicit installed-lane selector. Use it in installed-lane validation and scripts where ambiguity would be expensive.
-- `pea --dev ...` is the explicit source-linked selector: it routes through the shim's `pea.dev.txt` marker (written by `pe-revit dev link`) and runs the Pea app from `ts/apps/pea`.
-- `PEA_RUNTIME=dev` is a local shell convenience only. Do not use ambient environment selection as proof of lane.
+- `pea --installed ...` is accepted by the installed shim as an explicit installed-lane selector (the shim always runs the installed payload and rejects the retired `--dev` flag with `shim.dev-retired`).
 - `Pe.App` captures startup ownership through `PePayloadContext`: a verified `SourceRoot` selects that checkout; installed payload provenance selects `InstallRoot` and its fixed host layout (`bin\host\Pe.Host.exe`). Missing checkout metadata is not permission to guess an installed owner. Environment overrides cannot change that startup identity.
 
-This source-linked shape is intentionally about developer iteration, not installer payload ownership. A shim's `{name}.dev.txt` marker is a per-shim capability registration written by `pe-revit dev link`. It does not prove packaged installed behavior and should not be used as installed-lane evidence.
-
-`pea` is the product/operator surface; SDK `pe-revit` owns source linking and Revit proof; ordinary
+`pea` is the product/operator surface; SDK `pe-revit` owns Revit session/test/install mechanics; ordinary
 package scripts own TypeScript development. `Pe.Dev.Cli` remains an interim adapter over
 Pe.Tools-specific APS workflows. It is not a web or host supervisor.
 
@@ -556,27 +551,22 @@ Source-linked web dev is one command, one checkout, and one browser origin. The 
 
 On a user computer, `TsHostLauncher.EnsureInstalled` asks the SDK to start or share the manifest's `Pe.Host.exe`. That launcher starts the shared Node server, which loads the Pe plugin and serves `web/client`, API routes and the Revit bridge on one backend port. No checkout, Vite server, source watcher, or package installation is needed. The Revit bridge supervisor can reconnect or ensure a replacement Host after a disconnect; that is product recovery, not a dev watcher resurrecting. The source dev entrypoint is not installed-lane proof.
 
-Useful dev-lane refresh commands:
+Useful dev-lane commands:
 
 ```powershell
-pe-revit path ensure     # once per machine: registers <appBase>\shims on the user PATH (safely)
-pe-revit dev link        # from this checkout: routes the pea shim to source and the pe-revit shim to the cwd's pinned tool
-pe-revit dev status      # shows each shim's resolved lane
+dotnet tool run pe-revit -- path ensure   # once per machine: registers <appBase>\shims on the user PATH (safely)
 pnpm --dir ts dev
-pea
-pea --installed --help
+pnpm --dir ts --filter @pe/pea pea
+pea --installed --help                    # installed shim
 ```
 
-PATH and dev-shim management is SDK-owned (`pe-revit path`, `pe-revit dev`). The deleted
-`pe-dev bootstrap-path` and `pe-dev pea link-dev` commands hand-edited the user
-PATH (REG_SZ overwrite, whole-PATH rewrites) and maintained a second launcher generator in `bin\pea`.
-One PATH entry — the product shims dir — is the condoned way onto PATH; everything else is a shim
-file in that dir. A shim runs dev when ITS `{name}.dev.txt` exists (written by `dev link`), installed
-otherwise; `--installed` / `PE_LANE=installed` forces the installed target.
+PATH management is SDK-owned (`pe-revit path`). The installed shims directory is the single
+product PATH entry and installed shims always run the installed product (`pe-revit dev link`,
+`--dev`, and `{name}.dev.txt` shim redirects are retired). Run checkout tools directly from the
+checkout (`dotnet tool run pe-revit -- ...` and `pnpm --dir ts --filter @pe/pea pea -- ...`).
 
 Worktree identity comes from the actual module checkout (`.git` + `Pe.Tools.slnx`); caller location
-and spawn plumbing must agree. The SDK shim selects the current checkout's pinned launcher rather
-than relabeling another checkout's sources. `PE_LANE` and `PE_TOOLS_SOURCE_ROOT` are checked spawn
+and spawn plumbing must agree. `PE_LANE` and `PE_TOOLS_SOURCE_ROOT` are checked spawn
 plumbing, never a cross-runtime override. `--host` and `PE_TOOLS_HOST_BASE_URL` may select an exact
 URL or service only when discovery proves it belongs to this runtime owner. Other checkouts,
 opposite lanes and unverified hosts refuse. `pe-revit service list` and `pe-revit session list`
@@ -585,9 +575,9 @@ are diagnostic inventories; the latter includes controlled, observed and ineligi
 If you used the old flow on this machine, clean up once: delete `%LOCALAPPDATA%\Positive Energy\Pe.Tools\bin\pea\*.cmd`
 and remove the `bin\pea` / Pe.Dev.Cli output-dir entries from your user PATH (the SDK never writes those).
 
-Do not use a dev command to rewrite the installed-shaped `pea` payload selection: source-linked dev
-work is `pe-revit dev link` + `pea`; packaged installed payload validation is the
-installer/package lane or `pea --installed ...`.
+Use checkout commands (`pnpm --dir ts --filter @pe/pea pea`, `dotnet tool run pe-revit -- ...`) for
+source iteration, and the installer/package lane or `pea --installed ...` for packaged installed
+validation.
 
 ## Contract decisions (runtime op catalog)
 
@@ -683,7 +673,7 @@ adapter; a future Pea/host workflow can replace it when product use proves the r
 | Package installer only            | `dotnet run --project .\build\Build.csproj -c Release -- pack installer`                                                                                                                                     |
 | Package automation appbundle only | `dotnet run --project .\build\Build.csproj -c Release -- pack automation`                                                                                                                                    |
 | Publish GitHub release artifacts  | `dotnet run --project .\build\Build.csproj -c Release -- pack publish`                                                                                                                                       |
-| Link source CLI shims             | `pe-revit path ensure` (once), `pe-revit dev link`, then `pea`                                                                                                                                               |
+| Put installed shims on PATH         | `dotnet tool run pe-revit -- path ensure` (once); run checkout CLI via `dotnet tool run pe-revit -- ...` or `pnpm --dir ts --filter @pe/pea pea`                                                             |
 | Run source web dev explicitly     | `pnpm --dir ts dev`                                                                                                                                                                                          |
 | Validate installed `pea` lane     | `pea --installed ...`                                                                                                                                                                                        |
 | Regenerate host op types          | `pnpm --filter @pe/host-contracts codegen` (offline); `codegen:verify-live -- --session <id>` for live parity                                                                                                |
