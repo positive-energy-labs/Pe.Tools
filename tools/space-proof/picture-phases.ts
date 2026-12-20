@@ -61,8 +61,10 @@ const rows = receipt.steps.map(st => {
   const artifactEnd = resource ? resource.responseEnd - epoch0! : blobEnd;
   const marks = (drain?.marks ?? []).map(m => ({ ...m, t: m.at - epoch0! }));
   const after = (name: string, t?: number) => t == null ? undefined : marks.find(m => m.name === name && m.t >= t);
-  const decoded = after("scene:decoded", artifactEnd), start = after("scene:prepare-start", decoded?.t ?? artifactEnd);
-  const ready = after("scene:prepare-ready", start?.t), uploaded = after("scene:uploaded", ready?.t);
+  // A reused artifact or a prepared-cache hit skips earlier marks; search later ones from the last mark seen, else step start.
+  const decoded = after("scene:decoded", artifactEnd), from0 = decoded?.t ?? artifactEnd ?? 0;
+  const start = after("scene:prepare-start", from0), ready = after("scene:prepare-ready", start?.t ?? from0);
+  const uploaded = after("scene:uploaded", ready?.t ?? start?.t ?? from0);
   const membership = after("scene:membership", uploaded?.t), fence = after("scene:gpu-complete", membership?.t);
   const lastFence = marks.findLast(m => m.name === "scene:gpu-complete" && st.settledMs != null && m.t <= st.settledMs);
   const cache = marks.findLast(m => m.name === "scene:derived-cache" && (start == null || m.t <= start.t));
