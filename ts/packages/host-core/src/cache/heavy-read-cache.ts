@@ -440,6 +440,12 @@ export const makeHeavyReadCache: Effect.Effect<
       ),
     put,
     putVerified: (key, sha256, bytes) => write(key, sha256, bytes),
+    held: (kind) =>
+      lookup(
+        kind,
+        isNotNull(cacheReading.blobSha),
+        kindLimits.get(toStoredKind(kind))?.maxEntries ?? 32,
+      ).pipe(Effect.map((rows) => rows.flatMap((r) => (isSha256(r.blobSha) ? [r.blobSha] : [])))),
     byId: (kind, id, codec) => find(kind, eq(cacheReading.observationId, id), codec),
     latest: (kind, scope, codec) => find(kind, eq(cacheReading.scopeKey, scope), codec),
     history,

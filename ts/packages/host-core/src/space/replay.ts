@@ -26,6 +26,7 @@ import { OBSERVED, observedLabel, type SelectionLabel } from "../selection/schem
 import { Effect, Option } from "effect";
 import { z } from "zod";
 import type { Sha256 } from "../ports.ts";
+import { HEAVY_READ_KINDS } from "../cache/heavy-read-cache.ts";
 import { sha256Hex } from "../sha256.ts";
 import { SpaceRunner, SpaceStagingInbox, type SpaceRunnerError } from "../contributions.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
@@ -47,6 +48,7 @@ import { evidenceOf, SPACE_SNAPSHOT_INPUT_SCHEMA, stagingReceiptSchema } from ".
 
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
+const invalid = (message: string) => refused("space.runner-invalid", 502, message);
 
 /* ── space.query ─────────────────────────────────────────────────────────────────────────── */
 
@@ -266,7 +268,7 @@ export const querySpace = Effect.fn("Space.query")(function* (
     allowScope && kind === "scene" && resolution.records.length > 1
       ? yield* scopeSceneRecords(input.question, resolution.records, resolution.proposals !== null)
       : resolution.records;
-  const result = yield* replaySet(input.question, records, label, resolution.proposals);
+  const result = yield* replaySet(input.question, records, label, resolution.proposals, true);
   // Picture bytes are disposable: what re-draws them is durable before the answer is given.
   return yield* withRecipe(input.question, records, result);
 });
@@ -486,6 +488,8 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
   records: EvidenceSet,
   label: SelectionLabel,
   proposals: Proposals | null,
+  /** Asks name the pictures the cache holds; a re-draw (healing a missing or corrupt one) never. */
+  reuseHeld = false,
 ) {
   const kind = question.kind;
   const store = yield* SpaceObservations;
@@ -529,6 +533,10 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
   const chunks = [
     ...new Map(verified.flatMap((o) => o.chunks.map((c) => [c.chunk.sha256, c.bytes] as const))),
   ].map(([sha256, bytes]) => ({ sha256, bytes }));
+  const held =
+    reuseHeld && kind === "scene"
+      ? yield* (yield* HeavyReadCache).held(HEAVY_READ_KINDS.spaceScene)
+      : [];
   const response = (yield* (yield* SpaceRunner)
     .replay({
       request: {
@@ -541,6 +549,7 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
         expectedFence: host.fence,
         expectedRevision: host.revision,
         expectedSources: primary!.manifest.replay.basis.sources,
+        ...(held.length > 0 ? { heldScenes: held } : {}),
       },
       chunks,
     })
@@ -580,7 +589,7 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
       response.gap ?? { kind: "invalid-snapshot", reason: "No answer" },
     );
   const raw = response[kind] ?? null;
-  const answer = kind === "scene" ? yield* publishProjection(records, raw) : raw;
+  const answer = kind === "scene" ? yield* publishProjection(records, raw, held) : raw;
   return {
     kind,
     status: "answered",
@@ -600,29 +609,14 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
 const publishProjection = Effect.fn("Space.publishProjection")(function* (
   records: EvidenceSet,
   raw: unknown,
+  held: ReadonlyArray<string>,
 ) {
   const [record] = records;
-  const invalid = (message: string) => refused("space.runner-invalid", 502, message);
   const answer = z.looseObject({ artifact: z.unknown(), omissions: z.unknown() }).safeParse(raw);
   const evidence = answer.success ? evidenceOf(answer.data.artifact) : null;
-  const receipt = stagingReceiptSchema.safeParse(evidence?.staging);
-  if (!answer.success || !evidence || !receipt.success || !receipt.data.scene)
+  if (!answer.success || !evidence)
     return yield* invalid("A projected scene carries no staged picture");
-  const staged = yield* (yield* SpaceStagingInbox)
-    .take(receipt.data)
-    .pipe(Effect.mapError((e) => invalid(e.message)));
-  // A projection draws retained evidence; it never smuggles a new capture in.
-  if (!staged.scene || staged.snapshot || staged.chunks.size > 0)
-    return yield* invalid("A projection stages exactly one picture");
-  const header = readPsc1Header(staged.scene);
-  if (
-    !header ||
-    header.evidence.documentKey !== record.document ||
-    header.evidence.revision !== record.host.revision
-  )
-    return yield* invalid("The projected picture names another opening");
-  const sha256 = receipt.data.scene.sha256;
-  const { staging: _, ...rest } = evidence;
+  const { staging, ...rest } = evidence;
   const parsed = spaceSceneAnswerSchema.safeParse({
     ...answer.data,
     artifact: {
@@ -631,14 +625,34 @@ const publishProjection = Effect.fn("Space.publishProjection")(function* (
     },
   });
   if (!parsed.success) return yield* invalid(`Projected scene answer: ${parsed.error.message}`);
-  if (parsed.data.artifact.id !== sha256)
+  const { id, evidence: drawn } = parsed.data.artifact;
+  // Unstaged only when Pe.Space hashed what it drew to a digest the cache holds (`held`); each cache
+  // read re-verifies those bytes, so they are neither re-read nor re-stored. A re-draw sends no `held`.
+  const picture = staging == null && held.includes(id) ? null : yield* takePicture(staging);
+  // The answer's evidence is written from the same metadata as the PSC1 header.
+  const opening = picture ? picture.opening : drawn;
+  if (opening?.documentKey !== record.document || opening?.revision !== record.host.revision)
+    return yield* invalid("The projected picture names another opening");
+  if (picture && id !== picture.sha256)
     return yield* invalid("The projected answer names another picture");
-  yield* (yield* HeavyReadCache).putVerified(
-    spaceSceneCacheKey(sha256),
-    sha256 as Sha256,
-    staged.scene,
-  );
+  if (picture)
+    yield* (yield* HeavyReadCache).putVerified(spaceSceneCacheKey(id), id as Sha256, picture.bytes);
   return parsed.data;
+});
+
+/** The one staged picture of a projection, verified against its receipt. */
+const takePicture = Effect.fn("Space.takePicture")(function* (staging: unknown) {
+  const receipt = stagingReceiptSchema.safeParse(staging);
+  if (!receipt.success || !receipt.data.scene)
+    return yield* invalid("A projected scene carries no staged picture");
+  const staged = yield* (yield* SpaceStagingInbox)
+    .take(receipt.data)
+    .pipe(Effect.mapError((e) => invalid(e.message)));
+  // A projection draws retained evidence; it never smuggles a new capture in.
+  if (!staged.scene || staged.snapshot || staged.chunks.size > 0)
+    return yield* invalid("A projection stages exactly one picture");
+  const opening = readPsc1Header(staged.scene)?.evidence;
+  return { sha256: receipt.data.scene.sha256, bytes: staged.scene, opening };
 });
 
 /* ── Scene artifact bytes ────────────────────────────────────────────────────────────────── */
