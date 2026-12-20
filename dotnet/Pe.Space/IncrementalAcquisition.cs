@@ -286,6 +286,29 @@ internal sealed class SceneSliceClock(int? sliceMaxElements, double? sliceMaxMil
     private double Milliseconds(long ticks) => ticks * (1000.0 / ticksPerSecond);
 }
 
+/// <summary>Splits one scene call's geometry work by source from the samples <c>SceneBudget</c> already takes: each native
+///     call and each per-element private-bytes sample lands on the source open at that moment; each source scope adds its
+///     own ticks. No second clock or memory reader. A source entered and never read still reports (zero calls).</summary>
+internal sealed class SceneSourceLedger(long startBytes, long ticksPerSecond) {
+    private readonly Dictionary<Placement, (long Ticks, int Calls, long Bytes)> _sources = new();
+    private Placement? _open;
+    private long _lastBytes = startBytes;
+    internal long StartBytes { get; } = startBytes;
+
+    internal void Enter(Placement placement) => this.Add(this._open = placement, 0, 0, 0);
+    internal void Exit(long elapsedTicks) { if (this._open is { } p) this.Add(p, elapsedTicks, 0, 0); this._open = null; }
+    internal void Call() { if (this._open is { } p) this.Add(p, 0, 1, 0); }
+    internal void Sample(long bytes) { if (this._open is { } p) this.Add(p, 0, 0, bytes - this._lastBytes); this._lastBytes = bytes; }
+
+    internal IReadOnlyList<SceneSourceWork> Records() => this._sources
+        .Select(s => new SceneSourceWork(s.Key, s.Value.Ticks * 1000.0 / ticksPerSecond, s.Value.Calls, s.Value.Bytes)).ToList();
+
+    private void Add(Placement p, long ticks, int calls, long bytes) {
+        this._sources.TryGetValue(p, out var v);
+        this._sources[p] = (v.Ticks + ticks, v.Calls + calls, v.Bytes + bytes);
+    }
+}
+
 /// <summary>One ordered context inventory. No native wrappers, session cache lookups or geometry in the cursor.
 /// The caller acquires focus once, then consumes each member once, including failures.</summary>
 internal sealed class SceneAcquisitionCursor {

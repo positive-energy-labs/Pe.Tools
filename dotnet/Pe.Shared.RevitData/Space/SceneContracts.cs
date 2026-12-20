@@ -137,7 +137,12 @@ public sealed record SceneWork(int BroadCandidates, int ExtractedElements, int E
     int PeakRetainedTriangles = 0, int NativeGeometryCalls = 0, SceneMemory? Memory = null,
     int AcquiredTriangles = 0, int ContextGeometryCalls = 0, IReadOnlyDictionary<string, double>? PhaseMilliseconds = null,
     double LongestApiHoldMilliseconds = 0, double CumulativeApiHoldMilliseconds = 0, int SliceCount = 1,
-    int BasisValidations = 0, int LedgerTouches = 0, int SessionHits = 0, int RememberedHits = 0);
+    int BasisValidations = 0, int LedgerTouches = 0, int SessionHits = 0, int RememberedHits = 0,
+    IReadOnlyList<SceneSourceWork>? Sources = null);
+/// <summary>One source's share of a read's geometry work (host model: <c>LinkUniqueId</c> null; each link placement apart).
+///     Milliseconds span its element reads and remembered fetches; memory is the sum of its per-element private-bytes
+///     sample changes (whatever Revit allocated while that source was read), not a residency figure.</summary>
+public sealed record SceneSourceWork(Placement Placement, double Milliseconds, int NativeCalls, long MemoryBytes);
 /// <summary>Bounded RPC receipt. Full membership, source transforms and unavailable identities live in PSC1.</summary>
 public sealed record SceneReceipt(string Format, string Frame, string HostDocumentKey, long? Revision, DateTime ObservedAt,
     Aabb Bounds, int Triangles, int Elements, int FocusElements, int ContextElements, int RequestedElements,

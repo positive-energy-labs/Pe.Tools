@@ -15,7 +15,7 @@ internal sealed class SceneBudget(
     int? sliceMaxElements = null,
     double? sliceMaxMilliseconds = null
 ) {
-    private readonly long _start = PrivateBytes();
+    private long _start => this.Sources.StartBytes;
 
     internal long PeakPrivateBytes { get; private set; }
     internal int NativeCalls { get; private set; }
@@ -24,6 +24,15 @@ internal sealed class SceneBudget(
     internal int PeakRetainedTriangles { get; private set; }
     /// <summary>Full-call API hold and context-loop slice accounting (see <see cref="SceneSliceClock" />).</summary>
     internal SceneSliceClock Slice { get; } = new(sliceMaxElements, sliceMaxMilliseconds, Stopwatch.Frequency);
+    /// <summary>The same calls, ticks and memory samples split by source; every native call runs inside <see cref="Within" />.</summary>
+    internal SceneSourceLedger Sources { get; } = new(PrivateBytes(), Stopwatch.Frequency);
+
+    /// <summary>Opens <paramref name="placement" /> as the source for calls and samples until disposed; scopes never nest.</summary>
+    internal SourceScope Within(Placement placement) { this.Sources.Enter(placement); return new(this, Stopwatch.GetTimestamp()); }
+
+    internal readonly struct SourceScope(SceneBudget owner, long start) : IDisposable {
+        public void Dispose() => owner.Sources.Exit(Stopwatch.GetTimestamp() - start);
+    }
 
     internal ApiHoldScope BeginApiHold() {
         this.Check();
@@ -47,7 +56,7 @@ internal sealed class SceneBudget(
     }
 
     internal void Check() => cancellationToken.ThrowIfCancellationRequested();
-    internal void Native() { this.Check(); this.NativeCalls++; }
+    internal void Native() { this.Check(); this.NativeCalls++; this.Sources.Call(); }
     internal void Geometry() { this.GeometryCalls++; this.Native(); }
 
     internal void Mesh(int triangles, int buffered) {
@@ -67,6 +76,7 @@ internal sealed class SceneBudget(
     /// <summary>Samples private bytes; called once per element read (<see cref="Ingest.Element" />), never per face.</summary>
     internal long Observe() {
         var current = PrivateBytes();
+        this.Sources.Sample(current);
         this.PeakPrivateBytes = Math.Max(this._start, Math.Max(this.PeakPrivateBytes, current));
         return current;
     }
