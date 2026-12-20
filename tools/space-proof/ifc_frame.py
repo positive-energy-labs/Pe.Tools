@@ -169,6 +169,8 @@ def deviation(a, b):
 
 
 def guid_hits(path: Path, guids: list[bytes]) -> int:
+    if path.stat().st_size == 0:  # mmap refuses an empty file; it holds no GUIDs
+        return 0
     with path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
         return sum(m.find(b"'" + g + b"'") >= 0 for g in guids)
 
