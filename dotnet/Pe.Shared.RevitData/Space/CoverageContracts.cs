@@ -133,8 +133,7 @@ public sealed record FocusOutcome(SubjectExclusion Subject, FocusOutcomeKind Kin
 
 public enum RepresentationKind {
     [EnumMember(Value = "native-mesh")] NativeMesh,
-    [EnumMember(Value = "native-curves")] NativeCurves,
-    [EnumMember(Value = "ifc-mesh")] IfcMesh
+    [EnumMember(Value = "native-curves")] NativeCurves
 }
 
 public static class SourceObservations {
