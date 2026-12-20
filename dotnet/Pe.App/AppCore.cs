@@ -75,7 +75,6 @@ public sealed class AppCore : IPePayload {
         DocumentCacheMaintenance.Wire(documents);
         SyncDigestStore.SettleAbandoned();
         Pe.Revit.Space.SpaceWorld.Wire(documents);
-        Pe.Revit.Space.SpaceGeometryMemory.Fetch = RevitReceiptClient.FetchSpaceMemory;
         documents.ViewActivated += (doc, viewId) => {
 #if REVIT2025_OR_GREATER
             Toolbar?.Focus.ClearDrawingWindow();

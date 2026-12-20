@@ -260,10 +260,8 @@ public sealed class World {
     private static SourceRevision Revision(DocumentBasisRef basis, string? version) =>
         new(RevisionKind.Observed, basis.Revision, version, null, basis.Fence, basis);
 
-    private static string? Version(Document document) => SavedDocumentVersion(document);
-    internal static string? SavedDocumentVersion(Document document) {
-        if (document.IsModified || document.IsModifiable) return null;
-        try { using var v = Document.GetDocumentVersion(document); return v.VersionGUID == Guid.Empty ? null : $"{v.VersionGUID:D}/{v.NumberOfSaves}"; }
+    private static string? Version(Document document) {
+        try { using var version = Document.GetDocumentVersion(document); return version.VersionGUID == Guid.Empty ? null : version.VersionGUID.ToString("D"); }
         catch { return null; }
     }
 

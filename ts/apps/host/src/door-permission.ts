@@ -34,8 +34,7 @@ function requestPermission(pathname: string, method: string): DoorPermission {
     (pathname === "/schedules/readings" ||
       pathname === "/family/readings" ||
       pathname === "/captures/revit-window" ||
-      pathname === "/api/revit/receipts" ||
-      pathname === "/api/revit/space-memory")
+      pathname === "/api/revit/receipts")
   )
     return "read";
   if (method === "POST" && pathname === "/pe/do") return "operation";

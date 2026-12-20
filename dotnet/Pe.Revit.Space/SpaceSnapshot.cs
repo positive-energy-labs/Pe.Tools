@@ -39,8 +39,7 @@ internal static class SpaceSnapshot {
         SpatialEvidence evidence,
         SceneLevels? levels,
         IReadOnlyList<SpaceSearch> searches,
-        IReadOnlyList<FocusReading>? focusReadings = null,
-        bool linkChunksOnly = false
+        IReadOnlyList<FocusReading>? focusReadings = null
     ) {
         var basis = world.EvidenceBasis;
         var focus = (focusReadings ?? []).Select(f => (f.Subject.Placement, f.Subject.SubjectUniqueId)).ToHashSet();
@@ -55,10 +54,6 @@ internal static class SpaceSnapshot {
                     unread?.LinkInstanceId, unread?.Name, null));
                 continue;
             }
-            if (linkChunksOnly && !SpaceGeometryMemory.CanRemember(partition, out _, out _)) {
-                sources.Add(new(index, partition.Kind, observed.Placement, partition.DocumentKey, [], partition.LinkInstanceId, partition.Doc.Title, PeDocumentIdentity.SourceOf(partition.Doc).Value));
-                continue;
-            }
             var captured = new Dictionary<string, CapturedElement>(StringComparer.Ordinal);
             foreach (var c in partition.Captured)
                 if (!captured.TryGetValue(c.UniqueId, out var seen) || (seen.Local is null && seen.Run is null && seen.OrientedBox is null))
@@ -70,8 +65,6 @@ internal static class SpaceSnapshot {
                 // stand for it, so it is no row (Chadds SA 7 detailed: 35,374 geometry-less rows were 11 MB). A focus subject
                 // keeps its row, so the picture says it was not drawn rather than absent.
                 if (worst.Outcome == AcquisitionOutcome.Deferred && !focus.Contains((partition.Placement, subject.Key))) continue;
-                // A direct picture's link-memory snapshot retains only clean native link chunks, never IFC or partial rows.
-                if (linkChunksOnly && (worst.Outcome != AcquisitionOutcome.Acquired || worst.Reason != AcquisitionReason.None)) continue;
                 captured.TryGetValue(subject.Key, out var c);
                 var elementId = c?.ElementId ?? partition.Doc.GetElement(subject.Key)?.Id.Value() ?? 0;
                 var hostBox = partition.KnownBox(subject.Key);
@@ -115,11 +108,8 @@ internal static class SpaceSnapshot {
         var chunks = byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
         var readings = focusReadings is { Count: > 0 } ? focusReadings : null;
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", evidence.ObservedAt,
-            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searches,
-            linkChunksOnly ? [] : evidence.Coverage, sources,
-            chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings,
-            RevitBuild: SpaceGeometryMemory.RevitBuildOf(world.HostDocument),
-            ExtractorVersion: SpaceGeometryMemory.ExtractorVersion);
+            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searches, evidence.Coverage, sources,
+            chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings);
         return new Export(snapshot, chunks);
     }
 }
