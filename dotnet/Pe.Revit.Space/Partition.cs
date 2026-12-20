@@ -1,4 +1,6 @@
+using System.Threading;
 using Pe.Revit.Loader.Documents;
+using Pe.Space.Ifc;
 namespace Pe.Revit.Space;
 
 /// <summary>One operation's source triangles, tags, and query tree.</summary>
@@ -9,6 +11,8 @@ internal sealed class Partition {
     private readonly long? _hostRevisionOverride;
     private SourceContentScope? _sessionScope;
     private GeometryLedger.SourceLedger? _ledger;
+    private bool _ifcResolved;
+    private IfcDocument? _ifcDoc;
 
     /// <param name="hostRevision">The host revision this operation observed; session memory is scoped to exactly it.</param>
     public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, long? hostRevision = null, string? linkInstanceUniqueId = null) {
@@ -47,7 +51,20 @@ internal sealed class Partition {
     ///     <see cref="SpaceSnapshot" /> exports, taken during the acquisition, never from evictable session memory later.</summary>
     internal List<CapturedElement> Captured => this.Data.Captured;
     internal int SessionHits { get; private set; }
+    internal bool IfcResolved => this._ifcResolved;
+    internal IfcDocument? IfcDoc => this._ifcDoc;
+    internal string? IfcMode => !this._ifcResolved || this.Kind != SourceKind.IfcLink ? null : this._ifcDoc is not null ? "ifc-direct" : "native-fallback";
+    internal string? IfcFallbackReason { get; private set; }
     internal bool CanUseSession => !this.Doc.IsModifiable;
+
+    internal IfcDocument? ResolveIfc(CancellationToken cancellationToken = default) {
+        if (!this._ifcResolved) {
+            if (this.Kind == SourceKind.IfcLink)
+                (this._ifcDoc, this.IfcFallbackReason) = IfcLinkSource.Resolve(this, cancellationToken);
+            this._ifcResolved = true;
+        }
+        return this._ifcDoc;
+    }
     internal bool HasValidatedBasis => this._sessionScope is not null;
     internal SourceContentScope SessionScope =>
         this._sessionScope ??= SpaceAcquisitionStore.ScopeOf(this.Doc, this._hostRevisionOverride);
@@ -137,7 +154,44 @@ internal sealed class Partition {
     /// <summary>One whole element in its own document's frame: what session memory and staged snapshots hold, so one
     ///     capture serves every placement. A link's Medium or Fine choice is made on source-frame boxes (main-agent ruling,
     ///     2026-11-28: a content-addressed capture must not depend on placement). A budget only throws.</summary>
-    private SpaceAcquisitionStore.LocalGeometry CaptureLocal(Element element, bool includeCurves, SceneBudget? budget, Ingest.SymbolMeshes symbols) {
+    private SpaceAcquisitionStore.LocalGeometry CaptureLocal(
+        Element element, bool includeCurves, SceneBudget? budget, Ingest.SymbolMeshes symbols,
+        IfcDocument? ifcDoc = null, IfcProductInfo? ifcProduct = null
+    ) {
+        if (ifcDoc is not null && ifcProduct is not null) {
+            budget?.Check();
+            try {
+                // Verify each IFC tessellation against the element's own Revit box (0.003 ft/face) before accepting it;
+                // a miss falls through to native Ingest.Element (counted in SceneWork.Sources[].NativeCalls).
+                if (element.ElementBounds(Transform.Identity) is { } expectedBox) {
+                    var tess = ifcDoc.Tessellate(ifcProduct);
+                    if (tess.Omission == IfcOmissionReason.None && tess.Triangles.Length > 0
+                        && BoxCoverage.IsValid(tess.Bounds)
+                        && IfcFrameCheck.MaxFaceDelta(expectedBox, tess.Bounds) <= IfcFrameCheck.ToleranceFt) {
+                        var ifcTris = new List<Tri>(tess.Triangles.Length);
+                        var box = Aabb.Empty;
+                        foreach (var t in tess.Triangles) {
+                            var tri = new Tri { A = Triangle3.Pack(t.A), B = Triangle3.Pack(t.B), C = Triangle3.Pack(t.C), Prim = 0 };
+                            if (tri.IsDegenerate) continue;
+                            ifcTris.Add(tri);
+                            box = box.Include(tri.A).Include(tri.B).Include(tri.C);
+                        }
+                        if (ifcTris.Count > 0) {
+                            budget?.Mesh(ifcTris.Count, 0);
+                            budget?.Observe();
+                            var row = new PrimRow(0, element.Id.Value(), element.UniqueId, element.Category?.Name ?? "<none>",
+                                tess.IsSolid ? PrimKind.Solid : PrimKind.Mesh, box, ifcTris.Count,
+                                HeightRole: HeightRoles.Of(element.Category?.Id.Value(), element is ImportInstance));
+                            return new SpaceAcquisitionStore.LocalGeometry([row], ifcTris.ToArray(), AcquisitionOutcome.Approximate, AcquisitionReason.None);
+                        }
+                    }
+                }
+            } catch (SceneLimitException) { throw; }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) {
+                Serilog.Log.Debug(ex, "IFC element fallback to native for {UniqueId} ({IfcGuid})", element.UniqueId, ifcProduct.GlobalId);
+            }
+        }
         var triangles = new List<Tri>();
         var rows = new List<PrimRow>();
         var read = new GeometryRead();
@@ -188,26 +242,40 @@ internal sealed class Partition {
         out bool hit,
         out bool cachedInSession,
         out bool remembered,
-        Action<ObservationKey>? onRecorded = null
+        Action<ObservationKey>? onRecorded = null,
+        bool allowIfc = false,
+        CancellationToken cancellationToken = default
     ) {
         hit = false;
         cachedInSession = false;
         remembered = false;
-        var key = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false);
+        var ifcDoc = allowIfc ? this.ResolveIfc(cancellationToken) : null;
+        IfcProductInfo? ifcProd = ifcDoc is not null && IfcLinkSource.TryGetProduct(ifcDoc, element, out var prod) ? prod : null;
+        var nativeKey = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false, isIfc: false);
+        var ifcKey = ifcProd is not null ? SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false, isIfc: true) : null;
+        var key = ifcKey ?? nativeKey;
         SpaceAcquisitionStore.LocalGeometry local;
         if (this.CanUseSession) {
-            if (SpaceAcquisitionStore.TryGet(this.SessionScope, key, out var cached, out remembered, allowRemembered)) {
-                local = cached;
+            if (SpaceAcquisitionStore.TryGet(this.SessionScope, nativeKey, out var cachedNative, out remembered, allowRemembered)) {
+                key = nativeKey;
+                local = cachedNative;
+                hit = true;
+                cachedInSession = true;
+                this.SessionHits++;
+            } else if (ifcKey is not null && SpaceAcquisitionStore.TryGet(this.SessionScope, ifcKey, out var cachedIfc)) {
+                local = cachedIfc;
                 hit = true;
                 cachedInSession = true;
                 this.SessionHits++;
             } else {
-                local = this.CaptureLocal(element, includeCurves: false, budget, symbols);
+                local = this.CaptureLocal(element, includeCurves: false, budget, symbols, ifcDoc, ifcProd);
+                if (ifcKey is not null && local.Outcome != AcquisitionOutcome.Approximate) key = nativeKey;
                 cachedInSession = SpaceAcquisitionStore.Record(this.SessionScope, key, local, onRecorded);
             }
             prefix.Add(this.SessionScope, key);
         } else {
-            local = this.CaptureLocal(element, includeCurves: false, budget, symbols);
+            local = this.CaptureLocal(element, includeCurves: false, budget, symbols, ifcDoc, ifcProd);
+            if (ifcKey is not null && local.Outcome != AcquisitionOutcome.Approximate) key = nativeKey;
             prefix.Unsessioned();
         }
         var placed = SpaceAcquisitionStore.PlaceForScene(local, this.Source, this.Placement, this.Transform, key.UniqueId);

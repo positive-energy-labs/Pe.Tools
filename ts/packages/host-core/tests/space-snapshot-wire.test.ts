@@ -111,6 +111,41 @@ describe("a Space snapshot on the host's two doors", () => {
         s.coverage[0].box = null;
       }),
     ).toEqual({ staged: true, published: true });
+    // IFC direct-picture meshes never enter persisted observation evidence: both host doors refuse "ifc-mesh".
+    const ifcChunk = {
+      sha256: "a".repeat(64),
+      byteLength: 128,
+      key: {
+        sourceDocumentKey: KEY,
+        uniqueId: "wall",
+        versionGuid: "v1",
+        representation: "ifc-mesh",
+      },
+    };
+    const ifcSnapshot = deferredDuct();
+    ifcSnapshot.chunks = [ifcChunk];
+    ifcSnapshot.sources[0].elements[0].outcome = "approximate";
+    ifcSnapshot.sources[0].elements[0].chunkSha256 = ifcChunk.sha256;
+    expect(() => manifestOfSnapshot(ifcSnapshot, null, OBSERVED)).toThrow();
+    const baseManifest = manifestOfSnapshot(deferredDuct(), null, OBSERVED) as Record<
+      string,
+      unknown
+    >;
+    expect(
+      spaceObservationManifestSchema.safeParse({
+        ...baseManifest,
+        chunks: [
+          {
+            sha256: ifcChunk.sha256,
+            sizeBytes: ifcChunk.byteLength,
+            sourceDocumentKey: KEY,
+            uniqueId: "wall",
+            versionGuid: "v1",
+            representation: "ifc-mesh",
+          },
+        ],
+      }).success,
+    ).toBe(false);
   });
 
   // Pe.Space reads `int Count`: a JSON integer in positive Int32 range, never coerced.

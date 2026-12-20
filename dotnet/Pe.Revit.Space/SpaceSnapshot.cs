@@ -67,6 +67,8 @@ internal static class SpaceSnapshot {
                 // stand for it, so it is no row (Chadds SA 7 detailed: 35,374 geometry-less rows were 11 MB). A focus subject
                 // keeps its row, so the picture says it was not drawn rather than absent.
                 if (worst.Outcome == AcquisitionOutcome.Deferred && !focus.Contains((partition.Placement, subject.Key))) continue;
+                // A direct picture's link-memory snapshot retains only clean native link chunks, never IFC or partial rows.
+                if (linkChunksOnly && (worst.Outcome != AcquisitionOutcome.Acquired || worst.Reason != AcquisitionReason.None)) continue;
                 captured.TryGetValue(subject.Key, out var c);
                 var elementId = c?.ElementId ?? partition.Doc.GetElement(subject.Key)?.Id.Value() ?? 0;
                 var hostBox = partition.KnownBox(subject.Key);
