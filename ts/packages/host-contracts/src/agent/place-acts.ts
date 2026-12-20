@@ -3,6 +3,7 @@ import { THREAD_TABS_MAX, type JsonValue, type Place, type PlaceFields } from ".
 import {
   canonicalPlace,
   documentFields,
+  followSubject,
   placeBinding,
   placePolicy,
   type RegisteredPlace,
@@ -112,9 +113,11 @@ export function applyPlaceIntent(
           );
     // Keep explicit defaults through the merge. Canonical storage then removes them, so a round
     // opener clears a rectangular Place's stored shape even though round itself takes no key.
+    const merged = { ...retained, ...opener.fields };
+    const followed = followSubject(route, found?.fields ?? {}, merged, opener.fields, declaration);
     const checked = canonical(
       route,
-      { ...opener, fields: { ...retained, ...opener.fields } },
+      { ...opener, fields: followed },
       new Set(Object.keys(retained).filter((name) => !Object.hasOwn(opener.fields, name))),
     );
     if (checked.kind === "refused") return checked;
@@ -145,8 +148,15 @@ export function applyPlaceIntent(
     if (current.document === act.document) return unchanged(current);
     // The fields its old document owned reset: nothing is remembered per document (ruling 5).
     const owned = new Set(documentFields(current.route, registered(current.route)));
-    const fields = Object.fromEntries(
+    const kept = Object.fromEntries(
       Object.entries(current.fields).filter(([name]) => !owned.has(name)),
+    );
+    const fields = followSubject(
+      current.route,
+      current.fields,
+      kept,
+      {},
+      registered(current.route),
     );
     return saved({ ...current, document: act.document, fields, at: act.at });
   }
@@ -160,7 +170,14 @@ export function applyPlaceIntent(
   for (const [name, value] of Object.entries(act.patch))
     if (value === null) delete fields[name];
     else fields[name] = value;
-  const checked = canonical(current.route, { ...current, fields });
+  const followed = followSubject(
+    current.route,
+    current.fields,
+    fields,
+    act.patch,
+    registered(current.route),
+  );
+  const checked = canonical(current.route, { ...current, fields: followed });
   if (checked.kind === "refused") return checked;
   if (sameFields(checked.fields, current.fields)) return unchanged(current);
   return saved({ ...current, fields: checked.fields, at: act.at });

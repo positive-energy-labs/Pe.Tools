@@ -16,6 +16,9 @@ const selected = {
   document: true,
 } as const;
 const subject = (limit: number) => subjectSchema(limit).default({ kind: "ids", ids: [] });
+/** A picture route's open subjects: the document owns them, and the pose follows them. */
+const opened = (limit: number) =>
+  ({ ...set(subject(limit)), document: true, subject: true }) as const;
 const blank = z.string().default("");
 const search = set(listSearchKey());
 const nameSort = set(z.enum(["", "name"]).default(""));
@@ -23,7 +26,11 @@ const fanSearch = set(listSearchSchema.default({ keywords: "", pills: [], v: 1 }
 const viewport: z.ZodType<Immutable<z.output<typeof pose.viewport>>> = pose.viewport;
 const pictureFields = {
   contextRadiusFt: set(pose.contextRadiusFt),
-  sceneView: set(pose.sceneView),
+  // A section plane is cut for one subject: another subject opens uncut (M1-f, Chadds SA 7 -> EX 7).
+  sceneView: {
+    ...set(pose.sceneView),
+    onSubject: (view: unknown) => ({ ...pose.sceneView.parse(view), section: null }),
+  },
   viewport: set(viewport),
   context: set(pose.context),
   layers: set(pose.layers),
@@ -301,7 +308,7 @@ export const routeDeclarations = {
         ),
         document: true,
       },
-      system: { ...set(subject(512)), document: true },
+      system: opened(512),
       stage: set(z.enum(["network"]).default("network")),
       systemSearch: search,
       systemSort: set(z.enum(["", "name", "loss"]).default("")),
@@ -391,7 +398,7 @@ export const routeDeclarations = {
   fans: {
     fields: {
       ...pictureFields,
-      fan: { ...set(subject(Number.MAX_SAFE_INTEGER)), document: true },
+      fan: opened(Number.MAX_SAFE_INTEGER),
       stage: set(z.enum(["calc"]).default("calc")),
       inputSearch: fanSearch,
       inputSort: nameSort,
@@ -629,7 +636,7 @@ export const routeDeclarations = {
     fields: {
       ...pictureFields,
       view: { ...set(blank), document: true },
-      room: { ...set(subject(Number.MAX_SAFE_INTEGER)), document: true },
+      room: opened(Number.MAX_SAFE_INTEGER),
       selected,
     },
     agent: { policy: "Choose room through room, using the module's local identities." },
