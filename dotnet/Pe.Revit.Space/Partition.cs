@@ -184,16 +184,19 @@ internal sealed class Partition {
         SceneBudget budget,
         Ingest.SymbolMeshes symbols,
         SpaceAcquisitionStore.ReplayPrefix prefix,
+        bool allowRemembered,
         out bool hit,
         out bool cachedInSession,
+        out bool remembered,
         Action<ObservationKey>? onRecorded = null
     ) {
         hit = false;
         cachedInSession = false;
+        remembered = false;
         var key = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false);
         SpaceAcquisitionStore.LocalGeometry local;
         if (this.CanUseSession) {
-            if (SpaceAcquisitionStore.TryGet(this.SessionScope, key, out var cached)) {
+            if (SpaceAcquisitionStore.TryGet(this.SessionScope, key, out var cached, out remembered, allowRemembered)) {
                 local = cached;
                 hit = true;
                 cachedInSession = true;

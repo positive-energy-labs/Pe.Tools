@@ -31,7 +31,7 @@ public static class SceneEncoder {
         scene.Elements.Count, scene.Elements.Count(element => element.Focus), scene.Elements.Count(element => !element.Focus),
         scene.RequestedElementIds.Count, scene.OmittedElements, scene.UnavailableElements.Count, scene.Sources.Count,
         scene.Sources.Count(source => source.State != SceneSourceState.Loaded), scene.DetachedElementIds.Count,
-        scene.Phase, scene.Work, scene.Completeness, scene.Levels.ToReceipt());
+        scene.Phase, scene.Work, scene.Completeness, scene.Levels.ToReceipt(), scene.Work.RememberedHits > 0);
 
     private static SceneLevelReceipt ToReceipt(this SceneLevels levels) => new(
         levels.Planes.Sum(p => p.Members.Count), levels.Planes.Count,

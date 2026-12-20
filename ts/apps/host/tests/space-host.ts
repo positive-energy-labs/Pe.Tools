@@ -374,6 +374,9 @@ export async function bootSpaceHost(options: {
   return {
     stateDir,
     dbPath,
+    serviceName: config.serviceName,
+    run: <A, E, R>(eff: Effect.Effect<A, E, R>) =>
+      settle(eff.pipe(Effect.provide(provided)) as Effect.Effect<A, E, never>),
     activity,
     baseUrl,
     openings,

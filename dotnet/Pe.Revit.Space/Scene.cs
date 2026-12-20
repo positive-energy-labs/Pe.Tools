@@ -26,11 +26,11 @@ public static class Scene {
         return Read(document, request, cancellationToken, staging, null, new SceneAcquisition()).Capture!;
     }
 
-    /// <summary>Single direct picture read: projects PSC1 directly in Revit into private staging (no snapshot or geometry chunks).</summary>
+    /// <summary>Single direct picture read: projects PSC1 directly in Revit into private staging, and stages newly captured clean native link chunks for cross-session memory.</summary>
     public static SceneArtifact WritePicture(Document document, SceneRequest request, System.Threading.CancellationToken cancellationToken) {
         using var staging = SpaceStaging.Begin();
         using var vertices = new MemoryStream();
-        var metadata = Write(document, request, vertices, cancellationToken, staging: null, onRecorded: null);
+        var metadata = Write(document, request, vertices, cancellationToken, staging: staging, onRecorded: null);
         vertices.Position = 0;
         var staged = staging.Scene(output => SceneEncoder.Write(metadata, vertices, output));
         var artifact = SceneEncoder.Receipt(metadata, staged);
@@ -122,9 +122,7 @@ public static class Scene {
         var extraUnavailable = plan.Unavailable;
         var focusSubjects = plan.Focus;
         var focusCount = plan.FocusTriangles;
-        var extracted = 0;
-        var extractedTriangles = 0;
-        var sessionHits = 0;
+        var (extracted, extractedTriangles, sessionHits, rememberedHits, newCleanLinkCaptures) = (0, 0, 0, 0, 0);
         var reads = plan.Reads;
         var prefix = new SpaceAcquisitionStore.ReplayPrefix();
         var preloaded = request.Resume is null ? new Dictionary<(Placement, long), Element>() : null;
@@ -144,9 +142,15 @@ public static class Scene {
             SpaceAcquisitionStore.CapturedGeometry captured;
             var started = SceneBudget.Timestamp();
             try {
-                captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, out var hit, out var cached, onRecorded);
+                captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, writer is not null, out var hit, out var cached, out var remembered, onRecorded);
+                if (remembered) rememberedHits++;
                 if (hit) sessionHits++;
-                else budget.RecordSliceMiss(started, cached);
+                else {
+                    budget.RecordSliceMiss(started, cached);
+                    if (captured.Acquisition is { Outcome: AcquisitionOutcome.Acquired, Reason: AcquisitionReason.None }
+                        && captured.Rows.Length > 0 && SpaceGeometryMemory.CanRemember(partition, out _, out _))
+                        newCleanLinkCaptures++;
+                }
             } catch (SceneLimitException) {
                 var acq = new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget);
                 partition.Outcomes.Add(acq);
@@ -318,6 +322,9 @@ public static class Scene {
             var focusRunBoxes = new List<Aabb>();
             var focusEmits = writer is not null ? new List<(Partition Source, Element Element, Aabb Bounds, SceneRun? Run, SceneOrientedBox? Box, SpaceAcquisitionStore.CapturedGeometry? Mesh)>() : null;
             // 1. Acquire focus elements and record FocusReadings.
+            if (writer is not null && !overview)
+                foreach (var g in resolvedFocusElements.Where(e => e.Source.Kind != SourceKind.Host).GroupBy(e => e.Source))
+                    Timed("remembered", () => SpaceGeometryMemory.WarmLink(g.Key, g.Select(e => e.Element), cancellationToken));
             var drawnFocusCount = 0;
             foreach (var (source, element) in resolvedFocusElements) {
                 budget.Check();
@@ -426,6 +433,8 @@ public static class Scene {
                     var p = planned.Source;
                     budget.Check();
                     var read = Timed("reach", () => p.Load(planned));
+                    if (writer is not null && !overview && p.Kind != SourceKind.Host)
+                        Timed("remembered", () => SpaceGeometryMemory.WarmLink(p, read.Kept, cancellationToken));
                     var kept = 0;
                     var failed = 0;
                     foreach (var element in read.Kept) {
@@ -592,15 +601,17 @@ public static class Scene {
                 var remaining = world.Partitions.Where(p => cursor.RemainingAt(p.Placement) > 0)
                     .Select(p => new CoverageGap(p.Placement, null, CoverageReason.Deferred, cursor.RemainingAt(p.Placement)));
                 evidence = evidence with { Coverage = SpaceCoverage.CollapseDeferrals(evidence.Coverage.Concat(remaining)) };
-            } else if (staging is not null || writer is null) {
-                export = Timed("snapshot", () => SpaceSnapshot.Build(world, evidence, levels, searches, focusReadings));
+            } else if (writer is null || (staging is not null && !document.IsModifiable && newCleanLinkCaptures > 0)) {
+                var linkOnly = writer is not null;
+                export = Timed("snapshot", () => SpaceSnapshot.Build(world, evidence, linkOnly ? null : levels,
+                    linkOnly ? [] : searches, linkOnly ? null : focusReadings, linkOnly));
                 stagingStart = clock.Elapsed.TotalMilliseconds;
             }
             if (export is not null && staging is not null && !document.IsModifiable) {
                 budget.Check();
                 staging.Snapshot(export, cancellationToken);
                 budget.Check();
-                stagingReceipt = staging.Complete();
+                if (writer is null) stagingReceipt = staging.Complete();
             }
 
             phases["finishStaging"] = clock.Elapsed.TotalMilliseconds - stagingStart;
@@ -614,7 +625,7 @@ public static class Scene {
                 budget.PeakRetainedTriangles, budget.NativeCalls, budget.Diagnostics(), budget.NativeTriangles,
                 budget.GeometryCalls - focusGeometryCalls, phases,
                 budget.Slice.LongestHoldMilliseconds, budget.Slice.CumulativeHoldMilliseconds, budget.Slice.HoldCount,
-                basisValidations, ledgerTouches, sessionHits);
+                basisValidations, ledgerTouches, sessionHits, rememberedHits);
 
             var completeness = SceneCompleteness.From(evidence, deferred, plan.Limited, limit, focusOutcomes,
                 exactDetail: detail != SpaceDetail.Outline);

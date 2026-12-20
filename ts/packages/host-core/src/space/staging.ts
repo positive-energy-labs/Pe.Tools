@@ -120,9 +120,19 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
   const scene = rehearsed ? null : receipt.scene;
   const staged = rehearsed ? { ...taken, scene: null } : taken;
   if (staged.snapshot) {
+    const raw = yield* Effect.try({
+      try: () => JSON.parse(textDecoder.decode(staged.snapshot!)) as Record<string, unknown>,
+      catch: (error) => refused("native.staging", 502, `Space snapshot: ${String(error)}`),
+    });
+    const linkOnly =
+      !rehearsed &&
+      !!staged.scene &&
+      !!scene &&
+      Array.isArray(raw.searches) &&
+      !raw.searches.length &&
+      !(Array.isArray(raw.focusReadings) && raw.focusReadings.length);
     const manifest = yield* Effect.try({
-      try: () =>
-        manifestOfSnapshot(JSON.parse(textDecoder.decode(staged.snapshot!)), scene, origin),
+      try: () => manifestOfSnapshot(raw, linkOnly ? null : scene, origin),
       catch: (error) => refused("native.staging", 502, `Space snapshot: ${String(error)}`),
     });
     const published = yield* (yield* SpaceObservations).publish({
@@ -130,9 +140,10 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
       supersedes,
       beforeCommit,
       chunks: staged.chunks,
-      scene: staged.scene,
+      scene: linkOnly ? null : staged.scene,
+      linkMemoryOnly: linkOnly,
     });
-    return published.record.observationId;
+    if (!linkOnly) return published.record.observationId;
   }
   if (staged.scene && scene)
     yield* (yield* HeavyReadCache).putVerified(

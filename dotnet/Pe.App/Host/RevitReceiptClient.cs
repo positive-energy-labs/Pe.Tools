@@ -15,6 +15,19 @@ internal static class RevitReceiptClient {
 
     internal enum Delivery { Accepted, Invalid, Retry }
 
+    internal static string? FetchSpaceMemory(string jsonBody, CancellationToken ct) =>
+        Task.Run(async () => {
+            var runtime = ProductRuntimeLayout.Current;
+            var host = PeServiceDiscovery.TryDiscover(runtime.RootPath, HostEndpoint.RuntimeServiceName);
+            if (host == null || host.Lane != runtime.LaneName) return null;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            using var req = CapabilityCatalogClient.Request(HttpMethod.Post, new Uri($"http://127.0.0.1:{host.Port}/api/revit/space-memory"));
+            req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+            using var res = await Http.SendAsync(req, timeout.Token).ConfigureAwait(false);
+            return res.IsSuccessStatusCode ? await res.Content.ReadAsStringAsync().ConfigureAwait(false) : null;
+        }, ct).GetAwaiter().GetResult();
+
     internal static Task<Delivery> ForwardAsync(JObject fact, CancellationToken cancellationToken) =>
         PostAsync("receipts", "fact", fact, (string?)fact["emitter"]?["build"], cancellationToken);
 

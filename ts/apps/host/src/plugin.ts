@@ -213,6 +213,7 @@ const PE_HTTP_EXACT_PATHS = new Set([
   "/instances/readings",
   "/api/revit/receipts",
   "/api/revit/observations",
+  "/api/revit/space-memory",
   "/manifest.json",
   "/manifest.webmanifest",
   "/favicon.ico",

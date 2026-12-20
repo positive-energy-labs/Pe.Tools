@@ -39,7 +39,8 @@ internal static class SpaceSnapshot {
         SpatialEvidence evidence,
         SceneLevels? levels,
         IReadOnlyList<SpaceSearch> searches,
-        IReadOnlyList<FocusReading>? focusReadings = null
+        IReadOnlyList<FocusReading>? focusReadings = null,
+        bool linkChunksOnly = false
     ) {
         var basis = world.EvidenceBasis;
         var focus = (focusReadings ?? []).Select(f => (f.Subject.Placement, f.Subject.SubjectUniqueId)).ToHashSet();
@@ -52,6 +53,10 @@ internal static class SpaceSnapshot {
                 var unread = world.Unread.FirstOrDefault(u => u.PlacementChainUniqueId == observed.Placement.LinkUniqueId);
                 sources.Add(new PlacedSourceSnapshot(index, SourceKind.RevitLink, observed.Placement, observed.DocumentKey, [],
                     unread?.LinkInstanceId, unread?.Name, null));
+                continue;
+            }
+            if (linkChunksOnly && !SpaceGeometryMemory.CanRemember(partition, out _, out _)) {
+                sources.Add(new(index, partition.Kind, observed.Placement, partition.DocumentKey, [], partition.LinkInstanceId, partition.Doc.Title, PeDocumentIdentity.SourceOf(partition.Doc).Value));
                 continue;
             }
             var captured = new Dictionary<string, CapturedElement>(StringComparer.Ordinal);
@@ -108,8 +113,11 @@ internal static class SpaceSnapshot {
         var chunks = byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
         var readings = focusReadings is { Count: > 0 } ? focusReadings : null;
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", evidence.ObservedAt,
-            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searches, evidence.Coverage, sources,
-            chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings);
+            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searches,
+            linkChunksOnly ? [] : evidence.Coverage, sources,
+            chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings,
+            RevitBuild: SpaceGeometryMemory.RevitBuildOf(world.HostDocument),
+            ExtractorVersion: SpaceGeometryMemory.ExtractorVersion);
         return new Export(snapshot, chunks);
     }
 }

@@ -137,12 +137,12 @@ public sealed record SceneWork(int BroadCandidates, int ExtractedElements, int E
     int PeakRetainedTriangles = 0, int NativeGeometryCalls = 0, SceneMemory? Memory = null,
     int AcquiredTriangles = 0, int ContextGeometryCalls = 0, IReadOnlyDictionary<string, double>? PhaseMilliseconds = null,
     double LongestApiHoldMilliseconds = 0, double CumulativeApiHoldMilliseconds = 0, int SliceCount = 1,
-    int BasisValidations = 0, int LedgerTouches = 0, int SessionHits = 0);
+    int BasisValidations = 0, int LedgerTouches = 0, int SessionHits = 0, int RememberedHits = 0);
 /// <summary>Bounded RPC receipt. Full membership, source transforms and unavailable identities live in PSC1.</summary>
 public sealed record SceneReceipt(string Format, string Frame, string HostDocumentKey, long? Revision, DateTime ObservedAt,
     Aabb Bounds, int Triangles, int Elements, int FocusElements, int ContextElements, int RequestedElements,
     int OmittedElements, int UnavailableElements, int Sources, int UnreadSources, int DetachedElements, string Phase,
-    SceneWork Work, SceneCompleteness Completeness, SceneLevelReceipt Levels);
+    SceneWork Work, SceneCompleteness Completeness, SceneLevelReceipt Levels, bool Remembered = false);
 /// <summary>Context inventory per placement, including sources no context read has reached yet.</summary>
 public sealed record SceneReadProgress(Placement Placement, SceneSourceState Availability, int Broad, int VisitedThisRead, int Remaining);
 public sealed record SceneArtifact(SceneReceipt Scene, SceneEvidence Evidence) : IEvidenced<SceneEvidence> {
