@@ -154,7 +154,11 @@ export const observe = (options: { coverage?: unknown[]; scene?: Uint8Array } = 
       scene ? { sha256: sha256Hex(scene), byteLength: scene.byteLength } : null,
       OBSERVED,
     );
-    const { record } = yield* (yield* SpaceObservations).publish({ manifest, chunks: [], scene });
+    const { record } = yield* (yield* SpaceObservations).publish({
+      manifest,
+      chunks: new Map(),
+      scene,
+    });
     return record;
   });
 
@@ -321,7 +325,7 @@ export const projectingEngine = (picture: () => { bytes: Uint8Array; omissions: 
           Effect.sync(() => {
             const scene = staged.get(receipt.token) ?? null;
             staged.delete(receipt.token);
-            return { snapshot: null, chunks: [], scene };
+            return { snapshot: null, chunks: new Map(), scene };
           }),
       }),
     ),

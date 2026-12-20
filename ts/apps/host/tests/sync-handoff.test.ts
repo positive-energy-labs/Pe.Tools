@@ -388,7 +388,7 @@ const spaceCapture = (host: DocumentBasisRef, observedAt: string) => {
         chunks: [{ sha256: sha256Hex(mesh), byteLength: mesh.byteLength }],
       },
     },
-    chunks: [mesh],
+    chunks: new Map([[sha256Hex(mesh), mesh]]),
     scene: null,
   };
 };

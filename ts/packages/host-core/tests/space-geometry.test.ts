@@ -19,7 +19,8 @@ effectTest(
       const db = yield* AuthorityDb;
       const input = Array.from({ length: 260 }, (_, i) => new Uint8Array([i >> 8, i & 255]));
       const refs = (parts: Uint8Array[]) => new Map(parts.map((b) => [sha256Hex(b), b.byteLength]));
-      const stage = (id: string, parts: Uint8Array[]) => stageGeometry(db, id, parts, refs(parts));
+      const stage = (id: string, parts: Uint8Array[]) =>
+        stageGeometry(db, id, new Map(parts.map((b) => [sha256Hex(b), b])), refs(parts));
       const a = input.slice(0, 200),
         b = input.slice(60);
       const counts = db.read((tx) => [

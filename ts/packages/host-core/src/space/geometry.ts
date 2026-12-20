@@ -5,7 +5,7 @@ import { Refused } from "../services.ts";
 import { geometryChunk, pendingGeometry } from "./geometry-schema.ts";
 import type { VerifiedBlob } from "./observations.ts";
 
-// Bound SQL parameters, copying and in-flight hashes. A larger indivisible chunk travels alone.
+// Bound SQL parameters per transaction. A larger indivisible chunk travels alone.
 function* batches<T>(items: Iterable<T>, size: (item: T) => number) {
   let group: T[] = [];
   let total = 0;
@@ -52,7 +52,7 @@ function stage(tx: CoreDb, writer: string, rows: Row[]) {
       .all()
       .map((row) => row.sha),
   );
-  // The incoming bytes were hashed before entering this transaction. SQLite compares the complete
+  // The incoming bytes were verified where they entered the process. SQLite compares the complete
   // payload, so a same-size corruption is repaired and a hit does not dirty the WAL.
   const incoming = sql`excluded.bytes`;
   tx.insert(geometryChunk)
@@ -72,34 +72,27 @@ function stage(tx: CoreDb, writer: string, rows: Row[]) {
 export const stageGeometry = Effect.fn("Space.stageGeometry")(function* (
   authority: AuthorityDb["Service"],
   writer: string,
-  chunks: ReadonlyArray<Uint8Array>,
+  chunks: ReadonlyMap<Sha256, Uint8Array>,
   expected: ReadonlyMap<string, number>,
 ) {
-  const remaining = new Map(expected);
-  for (const group of batches(chunks, (b) => b.byteLength)) {
-    const rows = yield* Effect.tryPromise({
-      try: () =>
-        Promise.all(
-          group.map(async (src) => {
-            const bytes = new Uint8Array(src);
-            return { sha: await digest(bytes), bytes };
-          }),
-        ),
-      catch: unavailable,
-    });
-    for (const { sha, bytes } of rows) {
-      if (remaining.get(sha) !== bytes.byteLength)
-        return yield* new Refused({
-          problem: "space.invalid",
-          status: 400,
-          message: `Chunk ${sha} is not in the manifest`,
-        });
-      remaining.delete(sha);
-    }
+  // Chunks arrive already verified against their digests (SpaceCapture.chunks); none is hashed again here.
+  for (const [sha, bytes] of chunks)
+    if (expected.get(sha) !== bytes.byteLength)
+      return yield* new Refused({
+        problem: "space.invalid",
+        status: 400,
+        message: `Chunk ${sha} is not in the manifest`,
+      });
+  for (const group of batches(chunks, ([, bytes]) => bytes.byteLength))
     yield* authority
-      .tx("space.geometry.stage", (tx) => stage(tx, writer, rows))
+      .tx("space.geometry.stage", (tx) =>
+        stage(
+          tx,
+          writer,
+          group.map(([sha, bytes]) => ({ sha, bytes })),
+        ),
+      )
       .pipe(Effect.mapError(unavailable));
-  }
 });
 
 const claimed = (tx: CoreDb, writer: string) =>

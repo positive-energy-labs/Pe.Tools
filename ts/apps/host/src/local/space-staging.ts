@@ -9,6 +9,7 @@
 import {
   SpaceStagingError,
   SpaceStagingInbox,
+  type Sha256,
   type SpaceStagedFile,
   type SpaceStagingReceipt,
   type StagedSpaceCapture,
@@ -37,6 +38,16 @@ const readVerified = async (path: string, expected: SpaceStagedFile, label: stri
   return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 };
 
+/** A verified chunk is keyed by the digest it matched, so the store never hashes it again. */
+const readChunk = async (folder: string, c: SpaceStagedFile) => {
+  const bytes = await readVerified(
+    join(folder, "chunks", `${c.sha256}.pesg`),
+    c,
+    `chunk ${c.sha256}`,
+  );
+  return [c.sha256 as Sha256, bytes] as const;
+};
+
 const take = async (root: string, receipt: SpaceStagingReceipt): Promise<StagedSpaceCapture> => {
   if (!TOKEN.test(receipt.token)) throw invalid("Staging token is not 32 lowercase hex characters");
   const folder = join(root, receipt.token);
@@ -56,11 +67,7 @@ const take = async (root: string, receipt: SpaceStagingReceipt): Promise<StagedS
       snapshot: receipt.snapshot
         ? await readVerified(join(folder, "snapshot.json"), receipt.snapshot, "snapshot")
         : null,
-      chunks: await Promise.all(
-        receipt.chunks.map((c) =>
-          readVerified(join(folder, "chunks", `${c.sha256}.pesg`), c, `chunk ${c.sha256}`),
-        ),
-      ),
+      chunks: new Map(await Promise.all(receipt.chunks.map((c) => readChunk(folder, c)))),
       scene: receipt.scene
         ? await readVerified(join(folder, "scene.psc1"), receipt.scene, "scene")
         : null,

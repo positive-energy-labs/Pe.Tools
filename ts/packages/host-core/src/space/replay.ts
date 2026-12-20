@@ -612,7 +612,7 @@ const publishProjection = Effect.fn("Space.publishProjection")(function* (
     .take(receipt.data)
     .pipe(Effect.mapError((e) => invalid(e.message)));
   // A projection draws retained evidence; it never smuggles a new capture in.
-  if (!staged.scene || staged.snapshot || staged.chunks.length > 0)
+  if (!staged.scene || staged.snapshot || staged.chunks.size > 0)
     return yield* invalid("A projection stages exactly one picture");
   const header = readPsc1Header(staged.scene);
   if (

@@ -255,7 +255,8 @@ export interface SpaceCapture {
   readonly beforeCommit?: (manifest: SpaceObservationManifest) => Effect.Effect<void, Refused>;
   readonly supersedes?: readonly string[];
   readonly manifest: unknown;
-  readonly chunks: ReadonlyArray<Uint8Array>;
+  /** Each payload by the digest it was verified against where it crossed into this process. */
+  readonly chunks: ReadonlyMap<Sha256, Uint8Array>;
   readonly scene: Uint8Array | null;
 }
 export interface Published {
@@ -401,11 +402,10 @@ export const makeSpaceObservations: Effect.Effect<
     if (!parsed.success) return yield* refused("space.invalid", 400, z.prettifyError(parsed.error));
     const manifest = parsed.data;
 
-    // Check lengths before writing. Each batch hashes a private copy of its incoming bytes.
+    // Check counts before writing; staging checks each chunk's digest and length against the manifest.
     const expected = new Map(manifest.chunks.map((c) => [c.sha256 as string, c.sizeBytes]));
-    const lengths = (sizes: Iterable<number>) => [...sizes].sort((a, b) => a - b).join(",");
-    if (lengths(expected.values()) !== lengths(capture.chunks.map((b) => b.byteLength)))
-      return yield* refused("space.invalid", 400, "Chunk bytes do not match the manifest lengths");
+    if (expected.size !== capture.chunks.size)
+      return yield* refused("space.invalid", 400, "Chunk bytes do not match the manifest");
     if ((manifest.scene === null) !== (capture.scene === null))
       return yield* refused("space.invalid", 400, "Scene bytes do not match the manifest promise");
     if (manifest.scene && capture.scene!.byteLength !== manifest.scene.sizeBytes)

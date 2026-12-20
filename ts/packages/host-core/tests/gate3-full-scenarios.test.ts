@@ -2485,7 +2485,7 @@ const spaceCapture = (o: {
         chunks: [],
       },
     },
-    chunks: [],
+    chunks: new Map(),
     scene: null,
   };
 };
