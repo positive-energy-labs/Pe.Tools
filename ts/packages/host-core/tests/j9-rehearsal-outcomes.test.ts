@@ -92,7 +92,6 @@ const makeStaging = () => {
       snapshot: { sha256: sha256Hex(snapshot), byteLength: snapshot.byteLength },
       chunks: [],
       scene: null,
-      linkMemoryOnly: false,
     };
   };
   /** Revit staged bytes that are not a snapshot. */

@@ -241,12 +241,7 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
         pendingReply = {
           evidence: {
             documentKey: DOC,
-            staging: {
-              token: staged.token,
-              snapshot: staged.snapshot,
-              chunks: staged.chunks,
-              linkMemoryOnly: false,
-            },
+            staging: { token: staged.token, snapshot: staged.snapshot, chunks: staged.chunks },
           },
         };
         const answer = await live.http(
