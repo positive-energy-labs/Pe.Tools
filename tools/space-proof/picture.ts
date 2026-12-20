@@ -23,7 +23,8 @@
 // node tools/space-proof/picture-phases.ts <pictures.json> [host.log] prints one phase row per step.
 // PICTURE_SWITCHES=<n> (journeys ending switch,return) keeps alternating return/switch until n subject changes in all
 // (crusade row M1-d: five switches); repeated steps write <system>-<step>-<i>.png. PICTURE_MEMORY=1 records, after each
-// settle and a forced GC, the page's JS heap and DOM counts (CDP Performance.getMetrics) as step.memory.
+// settle and a forced GC, the page's JS heap and DOM counts (CDP Performance.getMetrics) plus Runtime.getHeapUsage
+// (usedSize, totalSize, embedderHeapUsedSize, backingStorageSize = ArrayBuffer stores) as step.memory.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as poll } from "node:timers/promises";
@@ -555,7 +556,11 @@ try {
           .then(() => page.send("Performance.getMetrics"))
           .then(({ metrics }: { metrics: { name: string; value: number }[] }) => Object.fromEntries(metrics
             .filter(m => ["JSHeapUsedSize", "JSHeapTotalSize", "Nodes", "Documents", "JSEventListeners"].includes(m.name))
-            .map(m => [m.name, m.value]))).catch(error => String(error)) : null;
+            .map(m => [m.name, m.value])))
+          // JSHeapUsedSize leaves out ArrayBuffer backing stores, which hold the decoded and prepared scenes;
+          // Runtime.getHeapUsage reports them as backingStorageSize (embedderHeapUsedSize: Blink's own heap).
+          .then(async metrics => ({ ...metrics, ...await page.send("Runtime.getHeapUsage") }))
+          .catch(error => String(error)) : null;
         if (heap) (receipt.steps.at(-1) as Record<string, unknown>).memory = heap;
         receipt.complete = !failure && index === plan.length - 1;
         await writeFile(receiptFile, JSON.stringify(receipt, null, 2));
