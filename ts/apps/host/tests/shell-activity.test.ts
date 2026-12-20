@@ -1,5 +1,6 @@
 import { shellActivity } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
@@ -24,7 +25,13 @@ import { ActivityHistory } from "../src/activity.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { HostFacts } from "../src/host-facts.ts";
-import { mintContext, retireContext, writeTerminalContext } from "../src/page-identity.ts";
+import {
+  mintContext,
+  mintPageLoad,
+  PAGE_LOAD_HEADER,
+  retireContext,
+  writeTerminalContext,
+} from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { activityReader } from "../src/reads/shell-activity.ts";
 import {
@@ -103,6 +110,77 @@ test("the Host uses the live Tray cutoff and checks CLI issuance", async ({ onTe
   expect(retired.status).toBe(403);
   expect(retired.headers.get("x-pe-refusal")).toBe("context.unknown");
   await retired.body?.cancel();
+});
+
+test("a Page reads the activity record through its own door; denied and internal reads stay refused", async ({
+  onTestFinished,
+}) => {
+  const host = await bootSpaceHost({
+    stateRoot: mkdtempSync(join(tmpdir(), "pe-page-activity-")),
+    recordActivity: true,
+    doc: target.key,
+    fence: target.fence,
+    sessions: false,
+    reply: () => null,
+  });
+  const human = mintContext({ kind: "human", via: "local" });
+  onTestFinished(async () => {
+    retireContext(human);
+    await host.close();
+  });
+  const toMs = Date.now();
+  const args = { fromMs: toMs - 10000, toMs };
+  const sample = tray(host.activity!, args.fromMs);
+  const foreground = { ...app, processStartMs: args.fromMs - 1000 };
+  sample(0, foreground);
+  sample(5000, foreground);
+  sample(10000, foreground, 5000);
+  const slug = "activity-reader";
+  const html = "<!doctype html><html><body>reader</body></html>";
+  const published = await host.http(
+    "/actions",
+    {
+      id: randomUUID(),
+      key: "page.publish",
+      target: { kind: "host" },
+      input: { kind: "page", slug, title: slug, html },
+    },
+    human,
+  );
+  expect([200, 202], published.text).toContain(published.status);
+  const load = mintPageLoad(`page:@pages/${slug}`, null, Date.now(), null, false);
+  // What `pe.read(key, request)` sends from a served Page: its own door, its load, an opaque origin.
+  const call = async (key: string, request: unknown) => {
+    const res = await fetch(`${host.baseUrl}/pages/${slug}/call`, {
+      method: "POST",
+      headers: {
+        origin: "null",
+        "content-type": "application/json",
+        [PAGE_LOAD_HEADER]: reveal(load),
+      },
+      body: JSON.stringify({ key, request }),
+    });
+    return { status: res.status, refusal: res.headers.get("x-pe-refusal"), text: await res.text() };
+  };
+  // The read Pea drafts time entries from, answering the read's own value, titles included.
+  const read = await call(shellActivity.key, args);
+  expect(read.status, read.text).toBe(200);
+  expect(shellActivity.data.parse(JSON.parse(read.text))).toMatchObject({
+    ...args,
+    coverage: { trayCutoffMs: toMs - 5000, foregroundMs: 5000, unknownMs: 5000 },
+  });
+  expect(read.text).toContain(title);
+  // Still refused: an operation the Page denylist names, and the internal reads that serve the same
+  // thread pointers and setting tiers, which are not named reads.
+  for (const [key, request] of [
+    ["pointers.list", { thread: "t" }],
+    ["host.resource", { kind: "thread-pointers", thread: "t" }],
+    ["settings.machine", {}],
+  ] as const) {
+    const refused = await call(key, request);
+    expect(refused.status, `${key}: ${refused.text}`).toBe(403);
+    expect(refused.refusal).toBe("grant.context-cannot-hold");
+  }
 });
 
 function tray(history: ActivityHistory, startMs = fromMs) {

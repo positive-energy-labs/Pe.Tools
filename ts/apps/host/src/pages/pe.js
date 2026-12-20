@@ -4,6 +4,7 @@
  *   await pe.target();                                   // the document of this Page's address: { title, kind }, or null
  *   await pe.find("show elements");                      // ranked capabilities and source status
  *   await pe.read("revit.context.summary");              // run a read on the Page's document; the answer is the op's response
+ *   await pe.read("shell.activity", { fromMs, toMs });  // a named Host read, as Pea reads it; the answer is its value
  *   const expectedDocument = await pe.documentAct();    // capture before reading or preparing inputs for this opening
  *   await pe.do("revit.context.show-elements", { elementIds: [1234] }, expectedDocument);
  *   await pe.script("./checks/census.csx", { input: { level: "L2" }, expectedDocument });
@@ -323,16 +324,14 @@
     });
 
   /**
-   * Run a read on the address's document (`/pages/<slug>/call`), or a stateless Host read
-   * (`POST /pe/reads/value` with `{ read, args }`, returning `{ value, seq, deps, ranOn, evaluation }`).
-   * A mutation is refused here by the host; use `pe.do`.
+   * Run a read through this Page's door (`/pages/<slug>/call`): an operation's read on the address's document, or a
+   * named Host read such as `shell.activity`, whose args are `request` and whose answer is its value. A mutation is
+   * refused here by the host; use `pe.do`.
    */
   pe.read = async (key, request = {}, expectedDocument) =>
     json(
       await whenDiscovered(() =>
-        key && typeof key === "object"
-          ? client.response("reads.value", { body: { read: key.read, args: key.args ?? {} } })
-          : client.response("page.call", doorInput({ key, request, expectedDocument })),
+        client.response("page.call", doorInput({ key, request, expectedDocument })),
       ),
     );
 

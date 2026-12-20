@@ -30,7 +30,7 @@ const headerValue = (headers: HeaderBag | undefined, name: string): string | nul
   return (Array.isArray(value) ? value[0] : value) ?? null;
 };
 
-const documentKeyOfArgs = (args: unknown): DocumentKey | null => {
+export const documentKeyOfArgs = (args: unknown): DocumentKey | null => {
   if (typeof args !== "object" || args === null) return null;
   const record = args as Record<string, unknown>;
   const raw = record.target ?? record.document;

@@ -29,3 +29,4 @@ export const servePeRoute: PeCatalog<typeof http>["servePeRoute"] = catalog.serv
 export const peClientScript: PeCatalog<typeof http>["peClientScript"] = catalog.peClientScript;
 export const isPeRouteId: PeCatalog<typeof http>["isPeRouteId"] = catalog.isPeRouteId;
 export const createPeClient: PeCatalog<typeof http>["createPeClient"] = catalog.createPeClient;
+export const namedReads: PeCatalog<typeof http>["namedReads"] = catalog.namedReads;

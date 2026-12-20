@@ -10,7 +10,13 @@ import { pageSeenCodes } from "./page-publication.ts";
 
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { targetHomes } from "@pe/host-internal/target-homes";
-import { matchPeRoute, peClientScript, peRoutes, servePeRoute } from "@pe/product-catalog/catalog";
+import {
+  matchPeRoute,
+  namedReads,
+  peClientScript,
+  peRoutes,
+  servePeRoute,
+} from "@pe/product-catalog/catalog";
 import {
   acquireContentRoots,
   contentHomes,
@@ -35,6 +41,7 @@ import { readFile, realpath } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classicRevit } from "./pages/classic.ts";
+import { documentKeyOfArgs } from "./reads/door.ts";
 
 import { stateDirectory } from "@pe/host-contracts/node/service-identity";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
@@ -359,8 +366,10 @@ type LiveDocument = {
 const CATALOGUE = peRoutes["capabilities.find"].path;
 const capabilityActPath = httpRoutes["capabilities.act"].path;
 const placesPath = httpRoutes["places.get"].path;
+const readsValuePath = peRoutes["reads.value"].path;
 type PageForward =
   | "/call"
+  | typeof readsValuePath
   | typeof capabilityActPath
   | typeof placesPath
   | `${typeof CATALOGUE}?${string}`
@@ -1285,6 +1294,32 @@ export function createPagesHandler(
         if (!body.success)
           return problem(400, "a page call is { key, request?, expectedDocument? }");
         const bare = bareOp(body.data.key);
+        const readOnlyIdentity: RequestIdentityValue = {
+          requestId: identity?.requestId ?? randomUUID(),
+          caller,
+          readOnly: true,
+        };
+        // A named read (`shell.activity`, each product's readings: what Pea reads through
+        // `route:reads.value`) runs as Pea's does, through the reads door as this Page (ADR 0062
+        // rule 3), and answers its value. Unnamed reads stay off: `host.resource`, `settings.machine`
+        // and `pods.author` serve what the denylist refuses (thread pointers, tiers, Pod members).
+        if (namedReads.has(bare) && !isPageDeniedOperation(bare)) {
+          const args = body.data.request ?? {};
+          if (body.data.expectedDocument)
+            return problem(400, `'${bare}' selects its evidence in its request`);
+          const doc = documentOf(caller, documentKeyOfArgs(args), at);
+          if (doc instanceof Response) return doc;
+          const point = request.headers.get(HISTORY_POINT_HEADER);
+          const answer = await cross(
+            request.signal,
+            page,
+            readsValuePath,
+            point ? { [HISTORY_POINT_HEADER]: point } : {},
+            { read: bare, args },
+            readOnlyIdentity,
+          );
+          return answer.ok ? Response.json((await answer.json()).value ?? null) : answer;
+        }
         const decl = operationDeclaration(bare);
         const axes = Agent.commandCatalogAxes[bare as keyof typeof Agent.commandCatalogAxes];
         // A host read that needs nothing (`space.query`) answers from retained evidence, Revit open
@@ -1318,11 +1353,6 @@ export function createPagesHandler(
           if (resolution.kind !== "resolved") return unresolved(at, resolution);
           if (expected && !sameAct(expected, lifetimeOf(resolution))) return stalePageAct(at);
         }
-        const readOnlyIdentity: RequestIdentityValue = {
-          requestId: identity?.requestId ?? randomUUID(),
-          caller,
-          readOnly: true,
-        };
         const response = await cross(
           request.signal,
           page,

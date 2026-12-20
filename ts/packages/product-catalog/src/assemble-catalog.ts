@@ -41,6 +41,8 @@ type HttpReads = Readonly<Record<string, HttpRead>>;
 export type PeCatalog<Extra extends HttpReads = Record<never, never>> = PeApi<Routes & Extra> & {
   peRoutes: { [K in keyof (Routes & Extra)]: (Routes & Extra)[K] & { catalog: CatalogRow } };
   linkedCatalog(): LinkedCatalog<CatalogRow>;
+  /** The reads `reads.value` names in discovery (`shell.activity` and each product's readings). */
+  namedReads: ReadonlySet<string>;
 };
 
 /** What the products add to the catalog. Every table is required, so leaving one out drops no row. */
@@ -62,10 +64,8 @@ export function createPeCatalog<const Extra extends HttpReads>(
     nativeEntry(op, productPolicies[op.key] ?? callPolicies[op.key]);
   if (Object.hasOwn(reads.inputs, shellActivity.key))
     throw Error(`Product cannot declare built-in read '${shellActivity.key}'`);
-  const valueReadInput = namedReadInput({
-    [shellActivity.key]: shellActivity.input,
-    ...reads.inputs,
-  });
+  const namedInputs = { [shellActivity.key]: shellActivity.input, ...reads.inputs };
+  const valueReadInput = namedReadInput(namedInputs);
   const routeAxes = hostRouteAxes(
     [
       ...hostOpCatalog.filter((op) => !local.some((local) => local.key === op.key)).map(opEntry),
@@ -160,7 +160,7 @@ export function createPeCatalog<const Extra extends HttpReads>(
       ]),
     ));
   }
-  return { ...transport, peRoutes, linkedCatalog };
+  return { ...transport, peRoutes, linkedCatalog, namedReads: new Set(Object.keys(namedInputs)) };
 }
 
 function namedReadInput(inputs: Readonly<Record<string, z.ZodType>>) {

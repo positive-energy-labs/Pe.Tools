@@ -183,6 +183,7 @@ export function renderProductAssembly(checkout: string) {
           "peClientScript",
           "isPeRouteId",
           "createPeClient",
+          "namedReads",
         ].map(
           (name) => `export const ${name}: PeCatalog<typeof http>["${name}"] = catalog.${name};`,
         ),
