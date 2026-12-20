@@ -381,7 +381,7 @@ public static partial class SpaceReplay {
             if (el.Run is { } run) return run.Bounds();
             if (el.OrientedBox is { } ob) return ob.Bounds();
             if (el.HostBox is { } hb) return hb;
-            if (el.Outcome == AcquisitionOutcome.Acquired && el.ChunkSha256 is { Length: > 0 } sha
+            if (el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Approximate && el.ChunkSha256 is { Length: > 0 } sha
                 && decodedChunks.TryGetValue(sha, out var decoded) && frames.TryGetValue(src.Placement, out var frame)) {
                 var placed = frame.PlaceRows(decoded.Rows, decoded.Triangles, src.SourceIndex,
                     PlacementPrecision.PackedFloat32, includeCurves: false);
@@ -400,9 +400,11 @@ public static partial class SpaceReplay {
                 || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial,
             SceneContextRepresentation.None =>
                 el.Run is not null || el.OrientedBox is { Frame: SceneBoxFrame.Symbol }
+                || (el.Outcome == AcquisitionOutcome.Approximate && el.ChunkSha256 is { Length: > 0 })
                 || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial,
             _ =>
                 el.Run is not null
+                || (el.Outcome == AcquisitionOutcome.Approximate && el.ChunkSha256 is { Length: > 0 })
                 || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial
         };
 

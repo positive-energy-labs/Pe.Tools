@@ -116,7 +116,7 @@ public static partial class SceneProjector {
         }
 
         Aabb? TryBoxFromChunk(PlacedSourceSnapshot src, PlacedElementRef el) {
-            if (el.Outcome != AcquisitionOutcome.Acquired || el.ChunkSha256 is not { Length: > 0 })
+            if (el.Outcome is not (AcquisitionOutcome.Acquired or AcquisitionOutcome.Approximate) || el.ChunkSha256 is not { Length: > 0 })
                 return null;
             var placed = PlaceElement(src, el);
             if (placed.Rows.Length == 0) return null;
@@ -191,7 +191,7 @@ public static partial class SceneProjector {
                 continue;
             }
 
-            if (el.Outcome == AcquisitionOutcome.Acquired && el.ChunkSha256 is not null) {
+            if (el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Approximate && el.ChunkSha256 is not null) {
                 var placed = PlaceElement(src, el);
                 if (placed.Rows.Length > 0) {
                     if (focusTriCount + placed.Triangles.Length > request.MaxTriangles)
@@ -291,7 +291,12 @@ public static partial class SceneProjector {
             triangles += count;
             extractedElements++;
             extractedTriangles += count;
-            if (!added) acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None));
+            if (!added) {
+                var outOutcome = el.Outcome == AcquisitionOutcome.Approximate ? AcquisitionOutcome.Approximate : AcquisitionOutcome.Acquired;
+                acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, outOutcome, el.Reason));
+                if (outOutcome == AcquisitionOutcome.Approximate)
+                    AddOmission(src.Placement, el.SubjectUniqueId, CoverageReason.Approximate);
+            }
         }
 
         void EmitPrimitive(PlacedSourceSnapshot src, PlacedElementRef el, Aabb bounds, SceneRun? run, SceneOrientedBox? box, bool isFocus) {
@@ -342,7 +347,7 @@ public static partial class SceneProjector {
 
                     Aabb? elBox = el.HostBox;
                     PlacedGeometry? placed = null;
-                    if (!overview && el.Outcome == AcquisitionOutcome.Acquired && el.ChunkSha256 is not null) {
+                    if (!overview && el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Approximate && el.ChunkSha256 is not null) {
                         placed = PlaceElement(src, el);
                         if (elBox is null && placed.Value.Rows.Length > 0) {
                             var b = Aabb.Empty;
@@ -415,7 +420,7 @@ public static partial class SceneProjector {
                     }
                     break;
                 }
-                if (c.Ref.Outcome == AcquisitionOutcome.Acquired && c.Placed is { } placed) {
+                if (c.Ref.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Approximate && c.Placed is { Rows.Length: > 0 } placed) {
                     var offset = 0;
                     foreach (var row in placed.Rows) {
                         var slice = new Triangle3[row.Triangles];
