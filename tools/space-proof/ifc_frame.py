@@ -189,10 +189,10 @@ def compare(capture_path: str, out_path: str, dirs: list[str]) -> int:
             # holding most of 16 captured GUIDs of elements with geometry (Revit-only elements carry GUIDs the file lacks;
             # a clear majority, no tie). Weaker than the hash (another version of the same model shares GUIDs), so the row
             # says how it matched; a moved element shows up as a MISS, never a fit.
-            pool = [e["ifcGuid"].encode() for e in link["elements"] if e["ifcGuid"] and e["box"]]
+            pool = list(dict.fromkeys(e["ifcGuid"].encode() for e in link["elements"] if e["ifcGuid"] and e["box"]))
             guids = pool[::max(1, len(pool) // 16)][:16]
-            hits = sorted(((guid_hits(p, guids), p) for p in candidates), key=lambda h: -h[0])
-            ok = guids and hits[0][0] * 2 > len(guids) and (len(hits) == 1 or hits[1][0] < hits[0][0])
+            hits = sorted(((guid_hits(p, guids), p) for p in candidates), key=lambda h: -h[0]) if len(guids) >= 8 else []
+            ok = bool(hits) and hits[0][0] * 2 > len(guids) and (len(hits) == 1 or hits[1][0] < hits[0][0])
             match, by = ([hits[0][1]] if ok else []), f"guid {hits[0][0]}/{len(guids)}" if hits else "guid"
         entry = {"link": link["name"], "elementCount": link["elementCount"], "withGuid": link["withGuid"],
                  "ifcNewerThanCache": link["ifcNewerThanCache"], "instances": len(link["instances"]),
@@ -222,29 +222,39 @@ def compare(capture_path: str, out_path: str, dirs: list[str]) -> int:
             row["revitBox"], row["ifcBox"] = e["box"], box
             row["faceDeviationFt"] = deviation(box, e["box"])
             row["kernelVsExactFt"] = deviation(box, kernel) if kernel else None
-        exact = [r for r in rows if "faceDeviationFt" in r]
+        # Eligible: exactly faceted on both sides and cross-checked by the kernel (an unverified IFC box never counts).
+        exact = [r for r in rows if "faceDeviationFt" in r and r["kernelVsExactFt"] is not None]
         lo, hi = np.array(link["extents"][:3]), np.array(link["extents"][3:])
-        chosen = []
-        for c in range(8):  # two nearest distinct exactly-faceted products per far corner of the link
+        chosen, seen, covered = [], set(), set()
+        for c in range(8):  # two nearest products picked FOR this far corner, one IFC product (GUID) counted once
             sel = [(c >> k) & 1 for k in range(3)]
             corner = np.where(sel, hi, lo)
-            near = sorted((r for r in exact if r not in chosen),
+            near = sorted((r for r in exact if c in r["corners"] and r["ifcGuid"] not in seen),
                           key=lambda r: np.linalg.norm(np.where(sel, r["revitBox"][3:], r["revitBox"][:3]) - corner))
-            chosen.extend(near[:2])
+            taken = 0
+            for r in near:
+                if taken == 2: break
+                if r["ifcGuid"] in seen: continue
+                chosen.append(r); seen.add(r["ifcGuid"]); covered.add(c); taken += 1
         worst = max((abs(d) for r in chosen for d in r["faceDeviationFt"]), default=None)
-        kernel_worst = max((abs(d) for r in chosen if r["kernelVsExactFt"] for d in r["kernelVsExactFt"]), default=None)
+        kernel_worst = max((abs(d) for r in chosen for d in r["kernelVsExactFt"]), default=None)
         offsets = np.array([r["faceDeviationFt"] for r in chosen]) if chosen else None
+        # PASS needs >= 8 distinct IFC products spread over >= 6 of the 8 far corners, every face within tolerance,
+        # and the kernel agreeing with the entity-graph box within tolerance.
+        verdict = ("TOO FEW" if len(seen) < 8 or len(covered) < 6 else "MISS" if worst > TOL_FT else
+                   "KERNEL DISAGREES" if kernel_worst > TOL_FT else "PASS")
         entry.update({
             "candidates": len(rows), "exactlyFaceted": len(exact), "compared": len(chosen),
+            "uniqueGuids": len(seen), "cornersCovered": sorted(covered),
             "worstFaceDeviationFt": worst, "worstKernelVsExactFt": kernel_worst,
             "meanFaceDeviationFt": offsets.mean(0).round(6).tolist() if offsets is not None else None,
-            "verdict": ("PASS" if len(chosen) >= 8 and worst <= TOL_FT else
-                        "TOO FEW" if len(chosen) < 8 else "MISS"),
+            "verdict": verdict,
             "compared_rows": chosen, "other_rows": [r for r in rows if r not in chosen],
         })
     Path(out_path).write_text(json.dumps(report, indent=1), encoding="utf-8")
     for e in report["links"]:
-        print(f"{e['link'][:40]:40} {e.get('matchedFile')} compared={e.get('compared')} worst={e.get('worstFaceDeviationFt')} "
+        print(f"{e['link'][:40]:40} {e.get('matchedFile')} compared={e.get('compared')} guids={e.get('uniqueGuids')} "
+              f"corners={len(e.get('cornersCovered') or [])} worst={e.get('worstFaceDeviationFt')} "
               f"kernel={e.get('worstKernelVsExactFt')} {e['verdict']}")
     return 0
 
