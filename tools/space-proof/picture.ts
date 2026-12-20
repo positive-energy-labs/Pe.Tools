@@ -21,6 +21,9 @@
 // `scene.work` and the page's scene:* marks and Resource Timing in the receipt (step.phases). PICTURE_TRACE=1 (needs
 // PHASES) also writes <system>-<step>.trace.json; the V8 sampler slows the page, so never trace a timing run.
 // node tools/space-proof/picture-phases.ts <pictures.json> [host.log] prints one phase row per step.
+// PICTURE_SWITCHES=<n> (journeys ending switch,return) keeps alternating return/switch until n subject changes in all
+// (crusade row M1-d: five switches); repeated steps write <system>-<step>-<i>.png. PICTURE_MEMORY=1 records, after each
+// settle and a forced GC, the page's JS heap and DOM counts (CDP Performance.getMetrics) as step.memory.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as poll } from "node:timers/promises";
@@ -83,10 +86,17 @@ if (!Number.isFinite(timeout) || timeout <= 0) throw Error("Invalid PICTURE_TIME
 const witness = process.env.PICTURE_WITNESS ? Number(process.env.PICTURE_WITNESS) : null;
 if (witness !== null && !(Number.isSafeInteger(witness) && witness > 0)) throw Error("Invalid PICTURE_WITNESS");
 const phases = process.env.PICTURE_PHASES === "1", trace = process.env.PICTURE_TRACE === "1";
+const memory = process.env.PICTURE_MEMORY === "1";
+const switches = process.env.PICTURE_SWITCHES ? Number(process.env.PICTURE_SWITCHES) : null;
+if (switches !== null && !(Number.isSafeInteger(switches) && switches >= 2 && steps.at(-1) === "return"))
+  throw Error("PICTURE_SWITCHES needs an integer >= 2 and a journey ending switch,return");
+// The validated subset, then alternating return/switch until `switches` subject changes (switch and return each count).
+const plan = switches === null ? steps : [...steps, ...Array.from({ length: Math.max(0, switches - 2) },
+  (_, i) => i % 2 === 0 ? "switch" : "return")];
 if (trace && !phases) throw Error("PICTURE_TRACE=1 needs PICTURE_PHASES=1");
 // Without PICTURE_PHASES the receipt keeps its earlier shape, so its timings compare with earlier runs.
 const receipt = { workload, url, commit: run?.commit, witness, startedUtc: new Date().toISOString(), complete: false,
-  ...(phases ? { phases: { trace } } : {}), steps: [] as unknown[] };
+  ...(phases ? { phases: { trace } } : {}), ...(switches !== null ? { plan } : {}), steps: [] as unknown[] };
 await mkdir(out, { recursive: true });
 
 // apps/web/src/routes/duct-systems.tsx:44,208,255 + packages/ui/src/pane/pane.tsx:32,88.
@@ -468,7 +478,8 @@ try {
   let name = system, mode = "overview", radius: number = RADIUS.first;
   let last: ReturnType<typeof observe> | null = null;
   try {
-    for (const step of steps) {
+    if (memory) await page.send("Performance.enable");
+    for (const [index, step] of plan.entries()) {
       // What the previous step's picture did after it settled (its post-settle tail).
       if (previous) previous.tail = await drain();
       const start = performance.now(), from = net.calls.length;
@@ -482,7 +493,7 @@ try {
         mode = "overview";
         radius = RADIUS.first;
       }
-      const file = resolve(out, `${stem}-${step}.png`);
+      const file = resolve(out, index < steps.length ? `${stem}-${step}.png` : `${stem}-${step}-${index}.png`);
       let action: unknown, failure: string | undefined, settledMs: number | undefined, stable = "", frame = 0;
       try {
         if (traceFile) await page.sendRaw("Tracing.start", { transferMode: "ReturnAsStream", traceConfig: { includedCategories:
@@ -540,7 +551,13 @@ try {
         receipt.steps.push({ name: step, system: name, action: action ?? step, ms, settledMs, file: failure ? null : file, failure,
           last, proof: net.proof(name, mode, radius), network, ...(step === "pick" ? { subject: net.subject(hit) } : {}),
           ...(stepPhases ? { phases: stepPhases } : {}) });
-        receipt.complete = !failure && step === steps.at(-1);
+        const heap = memory && !failure ? await page.send("HeapProfiler.collectGarbage")
+          .then(() => page.send("Performance.getMetrics"))
+          .then(({ metrics }: { metrics: { name: string; value: number }[] }) => Object.fromEntries(metrics
+            .filter(m => ["JSHeapUsedSize", "JSHeapTotalSize", "Nodes", "Documents", "JSEventListeners"].includes(m.name))
+            .map(m => [m.name, m.value]))).catch(error => String(error)) : null;
+        if (heap) (receipt.steps.at(-1) as Record<string, unknown>).memory = heap;
+        receipt.complete = !failure && index === plan.length - 1;
         await writeFile(receiptFile, JSON.stringify(receipt, null, 2));
         console.log(`${name} ${step} ${failure ? "FAILED" : file} (${ms} ms, ${network.count} requests, ${network.duplicates.length} possible repeats)`);
       }
