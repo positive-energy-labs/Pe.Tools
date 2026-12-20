@@ -70,11 +70,11 @@ import { resolveSessionInRoster } from "./session-inventory.ts";
 
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
-const PAGE_DENIED_PREFIXES = ["aps.auth.", "pointers.", "settings.tiers.", "pod.member."];
-
-/** Single Page operation denylist shared across `/pages/:slug/call`, `/call`, and Host Do. */
-export const isPageDeniedOperation = (key: string): boolean =>
-  key === "host.shell.open" || PAGE_DENIED_PREFIXES.some((p) => key.startsWith(p));
+/**
+ * The one operation a Page may not run, at `/call` and at Host Do: the Autodesk access token (owner,
+ * 2026-12-20). No other operation is withheld from a Page by name.
+ */
+export const pageMayNotRun = (key: string): boolean => key === "aps.auth.token";
 
 export const actRefusal = (
   code: string,
@@ -318,10 +318,10 @@ export async function actCapability(
       "capability.unavailable",
       `Revit command '${key}' is unavailable to this caller.`,
     );
-  if (kind === "op" && caller.kind === "page" && isPageDeniedOperation(operation))
+  if (kind === "op" && caller.kind === "page" && pageMayNotRun(operation))
     return refuseUnsent(
       "grant.context-cannot-hold",
-      `Refused at capabilities.act: a Page cannot invoke '${operation}'.`,
+      `Refused at capabilities.act: a Page cannot obtain the Autodesk token ('${operation}').`,
     );
 
   const settle = (row: ActionReceipt) =>

@@ -81,7 +81,7 @@ import { HttpRouter, HttpServerResponse as Response, type HttpServerRequest } fr
 import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
 import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";
-import { isPageDeniedOperation } from "./capability-act.ts";
+import { pageMayNotRun } from "./capability-act.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { cloudVersionDownloader } from "./cloud-version.ts";
 import {
@@ -600,11 +600,11 @@ const runReadOperation = (
     if (key.startsWith("pod.") && !isAnyOperationKey(key))
       return yield* refuse("permission.undeclared", 403, `Pod query has no admitted route: ${key}`);
     yield* Effect.try({ try: () => admitAnonymousCall(caller, key), catch: (error) => error });
-    if (caller.kind === "page" && isPageDeniedOperation(key))
+    if (caller.kind === "page" && pageMayNotRun(key))
       return yield* refuse(
         "grant.context-cannot-hold",
         403,
-        `Pages cannot invoke '${key}' through /call.`,
+        `A Page cannot obtain the Autodesk token ('${key}').`,
       );
     if (Object.hasOwn(productLocal, key)) {
       const localOp = productLocal[key]!;
@@ -906,7 +906,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     "pointers.point": (localInput, _scope, identity) =>
       Effect.gen(function* () {
         const input = yield* decodeRequest("pointers.point", localInput);
-        return composition.pointers.point(pointerThread(identity.caller, undefined), input);
+        return composition.pointers.point(pointerThread(identity.caller, input.thread), input);
       }),
     "pointers.dismiss": (localInput, _scope, identity) =>
       Effect.gen(function* () {

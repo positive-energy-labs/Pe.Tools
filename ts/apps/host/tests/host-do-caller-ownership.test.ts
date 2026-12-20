@@ -13,8 +13,8 @@ import {
  * Zero-mock live-integrity falsifiers for `w1-b1-caller-host-owns-do`:
  * 1. Trap 1: Admitted mutations run 100% in-process with ZERO loopback HTTP, ZERO `/ops` /
  *    `revit.commands.list` fetches, and ZERO `content.read`/`build` catalog enrichment.
- * 2. Trap 3: Single Page denylist (`host.shell.open`, `aps.auth.*`, `pointers.*`,
- *    `settings.tiers.*`, `pod.member.*`) is enforced on `act` reads too; `page.call` stays read-only.
+ * 2. Trap 3: A Page cannot obtain the Autodesk token (`aps.auth.token`) at any door; the other
+ *    operations it once could not run answer through its door; `page.call` stays read-only.
  * 3. Trap 4 (P-107): Read-only external MCP clients whose label is NOT `"t3-client"` (and T3
  *    client turns) fail closed on `pe_do` mutations while still answering `pe_read`.
  * 4. Trap 5: Pea Stop preserves `runRef` across in-process Host Do for BOTH `op:scripting.execute`
@@ -588,7 +588,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     }
   });
 
-  test("Trap 3: single Page denylist is enforced on act reads too, while page.call refuses mutations", async () => {
+  test("Trap 3: a Page cannot obtain the Autodesk token at any door, runs other ops, and page.call refuses mutations", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
     const humanCtx = mintContext({ kind: "human", via: "local" });
@@ -607,8 +607,8 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           target: { kind: "host" },
           input: {
             kind: "page",
-            slug: "denylist-witness",
-            title: "Denylist Witness",
+            slug: "door-witness",
+            title: "Door Witness",
             html: "<!doctype html><html><body>ok</body></html>",
           },
         }),
@@ -618,7 +618,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       expect(pubReceipt.state).toBe("succeeded");
 
       const pageLoadToken = mintPageLoad(
-        "page:@pages/denylist-witness",
+        "page:@pages/door-witness",
         DOC_KEY,
         Date.now(),
         null,
@@ -630,53 +630,60 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         [PAGE_LOAD_HEADER]: reveal(pageLoadToken),
       };
 
-      const deniedOps = [
-        "op:host.shell.open",
-        "op:aps.auth.status",
-        "op:aps.auth.token",
-        "op:pointers.list",
-        "op:settings.tiers.read",
-        "op:pod.member.read",
-      ] as const;
-      for (const opKey of deniedOps) {
-        // 1. Refused through /pages/:slug/act
-        const pageActRes = await rawHttp(
-          `${host.baseUrl}/pages/denylist-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
-          {
-            method: "POST",
-            headers: pageHeaders,
-            body: JSON.stringify({ key: opKey, input: {} }),
-          },
-        );
-        expect(pageActRes.status, `${opKey} via /pages/act`).toBe(403);
-        expect(pageActRes.text).toContain("grant.context-cannot-hold");
-
-        // 2. Also refused at Host Do directly (HTTP door refuses opaque-origin direct /pe/do with 403,
-        //    AND actCapability itself refuses Page callers with grant.context-cannot-hold).
-        const directDoRes = await rawHttp(`${host.baseUrl}/pe/do`, {
+      // The one operation a Page cannot run (owner, 2026-12-20), refused at each door it could reach.
+      const tokenKey = "op:aps.auth.token";
+      // 1. Refused through /pages/:slug/act
+      const pageActRes = await rawHttp(
+        `${host.baseUrl}/pages/door-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
+        {
           method: "POST",
           headers: pageHeaders,
-          body: JSON.stringify({ key: opKey, target: { kind: "host" }, input: {} }),
-        });
-        expect(directDoRes.status, `${opKey} via /pe/do`).toBe(403);
-        const directAct = await actCapability(
-          { key: opKey, target: { kind: "host" }, input: {} },
-          {
-            requestId: randomUUID(),
-            caller: { kind: "page", page: "page:@pages/denylist-witness" },
-            readOnly: false,
-          },
-          {} as CapabilityActPorts,
+          body: JSON.stringify({ key: tokenKey, input: {} }),
+        },
+      );
+      // Host Do answers the refusal as its outcome, as it answers every Page act.
+      expect(pageActRes.status, `${tokenKey} via /pages/act`).toBe(200);
+      expect(JSON.parse(pageActRes.text), pageActRes.text).toMatchObject({
+        kind: "refused",
+        code: "grant.context-cannot-hold",
+      });
+      // 2. Also refused at Host Do directly (HTTP door refuses opaque-origin direct /pe/do with 403,
+      //    AND actCapability itself refuses Page callers with grant.context-cannot-hold).
+      const directDoRes = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: pageHeaders,
+        body: JSON.stringify({ key: tokenKey, target: { kind: "host" }, input: {} }),
+      });
+      expect(directDoRes.status, `${tokenKey} via /pe/do`).toBe(403);
+      const directAct = await actCapability(
+        { key: tokenKey, target: { kind: "host" }, input: {} },
+        {
+          requestId: randomUUID(),
+          caller: { kind: "page", page: "page:@pages/door-witness" },
+          readOnly: false,
+        },
+        {} as CapabilityActPorts,
+      );
+      expect(directAct.kind, `${tokenKey} via actCapability`).toBe("refused");
+      if (directAct.kind === "refused")
+        expect(directAct.code, `${tokenKey} via actCapability`).toBe("grant.context-cannot-hold");
+
+      // 2b. Reads the Page door once refused now answer through it.
+      for (const [opKey, input] of [
+        ["op:pointers.list", { thread: "t" }],
+        ["op:settings.tiers.read", { owner: "toolbar" }],
+      ] as const) {
+        const res = await rawHttp(
+          `${host.baseUrl}/pages/door-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
+          { method: "POST", headers: pageHeaders, body: JSON.stringify({ key: opKey, input }) },
         );
-        expect(directAct.kind, `${opKey} via actCapability`).toBe("refused");
-        if (directAct.kind === "refused") {
-          expect(directAct.code, `${opKey} via actCapability`).toBe("grant.context-cannot-hold");
-        }
+        expect(res.status, `${opKey}: ${res.text}`).toBe(200);
+        expect((JSON.parse(res.text) as CapabilityActOutcome).kind, opKey).toBe("executed");
       }
 
       // 3. Allowed documentless read (op:host.status) succeeds through /pages/:slug/act on a document-bound Page.
       const statusActRes = await rawHttp(
-        `${host.baseUrl}/pages/denylist-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
+        `${host.baseUrl}/pages/door-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
         {
           method: "POST",
           headers: pageHeaders,
@@ -689,7 +696,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
 
       // 4. Raw mutation sent to read-only /pages/:slug/call is refused 403.
       const callMutRes = await rawHttp(
-        `${host.baseUrl}/pages/denylist-witness/call?target=${encodeURIComponent(DOC_KEY)}`,
+        `${host.baseUrl}/pages/door-witness/call?target=${encodeURIComponent(DOC_KEY)}`,
         {
           method: "POST",
           headers: pageHeaders,

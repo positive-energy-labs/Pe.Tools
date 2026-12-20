@@ -112,7 +112,7 @@ test("the Host uses the live Tray cutoff and checks CLI issuance", async ({ onTe
   await retired.body?.cancel();
 });
 
-test("a Page reads the activity record through its own door; denied and internal reads stay refused", async ({
+test("a Page reads the activity record and every Host read Pea reads; the Autodesk token stays refused", async ({
   onTestFinished,
 }) => {
   const host = await bootSpaceHost({
@@ -170,17 +170,14 @@ test("a Page reads the activity record through its own door; denied and internal
     coverage: { trayCutoffMs: toMs - 5000, foregroundMs: 5000, unknownMs: 5000 },
   });
   expect(read.text).toContain(title);
-  // Still refused: an operation the Page denylist names, and the internal reads that serve the same
-  // thread pointers and setting tiers, which are not named reads.
-  for (const [key, request] of [
-    ["pointers.list", { thread: "t" }],
-    ["host.resource", { kind: "thread-pointers", thread: "t" }],
-    ["settings.machine", {}],
-  ] as const) {
-    const refused = await call(key, request);
-    expect(refused.status, `${key}: ${refused.text}`).toBe(403);
-    expect(refused.refusal).toBe("grant.context-cannot-hold");
-  }
+  // A Host read no product names answers too, as it does for Pea (owner, 2026-12-20).
+  const pointers = await call("host.resource", { kind: "thread-pointers", thread: "t" });
+  expect(pointers.status, pointers.text).toBe(200);
+  expect(JSON.parse(pointers.text)).toMatchObject({ threadId: "t", pointers: [] });
+  // The one refusal left: a Page never gets the Autodesk token.
+  const token = await call("aps.auth.token", {});
+  expect(token.status, token.text).toBe(403);
+  expect(token.refusal).toBe("grant.context-cannot-hold");
 });
 
 function tray(history: ActivityHistory, startMs = fromMs) {

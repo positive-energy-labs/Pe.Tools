@@ -13,8 +13,8 @@ import { readFeedUntil } from "./feed-test.ts";
 /**
  * Zero-mock Stage S2 Grand Cutover Round 2 product-surface drives and mutant witnesses (`P-062`..`P-072`):
  * - Drive 1 (Page security & Single Door Authority — P-062, kills H1, H4, H5):
- *   Page calling `host.shell.open`, `settings.tiers.write`, `pod.member.write`, `aps.auth.status`,
- *   `pointers.list` via live `/pages/:slug/call` -> 403; `/host/update` & `/host/update/automatic`
+ *   Page calling the mutations `host.shell.open`, `settings.tiers.write`, `pod.member.write`, or the
+ *   Autodesk token `aps.auth.token`, via live `/pages/:slug/call` -> 403; `/host/update` & `/host/update/automatic`
  *   owner-only; page `export`/`text`/`events` non-anonymous/non-readOnly/human; service token
  *   strictly `/admin/shutdown` & `/admin/window`; read-only `client` never writable (H5) and page
  *   door forward preserves `readOnly` (H4); `/call` refuses mutations and `/actions` requires Writer (H1).
@@ -431,7 +431,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       mkdirSync(pagesDir, { recursive: true });
       writeFileSync(join(pagesDir, "index.html"), "<!doctype html><h1>sec-test</h1>");
 
-      // 1a. Page door calling host-local writes / sensitive ops -> ALL REFUSED 403!
+      // 1a. Page read door calling host-local writes, or the Autodesk token -> ALL REFUSED 403!
       const ownerPageLoad = mintPageLoad("page:@pages/sec-test", null, undefined, undefined, false);
       const pageHeaders = {
         origin: OPAQUE_ORIGIN,
@@ -442,8 +442,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         "host.shell.open",
         "settings.tiers.write",
         "pod.member.write",
-        "aps.auth.status",
-        "pointers.list",
+        "aps.auth.token",
       ]) {
         const res = await fetch(`${booted.baseUrl}/pages/sec-test/call`, {
           method: "POST",
@@ -492,7 +491,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect(roAction.status).toBe(403);
 
-      // 1d. H4: Read-only client Page load calling `/pages/sec-test/act` forwards readOnly=true -> REFUSED 403!
+      // 1d. H4: Read-only client Page load calling `/pages/sec-test/act` forwards readOnly=true -> REFUSED!
       const clientPageLoad = mintPageLoad("page:@pages/sec-test", null, undefined, undefined, true);
       const clientPageAct = await fetch(`${booted.baseUrl}/pages/sec-test/act`, {
         method: "POST",
@@ -512,7 +511,8 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           },
         }),
       });
-      expect(clientPageAct.status).toBe(403);
+      // Host Do answers the read-only refusal as its outcome.
+      expect(await clientPageAct.json()).toMatchObject({ kind: "refused", code: "auth.read-only" });
 
       // 1e. H5: Read-only client browser navigation mints NO cookie AND even presenting an owner
       // browser cookie as `role: "client"` stays read-only (403 on write)!

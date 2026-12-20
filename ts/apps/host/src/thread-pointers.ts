@@ -43,10 +43,10 @@ export function threadPointerPort() {
   } satisfies ThreadPointers & { bind(threads: ThreadPointers): void };
 }
 
-/** Pea points in its own thread only; a person names the thread they are looking at. */
+/** Pea points in its own thread only; a person or a Page names the thread it means. */
 export function pointerThread(caller: Caller, named: string | undefined): string {
   if (caller.kind === "pea") return caller.thread;
-  if (caller.kind === "human" && named) return named;
+  if ((caller.kind === "human" || caller.kind === "page") && named) return named;
   throw Error("Pointers belong to a thread: name it, or call from Pea's thread.");
 }
 

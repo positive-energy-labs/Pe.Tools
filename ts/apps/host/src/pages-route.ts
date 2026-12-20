@@ -1,7 +1,7 @@
 import * as Agent from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
 import type { Refusal } from "@pe/host-internal/refused";
-import { isPageDeniedOperation, resolveOperationIntent } from "./capability-act.ts";
+import { resolveOperationIntent } from "./capability-act.ts";
 import { isTsOnlyOperationKey } from "@pe/product-catalog/operations";
 import { HISTORY_POINT_HEADER } from "@pe/host-core/selection";
 import { operationDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
@@ -10,13 +10,7 @@ import { pageSeenCodes } from "./page-publication.ts";
 
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { targetHomes } from "@pe/host-internal/target-homes";
-import {
-  matchPeRoute,
-  namedReads,
-  peClientScript,
-  peRoutes,
-  servePeRoute,
-} from "@pe/product-catalog/catalog";
+import { matchPeRoute, peClientScript, peRoutes, servePeRoute } from "@pe/product-catalog/catalog";
 import {
   acquireContentRoots,
   contentHomes,
@@ -1299,11 +1293,12 @@ export function createPagesHandler(
           caller,
           readOnly: true,
         };
-        // A named read (`shell.activity`, each product's readings: what Pea reads through
-        // `route:reads.value`) runs as Pea's does, through the reads door as this Page (ADR 0062
-        // rule 3), and answers its value. Unnamed reads stay off: `host.resource`, `settings.machine`
-        // and `pods.author` serve what the denylist refuses (thread pointers, tiers, Pod members).
-        if (namedReads.has(bare) && !isPageDeniedOperation(bare)) {
+        const decl = operationDeclaration(bare);
+        const intent = resolveOperationIntent(bare);
+        // A key that names no operation is a Host read (`shell.activity`, `settings.machine`, each
+        // product's readings): it runs as Pea's `route:reads.value` does, through the reads door as
+        // this Page (ADR 0062 rule 3), and answers its value. No Host read returns a credential.
+        if (!decl && !intent) {
           const args = body.data.request ?? {};
           if (body.data.expectedDocument)
             return problem(400, `'${bare}' selects its evidence in its request`);
@@ -1320,18 +1315,14 @@ export function createPagesHandler(
           );
           return answer.ok ? Response.json((await answer.json()).value ?? null) : answer;
         }
-        const decl = operationDeclaration(bare);
         const axes = Agent.commandCatalogAxes[bare as keyof typeof Agent.commandCatalogAxes];
         // A host read that needs nothing (`space.query`) answers from retained evidence, Revit open
         // or closed; from a Page it never acquires (`/call` runs a Page's Space ask dated only).
-        // `/act` already admits the same reads to a Page under the same denylist, so this door
-        // widens nothing; it only lets `pe.read` reach them as Pea's `/call` does.
-        const intent = resolveOperationIntent(bare);
         const hostRead =
           isTsOnlyOperationKey(bare) && intent?.door === "call" && intent.needs === "nothing";
         const nativeRead =
           !!decl && !!axes && (axes.effect === "Read" || axes.effect === "TransactRead");
-        if ((!hostRead && !nativeRead) || isPageDeniedOperation(bare)) {
+        if (!hostRead && !nativeRead) {
           return refused({
             code: "grant.context-cannot-hold",
             door: at,
@@ -1401,12 +1392,6 @@ export function createPagesHandler(
       const kind = Agent.doCapabilityKindOf(doKey);
       if (!kind) return problem(400, "Expected a canonical Do key");
       const opKey = kind === "op" ? doKey.slice(3) : undefined;
-      if (opKey && isPageDeniedOperation(opKey))
-        return refused({
-          code: "grant.context-cannot-hold",
-          door: at,
-          reason: `Refused at ${at}: a Page cannot invoke '${opKey}'.`,
-        });
       const intent = opKey ? resolveOperationIntent(opKey) : undefined;
       const isRead = intent !== undefined && !intent.mutates && intent.door !== "cancel";
       const opens = kind === "tool" || kind === "page";

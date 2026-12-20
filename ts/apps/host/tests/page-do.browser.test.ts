@@ -14,8 +14,8 @@ import {
  *      settles `succeeded`, and dispatches to Revit.
  *   2. `<pe-do>` op queries (`op:revit.context.summary` + `op:host.status`) send **1 `page.act`
  *      and 0 `page.call`** each and answer with live data.
- *   3. Denied op (`op:aps.auth.status`) is refused on `<pe-do>` AND refused (`grant.context-cannot-hold`)
- *      when invoked through `pe.do("op:aps.auth.status")` (`page.act`), with 0 `page.call`.
+ *   3. The Autodesk token (`op:aps.auth.token`) is refused on `<pe-do>` AND refused (`grant.context-cannot-hold`)
+ *      when invoked through `pe.do("op:aps.auth.token")` (`page.act`), with 0 `page.call`.
  *   4. Raw mutation sent to read-only `pe.call("scripting.execute", ...)` is refused with 403.
  */
 import { NodeHttpServer } from "@effect/platform-node";
@@ -100,7 +100,7 @@ const PAGE_HTML = `<!doctype html>
     <pe-do id="do-mutate" key="op:scripting.execute" input='{"scriptContent":"WriteLine(\\"browser-ok\\");","permissionMode":"WriteTransaction"}'>Run Script</pe-do>
     <pe-do id="do-doc-query" key="op:revit.context.summary">Summary</pe-do>
     <pe-do id="do-host-query" key="op:host.status">Host Status</pe-do>
-    <pe-do id="do-denied" key="op:aps.auth.status">APS Auth</pe-do>
+    <pe-do id="do-denied" key="op:aps.auth.token">APS Token</pe-do>
     <script>
       const events = [];
       window.addEventListener("pe-do", (event) => {
@@ -129,7 +129,7 @@ const PAGE_HTML = `<!doctype html>
             payload = { clicked: selector };
           } else if (action === "probeDeniedAct") {
             try {
-              const result = await window.pe.do("op:aps.auth.status", {});
+              const result = await window.pe.do("op:aps.auth.token", {});
               payload = { ok: true, result };
             } catch (error) {
               payload = { ok: false, message: error?.message ?? String(error), refusal: error?.refusal ?? null };
@@ -552,7 +552,7 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
       expect(countDoor("/act")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 4. Click <pe-do id="do-denied" key="op:aps.auth.status"> -> 1 page.act, 0 page.call, refused!
+      // 4. Click <pe-do id="do-denied" key="op:aps.auth.token"> -> 1 page.act, 0 page.call, refused!
       wireRequests.length = 0;
       await askPage("click", "#do-denied");
       await expect
@@ -572,14 +572,12 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
         )
         .toMatchObject({
           state: "refused",
-          error: expect.stringMatching(
-            /aps\.auth\.status|cannot invoke|grant\.context-cannot-hold/i,
-          ),
+          error: expect.stringMatching(/Autodesk token/),
         });
       expect(countDoor("/act")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 4b. Also invoke `pe.do("op:aps.auth.status")` directly -> 1 page.act, 0 page.call, refused!
+      // 4b. Also invoke `pe.do("op:aps.auth.token")` directly -> 1 page.act, 0 page.call, refused!
       wireRequests.length = 0;
       const deniedAct = await askPage<{
         ok: boolean;
@@ -587,9 +585,7 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
         refusal?: { code?: string } | null;
       }>("probeDeniedAct");
       expect(deniedAct.ok).toBe(false);
-      expect(deniedAct.message).toMatch(
-        /aps\.auth\.status|cannot invoke|grant\.context-cannot-hold/i,
-      );
+      expect(deniedAct.message).toMatch(/Autodesk token/);
       expect(countDoor("/act")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
