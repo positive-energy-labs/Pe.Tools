@@ -21,7 +21,13 @@ type Wire = {
   request?: { method: string; url: string; postData?: string; headers: Record<string, string> };
   response?: { status: number; mimeType: string; headers?: Record<string, string>; timing?: Record<string, number> }; errorText?: string;
   dataLength?: number; encodedDataLength?: number; timestamp?: number; wallTime?: number;
+  eventName?: string; eventId?: string; data?: string;
 };
+/** One server-sent event the page received (Network.eventSourceMessageReceived): the feed's `fact`, `gap` and `ping`
+ * events, so a receipt shows what arrived on an open stream (crusade D1-ABORT: which event made the page re-read).
+ * `t` is CDP's monotonic seconds, the same clock as a call's `cdp.sent`/`finished`; `afterCall` is calls.length then, so a
+ * step's slice also holds events that arrived after the previous step's last request (read `t` against the calls). */
+type StreamEvent = { requestId: string; event: string; id?: string; data: string; t?: number; ms: number; afterCall: number };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const scene = "revit.detail.space-scene";
 const sceneQuery = "space.query";
@@ -74,6 +80,7 @@ async function psc1Metadata(url: string, headers: Record<string, string>) {
 // gates quiescence. A long-lived feed is reported in flight, never awaited.
 export function record(page: BrowserPage, target: string, phases = false) {
   const calls: Call[] = [];
+  const streamEvents: StreamEvent[] = [];
   const active = new Map<string, Call>();
   const ids = new Map<Call, ReadonlySet<number>>();
   const uids = new Map<Call, ReadonlySet<string>>();
@@ -134,6 +141,11 @@ export function record(page: BrowserPage, target: string, phases = false) {
   const stop = page.subscribe(({ method, params }) => {
     const p = params as Wire;
     const { requestId, request: r } = p;
+    if (method === "Network.eventSourceMessageReceived") {
+      streamEvents.push({ requestId, event: p.eventName ?? "message", ...(p.eventId ? { id: p.eventId } : {}),
+        data: (p.data ?? "").slice(0, 2000), t: p.timestamp, ms: elapsed(), afterCall: calls.length });
+      return;
+    }
     if (method === "Network.requestWillBeSent" && r && /^https?:/.test(r.url)) {
       const previous = active.get(requestId);
       if (previous) Object.assign(previous, { endMs: elapsed() });
@@ -251,7 +263,8 @@ export function record(page: BrowserPage, target: string, phases = false) {
     const scenes = picture.filter(c => c.operation === "artifact" && c.sources).map(c => ({ requestId: c.requestId,
       artifact: new URL(c.url).pathname.split("/").at(-2), sources: c.sources, evidenceSources: c.evidenceSources }));
     return { count: requests.length, pictureCount: picture.length, nativeCaptures, sceneQueries, sceneRecaptures,
-      artifactRefetches, ductsRereads, aborted, scenes, duplicates, inFlight: [...active.keys()], requests };
+      artifactRefetches, ductsRereads, aborted, scenes, duplicates, inFlight: [...active.keys()], requests,
+      streamEvents: streamEvents.filter(e => e.afterCall >= from) };
   }
   /** The latest artifact's rows for these host element ids: handle, representation and host-internal-ft bounds. */
   function subject(hit: readonly number[]) {
