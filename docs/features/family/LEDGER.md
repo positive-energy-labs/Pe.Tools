@@ -4,6 +4,11 @@ Recentered 2026-09-08 from the operator stories, source history, and native test
 
 ## Decided
 
+- 2026-12-20, portable families (owner), build for new placements. Existing projects show use, adaptations and pain. A loaded family can stand in for an unrelated product and its values can be wrong. Replacement is an optional diagnostic. Preserve custom PE grilles and plumbing fixtures even where simple geometry understates their value.
+- 2026-12-20, owner, retain deliberate PE electrical conventions including the MCA calculation and no watts. Verify what each source value means separately. Prefer types for fixed dimensions and linked model selections, instances for field or design choices. Split unwieldy type lists before making designers transcribe model numbers.
+- 2026-12-20, owner, simple coordination solids are sufficient. Exact occupied space, connections, parameters and task-specific clearance volumes across every supported type are essential in tight rooms. Revisit prior expedient estimates and full-face simplifications. See [field evidence](PORTABLE-FAMILY-EVIDENCE.md).
+- 2026-12-20, owner, measure recurring placed use over the last two years by discipline after eligibility and identity checks. Develop through Pea in Revit 2025 and 2026, require 2023–2026 proof for portability. Defer family UI work.
+
 - 2026-12-08 (one-surface-20261208), fixed `D-FF-READY` by holding Read families while scope saves and binding `takenAt` without overwriting cell edits made during the read.
 - 2026-12-08 (one-surface-20261208), fixed `D-FF-PLAN` by removing the custom request ID `<actionId>:prepare:<hex>`. `Pe.Revit.Bridge` rejected the colons with `op.request-id-unusable`, and `followSdkOp` polled indefinitely.
 
@@ -106,6 +111,8 @@ Recentered 2026-09-08 from the operator stories, source history, and native test
 - 2026-08-16 — An absent per-type override is not an empty resolved value; family-table cells must retain that distinction.
 
 ## Owed
+
+- Qualify the first portable MEP library for new placements through the [production map](MAP.md). Preserve the December workbench, reconcile actual product identities and PE conventions, and prove distributed packages from clean inputs. Retire this line and the map together when the acceptance record survives them.
 
 - `FFP-3` — After native `families.plan` succeeds in live Revit 2026, `reviewCurrent` and `staleReview` in `typed-mount.ts` can retire the attempt with “Review is stale; prepare it again (attempt retired)”. Merge the checks to report the exact basis or freshness cause, then limit invalidation to sealed Work, target, and native reads per [ADR 0033](../../adr/0033-one-host-read-graph-history-is-host-publication.md).
 - `DWB2-1` — Close project snapshot parameter gaps when `includeTempPlacement: false`.
