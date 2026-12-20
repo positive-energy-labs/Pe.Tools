@@ -107,11 +107,16 @@ public sealed class IfcReaderTests {
             #63=IFCPRODUCTDEFINITIONSHAPE($,$,(#62));
             #64=IFCOPENINGELEMENT('opening_void_000000001',$,'Opening',$,$,$,#63);
             #65=IFCRELVOIDSELEMENT('rel_void_0000000000001',$,$,$,#30,#64);
+
+            #70=IFCBOOLEANRESULT(.DIFFERENCE.,#22,#61);
+            #71=IFCSHAPEREPRESENTATION($,'Body','CSG',(#70));
+            #72=IFCPRODUCTDEFINITIONSHAPE($,$,(#71));
+            #73=IFCWALL('general_bool_wall_0001',$,'BoolWall',$,$,$,#72);
             """,
             units: "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);#5=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(0.3048),#2);#6=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'FOOT',#5);#3=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);#4=IFCUNITASSIGNMENT((#6,#3));");
         try {
             using var doc = IfcDocument.Open(path);
-            Assert.That(doc.Products.Count, Is.EqualTo(4));
+            Assert.That(doc.Products.Count, Is.EqualTo(5));
 
             // 1. PolygonalFaceSet with void hole: area of outer 10x10 minus 6x6 = 64 sq ft.
             Assert.That(doc.TryGetProduct("slab_with_hole_0000001", out var slab), Is.True);
@@ -147,7 +152,14 @@ public sealed class IfcReaderTests {
             Assert.That(openGeom.Triangles.Length, Is.EqualTo(0));
             Assert.That(openGeom.Omission, Is.EqualTo(IfcOmissionReason.OpeningElement));
 
-            // 5. QueryCrop hits only overlapping products.
+            // 5. General boolean is flagged HasGeneralBoolean so Revit CaptureLocal falls through to native.
+            Assert.That(doc.TryGetProduct("general_bool_wall_0001", out var boolWall), Is.True);
+            var boolGeom = doc.Tessellate(boolWall);
+            Assert.That(boolGeom.HasGeneralBoolean, Is.True);
+            Assert.That(boolGeom.Approximate, Is.True);
+            Assert.That(colGeom.HasGeneralBoolean, Is.False);
+
+            // 6. QueryCrop hits only overlapping products.
             var cropHits = doc.QueryCrop(new Aabb(8.5, -1, 0.5, 9.5, 1, 2)).Select(x => x.Product.GlobalId).ToArray();
             Assert.That(cropHits, Is.EquivalentTo(new[] { "mapped_reflected_00001" }));
         } finally {

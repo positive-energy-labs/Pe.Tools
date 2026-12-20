@@ -156,7 +156,8 @@ internal sealed class Partition {
         if (ifcDoc is not null && ifcProduct is not null) {
             budget?.Check();
             var tess = ifcDoc.Tessellate(ifcProduct);
-            if (tess.Triangles.Length > 0) {
+            // General booleans fall through to native under NativeMesh (uncut solids can overshoot real cuts); openings stay uncut approximate.
+            if (!tess.HasGeneralBoolean && tess.Triangles.Length > 0) {
                 var ifcTris = new List<Tri>(tess.Triangles.Length);
                 var box = Aabb.Empty;
                 foreach (var t in tess.Triangles) {
