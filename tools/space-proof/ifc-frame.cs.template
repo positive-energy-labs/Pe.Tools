@@ -66,7 +66,10 @@ foreach (var group in instances.GroupBy(i => i.GetTypeId())) {
     var linkDoc = first.GetLinkDocument();
     var path = linkDoc?.PathName ?? "";
     if (linkDoc is null || !path.EndsWith(".ifc.RVT", StringComparison.OrdinalIgnoreCase)) {
-        skipped.Add(new { name = first.Name, loaded = linkDoc is not null, ifc = path.EndsWith(".ifc.RVT", StringComparison.OrdinalIgnoreCase) });
+        // Non-IFC links still report Revit's element count (M1-g compares it with what the picture shows).
+        skipped.Add(new { name = first.Name, loaded = linkDoc is not null, ifc = path.EndsWith(".ifc.RVT", StringComparison.OrdinalIgnoreCase),
+            instances = group.Count(), elementCount = linkDoc is null ? 0 : new FilteredElementCollector(linkDoc).WhereElementIsNotElementType()
+                .Count(e => e.Category is not null && !e.ViewSpecific && e.get_BoundingBox(null) is not null) });
         continue;
     }
     var ifcPath = path[..^4];
