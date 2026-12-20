@@ -969,9 +969,12 @@ def teardown_owned(run: str) -> None:
             if not custody_clear:
                 sys.exit("The SDK could not confirm all acceptance Revit sessions stopped. The seat and home are preserved.")
         svc = service(state)
+        # A Host that already died (its driver dropped mid-run) leaves its service file behind; there is nothing to shut
+        # down, and posting to its closed port used to crash teardown after a clean receipt (DRV-3).
         if (svc and state["host"] and state["host"].get("owned", True)
                 and svc["pid"] == state["host"].get("pid")  # absent while a timed-out launcher is unadopted
-                and (not state["host"].get("instanceId") or svc.get("instanceId") == state["host"]["instanceId"])):
+                and (not state["host"].get("instanceId") or svc.get("instanceId") == state["host"]["instanceId"])
+                and pid_alive(svc["pid"])):
             result = http(state, "service", "POST", "/admin/shutdown", b"{}", svc=svc)
             log(run, f"host shutdown {result['status']}")
             deadline = time.time() + 30
