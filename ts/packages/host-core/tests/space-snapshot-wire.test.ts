@@ -111,6 +111,32 @@ describe("a Space snapshot on the host's two doors", () => {
         s.coverage[0].box = null;
       }),
     ).toEqual({ staged: true, published: true });
+    // An IFC-served approximate mesh chunk carries `key.representation = "ifc-mesh"` through staging and publication.
+    const ifcSnap = deferredDuct();
+    const sha = "a".repeat(64);
+    ifcSnap.chunks = [
+      {
+        sha256: sha,
+        byteLength: 128,
+        key: {
+          sourceDocumentKey: KEY,
+          uniqueId: "wall",
+          versionGuid: "v1",
+          representation: "ifc-mesh",
+        },
+        precision: "float64",
+        rowCount: 1,
+        triangleCount: 12,
+        hasCurves: false,
+        formatVersion: 1,
+      },
+    ];
+    ifcSnap.sources[0].elements[0].chunkSha256 = sha;
+    ifcSnap.sources[0].elements[0].outcome = "approximate";
+    ifcSnap.sources[0].elements[0].reason = "none";
+    const ifcManifest = manifestOfSnapshot(ifcSnap, null, OBSERVED);
+    expect(ifcManifest.chunks[0]?.representation).toBe("ifc-mesh");
+    expect(spaceObservationManifestSchema.safeParse(ifcManifest).success).toBe(true);
   });
 
   // Pe.Space reads `int Count`: a JSON integer in positive Int32 range, never coerced.
