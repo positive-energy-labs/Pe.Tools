@@ -61,14 +61,17 @@ var options = new Options { ComputeReferences = false, IncludeNonVisibleObjects 
 var instances = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
 var links = new List<object>();
 var skipped = new List<object>();
-foreach (var group in instances.GroupBy(i => i.GetTypeId())) {
-    var first = group.First();
-    var linkDoc = first.GetLinkDocument();
+var sources = instances.GroupBy(i => i.GetTypeId())
+    .Select(g => (name: g.First().Name, linkDoc: g.First().GetLinkDocument(), group: g.ToList())).ToList();
+// An opened link cache (`*.ifc.rvt` as the document itself) is the same link document a host would load, so it is
+// measured the same way with no instances; used when the only copy of a model's IFC link is the archived cache.
+if (doc.PathName.EndsWith(".ifc.RVT", StringComparison.OrdinalIgnoreCase)) sources.Add((doc.Title, doc, new List<RevitLinkInstance>()));
+foreach (var (name, linkDoc, group) in sources) {
     var path = linkDoc?.PathName ?? "";
     if (linkDoc is null || !path.EndsWith(".ifc.RVT", StringComparison.OrdinalIgnoreCase)) {
         // Non-IFC links still report Revit's element count (M1-g compares it with what the picture shows).
-        skipped.Add(new { name = first.Name, loaded = linkDoc is not null, ifc = path.EndsWith(".ifc.RVT", StringComparison.OrdinalIgnoreCase),
-            instances = group.Count(), elementCount = linkDoc is null ? 0 : new FilteredElementCollector(linkDoc).WhereElementIsNotElementType()
+        skipped.Add(new { name, loaded = linkDoc is not null, ifc = path.EndsWith(".ifc.RVT", StringComparison.OrdinalIgnoreCase),
+            instances = group.Count, elementCount = linkDoc is null ? 0 : new FilteredElementCollector(linkDoc).WhereElementIsNotElementType()
                 .Count(e => e.Category is { CategoryType: CategoryType.Model } && !e.ViewSpecific && e is not View && e.get_BoundingBox(null) is not null) });
         continue;
     }
@@ -85,7 +88,7 @@ foreach (var group in instances.GroupBy(i => i.GetTypeId())) {
         if (b is not null) rows.Add((e, b));
     }
     if (rows.Count == 0) {
-        skipped.Add(new { name = first.Name, loaded = true, ifc = true, empty = true });
+        skipped.Add(new { name, loaded = true, ifc = true, empty = true });
         continue;
     }
     var lo = new XYZ(rows.Min(r => r.b.Min.X), rows.Min(r => r.b.Min.Y), rows.Min(r => r.b.Min.Z));
@@ -115,7 +118,7 @@ foreach (var group in instances.GroupBy(i => i.GetTypeId())) {
     }).ToList();
     var location = linkDoc.ActiveProjectLocation;
     links.Add(new {
-        name = first.Name, linkDocumentPath = path, ifcPath, ifcExists = ifc.Exists, ifcAttributes = attributes,
+        name, linkDocumentPath = path, ifcPath, ifcExists = ifc.Exists, ifcAttributes = attributes,
         ifcBytes = ifc.Exists ? ifc.Length : 0, ifcWriteUtc = ifc.Exists ? ifc.LastWriteTimeUtc.ToString("o") : null,
         cacheWriteUtc = cache.Exists ? cache.LastWriteTimeUtc.ToString("o") : null,
         ifcNewerThanCache = ifc.Exists && cache.Exists && ifc.LastWriteTimeUtc > cache.LastWriteTimeUtc,
