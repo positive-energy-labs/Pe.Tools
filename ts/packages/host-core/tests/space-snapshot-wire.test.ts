@@ -134,7 +134,9 @@ describe("a Space snapshot on the host's two doors", () => {
     ifcSnap.sources[0].elements[0].chunkSha256 = sha;
     ifcSnap.sources[0].elements[0].outcome = "approximate";
     ifcSnap.sources[0].elements[0].reason = "none";
-    const ifcManifest = manifestOfSnapshot(ifcSnap, null, OBSERVED);
+    const ifcManifest = manifestOfSnapshot(ifcSnap, null, OBSERVED) as {
+      chunks: ReadonlyArray<{ representation?: string }>;
+    };
     expect(ifcManifest.chunks[0]?.representation).toBe("ifc-mesh");
     expect(spaceObservationManifestSchema.safeParse(ifcManifest).success).toBe(true);
   });
