@@ -474,6 +474,7 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 
 ## Owed
 
+- 2026-12-19, field proof still owed for 0.7.45 once coworkers are on it: Revit exit evidence from two coworker machines. 0.7.43, 0.7.44 and 0.7.45 are pre-releases installed by hand and `v0.7.42` stays Latest until the rollout below is done.
 - 2026-12-16. Plan a direct MSI rollout for installed 0.7.42 users before promoting any newer build to GitHub Latest. In Windows Sandbox the shipped 0.7.42 host accepted a command update with a staged local plan, then Tray exited. The SDK refused installation after 120,116 ms waiting for the launcher. The host and launcher exited in the same half-second as the update script. Windows Installer never ran. The shared handoff also serves automatic updates. The test used a disposable target and did not exercise public feed discovery. See request `48ca48ba-f3e3-400e-a3d8-78c936188933` in `.artifacts/runs/release43-preflight/out-run3/phaseA/op-result.json`. A fix to pipe handling in a new host only takes effect when that host is the outgoing version.
 
 - Optimize update time using field data. Match PostHog `update_outcome` by request ID, analyze installer work separately from restart confirmation, and check for Revit starts during installation. The 0.7.37 updater lacks full timings, and Sandbox durations do not represent coworker machines.
