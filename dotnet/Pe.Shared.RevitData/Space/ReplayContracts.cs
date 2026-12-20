@@ -161,7 +161,10 @@ public sealed record SpaceObservationSnapshot(
     IReadOnlyList<PlacedSourceSnapshot> Sources,
     IReadOnlyList<GeometryChunkRef> Chunks,
     SceneLevels? Levels = null,
-    IReadOnlyList<FocusReading>? FocusReadings = null
+    IReadOnlyList<FocusReading>? FocusReadings = null,
+    bool Remembered = false,
+    string? RevitBuild = null,
+    string? ExtractorVersion = null
 );
 
 /// <summary>One staged file: lowercase SHA-256 and exact byte length of what Revit wrote.</summary>

@@ -3,7 +3,13 @@ import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { receiptProducerSchema } from "./host-facts.ts";
 import { computeBridgeSessionId } from "./sdk-document-identity.ts";
 
-import { HostConfig, RequestIdentity, RevitFleet } from "@pe/host-core";
+import {
+  HostConfig,
+  RequestIdentity,
+  RevitFleet,
+  SpaceObservations,
+  type RememberedLinkHit,
+} from "@pe/host-core";
 import { ByteSize, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { z } from "zod";
@@ -20,44 +26,71 @@ const producer = z.strictObject({
 const receipt = producer.extend({ fact: receiptProducerSchema });
 const observation = producer.extend({ observation: revitObservationSchema });
 
+const encodeHits = (hits: ReadonlyArray<RememberedLinkHit>): Uint8Array => {
+  const out = Buffer.allocUnsafe(hits.reduce((n, h) => n + 72 + h.bytes.byteLength, 4));
+  out.writeUInt32LE(hits.length, 0);
+  let off = 4;
+  for (const h of hits) {
+    out.writeUInt32LE(h.index, off);
+    out.write(h.sha256, off + 4, 64, "ascii");
+    out.writeUInt32LE(h.bytes.byteLength, off + 68);
+    out.set(h.bytes, off + 72);
+    off += 72 + h.bytes.byteLength;
+  }
+  return out;
+};
+
 export const nativeReceiptsRoute = (observations: RevitObservations) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const fleet = yield* RevitFleet;
       const host = yield* HostConfig;
       const exporter = yield* ReceiptExport;
+      const space = yield* SpaceObservations;
+      const readLoopback = (
+        req: HttpServerRequest.HttpServerRequest,
+        max: number,
+        anon: boolean,
+        ro: boolean,
+      ) =>
+        Effect.gen(function* () {
+          const { caller, readOnly } = yield* RequestIdentity;
+          const sock = NodeHttpServerRequest.toIncomingMessage(req)?.socket;
+          const h = req.headers;
+          const local = caller.kind === "human" && (ro || !readOnly) && !caller.device;
+          const via = caller.kind === "human" && (caller.via === "local" || caller.via === "cli");
+          const ok =
+            !!sock?.localPort &&
+            isDirectLoopback(h, sock.remoteAddress, sock.localPort) &&
+            h.origin === undefined &&
+            h["sec-fetch-site"] === undefined &&
+            h[HOST_RUNTIME_SERVICE_HEADER] === host.serviceName &&
+            ((local && via) || (anon && caller.kind === "anonymous"));
+          if (!ok) return 403 as const;
+          const raw = yield* req.json.pipe(
+            Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.fromInputUnsafe(max)),
+            Effect.option,
+          );
+          return raw._tag === "None" ? (400 as const) : { value: raw.value };
+        });
+      const spaceMemory = (req: HttpServerRequest.HttpServerRequest) =>
+        Effect.gen(function* () {
+          const got = yield* readLoopback(req, 8 * 1024 * 1024, false, true);
+          if (typeof got === "number") return Response.empty({ status: got });
+          const res = yield* Effect.result(space.lookupLinkMemory(got.value));
+          if (res._tag === "Failure") return Response.empty({ status: res.failure.status });
+          return Response.uint8Array(encodeHits(res.success), {
+            contentType: "application/octet-stream",
+          });
+        });
       const handle =
         (schema: typeof receipt | typeof observation) =>
         (request: HttpServerRequest.HttpServerRequest) =>
           Effect.gen(function* () {
-            const identity = yield* RequestIdentity;
-            const { caller } = identity;
-            const socket = NodeHttpServerRequest.toIncomingMessage(request)?.socket;
-            // The SDK does not have a T3 credential. Its authority here is the direct socket plus
-            // the owned process in the fleet below. The in-process door cannot present that socket.
-            if (
-              !socket?.localPort ||
-              !isDirectLoopback(request.headers, socket.remoteAddress, socket.localPort) ||
-              request.headers.origin !== undefined ||
-              request.headers["sec-fetch-site"] !== undefined ||
-              (schema === observation && caller.kind === "anonymous") ||
-              (caller.kind !== "anonymous" &&
-                (caller.kind !== "human" ||
-                  identity.readOnly ||
-                  caller.device !== undefined ||
-                  (caller.via !== "local" && caller.via !== "cli"))) ||
-              request.headers[HOST_RUNTIME_SERVICE_HEADER] !== host.serviceName
-            )
-              return Response.empty({ status: 403 });
-            const raw = yield* request.json.pipe(
-              Effect.provideService(
-                HttpServerRequest.MaxBodySize,
-                ByteSize.fromInputUnsafe(schema === observation ? 16 * 1024 : 256 * 1024),
-              ),
-              Effect.option,
-            );
-            if (raw._tag === "None") return Response.empty({ status: 400 });
-            const parsed = schema.safeParse(raw.value);
+            const max = schema === observation ? 16 * 1024 : 256 * 1024;
+            const got = yield* readLoopback(request, max, schema !== observation, false);
+            if (typeof got === "number") return Response.empty({ status: got });
+            const parsed = schema.safeParse(got.value);
             if (!parsed.success) return Response.empty({ status: 400 });
             const { processId, processStartUtcUnixMs, buildStamp } = parsed.data;
             const sessionId = yield* Effect.promise(() =>
@@ -119,7 +152,7 @@ export const nativeReceiptsRoute = (observations: RevitObservations) =>
             );
             return Response.empty({ status: recorded ? 204 : 503 });
           });
-      return Layer.merge(
+      return Layer.mergeAll(
         HttpRouter.add(
           ...requireHostMount("POST", "/api/revit/receipts", "Act").address,
           handle(receipt),
@@ -127,6 +160,10 @@ export const nativeReceiptsRoute = (observations: RevitObservations) =>
         HttpRouter.add(
           ...requireHostMount("POST", "/api/revit/observations", "Act").address,
           handle(observation),
+        ),
+        HttpRouter.add(
+          ...requireHostMount("POST", "/api/revit/space-memory", "Reading").address,
+          spaceMemory,
         ),
       );
     }),

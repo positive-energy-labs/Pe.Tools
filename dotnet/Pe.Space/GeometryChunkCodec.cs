@@ -127,6 +127,14 @@ public static class SpaceGeometryChunkCodec {
         return DecodeVerifiedPayload(bytes, expected, out chunk, out error);
     }
 
+    public static bool TryDecodeVerified(byte[] bytes, string expectedSha256, out DecodedGeometryChunk? chunk, out string? error) {
+        chunk = null;
+        if (bytes is null || string.IsNullOrWhiteSpace(expectedSha256)) { error = "Chunk bytes or digest missing."; return false; }
+        var actual = ComputeSha256Hex(bytes);
+        if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase)) { error = $"Chunk SHA-256 mismatch: expected {expectedSha256}, got {actual}."; return false; }
+        return DecodeVerifiedPayload(bytes, expected: null, out chunk, out error);
+    }
+
     /// <summary>Verifies format version, exact byte length, and SHA-256 of <paramref name="bytes" /> once.
     /// Shared by <see cref="TryDecodeVerified" /> and <see cref="SpaceReplayCache" /> so cache misses never re-hash.</summary>
     internal static bool TryVerifyBytes(
@@ -157,7 +165,7 @@ public static class SpaceGeometryChunkCodec {
 
     internal static bool DecodeVerifiedPayload(
         byte[] bytes,
-        GeometryChunkRef expected,
+        GeometryChunkRef? expected,
         out DecodedGeometryChunk? chunk,
         out string? error
     ) {
@@ -182,19 +190,19 @@ public static class SpaceGeometryChunkCodec {
                 1 => GeometryCoordinatePrecision.Float32,
                 _ => (GeometryCoordinatePrecision)(-1)
             };
-            if (precision != expected.Precision) {
-                error = $"Chunk precision byte {precByte} does not match expected {expected.Precision}.";
+            if (!Enum.IsDefined(typeof(GeometryCoordinatePrecision), precision) || (expected is not null && precision != expected.Precision)) {
+                error = $"Chunk precision byte {precByte} does not match expected {expected?.Precision}.";
                 return false;
             }
             if (r.ReadByte() != 0) { error = "Non-zero reserved byte in chunk header."; return false; }
             var rowCount = r.ReadInt32();
             var triCount = r.ReadInt32();
-            if (rowCount < 0 || rowCount > MaxRowsPerChunk || rowCount != expected.RowCount) {
-                error = $"Chunk row count mismatch: expected {expected.RowCount}, got {rowCount}.";
+            if (rowCount < 0 || rowCount > MaxRowsPerChunk || (expected is not null && rowCount != expected.RowCount)) {
+                error = $"Chunk row count mismatch: expected {expected?.RowCount}, got {rowCount}.";
                 return false;
             }
-            if (triCount < 0 || triCount > MaxTrianglesPerChunk || triCount != expected.TriangleCount) {
-                error = $"Chunk triangle count mismatch: expected {expected.TriangleCount}, got {triCount}.";
+            if (triCount < 0 || triCount > MaxTrianglesPerChunk || (expected is not null && triCount != expected.TriangleCount)) {
+                error = $"Chunk triangle count mismatch: expected {expected?.TriangleCount}, got {triCount}.";
                 return false;
             }
 
@@ -243,7 +251,7 @@ public static class SpaceGeometryChunkCodec {
                 error = $"Chunk row triangle sum ({declaredTris}) does not match header triangle count ({triCount}).";
                 return false;
             }
-            if (hasCurves != expected.HasCurves) {
+            if (expected is not null && hasCurves != expected.HasCurves) {
                 error = $"Chunk curve flag mismatch: expected {expected.HasCurves}, got {hasCurves}.";
                 return false;
             }

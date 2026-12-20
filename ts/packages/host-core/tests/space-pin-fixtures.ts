@@ -228,7 +228,9 @@ const sceneArtifact = (
         "basisValidations",
         "ledgerTouches",
         "sessionHits",
+        "rememberedHits",
       ),
+      remembered: false,
       completeness: {
         complete: true,
         acquisitionLimitedElements: 0,

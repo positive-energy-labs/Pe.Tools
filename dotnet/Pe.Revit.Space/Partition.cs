@@ -186,14 +186,16 @@ internal sealed class Partition {
         SpaceAcquisitionStore.ReplayPrefix prefix,
         out bool hit,
         out bool cachedInSession,
+        out bool remembered,
         Action<ObservationKey>? onRecorded = null
     ) {
         hit = false;
         cachedInSession = false;
+        remembered = false;
         var key = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false);
         SpaceAcquisitionStore.LocalGeometry local;
         if (this.CanUseSession) {
-            if (SpaceAcquisitionStore.TryGet(this.SessionScope, key, out var cached)) {
+            if (SpaceAcquisitionStore.TryGet(this.SessionScope, key, out var cached, out remembered, allowRemembered: true)) {
                 local = cached;
                 hit = true;
                 cachedInSession = true;

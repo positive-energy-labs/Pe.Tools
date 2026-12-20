@@ -529,7 +529,8 @@ public static partial class SceneProjector {
             sceneSources, contextMode == SceneContextRepresentation.None ? "focus" : "context",
             unavailable, work, completeness, detached, levels) {
             RequestedContextPaddingFt = requestedPadding,
-            EffectiveContextPaddingFt = effectivePadding
+            EffectiveContextPaddingFt = effectivePadding,
+            Remembered = snapshot.Remembered
         };
 
         var truncated = omitted > 0 || deferred > 0
