@@ -35,7 +35,7 @@ internal static class IfcLinkSource {
         } catch (Exception ex) { Serilog.Log.Debug(ex, "IFC prefetch skipped"); }
     }
 
-    internal static (IfcDocument? Document, string? FallbackReason) Resolve(Partition partition, CancellationToken ct = default) {
+    internal static (IfcDocument? Document, string? FallbackReason) Resolve(Partition partition, SceneBudget? budget = null, CancellationToken ct = default) {
         if (partition.Kind != SourceKind.IfcLink || partition.LinkInstanceUniqueId is not { Length: > 0 }) return (null, null);
         if (partition.Doc.IsModifiable) return (null, "link-modifiable");
         if (!TryProbe(partition, out var probe)) return (null, "ifc-path-unavailable");
@@ -63,7 +63,7 @@ internal static class IfcLinkSource {
                 ct.ThrowIfCancellationRequested();
                 opened = IfcDocument.Open(probe.IfcPath);
             }
-            var check = RunFrameCheck(partition, opened);
+            var check = RunFrameCheck(partition, opened, budget);
             var state = new LinkCheckState(check, probe.Frame, probe.File, check.Passed ? opened : null);
             if (!check.Passed) { opened.Dispose(); opened = null; }
             lock (Sync) { if (Checks.TryGetValue(probe.Key, out var race)) race.Document?.Dispose(); Checks[probe.Key] = state; }
@@ -113,7 +113,7 @@ internal static class IfcLinkSource {
         return Str(element.get_Parameter(BuiltInParameter.IFC_GUID)) ?? Str(element.LookupParameter("IfcGUID"));
     }
 
-    private static IfcFrameCheckResult RunFrameCheck(Partition partition, IfcDocument ifcDoc) {
+    private static IfcFrameCheckResult RunFrameCheck(Partition partition, IfcDocument ifcDoc, SceneBudget? budget) {
         var linkDoc = partition.Doc;
         IList<ElementId> allIds;
         using (var col = new FilteredElementCollector(linkDoc).WhereElementIsNotElementType())
@@ -142,8 +142,8 @@ internal static class IfcLinkSource {
             if (geom.Omission != IfcOmissionReason.None || geom.Triangles.Length == 0) continue;
             tris.Clear(); rows.Clear();
             var read = new GeometryRead();
-            // Exact native triangle-vertex box (not get_BoundingBox, which is loose on some faceted Revit elements); budget: null keeps scene NativeCalls clean.
-            Ingest.Element(el, 0, 0, tris, Transform.Identity, rows, read, includeCurves: false, ledger: partition.Ledger);
+            // Exact native triangle-vertex box (not get_BoundingBox, which is loose on some faceted Revit elements); counts in the open source scope's calls and time.
+            Ingest.Element(el, 0, 0, tris, Transform.Identity, rows, read, includeCurves: false, budget: budget, ledger: partition.Ledger);
             if (tris.Count == 0 || read.Failed) continue;
             var revitBox = Aabb.Empty;
             foreach (var t in tris) revitBox = revitBox.Include(t.A).Include(t.B).Include(t.C);

@@ -57,10 +57,10 @@ internal sealed class Partition {
     internal string? IfcFallbackReason { get; private set; }
     internal bool CanUseSession => !this.Doc.IsModifiable;
 
-    internal IfcDocument? ResolveIfc(CancellationToken cancellationToken = default) {
+    internal IfcDocument? ResolveIfc(SceneBudget? budget = null, CancellationToken cancellationToken = default) {
         if (!this._ifcResolved) {
             if (this.Kind == SourceKind.IfcLink)
-                (this._ifcDoc, this.IfcFallbackReason) = IfcLinkSource.Resolve(this, cancellationToken);
+                (this._ifcDoc, this.IfcFallbackReason) = IfcLinkSource.Resolve(this, budget, cancellationToken);
             this._ifcResolved = true;
         }
         return this._ifcDoc;
@@ -249,7 +249,7 @@ internal sealed class Partition {
         hit = false;
         cachedInSession = false;
         remembered = false;
-        var ifcDoc = allowIfc ? this.ResolveIfc(cancellationToken) : null;
+        var ifcDoc = allowIfc ? this.ResolveIfc(budget, cancellationToken) : null;
         IfcProductInfo? ifcProd = ifcDoc is not null && IfcLinkSource.TryGetProduct(ifcDoc, element, out var prod) ? prod : null;
         var nativeKey = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false, isIfc: false);
         var ifcKey = ifcProd is not null ? SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false, isIfc: true) : null;
