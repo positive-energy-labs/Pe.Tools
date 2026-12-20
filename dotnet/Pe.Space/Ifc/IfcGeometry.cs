@@ -134,11 +134,11 @@ internal sealed class IfcGeometry {
         var a3Id = StepParse.NextRef(buf, ref p, len);
         double s2_3 = isNonUniform && StepParse.Comma(buf, ref p, len) ? StepParse.ReadNullableDouble(buf, ref p, len) ?? s1 : s1;
         double s3_3 = isNonUniform && StepParse.Comma(buf, ref p, len) ? StepParse.ReadNullableDouble(buf, ref p, len) ?? s1 : s1;
-        // IFC4 IfcBaseAxis(3): Axis3 defaults to +Z; Axis1 projects orthogonal to Z; Axis2 sets Y sign (preserving reflections).
+        // IFC4 IfcBaseAxis(3) / IfcSecondProjAxis: Axis3 defaults to +Z, Axis1 to +X (proj perp to Z), Axis2 to +Y (proj perp to Z,X).
         var z = a3Id > 0 ? this.ReadDir3(a3Id) : Vec3.UnitZ;
         var x = FirstProj(z, a1Id > 0 ? this.ReadDir3(a1Id) : Vec3.UnitX);
         var yBase = z.Cross(x);
-        var y = a2Id > 0 && this.ReadDir3(a2Id).Dot(yBase) < 0 ? yBase * -1.0 : yBase;
+        var y = (a2Id > 0 ? this.ReadDir3(a2Id) : Vec3.UnitY).Dot(yBase) < -1e-9 ? yBase * -1.0 : yBase;
         return new(origin, x * s1, y * s2_3, z * s3_3);
     }
 

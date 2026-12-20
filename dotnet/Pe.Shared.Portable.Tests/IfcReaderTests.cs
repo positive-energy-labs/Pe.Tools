@@ -360,6 +360,82 @@ public sealed class IfcReaderTests {
     }
 
     [Test]
+    public void ReadsCartesianTransformOperatorWithOmittedAxes() {
+        // Boxes verified against IfcOpenShell (metres, converted to feet via 1 / 0.3048):
+        // op_axis1_negx_only_001: [-1, 0, 0]..[0, 2, 3] m (Axis1=(-1,0,0), Axis2=$, Axis3=$ -> mirror, not 180 deg rotation)
+        // op_axis1_oblique_00001: [-0.6, 0, 0]..[1.6, 2, 3] m (Axis1=(-0.6,0.8,0), Axis2=$ -> default +Y projects to mirror)
+        // op_axis1_posy_only_001: [-2, 0, 0]..[0, 1, 3] m (Axis1=(0,1,0) collinear with default +Y -> fallback Z x X)
+        // op_axis3_negz_only_001: [0, 0, -3]..[1, 2, 0] m (Axis3=(0,0,-1) only -> default +X,+Y mirror Z)
+        var path = WriteTempIfc("""
+            #5=IFCCARTESIANPOINT((0.,0.,0.));
+            #6=IFCAXIS2PLACEMENT3D(#5,$,$);
+            #7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#6,$);
+            #8=IFCLOCALPLACEMENT($,#6);
+            #10=IFCCARTESIANPOINT((0.5,1.));
+            #11=IFCAXIS2PLACEMENT2D(#10,$);
+            #12=IFCRECTANGLEPROFILEDEF(.AREA.,$,#11,1.,2.);
+            #13=IFCDIRECTION((0.,0.,1.));
+            #14=IFCEXTRUDEDAREASOLID(#12,#6,#13,3.);
+            #15=IFCSHAPEREPRESENTATION(#7,'Body','SweptSolid',(#14));
+            #16=IFCREPRESENTATIONMAP(#6,#15);
+
+            #20=IFCDIRECTION((-1.,0.,0.));
+            #21=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#20,$,#5,$,$);
+            #22=IFCMAPPEDITEM(#16,#21);
+            #23=IFCSHAPEREPRESENTATION(#7,'Body','MappedRepresentation',(#22));
+            #24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));
+            #25=IFCBUILDINGELEMENTPROXY('op_axis1_negx_only_001',$,'A1NegX',$,$,#8,#24,$,$);
+
+            #30=IFCDIRECTION((-0.6,0.8,0.));
+            #31=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#30,$,#5,$,$);
+            #32=IFCMAPPEDITEM(#16,#31);
+            #33=IFCSHAPEREPRESENTATION(#7,'Body','MappedRepresentation',(#32));
+            #34=IFCPRODUCTDEFINITIONSHAPE($,$,(#33));
+            #35=IFCBUILDINGELEMENTPROXY('op_axis1_oblique_00001',$,'A1Oblique',$,$,#8,#34,$,$);
+
+            #40=IFCDIRECTION((0.,1.,0.));
+            #41=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#40,$,#5,$,$);
+            #42=IFCMAPPEDITEM(#16,#41);
+            #43=IFCSHAPEREPRESENTATION(#7,'Body','MappedRepresentation',(#42));
+            #44=IFCPRODUCTDEFINITIONSHAPE($,$,(#43));
+            #45=IFCBUILDINGELEMENTPROXY('op_axis1_posy_only_001',$,'A1PosY',$,$,#8,#44,$,$);
+
+            #50=IFCDIRECTION((0.,0.,-1.));
+            #51=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#5,$,#50);
+            #52=IFCMAPPEDITEM(#16,#51);
+            #53=IFCSHAPEREPRESENTATION(#7,'Body','MappedRepresentation',(#52));
+            #54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));
+            #55=IFCBUILDINGELEMENTPROXY('op_axis3_negz_only_001',$,'A3NegZ',$,$,#8,#54,$,$);
+            """);
+        try {
+            const double m = 0.3048;
+            using var doc = IfcDocument.Open(path);
+
+            void AssertBoxMetres(string gid, double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+                Assert.That(doc.TryGetProduct(gid, out var prod), Is.True, gid);
+                var g = doc.Tessellate(prod);
+                var b = g.Bounds;
+                Assert.That(b.MinX * m, Is.EqualTo(minX).Within(1e-5), $"{gid}.MinX");
+                Assert.That(b.MinY * m, Is.EqualTo(minY).Within(1e-5), $"{gid}.MinY");
+                Assert.That(b.MinZ * m, Is.EqualTo(minZ).Within(1e-5), $"{gid}.MinZ");
+                Assert.That(b.MaxX * m, Is.EqualTo(maxX).Within(1e-5), $"{gid}.MaxX");
+                Assert.That(b.MaxY * m, Is.EqualTo(maxY).Within(1e-5), $"{gid}.MaxY");
+                Assert.That(b.MaxZ * m, Is.EqualTo(maxZ).Within(1e-5), $"{gid}.MaxZ");
+                // Winding must stay outward (+6 m^3) even under reflection.
+                var volM3 = g.Triangles.Sum(t => t.A.Dot(t.B.Cross(t.C))) / 6.0 * (m * m * m);
+                Assert.That(volM3, Is.EqualTo(6.0).Within(1e-4), $"{gid}.Vol");
+            }
+
+            AssertBoxMetres("op_axis1_negx_only_001", -1, 0, 0, 0, 2, 3);
+            AssertBoxMetres("op_axis1_oblique_00001", -0.6, 0, 0, 1.6, 2, 3);
+            AssertBoxMetres("op_axis1_posy_only_001", -2, 0, 0, 0, 1, 3);
+            AssertBoxMetres("op_axis3_negz_only_001", 0, 0, -3, 1, 2, 0);
+        } finally {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
     public void IfcApproximateMeshSurvivesSceneProjectionBlocksClearanceAndComposesWithNative() {
         // End-to-end portable proof for RULES I1 lines 7-8 & OWNER-QUEUE question semantics:
         // 1) IFC triangles stored as Approximate + RepresentationKind.IfcMesh project as real SceneRepresentation.Mesh
