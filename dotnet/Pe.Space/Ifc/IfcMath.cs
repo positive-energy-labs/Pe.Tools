@@ -13,10 +13,6 @@ internal readonly record struct Vec2(double X, double Y) {
 internal static class IfcMath {
     private const double Eps = 1e-9;
 
-    internal static Frame3 RigidInverse(Frame3 f) => new(
-        new(-f.X.Dot(f.Origin), -f.Y.Dot(f.Origin), -f.Z.Dot(f.Origin)),
-        new(f.X.X, f.Y.X, f.Z.X), new(f.X.Y, f.Y.Y, f.Z.Y), new(f.X.Z, f.Y.Z, f.Z.Z));
-
     internal static Vec3 NewellNormal(IReadOnlyList<Vec3> pts) {
         double nx = 0, ny = 0, nz = 0;
         for (var i = 0; i < pts.Count; i++) {

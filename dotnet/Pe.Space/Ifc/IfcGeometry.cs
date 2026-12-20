@@ -233,7 +233,7 @@ internal sealed class IfcGeometry {
         int originId = StepParse.ReadRef(buf, ref p, len), mappedRepId = StepParse.NextRef(buf, ref p, len);
         var target = targetOpId > 0 ? this.ReadTransformOperator(targetOpId, depth + 1) : Frame3.Identity;
         var mapOrigin = originId > 0 ? this.ReadAxis2Placement3D(originId, depth + 1) : Frame3.Identity;
-        var mapFrame = mapOrigin.IsIdentity ? target : target.Compose(IfcMath.RigidInverse(mapOrigin));
+        var mapFrame = mapOrigin.IsIdentity ? target : target.IsIdentity ? mapOrigin : target.Compose(mapOrigin);
         var combined = frame.IsIdentity ? mapFrame : mapFrame.IsIdentity ? frame : frame.Compose(mapFrame);
         if (mappedRepId > 0) this.TessellateRepresentation(mappedRepId, combined, state, depth + 1);
     }

@@ -291,6 +291,75 @@ public sealed class IfcReaderTests {
     }
 
     [Test]
+    public void ReadsMappedItemWithNonIdentityMappingOrigin() {
+        // Boxes verified against IfcOpenShell (metres, converted to feet via 1 / 0.3048):
+        // map_origin_shift_00001: [11, 2, 3]..[12, 4, 6] m
+        // map_origin_rot90_00001: [-2, 0, 0]..[0, 1, 3] m
+        // map_origin_target_comp: [7, -1, 3]..[8, 1, 6] m
+        var path = WriteTempIfc("""
+            #5=IFCCARTESIANPOINT((0.,0.,0.));
+            #6=IFCAXIS2PLACEMENT3D(#5,$,$);
+            #7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#6,$);
+            #8=IFCLOCALPLACEMENT($,#6);
+            #10=IFCCARTESIANPOINT((0.5,1.));
+            #11=IFCAXIS2PLACEMENT2D(#10,$);
+            #12=IFCRECTANGLEPROFILEDEF(.AREA.,$,#11,1.,2.);
+            #13=IFCDIRECTION((0.,0.,1.));
+            #14=IFCEXTRUDEDAREASOLID(#12,#6,#13,3.);
+            #15=IFCSHAPEREPRESENTATION(#7,'Body','SweptSolid',(#14));
+
+            #20=IFCCARTESIANPOINT((1.,2.,3.));
+            #21=IFCAXIS2PLACEMENT3D(#20,$,$);
+            #22=IFCREPRESENTATIONMAP(#21,#15);
+            #23=IFCCARTESIANPOINT((10.,0.,0.));
+            #24=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#23,$,$);
+            #25=IFCMAPPEDITEM(#22,#24);
+            #26=IFCSHAPEREPRESENTATION(#7,'Body','MappedRepresentation',(#25));
+            #27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));
+            #28=IFCBUILDINGELEMENTPROXY('map_origin_shift_00001',$,'Shift',$,$,#8,#27,$,$);
+
+            #30=IFCDIRECTION((0.,1.,0.));
+            #31=IFCAXIS2PLACEMENT3D(#5,#13,#30);
+            #32=IFCREPRESENTATIONMAP(#31,#15);
+            #33=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#5,$,$);
+            #34=IFCMAPPEDITEM(#32,#33);
+            #35=IFCSHAPEREPRESENTATION(#7,'Body','MappedRepresentation',(#34));
+            #36=IFCPRODUCTDEFINITIONSHAPE($,$,(#35));
+            #37=IFCBUILDINGELEMENTPROXY('map_origin_rot90_00001',$,'Rot90',$,$,#8,#36,$,$);
+
+            #40=IFCAXIS2PLACEMENT3D(#20,#13,#30);
+            #41=IFCREPRESENTATIONMAP(#40,#15);
+            #42=IFCDIRECTION((-1.,0.,0.));
+            #43=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#30,#42,#23,$,#13);
+            #44=IFCMAPPEDITEM(#41,#43);
+            #45=IFCSHAPEREPRESENTATION(#7,'Body','MappedRepresentation',(#44));
+            #46=IFCPRODUCTDEFINITIONSHAPE($,$,(#45));
+            #47=IFCBUILDINGELEMENTPROXY('map_origin_target_comp',$,'Comp',$,$,#8,#46,$,$);
+            """);
+        try {
+            const double m = 0.3048;
+            using var doc = IfcDocument.Open(path);
+
+            void AssertBoxMetres(string gid, double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+                Assert.That(doc.TryGetProduct(gid, out var prod), Is.True, gid);
+                var b = doc.Tessellate(prod).Bounds;
+                Assert.That(b.MinX * m, Is.EqualTo(minX).Within(1e-5), $"{gid}.MinX");
+                Assert.That(b.MinY * m, Is.EqualTo(minY).Within(1e-5), $"{gid}.MinY");
+                Assert.That(b.MinZ * m, Is.EqualTo(minZ).Within(1e-5), $"{gid}.MinZ");
+                Assert.That(b.MaxX * m, Is.EqualTo(maxX).Within(1e-5), $"{gid}.MaxX");
+                Assert.That(b.MaxY * m, Is.EqualTo(maxY).Within(1e-5), $"{gid}.MaxY");
+                Assert.That(b.MaxZ * m, Is.EqualTo(maxZ).Within(1e-5), $"{gid}.MaxZ");
+            }
+
+            AssertBoxMetres("map_origin_shift_00001", 11, 2, 3, 12, 4, 6);
+            AssertBoxMetres("map_origin_rot90_00001", -2, 0, 0, 0, 1, 3);
+            AssertBoxMetres("map_origin_target_comp", 7, -1, 3, 8, 1, 6);
+        } finally {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
     public void IfcApproximateMeshSurvivesSceneProjectionBlocksClearanceAndComposesWithNative() {
         // End-to-end portable proof for RULES I1 lines 7-8 & OWNER-QUEUE question semantics:
         // 1) IFC triangles stored as Approximate + RepresentationKind.IfcMesh project as real SceneRepresentation.Mesh
