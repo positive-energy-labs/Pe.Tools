@@ -11,6 +11,8 @@ import type { JsonValue } from "./places.ts";
  * - `agent`: Pea reads the key on a leased view (`read`), or reads and sets it (`set`).
  * - `document`: the document a Place is on owns the value. When the Place moves to another
  *   document, the value resets to its default (nothing is remembered per document).
+ * - `subject` / `onSubject`: a stored change to the route's subject moves each `onSubject` field
+ *   the same write did not name: a pose framed for one subject is not another's (ADR 0027 rule 7).
  *
  * The fields in route-manifest.ts feed every projection in route-address.ts. Contracts are
  * pure: no router, no DOM. Nothing here is Work, so no transition replays a native action.
@@ -20,6 +22,8 @@ interface Access {
   share?: false;
   agent?: "read" | "set";
   document?: true;
+  subject?: true;
+  onSubject?: (value: unknown) => JsonValue;
 }
 
 export interface RouteField<S extends z.ZodType = z.ZodType> extends Access {

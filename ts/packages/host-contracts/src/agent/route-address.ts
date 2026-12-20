@@ -332,6 +332,9 @@ interface PlaceField {
   readonly share?: false;
   /** The document the Place is on owns it: it resets when the Place moves (ruling 5). */
   readonly document?: true;
+  /** The route's subject: a stored change to it moves every `onSubject` field (`followSubject`). */
+  readonly subject?: true;
+  readonly onSubject?: (value: unknown) => JsonValue;
 }
 export type PlaceFieldTable = Readonly<Record<string, PlaceField>>;
 /** A registered route as live admission projects it: its path and its field table. */
@@ -347,6 +350,8 @@ function placeField<T>(field: {
   initial?: unknown;
   share?: boolean | undefined;
   document?: boolean | undefined;
+  subject?: boolean | undefined;
+  onSubject?: ((value: unknown) => JsonValue) | undefined;
 }): PlaceField {
   return {
     schema: field.schema,
@@ -355,6 +360,8 @@ function placeField<T>(field: {
     initial: field.initial === undefined ? field.schema.safeParse(undefined).data : field.initial,
     ...(field.share === false ? { share: false as const } : {}),
     ...(field.document ? { document: true as const } : {}),
+    ...(field.subject ? { subject: true as const } : {}),
+    ...(field.onSubject ? { onSubject: field.onSubject } : {}),
   };
 }
 
@@ -454,6 +461,37 @@ export function placeLink(
 export function documentFields(route: string, registered?: RegisteredPlace): readonly string[] {
   const table = placeFieldsOf(route, registered) ?? {};
   return Object.keys(table).filter((name) => table[name]!.document);
+}
+
+/**
+ * `after` as one write that moved the route's subject from `before` stores it: each `onSubject`
+ * field the write did not `name` takes its subject value (absent at its default). Unchanged when
+ * the subject stayed.
+ */
+export function followSubject(
+  route: string,
+  before: PlaceFields,
+  after: PlaceFields,
+  named: object,
+  registered?: RegisteredPlace,
+): PlaceFields {
+  const table = Object.entries(placeFieldsOf(route, registered) ?? {});
+  // A value its schema refuses spells as nothing here; `canonicalPlace` refuses it after.
+  const spell = (field: PlaceField, value: unknown) => {
+    const parsed = field.schema.safeParse(value);
+    return parsed.success ? field.codec.encode(parsed.data) : undefined;
+  };
+  const moved = table.some(
+    ([name, field]) => field.subject && spell(field, before[name]) !== spell(field, after[name]),
+  );
+  if (!moved) return after;
+  const next = { ...after };
+  for (const [name, field] of table) {
+    if (!field.onSubject || Object.hasOwn(named, name)) continue;
+    next[name] = field.onSubject(field.schema.parse(after[name]));
+    if (isDefault(field, next[name])) delete next[name];
+  }
+  return next;
 }
 
 /**
