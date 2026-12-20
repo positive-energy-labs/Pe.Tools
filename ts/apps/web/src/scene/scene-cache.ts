@@ -1,5 +1,5 @@
 /**
- * Budgeted LRU resource cache for decoded PSC1 scenes and prepared worker geometry.
+ * One byte budget for decoded PSC1 scenes and the worker geometry prepared from them, each map LRU.
  */
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
@@ -7,10 +7,11 @@ import { browserAddress } from "#/route/url";
 import type { PreparedGeometry } from "./prepare-geometry";
 import type { Psc1Metadata } from "./psc1";
 
-// picture.tsx allows 3M tris (540 MB at 5x before metadata); main Chadds 12 ft (149.7 MB) exceeded 512 MiB.
+// Decoded and prepared scenes share this. M1-d (Chadds, 5 switches, 3 samples): two overviews hold
+// 187.9 MB decoded + 4.9 MB prepared = 193 MB, a quarter of it, so every return visit stays resident.
+// picture.tsx allows 3M tris (540 MB decoded at 5x before metadata) alone; Chadds 12 ft (149.7 MB) exceeded 512 MiB.
 const MAX_DECODED_BYTES = 768 * 1024 * 1024;
 const MAX_DECODED_SCENES = 32;
-const MAX_PREPARED_BYTES = 32 * 1024 * 1024;
 
 type CachedSceneData = { metadata: Psc1Metadata; metadataBytes?: number; positions: Float32Array };
 type Entry<T> = { value: T; bytes: number; optional: boolean };
@@ -57,18 +58,14 @@ function evictOne<T>(map: Map<string, Entry<T>>): boolean {
 class SceneResourceCache {
   readonly maxDecodedBytes: number;
   readonly maxDecodedScenes: number;
-  readonly maxPreparedBytes: number;
   #decoded = new Map<string, Entry<CachedSceneData>>();
   #prepared = new Map<string, Entry<PreparedGeometry>>();
   #meshIds = new WeakMap<SceneMeshes, number>();
   #meshSeq = 0;
 
-  constructor(
-    opts: { maxDecodedBytes?: number; maxDecodedScenes?: number; maxPreparedBytes?: number } = {},
-  ) {
+  constructor(opts: { maxDecodedBytes?: number; maxDecodedScenes?: number } = {}) {
     this.maxDecodedBytes = opts.maxDecodedBytes ?? MAX_DECODED_BYTES;
     this.maxDecodedScenes = opts.maxDecodedScenes ?? MAX_DECODED_SCENES;
-    this.maxPreparedBytes = opts.maxPreparedBytes ?? MAX_PREPARED_BYTES;
   }
 
   getDecoded<T extends CachedSceneData>(id: string): T | undefined {
@@ -92,7 +89,7 @@ class SceneResourceCache {
       optional: data.metadata.elements.some((e) => !e.focus),
     });
     this.#trim();
-    // What a browser drive reads to check the 512 MB / 32-scene bound; one entry per decoded scene.
+    // What a browser drive reads to check the byte / 32-scene bound; one entry per decoded scene.
     performance.mark("scene:decoded", { detail: this.snapshot() });
     return data;
   }
@@ -115,7 +112,7 @@ class SceneResourceCache {
         detail: {
           hit: !!entry,
           bytes: s.preparedBytes,
-          headroom: s.preparedLimitBytes,
+          headroom: s.headroomBytes,
           entries: this.#prepared.size,
         },
       });
@@ -132,31 +129,23 @@ class SceneResourceCache {
   snapshot() {
     const decodedBytes = sumBytes(this.#decoded);
     const preparedBytes = sumBytes(this.#prepared);
-    const preparedLimitBytes = Math.min(
-      this.maxPreparedBytes,
-      Math.max(0, this.maxDecodedBytes - decodedBytes),
-    );
     return {
       decodedBytes,
       decodedScenes: this.#decoded.size,
       preparedBytes,
       preparedEntries: this.#prepared.size,
-      preparedLimitBytes,
+      headroomBytes: Math.max(0, this.maxDecodedBytes - decodedBytes - preparedBytes),
+      // The one budget both maps share (name kept for the drives that read this mark).
       maxDecodedBytes: this.maxDecodedBytes,
     };
   }
 
   #trim(): void {
-    while (
-      (this.#decoded.size > this.maxDecodedScenes ||
-        sumBytes(this.#decoded) > this.maxDecodedBytes) &&
-      evictOne(this.#decoded)
-    );
-    const limit = Math.min(
-      this.maxPreparedBytes,
-      Math.max(0, this.maxDecodedBytes - sumBytes(this.#decoded)),
-    );
-    while (sumBytes(this.#prepared) > limit && evictOne(this.#prepared));
+    const over = () => sumBytes(this.#decoded) + sumBytes(this.#prepared) > this.maxDecodedBytes;
+    // Prepared geometry goes first: it is keyed by its decoded scene's meshes and is dead weight
+    // once that scene is re-decoded, so evicting a scene before its derivative strands both.
+    while (over() && evictOne(this.#prepared));
+    while ((this.#decoded.size > this.maxDecodedScenes || over()) && evictOne(this.#decoded));
   }
 }
 
