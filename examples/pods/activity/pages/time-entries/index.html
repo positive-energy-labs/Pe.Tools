@@ -31,7 +31,7 @@
 <main>
   <header>
     <h1>Time entries</h1>
-    <label>Day <input id="day" type="date"></label>
+    <label>Day <input id="day" type="date" required></label>
     <button id="reload" type="button">Read again</button>
   </header>
   <p id="sum" class="muted">Reading.</p>
@@ -49,12 +49,17 @@
 </main>
 <script type="module">
   // The two rules that make an entry. Change them to fit how you name your work.
-  // 1. Revit time belongs to the document Revit last put in front in that same Revit window (its `revit` rows).
-  // 2. Any other time belongs to its window title's project: the name inside a Revit title's brackets
-  //    ("Autodesk Revit 2025 - [Clinic.rvt - Floor Plan: L1]" is "Clinic.rvt"), else the title's first
-  //    segment ("Basis of Design.docx - Word" is "Basis of Design.docx"), else the app.
-  const projectOf = (app, title) =>
-    /\[(.+?)(?: - [^\]]*)?\]/.exec(title)?.[1] ?? (title.split(" - ")[0].trim() || app);
+  // 1. Revit time belongs to a document Revit put in front in that same window (its `revit` rows) while the window
+  //    title still names what it named just after. Revit reports a switch only as it happens and only while it is in
+  //    front, so a Revit title that names no such document falls to rule 2.
+  // 2. Other time belongs to its window title's project: in Revit the name before the view in the brackets
+  //    ("Autodesk Revit 2025 - [24015 - Clinic.rvt - Sheet: M-101]" is "24015 - Clinic.rvt"), elsewhere the title
+  //    without its last segment ("24015 - Basis of Design.docx - Word" is "24015 - Basis of Design.docx").
+  const projectOf = (app, title) => {
+    const doc = /revit/i.test(app) && /\[(.+?)(?: - [^\]:-]+: [^\]]*)?\]/.exec(title)?.[1];
+    const cut = title.lastIndexOf(" - ");
+    return doc || (cut > 0 ? title.slice(0, cut) : title).trim() || app;
+  };
 
   // Attention is the only additive time. These kinds are the part no foreground window accounts for.
   const UNACCOUNTED = ["idle", "locked", "unknown", "conflict"];
@@ -92,22 +97,20 @@
     }
   }
 
-  // Foreground attention, cut wherever Revit put another document in front in the same Revit window.
+  // Foreground attention, each span with the document of rule 1 or none. A focus is named by the title of the
+  // window's newest span starting within 12 s of it: the window's title lags a switch by up to one sample.
   function pieces(rows) {
-    const focus = rows.filter((row) => row.source === "revit");
-    const out = [];
-    for (const { source, at, through, event: e } of rows) {
-      if (source !== "attention" || e.kind !== "foreground") continue;
-      const mine = focus.filter((f) => f.pid === e.pid && f.processStartMs === e.processStartMs);
-      let from = at, doc = mine.findLast((f) => f.at <= at)?.target.key ?? null;
-      for (const f of mine) {
-        if (f.at <= at || f.at >= through) continue;
-        out.push({ at: from, through: f.at, e, doc });
-        [from, doc] = [f.at, f.target.key];
-      }
-      out.push({ at: from, through, e, doc });
-    }
-    return out.filter((p) => p.through > p.at);
+    const shown = rows.filter((row) => row.source === "attention" && row.event.kind === "foreground");
+    const same = (a, b) => a.pid === b.pid && a.processStartMs === b.processStartMs;
+    const focus = rows.filter((row) => row.source === "revit").map((f) => {
+      const near = shown.findLast((row) => same(row.event, f) && Math.abs(row.at - f.at) <= 12e3)?.event;
+      return { ...f, name: near && projectOf(near.app, near.title) };
+    });
+    return shown.map(({ at, through, event: e }) => {
+      const name = projectOf(e.app, e.title);
+      const f = focus.findLast((f) => same(f, e) && f.at < through && f.name === name);
+      return { at, through, e, doc: f?.target.key ?? null };
+    });
   }
 
   // One candidate entry per document, or per app and title project where Revit named no document.
@@ -163,26 +166,32 @@
 
     const day = new Date(fromMs).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     const later = asOfMs < toMs ? ` Not observed yet: ${dur(toMs - asOfMs)} after ${clock(asOfMs)}.` : "";
-    $("sum").textContent = `${list.length} candidate entries for ${day}, read through ${clock(asOfMs)}. ` +
+    const through = asOfMs < toMs ? `read through ${clock(asOfMs)}` : "whole day";
+    $("sum").textContent = `${list.length} candidate entries for ${day}, ${through}. ` +
       `Accounted ${dur(accounted)} of ${dur(observed)} observed, ${dur(unaccounted)} unaccounted.${later} ` +
       `A foreground window is what was in front, not proof of work.`;
     Object.assign($("sum").dataset, { accounted, unaccounted, observed, asOf: asOfMs });
 
     $("text").textContent = [
-      `Time entries, ${day} (read through ${clock(asOfMs)})`,
+      `Time entries, ${day} (${through})`,
       ...list.map((e) => `${clock(e.start)}-${clock(e.end)}  ${dur(e.ms)}  ${e.name}  (${source(e)})`),
       `Accounted ${dur(accounted)}. Unaccounted ${dur(unaccounted)}: ${UNACCOUNTED.map((kind) => `${kind} ${dur(gap[kind])}`).join(", ")}.`,
     ].join("\n");
   }
 
+  // Only the newest read draws, so stepping through days never leaves an older day on screen.
+  let reading = 0;
   async function load() {
+    if (!$("day").value) return;
+    const ticket = ++reading;
     const [fromMs, toMs] = bounds($("day").value);
     $("sum").textContent = "Reading.";
     for (const id of ["entries", "gaps", "text"]) $(id).replaceChildren();
     try {
-      draw(await readDay(fromMs, toMs));
+      const answer = await readDay(fromMs, toMs);
+      if (ticket === reading) draw(answer);
     } catch (error) {
-      $("sum").textContent = `The Host refused the activity read: ${error.message}`;
+      if (ticket === reading) $("sum").textContent = `The Host refused the activity read: ${error.message}`;
     }
   }
 
