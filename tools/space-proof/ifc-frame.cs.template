@@ -1,0 +1,138 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using Autodesk.Revit.DB;
+using Newtonsoft.Json;
+
+// M1-e same-frame witness, Revit half. Read-only (`pea script execute --permission-mode NoTransaction`).
+// For every loaded IFC link (link document path ends `.ifc.RVT`; the IFC source is that path minus `.RVT`), writes
+// Revit's own placement of the elements nearest the link's eight far corners: exact vertex boxes in the LINK document's
+// internal feet (the frame the IFC file is compared in) plus each instance's total transform into the host.
+// The IFC half (tools/space-proof/ifc_frame.py, Linux, IfcOpenShell reference only) picks exactly-faceted products
+// among these and compares all six box faces. Nothing is fitted here or there.
+const string OutPath = @"__OUT__";
+const int PerCorner = __PER_CORNER__;
+var before = doc.IsModified;
+
+static double[] Matrix(Transform t) => [
+    t.BasisX.X, t.BasisX.Y, t.BasisX.Z, t.BasisY.X, t.BasisY.Y, t.BasisY.Z,
+    t.BasisZ.X, t.BasisZ.Y, t.BasisZ.Z, t.Origin.X, t.Origin.Y, t.Origin.Z];
+static double[] P(XYZ p) => [p.X, p.Y, p.Z];
+static string Guid(Element e) {
+    var p = e.get_Parameter(BuiltInParameter.IFC_GUID);
+    var v = p?.StorageType == StorageType.String ? p.AsString() : null;
+    return string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+}
+static string PrefixSha(string path) {
+    // 16 MiB prefix + length identifies the file against the workbench copies without reading gigabytes.
+    using var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20);
+    var buffer = new byte[Math.Min(16L << 20, s.Length)];
+    var read = 0;
+    while (read < buffer.Length) { var n = s.Read(buffer, read, buffer.Length - read); if (n == 0) break; read += n; }
+    return Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, read))).ToLowerInvariant();
+}
+// Exact vertices: mesh vertices and edge tessellation points. Planar faces with line edges are exact; `curved` says otherwise.
+static void Walk(GeometryElement g, Transform t, List<XYZ> pts, ref bool curved, ref int kinds) {
+    foreach (var o in g) {
+        switch (o) {
+            case Solid s when s.Faces.Size > 0:
+                kinds |= 1;
+                foreach (Face f in s.Faces) curved |= f is not PlanarFace;
+                foreach (Edge e in s.Edges) {
+                    curved |= e.AsCurve() is not Line;
+                    pts.AddRange(e.Tessellate().Select(t.OfPoint));
+                }
+                break;
+            case Mesh m:
+                kinds |= 2;
+                for (var i = 0; i < m.Vertices.Count; i++) pts.Add(t.OfPoint(m.Vertices[i]));
+                break;
+            case GeometryInstance gi:
+                kinds |= 4;
+                Walk(gi.GetSymbolGeometry(), t.Multiply(gi.Transform), pts, ref curved, ref kinds);
+                break;
+        }
+    }
+}
+
+var options = new Options { ComputeReferences = false, IncludeNonVisibleObjects = false, DetailLevel = ViewDetailLevel.Fine };
+var instances = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
+var links = new List<object>();
+var skipped = new List<object>();
+foreach (var group in instances.GroupBy(i => i.GetTypeId())) {
+    var first = group.First();
+    var linkDoc = first.GetLinkDocument();
+    var path = linkDoc?.PathName ?? "";
+    if (linkDoc is null || !path.EndsWith(".ifc.RVT", StringComparison.OrdinalIgnoreCase)) {
+        // Non-IFC links still report Revit's element count (M1-g compares it with what the picture shows).
+        skipped.Add(new { name = first.Name, loaded = linkDoc is not null, ifc = path.EndsWith(".ifc.RVT", StringComparison.OrdinalIgnoreCase),
+            instances = group.Count(), elementCount = linkDoc is null ? 0 : new FilteredElementCollector(linkDoc).WhereElementIsNotElementType()
+                .Count(e => e.Category is not null && !e.ViewSpecific && e.get_BoundingBox(null) is not null) });
+        continue;
+    }
+    var ifcPath = path[..^4];
+    var ifc = new FileInfo(ifcPath);
+    var cache = new FileInfo(path);
+    var attributes = ifc.Exists ? ifc.Attributes.ToString() : null;
+    var hydrated = ifc.Exists && (ifc.Attributes & (FileAttributes.Offline | (FileAttributes)0x400000)) == 0;  // 0x400000 = RECALL_ON_DATA_ACCESS
+    var rows = new List<(Element e, BoundingBoxXYZ b)>();
+    foreach (var e in new FilteredElementCollector(linkDoc).WhereElementIsNotElementType()) {
+        if (e.Category is null || e.ViewSpecific) continue;
+        var b = e.get_BoundingBox(null);
+        if (b is not null) rows.Add((e, b));
+    }
+    if (rows.Count == 0) {
+        skipped.Add(new { name = first.Name, loaded = true, ifc = true, empty = true });
+        continue;
+    }
+    var lo = new XYZ(rows.Min(r => r.b.Min.X), rows.Min(r => r.b.Min.Y), rows.Min(r => r.b.Min.Z));
+    var hi = new XYZ(rows.Max(r => r.b.Max.X), rows.Max(r => r.b.Max.Y), rows.Max(r => r.b.Max.Z));
+    var picks = new Dictionary<long, List<int>>();
+    for (var c = 0; c < 8; c++) {
+        bool mx = (c & 1) != 0, my = (c & 2) != 0, mz = (c & 4) != 0;
+        var corner = new XYZ(mx ? hi.X : lo.X, my ? hi.Y : lo.Y, mz ? hi.Z : lo.Z);
+        foreach (var r in rows.OrderBy(r => new XYZ(mx ? r.b.Max.X : r.b.Min.X, my ? r.b.Max.Y : r.b.Min.Y, mz ? r.b.Max.Z : r.b.Min.Z)
+                     .DistanceTo(corner)).Take(PerCorner)) {
+            if (!picks.TryGetValue(r.e.Id.Value, out var cs)) picks[r.e.Id.Value] = cs = [];
+            cs.Add(c);
+        }
+    }
+    var elements = picks.Select(kv => {
+        var e = linkDoc.GetElement(new ElementId(kv.Key));
+        var pts = new List<XYZ>();
+        var curved = false; var kinds = 0;
+        var g = e.get_Geometry(options);
+        if (g is not null) Walk(g, Transform.Identity, pts, ref curved, ref kinds);
+        return new {
+            elementId = kv.Key, uniqueId = e.UniqueId, ifcGuid = Guid(e), category = e.Category?.Name, elementClass = e.GetType().Name,
+            corners = kv.Value, curved, kinds, vertexCount = pts.Count,
+            box = pts.Count == 0 ? null : new[] { pts.Min(p => p.X), pts.Min(p => p.Y), pts.Min(p => p.Z), pts.Max(p => p.X), pts.Max(p => p.Y), pts.Max(p => p.Z) },
+            revitBox = new[] { e.get_BoundingBox(null).Min, e.get_BoundingBox(null).Max }.SelectMany(P).ToArray()
+        };
+    }).ToList();
+    var location = linkDoc.ActiveProjectLocation;
+    links.Add(new {
+        name = first.Name, linkDocumentPath = path, ifcPath, ifcExists = ifc.Exists, ifcAttributes = attributes,
+        ifcBytes = ifc.Exists ? ifc.Length : 0, ifcWriteUtc = ifc.Exists ? ifc.LastWriteTimeUtc.ToString("o") : null,
+        cacheWriteUtc = cache.Exists ? cache.LastWriteTimeUtc.ToString("o") : null,
+        ifcNewerThanCache = ifc.Exists && cache.Exists && ifc.LastWriteTimeUtc > cache.LastWriteTimeUtc,
+        ifcPrefixSha256 = hydrated ? PrefixSha(ifcPath) : null,
+        linkProjectLocation = location is null ? null : Matrix(location.GetTotalTransform()),
+        linkBasePoints = new FilteredElementCollector(linkDoc).OfClass(typeof(BasePoint)).Cast<BasePoint>()
+            .Select(bp => new { survey = bp.IsShared, position = P(bp.Position), shared = P(bp.SharedPosition) }).ToList(),
+        instances = group.Select(i => new { uniqueId = i.UniqueId, elementId = i.Id.Value, name = i.Name, toHost = Matrix(i.GetTotalTransform()) }).ToList(),
+        elementCount = rows.Count, withGuid = rows.Count(r => Guid(r.e) is not null),
+        extents = new[] { lo.X, lo.Y, lo.Z, hi.X, hi.Y, hi.Z }, perCorner = PerCorner, elements
+    });
+}
+if (doc.IsModified != before) throw new InvalidOperationException("IsModified changed");
+var hostLocation = doc.ActiveProjectLocation;
+Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(OutPath))!);
+File.WriteAllText(OutPath, JsonConvert.SerializeObject(new {
+    host = doc.Title, revit = doc.Application.VersionNumber,
+    hostProjectLocation = hostLocation is null ? null : Matrix(hostLocation.GetTotalTransform()),
+    links, skipped
+}, Formatting.Indented));
+Result(new { outPath = OutPath, ifcLinks = links.Count, skipped = skipped.Count });

@@ -17,6 +17,10 @@
 // compare <before-pictures.json> <after-pictures.json>   Positive deltas mean slower/more.
 // PICTURE_WITNESS=<host element id> makes `pick` click only that native witness (never an issue marker) and record
 // its scene row as the step's `subject`; tools/space-proof/j0_check.py prints the J0 commands that set it.
+// PICTURE_PHASES=1 turns the production `?scenePerf` marks on through a page shim, keeps each step's clock, CDP timing,
+// `scene.work` and the page's scene:* marks and Resource Timing in the receipt (step.phases). PICTURE_TRACE=1 (needs
+// PHASES) also writes <system>-<step>.trace.json; the V8 sampler slows the page, so never trace a timing run.
+// node tools/space-proof/picture-phases.ts <pictures.json> [host.log] prints one phase row per step.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as poll } from "node:timers/promises";
@@ -78,7 +82,11 @@ const timeout = Number(process.env.PICTURE_TIMEOUT_MS ?? 300_000);
 if (!Number.isFinite(timeout) || timeout <= 0) throw Error("Invalid PICTURE_TIMEOUT_MS");
 const witness = process.env.PICTURE_WITNESS ? Number(process.env.PICTURE_WITNESS) : null;
 if (witness !== null && !(Number.isSafeInteger(witness) && witness > 0)) throw Error("Invalid PICTURE_WITNESS");
-const receipt = { workload, url, commit: run?.commit, witness, startedUtc: new Date().toISOString(), complete: false, steps: [] as unknown[] };
+const phases = process.env.PICTURE_PHASES === "1", trace = process.env.PICTURE_TRACE === "1";
+if (trace && !phases) throw Error("PICTURE_TRACE=1 needs PICTURE_PHASES=1");
+// Without PICTURE_PHASES the receipt keeps its earlier shape, so its timings compare with earlier runs.
+const receipt = { workload, url, commit: run?.commit, witness, startedUtc: new Date().toISOString(), complete: false,
+  ...(phases ? { phases: { trace } } : {}), steps: [] as unknown[] };
 await mkdir(out, { recursive: true });
 
 // apps/web/src/routes/duct-systems.tsx:44,208,255 + packages/ui/src/pane/pane.tsx:32,88.
@@ -403,6 +411,44 @@ async function painted(page: BrowserPage, data: string, clip: { x: number; y: nu
   throw Error("Screenshot decode did not finish");
 }
 
+// Page-side: this document's scene:* marks (renderer.ts, scene3d.tsx, scene-cache.ts) and scene/read Resource Timing as
+// epoch ms, then cleared so the next drain holds only what followed. Per-frame marks keep their first three, last and count.
+function drainPerf() {
+  const epoch = (t: number) => Math.round((performance.timeOrigin + t) * 10) / 10;
+  const marks = performance.getEntriesByType("mark").filter(m => m.name.startsWith("scene:")) as PerformanceMark[];
+  const frames: Record<string, number> = {}, last = new Map(marks.map((m, i) => [m.name, i]));
+  const kept = marks.filter((m, i) => !/^scene:(submitted|gpu-)/.test(m.name) ||
+    (frames[m.name] = (frames[m.name] ?? 0) + 1) <= 3 || last.get(m.name) === i);
+  const resources = (performance.getEntriesByType("resource") as PerformanceResourceTiming[])
+    .filter(r => /\/pe\/space\/scenes\/|\/call$|\/reads\/value$/.test(r.name))
+    .map(r => ({ url: new URL(r.name).pathname, start: epoch(r.startTime), requestStart: epoch(r.requestStart),
+      responseStart: epoch(r.responseStart), responseEnd: epoch(r.responseEnd), encodedBytes: r.encodedBodySize, bytes: r.decodedBodySize }));
+  for (const name of new Set(marks.map(m => m.name))) performance.clearMarks(name);
+  performance.clearResourceTimings();
+  return { marks: kept.map(m => ({ name: m.name, at: epoch(m.startTime), detail: m.detail })), frames, resources };
+}
+// Browser-wide trace (worker thread included) through the page session; read back as a stream.
+async function endTrace(page: BrowserPage, file: string) {
+  const complete = new Promise<string>((ok, fail) => {
+    const stop = page.subscribe(({ method, params }) => {
+      if (method !== "Tracing.tracingComplete") return;
+      stop();
+      if (params.stream) ok(String(params.stream)); else fail(Error("trace returned no stream"));
+    });
+    setTimeout(() => { stop(); fail(Error("no Tracing.tracingComplete within 120 s")); }, 120_000).unref();
+  });
+  await page.sendRaw("Tracing.end");
+  const handle = await complete, chunks: Buffer[] = [];
+  for (let eof = false; !eof;) {
+    const r = await page.sendRaw("IO.read", { handle, size: 8 << 20 }) as { data: string; base64Encoded?: boolean; eof: boolean };
+    chunks.push(Buffer.from(r.data, r.base64Encoded ? "base64" : "utf8"));
+    eof = r.eof;
+  }
+  await page.sendRaw("IO.close", { handle });
+  await writeFile(file, Buffer.concat(chunks));
+  return file;
+}
+
 const browser = await openBrowser({ mode: "headless", viewport });
 try {
   const page = await browser.page({ url: "about:blank" });
@@ -410,14 +456,24 @@ try {
   await page.send("Network.enable", { maxPostDataSize: 16 << 20, maxResourceBufferSize: 64 << 20, maxTotalBufferSize: 128 << 20 });
   await page.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1, mobile: false });
   await page.send("Page.addScriptToEvaluateOnNewDocument", {
-    source: "window.proofFrame=0; requestAnimationFrame(function tick(){window.proofFrame++;requestAnimationFrame(tick)})",
+    source: "window.proofFrame=0; requestAnimationFrame(function tick(){window.proofFrame++;requestAnimationFrame(tick)})" +
+      // The overview rewrites the URL and drops a `&scenePerf` param (routes/__root.tsx), so answer the gate here.
+      (phases ? ";performance.setResourceTimingBufferSize(1e5);(h=>{URLSearchParams.prototype.has=function(n,...a){" +
+        "return n===\"scenePerf\"||h.call(this,n,...a)}})(URLSearchParams.prototype.has)" : ""),
   });
-  const net = record(page, target.key);
+  const net = record(page, target.key, phases);
+  const receiptFile = resolve(out, stem + "-pictures.json");
+  let previous: Record<string, unknown> | null = null;
+  const drain = () => page.evaluate(drainPerf).catch(error => String(error));
   let name = system, mode = "overview", radius: number = RADIUS.first;
   let last: ReturnType<typeof observe> | null = null;
   try {
     for (const step of steps) {
+      // What the previous step's picture did after it settled (its post-settle tail).
+      if (previous) previous.tail = await drain();
       const start = performance.now(), from = net.calls.length;
+      const clock = phases ? { startedEpochMs: Date.now(), startMs: net.elapsed() } : null;
+      const traceFile = trace ? resolve(out, `${stem}-${step}.trace.json`) : null;
       const previousNorth: string | null = last?.north ?? null;
       if (step === "detailed") mode = "meshes";
       if (step === "radius") radius = RADIUS.wide;
@@ -429,6 +485,8 @@ try {
       const file = resolve(out, `${stem}-${step}.png`);
       let action: unknown, failure: string | undefined, settledMs: number | undefined, stable = "", frame = 0;
       try {
+        if (traceFile) await page.sendRaw("Tracing.start", { transferMode: "ReturnAsStream", traceConfig: { includedCategories:
+          ["disabled-by-default-v8.cpu_profiler", "v8.execute", "devtools.timeline", "blink.user_timing", "toplevel"] } });
         action = await act(page, step, name, last);
         while (true) {
           await poll(100);
@@ -475,12 +533,21 @@ try {
         const ms = Math.round(performance.now() - start);
         const network = net.slice(from);
         const hit = step === "pick" ? hitIds(String((action as { hit?: unknown } | undefined)?.hit ?? "")) : [];
+        const stepPhases: Record<string, unknown> | null = clock &&
+          { ...clock, settle: await drain() };
+        if (stepPhases && traceFile) stepPhases.trace = await endTrace(page, traceFile).catch(error => `trace failed: ${error}`);
+        previous = stepPhases;
         receipt.steps.push({ name: step, system: name, action: action ?? step, ms, settledMs, file: failure ? null : file, failure,
-          last, proof: net.proof(name, mode, radius), network, ...(step === "pick" ? { subject: net.subject(hit) } : {}) });
+          last, proof: net.proof(name, mode, radius), network, ...(step === "pick" ? { subject: net.subject(hit) } : {}),
+          ...(stepPhases ? { phases: stepPhases } : {}) });
         receipt.complete = !failure && step === steps.at(-1);
-        await writeFile(resolve(out, stem + "-pictures.json"), JSON.stringify(receipt, null, 2));
+        await writeFile(receiptFile, JSON.stringify(receipt, null, 2));
         console.log(`${name} ${step} ${failure ? "FAILED" : file} (${ms} ms, ${network.count} requests, ${network.duplicates.length} possible repeats)`);
       }
+    }
+    if (previous) {
+      previous.tail = await drain();
+      await writeFile(receiptFile, JSON.stringify(receipt, null, 2));
     }
   } finally { net.stop(); await page.close(); }
 } finally { await browser.close(); }

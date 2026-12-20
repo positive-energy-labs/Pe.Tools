@@ -11,12 +11,16 @@ type Call = {
   /** A scene artifact's own `sources[]` and `evidence.sources` (PSC1 metadata): which placements
    * the picture read, so a receipt shows the links it covered, not only the census. */
   sources?: unknown; evidenceSources?: unknown;
+  /** PICTURE_PHASES=1 only: the scene body's `scene.work` (native ms, holds, phase ms; SceneContracts.cs SceneWork) and
+   * CDP's own clocks (`wallTime` epoch s; `sent`/`received`/`finished` monotonic s; `timing` per Network.ResourceTiming). */
+  work?: unknown;
+  cdp?: { wallTime?: number; sent?: number; received?: number; finished?: number; timing?: Record<string, number>; nativeRequestId?: string };
 };
 type Wire = {
   requestId: string; type?: string;
   request?: { method: string; url: string; postData?: string; headers: Record<string, string> };
-  response?: { status: number; mimeType: string }; errorText?: string;
-  dataLength?: number; encodedDataLength?: number;
+  response?: { status: number; mimeType: string; headers?: Record<string, string>; timing?: Record<string, number> }; errorText?: string;
+  dataLength?: number; encodedDataLength?: number; timestamp?: number; wallTime?: number;
 };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const scene = "revit.detail.space-scene";
@@ -68,7 +72,7 @@ async function psc1Metadata(url: string, headers: Record<string, string>) {
 // use-read.ts:135-159, host-read.ts:64-77, host/client.ts:32-49, scene/scene-source.ts (`fetchScene`,
 // `Source.resolve`). Record all HTTP, including streams and boot failures. Only picture work
 // gates quiescence. A long-lived feed is reported in flight, never awaited.
-export function record(page: BrowserPage, target: string) {
+export function record(page: BrowserPage, target: string, phases = false) {
   const calls: Call[] = [];
   const active = new Map<string, Call>();
   const ids = new Map<Call, ReadonlySet<number>>();
@@ -98,6 +102,7 @@ export function record(page: BrowserPage, target: string) {
           throw Error("wrong document or empty scene");
         c.artifact = result.id;
         c.response = JSON.stringify({ elements: s.elements, focus: s.focusElements, completeness: s.completeness });
+        if (phases) c.work = s.work;
       } else if (c.operation === sceneQuery) {
         if (result.status === "gap" &&
             (result.gap?.kind === "missing-observation" || result.gap?.kind === "outside-reach")) {
@@ -136,6 +141,7 @@ export function record(page: BrowserPage, target: string) {
       const signature = hash(JSON.stringify([r.method, r.url, body]));
       const c: Call = { requestId, method: r.method, url: r.url, startMs: elapsed(), signature,
         duplicateOf: calls.find(other => other.signature === signature)?.requestId, body: body.slice(0, 500) };
+      if (phases) c.cdp = { wallTime: p.wallTime, sent: p.timestamp };
       active.set(requestId, c);
       calls.push(c);
       const path = new URL(r.url).pathname;
@@ -175,11 +181,18 @@ export function record(page: BrowserPage, target: string) {
     if (method === "Network.responseReceived" && p.response) {
       c.status = p.response.status;
       c.mime = p.response.mimeType;
+      if (c.cdp) {
+        const { requestTime, sendStart, sendEnd, receiveHeadersStart, receiveHeadersEnd } = p.response.timing ?? {};
+        c.cdp.received = p.timestamp;
+        c.cdp.timing = p.response.timing && { requestTime, sendStart, sendEnd, receiveHeadersStart, receiveHeadersEnd } as Record<string, number>;
+        c.cdp.nativeRequestId = Object.entries(p.response.headers ?? {}).find(([k]) => k.toLowerCase() === "x-pe-native-request-id")?.[1];
+      }
     }
     if (method === "Network.dataReceived") c.bytes = (c.bytes ?? 0) + (p.dataLength ?? 0);
     if (method !== "Network.loadingFinished" && method !== "Network.loadingFailed") return;
     active.delete(requestId);
     c.endMs = elapsed();
+    if (c.cdp) c.cdp.finished = p.timestamp;
     c.encodedBytes = p.encodedDataLength;
     if (method === "Network.loadingFailed" || !(c.status && c.status >= 200 && c.status < 300) || (c.status !== 204 && !c.bytes))
       c.error = p.errorText || `HTTP ${c.status}, ${c.bytes ?? 0} bytes`;
@@ -247,5 +260,5 @@ export function record(page: BrowserPage, target: string) {
       .map(r => ({ artifact: new URL(artifact!.url).pathname.split("/").at(-2), handle: r.handle,
         representation: r.representation, focus: r.focus, bounds: r.bounds }));
   }
-  return { calls, proof, slice, subject, stop };
+  return { calls, proof, slice, subject, stop, elapsed };
 }
