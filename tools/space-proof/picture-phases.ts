@@ -10,10 +10,16 @@
 // settle = the tool's settle detection after the last fence. tail = artifact end → settled, whatever the marks say.
 // Normals/edges/veil inside prepare need the PICTURE_TRACE=1 trace symbolicated against the build's hidden source maps;
 // this reader does not decode traces, it only names them ("trace-only, not decoded").
+// geometry (owner ruling 2026-12-20: every geometry row reports the geometry read by itself): from the scene call's
+// scene.work, readMs = the uncachedContext phase (the native read of context not already in the session store), native and
+// context geometry calls, elements/triangles extracted, and Revit private memory change over the call (end-start and
+// peak-start, GiB). The receipt has no per-source split (SceneWork aggregates host and links), so bySource reads "unsplit".
 import { readFile, writeFile } from "node:fs/promises";
 
 type Call = { requestId: string; operation?: string; url: string; startMs: number; endMs?: number; bytes?: number; error?: string;
-  artifact?: string; work?: { nativeMilliseconds?: number; phaseMilliseconds?: Record<string, number> };
+  artifact?: string; work?: { nativeMilliseconds?: number; phaseMilliseconds?: Record<string, number>; nativeGeometryCalls?: number;
+    contextGeometryCalls?: number; extractedElements?: number; extractedTriangles?: number;
+    memory?: { startPrivateBytes: number; endPrivateBytes: number; peakPrivateBytes: number } };
   cdp?: { timing?: { sendStart?: number; receiveHeadersEnd?: number } } };
 type Mark = { name: string; at: number; detail?: Record<string, unknown> };
 type Drain = { marks: Mark[]; resources: { url: string; responseEnd: number }[] };
@@ -33,6 +39,17 @@ const logged = hostLog ? [...(await readFile(hostLog, "utf8")).matchAll(/Sent HT
 let logCursor = 0;
 const round = (n: number) => Math.round(n);
 let inferredStart = 0;
+const gib = (bytes: number) => +(bytes / 2 ** 30).toFixed(2);
+const geometry = (capture?: Call) => {
+  const w = capture?.work;
+  if (!w) return capture ? "unsplit" : "n/a";
+  const m = w.memory;
+  return { readMs: w.phaseMilliseconds?.uncachedContext != null ? round(w.phaseMilliseconds.uncachedContext) : "unsplit",
+    nativeCalls: w.nativeGeometryCalls ?? "unsplit", contextCalls: w.contextGeometryCalls ?? "unsplit",
+    elements: w.extractedElements ?? "unsplit", triangles: w.extractedTriangles ?? "unsplit",
+    revitGiB: m ? gib(m.endPrivateBytes - m.startPrivateBytes) : "unsplit",
+    revitPeakGiB: m ? gib(m.peakPrivateBytes - m.startPrivateBytes) : "unsplit", bySource: "unsplit" };
+};
 
 const rows = receipt.steps.map(st => {
   // Old receipts record no step start: infer it by summing earlier steps' `ms` (screenshot and receipt write included).
@@ -83,7 +100,9 @@ const rows = receipt.steps.map(st => {
     tail: blobEnd != null && blob && st.settledMs != null ? round(st.settledMs - blobEnd) : "n/a",
     normalsEdgesVeil: st.phases?.trace && !st.phases.trace.startsWith("trace failed") ? "trace-only, not decoded" : "n/a",
     revitPhases: capture?.work?.phaseMilliseconds,
+    geometry: geometry(capture),
   };
 });
-console.table(rows.map(({ revitPhases: _, ...r }) => r));
+console.table(rows.map(({ revitPhases: _, geometry: __, ...r }) => r));
+console.table(rows.map(r => ({ step: r.step, ...(typeof r.geometry === "object" ? r.geometry : { geometry: r.geometry }) })));
 if (out) await writeFile(out, JSON.stringify({ receipt: receiptPath, hostLog: hostLog ?? null, rows }, null, 2));
