@@ -9,7 +9,7 @@ a product the box of its stated vertices is exact on both sides, so all six face
 placed with the file's own placement chain and mapped-item operators; IfcOpenShell's geometry iterator re-derives every
 compared box as a second witness of that math. Nothing is fitted: a uniform offset is reported, never removed.
 """
-import hashlib, json, math, sys
+import hashlib, json, math, mmap, sys
 from pathlib import Path
 
 import numpy as np
@@ -168,6 +168,11 @@ def deviation(a, b):
     return [round(y - x, 6) for x, y in zip(a, b)]
 
 
+def guid_hits(path: Path, guids: list[bytes]) -> int:
+    with path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        return sum(m.find(b"'" + g + b"'") >= 0 for g in guids)
+
+
 def compare(capture_path: str, out_path: str, dirs: list[str]) -> int:
     capture = json.loads(Path(capture_path).read_text(encoding="utf-8-sig"))
     candidates = [p for d in dirs for p in Path(d).glob("*.ifc")]
@@ -178,20 +183,33 @@ def compare(capture_path: str, out_path: str, dirs: list[str]) -> int:
               "toleranceFt": TOL_FT, "links": []}
     for link in capture["links"]:
         key = (link.get("ifcPrefixSha256"), link.get("ifcBytes"))
-        match = index.get(key, [])
+        match, by = index.get(key, []), "prefix-sha256+size"
+        if not match and not link.get("ifcPrefixSha256"):
+            # No readable IFC beside the link (not hydrated, or only the cache survives): fall back to the workbench file
+            # holding most of 16 captured GUIDs of elements with geometry (Revit-only elements carry GUIDs the file lacks;
+            # a clear majority, no tie). Weaker than the hash (another version of the same model shares GUIDs), so the row
+            # says how it matched; a moved element shows up as a MISS, never a fit.
+            pool = [e["ifcGuid"].encode() for e in link["elements"] if e["ifcGuid"] and e["box"]]
+            guids = pool[::max(1, len(pool) // 16)][:16]
+            hits = sorted(((guid_hits(p, guids), p) for p in candidates), key=lambda h: -h[0])
+            ok = guids and hits[0][0] * 2 > len(guids) and (len(hits) == 1 or hits[1][0] < hits[0][0])
+            match, by = ([hits[0][1]] if ok else []), f"guid {hits[0][0]}/{len(guids)}" if hits else "guid"
         entry = {"link": link["name"], "elementCount": link["elementCount"], "withGuid": link["withGuid"],
                  "ifcNewerThanCache": link["ifcNewerThanCache"], "instances": len(link["instances"]),
-                 "matchedFile": match[0].name if match else None}
+                 "matchedFile": match[0].name if match else None, "matchedBy": by if match else None}
         report["links"].append(entry)
         if not match:
-            entry["verdict"] = "UNMATCHED: no workbench IFC file with this 16 MiB prefix hash and size"
+            entry["verdict"] = "UNMATCHED: no workbench IFC file with this 16 MiB prefix hash and size, nor one holding a clear majority of captured GUIDs"
             continue
         ifc = File(match[0])
         rows = []
         for e in link["elements"]:
             row = {"elementId": e["elementId"], "ifcGuid": e["ifcGuid"], "corners": e["corners"], "revitCurved": e["curved"]}
             rows.append(row)
-            product = ifc.f.by_guid(e["ifcGuid"]) if e["ifcGuid"] else None
+            try:
+                product = ifc.f.by_guid(e["ifcGuid"]) if e["ifcGuid"] else None
+            except RuntimeError:  # a GUID Revit carries that the file does not hold is a finding, not a crash
+                product = None
             if product is None or e["box"] is None:
                 row["status"] = "no product" if e["box"] else "no Revit vertices"
                 continue
