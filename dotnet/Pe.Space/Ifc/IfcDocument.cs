@@ -31,7 +31,13 @@ public sealed class IfcDocument : IDisposable {
         this._products = new(file.ProductCandidates.Count);
         this._byEntityId = new(file.ProductCandidates.Count);
         this._byGlobalId = new(file.ProductCandidates.Count + file.Aggregates.Count, StringComparer.Ordinal);
+        var seenGuids = new HashSet<string>(StringComparer.Ordinal);
         var scratch = new byte[4096];
+        void RegisterGuid(string globalId, IfcProductInfo? info) {
+            if (string.IsNullOrEmpty(globalId)) return;
+            if (!seenGuids.Add(globalId)) this._byGlobalId.Remove(globalId);
+            else if (info is not null) this._byGlobalId[globalId] = info;
+        }
 
         foreach (var (entityId, shapeId) in file.ProductCandidates) {
             if (!file.ShapeIds.Contains(shapeId) || !file.TryReadLeaf(entityId, ref scratch, out var buf, out var p, out var end)) continue;
@@ -42,7 +48,7 @@ public sealed class IfcDocument : IDisposable {
             var info = new IfcProductInfo(entityId, globalId, className, placementId, shapeId, file.VoidedProductIds.Contains(entityId));
             this._products.Add(info);
             this._byEntityId[entityId] = info;
-            if (!string.IsNullOrEmpty(globalId) && !this._byGlobalId.ContainsKey(globalId)) this._byGlobalId[globalId] = info;
+            RegisterGuid(globalId, info);
         }
 
         // Index bodyless aggregate parents (IfcElementAssembly, IfcRoof, IfcStair, ...) from their direct geometric children.
@@ -54,6 +60,7 @@ public sealed class IfcDocument : IDisposable {
             var className = StepParse.ReadUpper(buf, ns, nl);
             if (className is "IFCPROJECT" or "IFCSITE" or "IFCBUILDING" or "IFCBUILDINGSTOREY" or "IFCSPACE" or "IFCOPENINGELEMENT" or "IFCANNOTATION" or "IFCGRID" or "IFCSPATIALZONE") continue;
 
+            var globalId = StepParse.ReadString(buf, ref p, end) ?? "";
             var children = new List<int>(kv.Value.Count);
             var hasOpening = file.VoidedProductIds.Contains(parentId);
             foreach (var cid in kv.Value) {
@@ -61,13 +68,12 @@ public sealed class IfcDocument : IDisposable {
                 children.Add(cid);
                 if (child.HasOpening) hasOpening = true;
             }
-            if (children.Count == 0) continue;
+            if (children.Count == 0) { RegisterGuid(globalId, null); continue; }
 
-            var globalId = StepParse.ReadString(buf, ref p, end) ?? "";
             var placementId = StepParse.Comma(buf, ref p, end) && StepParse.SkipArgs(buf, ref p, end, 4) ? StepParse.ReadRef(buf, ref p, end) : 0;
             var info = new IfcProductInfo(parentId, globalId, className, placementId, 0, hasOpening, children.ToArray());
             this._assemblies.Add(info);
-            if (!string.IsNullOrEmpty(globalId) && !this._byGlobalId.ContainsKey(globalId)) this._byGlobalId[globalId] = info;
+            RegisterGuid(globalId, info);
         }
     }
 
@@ -90,8 +96,12 @@ public sealed class IfcDocument : IDisposable {
     public bool IsExactlyFaceted(IfcProductInfo product) {
         if (product.HasOpening || product.ClassName is "IFCOPENINGELEMENT" or "IFCSPACE") return false;
         lock (this._sync) {
+            if (!this._geometry.TryReadPlacement(product.PlacementId, out _)) return false;
             if (!product.IsAssembly) return this._geometry.IsShapeFaceted(product.ShapeId);
-            return product.ChildEntityIds!.All(cid => { var c = this._byEntityId[cid]; return !c.HasOpening && this._geometry.IsShapeFaceted(c.ShapeId); });
+            return product.ChildEntityIds!.All(cid => {
+                var c = this._byEntityId[cid];
+                return !c.HasOpening && this._geometry.TryReadPlacement(c.PlacementId, out _) && this._geometry.IsShapeFaceted(c.ShapeId);
+            });
         }
     }
 
@@ -100,15 +110,18 @@ public sealed class IfcDocument : IDisposable {
         if (product.ClassName == "IFCSPACE") return new([], Aabb.Empty, false, IfcOmissionReason.SpaceVolume);
         if (product.HasOpening) return new([], Aabb.Empty, false, IfcOmissionReason.HasOpening);
         lock (this._sync) {
+            if (!this._geometry.TryReadPlacement(product.PlacementId, out var frame))
+                return new([], Aabb.Empty, false, IfcOmissionReason.UnsupportedItem, "PLACEMENT");
             var state = new IfcGeometry.EmitState();
             if (!product.IsAssembly) {
-                this._geometry.TessellateShape(product.ShapeId, this._geometry.ReadPlacement(product.PlacementId), state);
+                this._geometry.TessellateShape(product.ShapeId, frame, state);
             } else {
-                var parentFrame = product.PlacementId > 0 ? this._geometry.ReadPlacement(product.PlacementId) : Frame3.Identity;
                 foreach (var cid in product.ChildEntityIds!) {
                     var child = this._byEntityId[cid];
                     if (child.HasOpening) return new([], Aabb.Empty, false, IfcOmissionReason.HasOpening);
-                    this._geometry.TessellateShape(child.ShapeId, child.PlacementId > 0 ? this._geometry.ReadPlacement(child.PlacementId) : parentFrame, state);
+                    if (!this._geometry.TryReadPlacement(child.PlacementId, out var childFrame))
+                        return new([], Aabb.Empty, false, IfcOmissionReason.UnsupportedItem, "PLACEMENT");
+                    this._geometry.TessellateShape(child.ShapeId, child.PlacementId > 0 ? childFrame : frame, state);
                     if (state.SawUnsupported) break;
                 }
             }

@@ -388,6 +388,59 @@ public sealed class IfcReaderTests {
     }
 
     [Test]
+    public void DuplicateGlobalIds_And_UnknownPlacements_FallBackToNative() {
+        var path = this.WriteIfc("dup-and-placement", """
+            #10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.)));
+            #11=IFCTRIANGULATEDFACESET(#10,$,.T.,((1,3,2),(1,2,4),(2,3,4),(3,1,4)),$);
+            #12=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#11));
+            #13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+
+            #20=IFCLOCALPLACEMENT($,#21); #21=IFCAXIS2PLACEMENT3D(#22,$,$); #22=IFCCARTESIANPOINT((10.,0.,0.));
+            #23=IFCLOCALPLACEMENT($,#24); #24=IFCAXIS2PLACEMENT3D(#25,$,$); #25=IFCCARTESIANPOINT((20.,0.,0.));
+            #26=IFCGRIDPLACEMENT(#27,$); #27=IFCVIRTUALGRIDINTERSECTION((#28,#29),(0.,0.,0.));
+            #28=IFCGRIDAXIS('A',$,.T.); #29=IFCGRIDAXIS('1',$,.T.);
+            #30=IFCLOCALPLACEMENT(#26,#21);
+
+            #40=IFCBEAM('dup-prod',$,'P1',$,$,#20,#13,$);
+            #41=IFCBEAM('dup-prod',$,'P2',$,$,#23,#13,$);
+            #42=IFCBEAM('uniq-child-1',$,'C1',$,$,#20,#13,$);
+            #43=IFCBEAM('uniq-child-2',$,'C2',$,$,#23,#13,$);
+            #44=IFCSTAIR('dup-stair',$,'S1',$,$,#20,$,$,.NOTDEFINED.);
+            #45=IFCRELAGGREGATES('r1',$,$,$,#44,(#42));
+            #46=IFCSTAIR('dup-stair',$,'S2',$,$,#23,$,$,.NOTDEFINED.);
+            #47=IFCRELAGGREGATES('r2',$,$,$,#46,(#43));
+            #48=IFCBEAM('dup-mixed',$,'M1',$,$,#20,#13,$);
+            #49=IFCELEMENTASSEMBLY('dup-mixed',$,'M2',$,$,#23,$,$,$,$);
+            #50=IFCRELAGGREGATES('r3',$,$,$,#49,(#42));
+
+            #51=IFCBEAM('uniq-ok',$,'OK',$,$,#20,#13,$);
+            #52=IFCBEAM('grid-direct',$,'G1',$,$,#26,#13,$);
+            #53=IFCBEAM('grid-parent',$,'G2',$,$,#30,#13,$);
+            """,
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#4=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#2);\n#5=IFCCONVERSIONBASEDUNIT(#6,.LENGTHUNIT.,'FOOT',#4);\n#6=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n#3=IFCUNITASSIGNMENT((#5));");
+
+        using var doc = IfcDocument.Open(path);
+        // Any GlobalId seen more than once (products, assemblies, or mixed) is dropped from lookup so Revit reads it natively.
+        Assert.That(doc.TryGetProduct("dup-prod", out _), Is.False);
+        Assert.That(doc.TryGetProduct("dup-stair", out _), Is.False);
+        Assert.That(doc.TryGetProduct("dup-mixed", out _), Is.False);
+
+        // Unique products remain resolvable and tessellate cleanly.
+        Assert.That(doc.TryGetProduct("uniq-ok", out var ok), Is.True);
+        Assert.That(doc.IsExactlyFaceted(ok), Is.True);
+        Assert.That(doc.Tessellate(ok).Omission, Is.EqualTo(IfcOmissionReason.None));
+        Assert.That(doc.TryGetProduct("uniq-child-1", out _), Is.True);
+
+        // Unknown placement entities (direct or inherited) reject cleanly rather than placing at origin.
+        Assert.That(doc.TryGetProduct("grid-direct", out var g1), Is.True);
+        Assert.That(doc.IsExactlyFaceted(g1), Is.False);
+        Assert.That(doc.Tessellate(g1).Omission, Is.EqualTo(IfcOmissionReason.UnsupportedItem));
+        Assert.That(doc.TryGetProduct("grid-parent", out var g2), Is.True);
+        Assert.That(doc.IsExactlyFaceted(g2), Is.False);
+        Assert.That(doc.Tessellate(g2).Omission, Is.EqualTo(IfcOmissionReason.UnsupportedItem));
+    }
+
+    [Test]
     public void EmitRow_PreservesEnclosingIfcSolid_And_IfcKeyNeverAliasesNative() {
         // Focus duct at (0,0,0)..(1,1,1); long enclosing Generic Model [-5,50]x[-5,5]x[-5,5] whose far cap at x=50
         // is 49 ft away with small triangle reach (~9.4 ft < 49 - 10), so only PrimKind.Solid's ContainingBodyMask keeps it whole.

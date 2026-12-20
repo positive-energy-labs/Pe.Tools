@@ -62,33 +62,40 @@ internal sealed class IfcGeometry {
         return toSi > 0;
     }
 
-    internal Frame3 ReadPlacement(int placementId, int depth = 0) {
-        if (placementId <= 0 || depth > 64) return Frame3.Identity;
-        if (this._placementCache.TryGetValue(placementId, out var cached)) return cached;
-        if (!this.Read(placementId, depth, out var buf, out var len)) return Frame3.Identity;
+    internal bool TryReadPlacement(int placementId, out Frame3 frame, int depth = 0) {
+        frame = Frame3.Identity;
+        if (placementId <= 0) return true;
+        if (depth > 64) return false;
+        if (this._placementCache.TryGetValue(placementId, out var cached)) { frame = cached; return true; }
+        if (!this.Read(placementId, depth, out var buf, out var len)) return false;
         var p = 0;
-        if (!StepParse.TryReadEntityName(buf, ref p, len, out var ns, out var nl) || !StepParse.Eq(buf, ns, nl, "IFCLOCALPLACEMENT")) return Frame3.Identity;
+        if (!StepParse.TryReadEntityName(buf, ref p, len, out var ns, out var nl) || !StepParse.Eq(buf, ns, nl, "IFCLOCALPLACEMENT")) return false;
         int parentId = StepParse.ReadRef(buf, ref p, len), relId = StepParse.NextRef(buf, ref p, len);
-        var parent = parentId > 0 ? this.ReadPlacement(parentId, depth + 1) : Frame3.Identity;
-        var local = relId > 0 ? this.ReadAxis2Placement3D(relId, depth + 1) : Frame3.Identity;
-        return this._placementCache[placementId] = parent.IsIdentity ? local : local.IsIdentity ? parent : parent.Compose(local);
+        if (!this.TryReadPlacement(parentId, out var parent, depth + 1) || !this.TryReadAxis2Placement3D(relId, depth + 1, out var local)) return false;
+        frame = this._placementCache[placementId] = parent.IsIdentity ? local : local.IsIdentity ? parent : parent.Compose(local);
+        return true;
     }
 
-    private Frame3 ReadAxis2Placement3D(int id, int depth) {
-        if (id <= 0) return Frame3.Identity;
-        if (this._axis3Cache.TryGetValue(id, out var cached)) return cached;
-        if (!this.Read(id, depth, out var buf, out var len)) return Frame3.Identity;
+    private bool TryReadAxis2Placement3D(int id, int depth, out Frame3 frame) {
+        frame = Frame3.Identity;
+        if (id <= 0) return true;
+        if (this._axis3Cache.TryGetValue(id, out var cached)) { frame = cached; return true; }
+        if (!this.Read(id, depth, out var buf, out var len)) return false;
         var p = 0;
-        if (!StepParse.TryReadEntityName(buf, ref p, len, out var ns, out var nl)) return Frame3.Identity;
+        if (!StepParse.TryReadEntityName(buf, ref p, len, out var ns, out var nl)) return false;
+        var is2d = StepParse.Eq(buf, ns, nl, "IFCAXIS2PLACEMENT2D");
+        if (!is2d && !StepParse.Eq(buf, ns, nl, "IFCAXIS2PLACEMENT3D")) return false;
         var loc = StepParse.ReadRef(buf, ref p, len) is > 0 and var locId ? this.ReadPoint3(locId) : default;
-        if (StepParse.Eq(buf, ns, nl, "IFCAXIS2PLACEMENT2D")) {
+        if (is2d) {
             var rx = StepParse.NextRef(buf, ref p, len) is > 0 and var rId ? this.ReadDir2(rId) : new Vec2(1, 0);
-            return this._axis3Cache[id] = new Frame3(loc, new(rx.X, rx.Y, 0), new(-rx.Y, rx.X, 0), Vec3.UnitZ);
+            frame = this._axis3Cache[id] = new Frame3(loc, new(rx.X, rx.Y, 0), new(-rx.Y, rx.X, 0), Vec3.UnitZ);
+            return true;
         }
         int axisId = StepParse.NextRef(buf, ref p, len), refId = StepParse.NextRef(buf, ref p, len);
         var z = axisId > 0 ? this.ReadDir3(axisId) : Vec3.UnitZ;
         var x = FirstProj(z, refId > 0 ? this.ReadDir3(refId) : Vec3.UnitX);
-        return this._axis3Cache[id] = new Frame3(loc, x, z.Cross(x), z);
+        frame = this._axis3Cache[id] = new Frame3(loc, x, z.Cross(x), z);
+        return true;
     }
 
     private Frame3 ReadTransformOperator(int id, int depth) {
@@ -219,7 +226,7 @@ internal sealed class IfcGeometry {
                 var mp = 0; StepParse.TryReadEntityName(mbuf, ref mp, mlen, out _, out _);
                 int originId = StepParse.ReadRef(mbuf, ref mp, mlen), mappedRepId = StepParse.NextRef(mbuf, ref mp, mlen);
                 var target = targetOpId > 0 ? this.ReadTransformOperator(targetOpId, depth + 2) : Frame3.Identity;
-                var mapOrigin = originId > 0 ? this.ReadAxis2Placement3D(originId, depth + 2) : Frame3.Identity;
+                if (!this.TryReadAxis2Placement3D(originId, depth + 2, out var mapOrigin)) { state.SawUnsupported = true; state.UnsupportedClass ??= "PLACEMENT"; return; }
                 var mf = mapOrigin.IsIdentity ? target : target.IsIdentity ? mapOrigin : target.Compose(mapOrigin);
                 if (mappedRepId > 0) this.TessellateRep(mappedRepId, frame.IsIdentity ? mf : mf.IsIdentity ? frame : frame.Compose(mf), state, depth + 2);
             }

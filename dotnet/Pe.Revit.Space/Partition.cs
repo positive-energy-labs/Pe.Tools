@@ -161,23 +161,29 @@ internal sealed class Partition {
         if (ifcDoc is not null && ifcProduct is not null) {
             budget?.Check();
             try {
-                var tess = ifcDoc.Tessellate(ifcProduct);
-                if (tess.Omission == IfcOmissionReason.None && tess.Triangles.Length > 0) {
-                    var ifcTris = new List<Tri>(tess.Triangles.Length);
-                    var box = Aabb.Empty;
-                    foreach (var t in tess.Triangles) {
-                        var tri = new Tri { A = Triangle3.Pack(t.A), B = Triangle3.Pack(t.B), C = Triangle3.Pack(t.C), Prim = 0 };
-                        if (tri.IsDegenerate) continue;
-                        ifcTris.Add(tri);
-                        box = box.Include(tri.A).Include(tri.B).Include(tri.C);
-                    }
-                    if (ifcTris.Count > 0) {
-                        budget?.Mesh(ifcTris.Count, 0);
-                        budget?.Observe();
-                        var row = new PrimRow(0, element.Id.Value(), element.UniqueId, element.Category?.Name ?? "<none>",
-                            tess.IsSolid ? PrimKind.Solid : PrimKind.Mesh, box, ifcTris.Count,
-                            HeightRole: HeightRoles.Of(element.Category?.Id.Value(), element is ImportInstance));
-                        return new SpaceAcquisitionStore.LocalGeometry([row], ifcTris.ToArray(), AcquisitionOutcome.Approximate, AcquisitionReason.None);
+                // Verify each IFC tessellation against the element's own Revit box (0.003 ft/face) before accepting it;
+                // a miss falls through to native Ingest.Element (counted in SceneWork.Sources[].NativeCalls).
+                if (element.ElementBounds(Transform.Identity) is { } expectedBox) {
+                    var tess = ifcDoc.Tessellate(ifcProduct);
+                    if (tess.Omission == IfcOmissionReason.None && tess.Triangles.Length > 0
+                        && BoxCoverage.IsValid(tess.Bounds)
+                        && IfcFrameCheck.MaxFaceDelta(expectedBox, tess.Bounds) <= IfcFrameCheck.ToleranceFt) {
+                        var ifcTris = new List<Tri>(tess.Triangles.Length);
+                        var box = Aabb.Empty;
+                        foreach (var t in tess.Triangles) {
+                            var tri = new Tri { A = Triangle3.Pack(t.A), B = Triangle3.Pack(t.B), C = Triangle3.Pack(t.C), Prim = 0 };
+                            if (tri.IsDegenerate) continue;
+                            ifcTris.Add(tri);
+                            box = box.Include(tri.A).Include(tri.B).Include(tri.C);
+                        }
+                        if (ifcTris.Count > 0) {
+                            budget?.Mesh(ifcTris.Count, 0);
+                            budget?.Observe();
+                            var row = new PrimRow(0, element.Id.Value(), element.UniqueId, element.Category?.Name ?? "<none>",
+                                tess.IsSolid ? PrimKind.Solid : PrimKind.Mesh, box, ifcTris.Count,
+                                HeightRole: HeightRoles.Of(element.Category?.Id.Value(), element is ImportInstance));
+                            return new SpaceAcquisitionStore.LocalGeometry([row], ifcTris.ToArray(), AcquisitionOutcome.Approximate, AcquisitionReason.None);
+                        }
                     }
                 }
             } catch (SceneLimitException) { throw; }
