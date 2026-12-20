@@ -301,7 +301,6 @@ public static partial class SpaceReplay {
             AcquisitionOutcome.Deferred => 5,
             _ => 6
         };
-        var cmp = ComposeRank(next.Outcome).CompareTo(ComposeRank(prev.Outcome));
-        return cmp < 0 || (cmp == 0 && prev.ChunkSha256 is null && next.ChunkSha256 is not null) ? next : prev;
+        return ComposeRank(next.Outcome) < ComposeRank(prev.Outcome) ? next : prev;
     }
 }

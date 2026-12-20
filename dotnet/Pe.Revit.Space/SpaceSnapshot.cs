@@ -74,9 +74,7 @@ internal static class SpaceSnapshot {
                 var run = c?.Run;
                 var orientedBox = c?.OrientedBox;
 
-                var hasMeshOutcome = worst.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Approximate
-                    && worst.Reason == AcquisitionReason.None;
-                if (!hasMeshOutcome || (worst.Outcome == AcquisitionOutcome.Approximate && (c?.Local is not { Rows.Length: > 0 } || c.Key is null))) {
+                if (worst.Outcome != AcquisitionOutcome.Acquired || worst.Reason != AcquisitionReason.None) {
                     elements.Add(new PlacedElementRef(elementId, subject.Key, null, worst.Outcome, worst.Reason,
                         hostBox, category, categoryId, heightRole, run, orientedBox));
                     continue;
@@ -101,7 +99,7 @@ internal static class SpaceSnapshot {
                         partition.CanUseSession);
                     byKey[key] = chunk;
                 }
-                elements.Add(new PlacedElementRef(elementId, subject.Key, chunk.Ref.Sha256, worst.Outcome, AcquisitionReason.None,
+                elements.Add(new PlacedElementRef(elementId, subject.Key, chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None,
                     hostBox, category ?? local.Rows[0].Category, categoryId, heightRole, run, orientedBox));
             }
             sources.Add(new PlacedSourceSnapshot(index, partition.Kind, observed.Placement, partition.DocumentKey, elements,

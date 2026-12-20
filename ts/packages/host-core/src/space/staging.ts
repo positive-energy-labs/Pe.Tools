@@ -52,7 +52,7 @@ const snapshotSchema = replaySnapshotSchema.safeExtend({
         sourceDocumentKey: documentKeySchema,
         uniqueId: z.string(),
         versionGuid: z.string(),
-        representation: z.enum(["native-mesh", "native-curves", "ifc-mesh"]),
+        representation: z.enum(["native-mesh", "native-curves"]),
       }),
     }),
   ),

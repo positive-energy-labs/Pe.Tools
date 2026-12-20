@@ -477,14 +477,14 @@ internal static partial class SpaceAcquisitionStore {
         return new SourceContentScope(wire with { Revision = revisionOverride ?? wire.Revision }, OpenWorksets(doc));
     }
 
-    internal static ObservationKey KeyOf(string sourceDocumentKey, Element element, bool includeCurves, bool isIfc = false) {
+    internal static ObservationKey KeyOf(string sourceDocumentKey, Element element, bool includeCurves) {
         var version = element.VersionGuid;
         var versionText = version == Guid.Empty ? "" : version.ToString("D");
         return new ObservationKey(
             sourceDocumentKey,
             element.UniqueId,
             versionText,
-            isIfc ? RepresentationKind.IfcMesh : includeCurves ? RepresentationKind.NativeCurves : RepresentationKind.NativeMesh);
+            includeCurves ? RepresentationKind.NativeCurves : RepresentationKind.NativeMesh);
     }
 
     internal static string OpenWorksets(Document doc) => !doc.IsWorkshared ? "" : string.Join(",",
