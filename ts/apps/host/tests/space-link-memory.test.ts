@@ -504,7 +504,6 @@ describe("N1: cross-session remembered linked geometry in Host's existing store"
         snapshot: picSnap,
         chunks: [picLinkChunk.chunk.bytes],
         scene: scenePsc1,
-        linkMemoryOnly: true,
       });
       nextReply = {
         scene: { remembered: false, work: { rememberedHits: 0 } },

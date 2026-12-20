@@ -166,12 +166,7 @@ export const scenePsc1 = (() => {
 /** What the C# `SpaceStaging` writer does: files under `<state>/cache/space-staging/<token>/`. */
 export function stage(
   stateDir: string,
-  files: {
-    snapshot?: unknown;
-    chunks?: Uint8Array[];
-    scene?: Uint8Array;
-    linkMemoryOnly?: boolean;
-  },
+  files: { snapshot?: unknown; chunks?: Uint8Array[]; scene?: Uint8Array },
 ) {
   const token = randomUUID().replaceAll("-", "");
   const folder = join(stateDir, "cache", "space-staging", token);
@@ -194,7 +189,6 @@ export function stage(
       ...(snapshotBytes ? { snapshot: file("snapshot.json", snapshotBytes) } : {}),
       chunks: (files.chunks ?? []).map((c) => file(join("chunks", `${sha(c)}.pesg`), c)),
       ...(files.scene ? { scene: file("scene.psc1", files.scene) } : {}),
-      linkMemoryOnly: files.linkMemoryOnly ?? false,
     },
   };
 }

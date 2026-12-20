@@ -107,13 +107,12 @@ export interface SpaceStagedFile {
   readonly sha256: string;
   readonly byteLength: number;
 }
-/** C# `SpaceStagingReceipt`: an operation-scoped folder token, never a path; `linkMemoryOnly` = a picture's link chunks, no observation. */
+/** C# `SpaceStagingReceipt`: an operation-scoped folder token, never a path. */
 export interface SpaceStagingReceipt {
   readonly token: string;
   readonly snapshot: SpaceStagedFile | null;
   readonly chunks: ReadonlyArray<SpaceStagedFile>;
   readonly scene: SpaceStagedFile | null;
-  readonly linkMemoryOnly: boolean;
 }
 /** Every receipt file read and verified (length and SHA-256), in receipt order; chunks by the digest they matched. */
 export interface StagedSpaceCapture {

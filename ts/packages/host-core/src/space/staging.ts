@@ -38,7 +38,6 @@ export const stagingReceiptSchema = z.strictObject({
   snapshot: stagedFileSchema.nullish().transform((v) => v ?? null),
   chunks: z.array(stagedFileSchema),
   scene: stagedFileSchema.nullish().transform((v) => v ?? null),
-  linkMemoryOnly: z.boolean().default(false),
 });
 
 /**
@@ -125,8 +124,13 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
       try: () => JSON.parse(textDecoder.decode(staged.snapshot!)) as Record<string, unknown>,
       catch: (error) => refused("native.staging", 502, `Space snapshot: ${String(error)}`),
     });
-    // Revit says so (SpaceSnapshot `linkChunksOnly`): never inferred from the snapshot's shape.
-    const linkOnly = !rehearsed && receipt.linkMemoryOnly;
+    const linkOnly =
+      !rehearsed &&
+      !!staged.scene &&
+      !!scene &&
+      Array.isArray(raw.searches) &&
+      !raw.searches.length &&
+      !(Array.isArray(raw.focusReadings) && raw.focusReadings.length);
     const manifest = yield* Effect.try({
       try: () => manifestOfSnapshot(raw, linkOnly ? null : scene, origin),
       catch: (error) => refused("native.staging", 502, `Space snapshot: ${String(error)}`),

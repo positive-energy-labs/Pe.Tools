@@ -178,8 +178,8 @@ public sealed record SpaceStagedFile(string Sha256, long ByteLength);
 /// <summary>Operation-scoped private handoff: files live under &lt;host state&gt;/cache/space-staging/&lt;Token&gt;/
 ///     (<c>snapshot.json</c>, <c>chunks/&lt;sha&gt;.pesg</c>, <c>scene.psc1</c>). The host verifies lengths and digests, ingests via
 ///     SpaceObservations.publish, deletes the folder, strips this receipt and stamps the authority observation id.
-///     <see cref="Snapshot" /> is null (and <see cref="Chunks" /> empty) when no complete region was searched; a scene still stages its PSC1. <see cref="LinkMemoryOnly" />: the snapshot only hands link chunks to memory (a picture's), never an observation.</summary>
-public sealed record SpaceStagingReceipt(string Token, SpaceStagedFile? Snapshot, IReadOnlyList<SpaceStagedFile> Chunks, SpaceStagedFile? Scene, bool LinkMemoryOnly = false);
+///     <see cref="Snapshot" /> is null (and <see cref="Chunks" /> empty) when no complete region was searched; a scene still stages its PSC1.</summary>
+public sealed record SpaceStagingReceipt(string Token, SpaceStagedFile? Snapshot, IReadOnlyList<SpaceStagedFile> Chunks, SpaceStagedFile? Scene);
 
 /// <summary>Either a rectangular profile along a polyline or a proposed round run at zero clearance, in host feet.</summary>
 public sealed record SweepClearanceRequest(
