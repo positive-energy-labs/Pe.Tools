@@ -116,6 +116,8 @@ public static class Scene {
         }
 
         var world = Timed("sources", () => SpaceWorld.SceneSources(document));
+        if (!overview && (context != SceneContextRepresentation.None || request.LinkedFocus is { Count: > 0 }))
+            foreach (var p in world.Partitions) if (p.Kind == SourceKind.IfcLink) IfcLinkSource.Prefetch(p);
         var host = world.Partitions[0];
         var oriented = new Oriented(budget);
         var focusReadings = plan.FocusReadings;
@@ -143,7 +145,7 @@ public static class Scene {
             using var source = budget.Within(partition.Placement);
             var started = SceneBudget.Timestamp();
             try {
-                captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, writer is not null, out var hit, out var cached, out var remembered, onRecorded);
+                captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, writer is not null, out var hit, out var cached, out var remembered, onRecorded, cancellationToken);
                 if (remembered) rememberedHits++;
                 if (hit) sessionHits++;
                 else {
@@ -239,9 +241,19 @@ public static class Scene {
         }
 
         var focusGeometryCalls = 0;
-        void Warm(Partition link, IEnumerable<Element> elements) {
+        void ResolveLinkIfc(Partition link) {
+            if (overview || link.Kind != SourceKind.IfcLink || link.IfcResolved) return;
             using var source = budget.Within(link.Placement);
-            Timed("remembered", () => SpaceGeometryMemory.WarmLink(link, elements, cancellationToken));
+            Timed("ifcResolve", () => link.ResolveIfc(cancellationToken));
+            budget.Observe();
+        }
+        void Warm(Partition link, IEnumerable<Element> elements) {
+            ResolveLinkIfc(link);
+            var targets = link.IfcDoc is { } ifcDoc
+                ? elements.Where(e => !(IfcLinkSource.TryGetProduct(ifcDoc, e, out var prod) && ifcDoc.IsExactlyFaceted(prod)))
+                : elements;
+            using var source = budget.Within(link.Placement);
+            Timed("remembered", () => SpaceGeometryMemory.WarmLink(link, targets, cancellationToken));
         }
         void Plan() {
             plan.Levels = Timed("levels", () => Levels.Read(document, cancellationToken));
@@ -440,6 +452,7 @@ public static class Scene {
                     var p = planned.Source;
                     budget.Check();
                     var read = Timed("reach", () => p.Load(planned));
+                    ResolveLinkIfc(p);
                     if (writer is not null && !overview && p.Kind != SourceKind.Host)
                         Warm(p, read.Kept);
                     var kept = 0;
@@ -460,7 +473,8 @@ public static class Scene {
                         members.Add(new(p.Placement, p.Source, id, element.UniqueId, bounds));
                     }
                     reads.Add(p.Placement, new SceneSourceRead(read.Counted, kept, read.Excluded, read.RejectedAfterLoad,
-                        failed, read.Milliseconds, read.QueryMilliseconds, read.ExcludeMilliseconds, read.IterateMilliseconds));
+                        failed, read.Milliseconds, read.QueryMilliseconds, read.ExcludeMilliseconds, read.IterateMilliseconds,
+                        p.IfcMode, p.IfcFallbackReason));
                 }
             }
             plan.Cursor = new SceneAcquisitionCursor(request, world.EvidenceBasis, members, plan.FocusIndex, crop);
@@ -542,7 +556,7 @@ public static class Scene {
             phases["uncachedContext"] = budget.Slice.UncachedWorkMilliseconds;
             var deferred = cursor.Remaining;
             var limit = yielding ? SceneSlicePolicy.ResumableLimitReason : plan.Limit;
-            plan.GeometryRead |= budget.GeometryCalls > 0;
+            plan.GeometryRead |= budget.GeometryCalls > 0 || extracted > sessionHits;
             plan.SessionHit |= sessionHits > 0;
             plan.TotalTriangles += extractedTriangles;
             var broad = reads.Values.Sum(r => r.Counted);
@@ -643,9 +657,11 @@ public static class Scene {
                 var sceneSources = evidence.Sources.Select(src => {
                     var p = world.Partitions.FirstOrDefault(part => part.Placement == src.Placement);
                     var unread = world.Unread.FirstOrDefault(u => u.PlacementChainUniqueId == src.Placement.LinkUniqueId);
+                    var srcRead = p is not null && reads.TryGetValue(p.Placement, out var r)
+                        ? (p.IfcMode is { } m ? r with { IfcMode = m, IfcFallbackReason = p.IfcFallbackReason } : r)
+                        : null;
                     return new SceneSource(src.Placement, src.DocumentKey ?? "", p?.LinkInstanceId ?? unread?.LinkInstanceId,
-                        src.ToHost, src.Availability, p?.Doc.Title ?? unread?.Name ?? "",
-                        p is not null && reads.TryGetValue(p.Placement, out var r) ? r : null,
+                        src.ToHost, src.Availability, p?.Doc.Title ?? unread?.Name ?? "", srcRead,
                         p is null ? null : PeDocumentIdentity.SourceOf(p.Doc).Value);
                 }).ToList();
                 return (null!, null, new SceneMetadata(SceneProjector.Format, evidence, crop ?? writtenBounds, writtenTris,
@@ -674,9 +690,13 @@ public static class Scene {
             };
             var artifact = new SceneArtifact(receipt, sceneEvidence) {
                 StagedChunkBytes = (staging?.ChunkBytes ?? 0) - priorBytes,
-                Progress = world.Observations.Select(o => new SceneReadProgress(o.Placement, o.Availability,
-                    reads.GetValueOrDefault(o.Placement)?.Counted ?? 0, visited.GetValueOrDefault(o.Placement),
-                    cursor.RemainingAt(o.Placement))).ToArray()
+                Progress = world.Observations.Select(o => {
+                    var p = world.Partitions.FirstOrDefault(part => part.Placement == o.Placement);
+                    var readInfo = reads.GetValueOrDefault(o.Placement);
+                    return new SceneReadProgress(o.Placement, o.Availability, readInfo?.Counted ?? 0,
+                        visited.GetValueOrDefault(o.Placement), cursor.RemainingAt(o.Placement),
+                        p?.IfcMode ?? readInfo?.IfcMode, p?.IfcMode is not null ? p.IfcFallbackReason : readInfo?.IfcFallbackReason);
+                }).ToArray()
             };
             if (export is null) return (artifact, null, null);
             return (artifact, new SceneCaptureResult(artifact, export, work), null);

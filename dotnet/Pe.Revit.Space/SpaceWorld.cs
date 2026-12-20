@@ -13,11 +13,13 @@ public static class SpaceWorld {
         documents.Closed += key => {
             GeometryLedger.Closed(key.Value);
             SpaceAcquisitionStore.Closed(key.Value);
+            IfcLinkSource.InvalidateDocument(key.Value);
         };
         documents.KeyChanged += (tracked, oldKey) => {
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
             // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
             SpaceAcquisitionStore.Renamed(oldKey.Value, tracked.Key.Value);
+            IfcLinkSource.InvalidateDocument(oldKey.Value);
         };
     }
 

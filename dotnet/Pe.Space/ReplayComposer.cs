@@ -133,14 +133,21 @@ public static partial class SpaceReplay {
                     return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} contains a chunk with empty SHA-256.");
                 var sha = chunk.Sha256.ToLowerInvariant();
                 if (chunksBySha.TryGetValue(sha, out var existingChunk)) {
+                    var ifcNativePair = existingChunk.Key with { Representation = chunk.Key.Representation } == chunk.Key
+                        && existingChunk.Key.Representation is RepresentationKind.IfcMesh or RepresentationKind.NativeMesh
+                        && chunk.Key.Representation is RepresentationKind.IfcMesh or RepresentationKind.NativeMesh;
                     if (existingChunk.ByteLength != chunk.ByteLength
-                        || existingChunk.Key != chunk.Key
+                        || (!ifcNativePair && existingChunk.Key != chunk.Key)
                         || existingChunk.Precision != chunk.Precision
                         || existingChunk.RowCount != chunk.RowCount
                         || existingChunk.TriangleCount != chunk.TriangleCount
                         || existingChunk.HasCurves != chunk.HasCurves
                         || existingChunk.FormatVersion != chunk.FormatVersion)
                         return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Conflicting chunk metadata for digest '{sha}'.", chunkSha: sha);
+                    if (ifcNativePair && chunk.Key.Representation == RepresentationKind.NativeMesh) chunksBySha[sha] = chunk;
+                    if (shaByKey.TryGetValue(chunk.Key, out var other) && !string.Equals(other, sha, StringComparison.OrdinalIgnoreCase))
+                        Conflict($"ObservationKey '{chunk.Key.SourceDocumentKey}/{chunk.Key.UniqueId}' maps to conflicting chunk digests '{other}' and '{sha}'.", sha, other);
+                    shaByKey[chunk.Key] = sha;
                 } else {
                     if (shaByKey.TryGetValue(chunk.Key, out var otherSha) && !string.Equals(otherSha, sha, StringComparison.OrdinalIgnoreCase))
                         Conflict(
@@ -301,6 +308,7 @@ public static partial class SpaceReplay {
             AcquisitionOutcome.Deferred => 5,
             _ => 6
         };
-        return ComposeRank(next.Outcome) < ComposeRank(prev.Outcome) ? next : prev;
+        var cmp = ComposeRank(next.Outcome).CompareTo(ComposeRank(prev.Outcome));
+        return cmp < 0 || (cmp == 0 && prev.ChunkSha256 is null && next.ChunkSha256 is not null) ? next : prev;
     }
 }

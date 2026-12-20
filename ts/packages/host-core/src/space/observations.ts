@@ -69,7 +69,7 @@ const chunkSchema = blobRefSchema.extend({
   sourceDocumentKey: documentKeySchema,
   uniqueId: z.string().min(1),
   versionGuid: z.string().min(1),
-  representation: z.enum(["native-mesh", "native-curves"]),
+  representation: z.enum(["native-mesh", "native-curves", "ifc-mesh"]),
 });
 /**
  * The replayable C# `SpaceObservationSnapshot` exactly as the Revit producer emitted it. Its own
