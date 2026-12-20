@@ -162,8 +162,18 @@ public sealed class IfcReaderTests {
             // 6. QueryCrop hits only overlapping products.
             var cropHits = doc.QueryCrop(new Aabb(8.5, -1, 0.5, 9.5, 1, 2)).Select(x => x.Product.GlobalId).ToArray();
             Assert.That(cropHits, Is.EquivalentTo(new[] { "mapped_reflected_00001" }));
+
+            // 7. Open handle permits rename/delete (FileShare.Delete) so designers or sync clients never get locked out.
+            var movedPath = path + ".moved";
+            try {
+                File.Move(path, movedPath);
+                Assert.That(doc.Tessellate(slab).Triangles.Length, Is.GreaterThanOrEqualTo(8));
+                File.Delete(movedPath);
+            } finally {
+                if (File.Exists(movedPath)) File.Delete(movedPath);
+            }
         } finally {
-            File.Delete(path);
+            if (File.Exists(path)) File.Delete(path);
         }
     }
 
