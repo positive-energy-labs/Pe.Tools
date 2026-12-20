@@ -91,8 +91,26 @@ foreach (var (name, linkDoc, group) in sources) {
         skipped.Add(new { name, loaded = true, ifc = true, empty = true });
         continue;
     }
-    var lo = new XYZ(rows.Min(r => r.b.Min.X), rows.Min(r => r.b.Min.Y), rows.Min(r => r.b.Min.Z));
-    var hi = new XYZ(rows.Max(r => r.b.Max.X), rows.Max(r => r.b.Max.Y), rows.Max(r => r.b.Max.Z));
+    // The link's far corners come from real geometry only: an element with a box but no vertices (every IFC link carries
+    // a default camera) may not set a face. Drop such face-setters until all six faces are set by geometry; list them.
+    var hollow = new List<object>();
+    XYZ lo, hi;
+    while (true) {
+        lo = new XYZ(rows.Min(r => r.b.Min.X), rows.Min(r => r.b.Min.Y), rows.Min(r => r.b.Min.Z));
+        hi = new XYZ(rows.Max(r => r.b.Max.X), rows.Max(r => r.b.Max.Y), rows.Max(r => r.b.Max.Z));
+        var (l, h) = (lo, hi);
+        var empty = rows.Where(r => r.b.Min.X == l.X || r.b.Min.Y == l.Y || r.b.Min.Z == l.Z
+                                 || r.b.Max.X == h.X || r.b.Max.Y == h.Y || r.b.Max.Z == h.Z)
+            .Where(r => {
+                var pts = new List<XYZ>(); var curved = false; var kinds = 0;
+                var g = r.e.get_Geometry(options);
+                if (g is not null) Walk(g, Transform.Identity, pts, ref curved, ref kinds);
+                return pts.Count == 0;
+            }).ToList();
+        if (empty.Count == 0 || empty.Count == rows.Count) break;
+        hollow.AddRange(empty.Select(r => new { elementId = r.e.Id.Value, category = r.e.Category?.Name }));
+        rows = rows.Except(empty).ToList();
+    }
     var picks = new Dictionary<long, List<int>>();
     for (var c = 0; c < 8; c++) {
         bool mx = (c & 1) != 0, my = (c & 2) != 0, mz = (c & 4) != 0;
@@ -128,7 +146,7 @@ foreach (var (name, linkDoc, group) in sources) {
             .Select(bp => new { survey = bp.IsShared, position = P(bp.Position), shared = P(bp.SharedPosition) }).ToList(),
         instances = group.Select(i => new { uniqueId = i.UniqueId, elementId = i.Id.Value, name = i.Name, toHost = Matrix(i.GetTotalTransform()) }).ToList(),
         elementCount = rows.Count, withGuid = rows.Count(r => Guid(r.e) is not null),
-        extents = new[] { lo.X, lo.Y, lo.Z, hi.X, hi.Y, hi.Z }, perCorner = PerCorner, elements
+        extents = new[] { lo.X, lo.Y, lo.Z, hi.X, hi.Y, hi.Z }, hollowExtentSetters = hollow, perCorner = PerCorner, elements
     });
 }
 if (doc.IsModified != before) throw new InvalidOperationException("IsModified changed");
