@@ -340,6 +340,7 @@ public static partial class SpaceReplay {
         Dictionary<string, DecodedGeometryChunk> decodedChunks,
         SceneReplayRequest? req,
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene,
+        IReadOnlyList<string>? heldScenes,
         Stopwatch clock,
         CancellationToken cancellation
     ) {
@@ -542,17 +543,14 @@ public static partial class SpaceReplay {
         }
 
         vertices.Position = 0;
-        SpaceStagedFile staged;
-        SpaceStagingReceipt? receipt;
-        if (stageScene is not null) {
-            (staged, receipt) = stageScene(output => SceneEncoder.Write(projected.Metadata, vertices, output));
-        } else {
-            using var psc1 = new MemoryStream();
-            SceneEncoder.Write(projected.Metadata, vertices, psc1);
-            var bytes = psc1.ToArray();
-            staged = new SpaceStagedFile(SpaceGeometryChunkCodec.ComputeSha256Hex(bytes), bytes.LongLength);
-            receipt = null;
-        }
+        using var psc1 = new MemoryStream();
+        SceneEncoder.Write(projected.Metadata, vertices, psc1);
+        var bytes = psc1.ToArray();
+        var staged = new SpaceStagedFile(SpaceGeometryChunkCodec.ComputeSha256Hex(bytes), bytes.LongLength);
+        SpaceStagingReceipt? receipt = null;
+        // A picture the host already holds under this digest is not staged again: no staging in its receipt.
+        if (stageScene is not null && heldScenes?.Contains(staged.Sha256) != true)
+            (staged, receipt) = stageScene(output => output.Write(bytes, 0, bytes.Length));
 
         var artifact = SceneEncoder.Receipt(projected.Metadata, staged);
         artifact = artifact with {

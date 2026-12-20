@@ -390,7 +390,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         }
         // Valid scene projection (with omitted maxTriangles defaulting to 1.5M) answers offline,
         // stages PSC1 privately, and publishes verified bytes to the host cache with zero Revit calls.
-        const projected = await viaHttp({
+        const projection = {
           observationId: occupiedId,
           question: {
             kind: "scene",
@@ -407,7 +407,8 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
               bounds: OCCUPIED,
             },
           },
-        });
+        };
+        const projected = await viaHttp(projection);
         expect(projected.status).toBe("answered");
         expect(projected.answer.artifact.id).toMatch(/^[0-9a-f]{64}$/);
         expect(projected.answer.artifact.evidence.staging).toBeUndefined();
@@ -419,6 +420,21 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect(fetchedProjected.status).toBe(200);
         expect(Buffer.from(fetchedProjected.bytes.subarray(0, 4)).toString("ascii")).toBe("PSC1");
+        // A repeat names the pictures the cache holds, so Pe.Space stages none. Cached bytes damaged
+        // in between (same length) are never served: the read re-draws and heals them.
+        const cachedPath = findBlob(
+          join(offline.stateDir, "disposable"),
+          projected.answer.artifact.id,
+        );
+        flipLastByte(cachedPath);
+        expect((await viaHttp(projection)).answer).toEqual(projected.answer);
+        const healed = await offline.get(
+          `/pe/space/scenes/${projected.answer.artifact.id}/artifact`,
+          human,
+        );
+        expect(healed.status).toBe(200);
+        expect(sha(healed.bytes)).toBe(projected.answer.artifact.id);
+        expect(sha(readFileSync(cachedPath))).toBe(projected.answer.artifact.id);
         const mcp = await offline.mcp();
         const viaMcp = async (input: unknown) => {
           const res = await mcp.callTool("pe_read", { key: "op:space.query", input });

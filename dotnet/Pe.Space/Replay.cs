@@ -247,7 +247,7 @@ public static partial class SpaceReplay {
 
         // Scene projection uses the verified snapshot & decoded chunks directly through SceneProjector (one geometry substrate).
         if (isSceneQuestion)
-            return ExecuteScene(snapshot, provenance, decodedChunks, question.Scene, stageScene, clock, cancellation);
+            return ExecuteScene(snapshot, provenance, decodedChunks, question.Scene, stageScene, request.HeldScenes, clock, cancellation);
 
         // 4. Validate placement inventory and apply each placement transform ONCE via Geometry.cs.
         var snapshotSources = snapshot.Sources ?? [];

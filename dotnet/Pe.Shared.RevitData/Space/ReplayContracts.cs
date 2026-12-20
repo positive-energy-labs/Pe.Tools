@@ -418,7 +418,8 @@ public sealed record SpaceReplayProvenance(
 /// <see cref="SpaceReplayGap.NeededBox" />, or a box-less gap when a question cannot name a box without evidence).
 /// Optional <see cref="AdditionalSnapshots" /> are composed with <see cref="Snapshot" /> only when all bases, transforms,
 /// worksets, and rules are proven compatible. Optional <see cref="Proposals" /> are a design alternative's edits, applied once
-/// over the verified evidence before any question reads it.</summary>
+/// over the verified evidence before any question reads it. A scene answer whose digest is in <see cref="HeldScenes" /> (pictures
+/// the host already holds) is not staged again.</summary>
 public sealed record SpaceReplayRequest(
     int SchemaVersion,
     SpaceObservationSnapshot? Snapshot,
@@ -428,7 +429,8 @@ public sealed record SpaceReplayRequest(
     long? ExpectedRevision = null,
     IReadOnlyList<SourceObservation>? ExpectedSources = null,
     IReadOnlyList<SpaceObservationSnapshot>? AdditionalSnapshots = null,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] SpaceProposals? Proposals = null
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] SpaceProposals? Proposals = null,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] IReadOnlyList<string>? HeldScenes = null
 );
 
 /// <summary>Versioned replay response emitted by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.</summary>

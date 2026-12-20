@@ -372,6 +372,8 @@ export class HeavyReadCache extends Context.Service<
       sha256: Sha256,
       bytes: Uint8Array,
     ) => Effect.Effect<void, Refused>;
+    /** The digests a bounded kind's entries are stored under, newest first: unverified, as reads verify. */
+    readonly held: (kind: string) => Effect.Effect<ReadonlyArray<Sha256>>;
     readonly byId: <A>(
       kind: string,
       id: string,
