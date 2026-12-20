@@ -47,9 +47,8 @@ internal sealed class SceneBudget(
     }
 
     internal void Check() => cancellationToken.ThrowIfCancellationRequested();
-    internal void Native() { this.Check(); this.Observe(); this.NativeCalls++; }
+    internal void Native() { this.Check(); this.NativeCalls++; }
     internal void Geometry() { this.GeometryCalls++; this.Native(); }
-    internal void AfterNative() { this.Check(); this.Observe(); }
 
     internal void Mesh(int triangles, int buffered) {
         // Triangulate has already allocated the face when Revit first exposes this count.
@@ -65,7 +64,8 @@ internal sealed class SceneBudget(
         return new SceneMemory(this._start, end, this.PeakPrivateBytes, GC.GetTotalMemory(false));
     }
 
-    private long Observe() {
+    /// <summary>Samples private bytes; called once per element read (<see cref="Ingest.Element" />), never per face.</summary>
+    internal long Observe() {
         var current = PrivateBytes();
         this.PeakPrivateBytes = Math.Max(this._start, Math.Max(this.PeakPrivateBytes, current));
         return current;

@@ -66,7 +66,11 @@ const makeStaging = () => {
         Effect.sync(() => {
           const files = staged.get(receipt.token);
           staged.delete(receipt.token);
-          return { snapshot: files?.snapshot ?? null, chunks: [], scene: files?.scene ?? null };
+          return {
+            snapshot: files?.snapshot ?? null,
+            chunks: new Map(),
+            scene: files?.scene ?? null,
+          };
         }),
     }),
   );

@@ -292,7 +292,7 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
         })),
       },
     },
-    chunks: [wallMesh, ductMesh],
+    chunks: new Map([wallMesh, ductMesh].map((b) => [sha256Hex(b), b])),
     scene: scenePsc1,
   };
 };

@@ -83,9 +83,11 @@ internal sealed class Partition {
         this.KnownBounds.Clear();
         this.SessionEntries.Clear();
         this.Captured.Clear();
+        // One family-shape cache for the whole read, as the picture read shares one (Scene.cs).
+        var symbols = new Ingest.SymbolMeshes();
         foreach (var element in elements ?? new FilteredElementCollector(this.Doc).WhereElementIsNotElementType()) {
             if (!Ingest.Allowed(element)) { this.Skipped++; continue; }
-            if (this.ReadElement(element, sink, rows, includeCurves) == 0) this.Skipped++;
+            if (this.ReadElement(element, sink, rows, includeCurves, symbols) == 0) this.Skipped++;
         }
         // ponytail: List doubling means the sink peaks near 1.5x the final array before ToArray
         // trims it. That is transient garbage, not resident. A chunked writer would remove it.
@@ -104,7 +106,7 @@ internal sealed class Partition {
         this.Adopt(tris, prims, buildIndex);
     }
 
-    private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves) {
+    private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves, Ingest.SymbolMeshes symbols) {
         if (this.CanUseSession) {
             var scope = this.SessionScope;
             var key = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves);
@@ -112,7 +114,7 @@ internal sealed class Partition {
             else {
                 // Shared mesh keys must round symbol vertices at the same stage as CaptureScene.
                 // A direct transform before Float32 packing can produce a different PESG digest.
-                local = this.CaptureLocal(element, includeCurves, null, new Ingest.SymbolMeshes());
+                local = this.CaptureLocal(element, includeCurves, null, symbols);
                 SpaceAcquisitionStore.Record(scope, key, local);
             }
             var (placedRows, placedTris) = SpaceAcquisitionStore.Place(local, this.Source, this.Transform, includeCurves);

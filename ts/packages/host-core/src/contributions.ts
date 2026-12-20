@@ -6,6 +6,7 @@
  *   provides the real ones, so PowerShell and RHVAC never enter the core graph.
  */
 import { Context, Effect, Layer, Schema } from "effect";
+import type { Sha256 } from "./ports.ts";
 
 export { HostContributions, type RouteContribution, type StepContribution } from "./ports.ts";
 
@@ -113,10 +114,10 @@ export interface SpaceStagingReceipt {
   readonly chunks: ReadonlyArray<SpaceStagedFile>;
   readonly scene: SpaceStagedFile | null;
 }
-/** Every receipt file read and verified (length and SHA-256), in receipt order. */
+/** Every receipt file read and verified (length and SHA-256), in receipt order; chunks by the digest they matched. */
 export interface StagedSpaceCapture {
   readonly snapshot: Uint8Array | null;
-  readonly chunks: ReadonlyArray<Uint8Array>;
+  readonly chunks: ReadonlyMap<Sha256, Uint8Array>;
   readonly scene: Uint8Array | null;
 }
 export class SpaceStagingError extends Schema.TaggedError<SpaceStagingError>()(

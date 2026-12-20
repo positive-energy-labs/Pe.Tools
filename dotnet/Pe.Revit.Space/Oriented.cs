@@ -19,7 +19,7 @@ internal sealed class Oriented(SceneBudget budget) {
         using var options = new Options { DetailLevel = ViewDetailLevel.Fine, ComputeReferences = false };
         budget.Geometry();
         using var geometry = family.get_Geometry(options);
-        budget.AfterNative();
+        budget.Check();
         if (geometry is null) return null;
         var objects = geometry.ToArray();
         try {
@@ -32,7 +32,7 @@ internal sealed class Oriented(SceneBudget budget) {
             if (!this._boxes.TryGetValue(key, out var local)) {
                 budget.Native();
                 using var symbol = instance.GetSymbolGeometry();
-                budget.AfterNative();
+                budget.Check();
                 // Nested families retain their actual geometry through the recursive mesh route.
                 var nested = false;
                 foreach (var child in symbol) using (child) nested |= child is GeometryInstance;

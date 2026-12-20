@@ -152,10 +152,11 @@ public sealed class SpaceStaging : IDisposable {
         if (this._snapshot is not null) throw new InvalidOperationException("The snapshot has already been sealed.");
         if (this._chunks.ContainsKey(chunk.Ref.Sha256)) return;
         if (this._chunks.Count == 0) Directory.CreateDirectory(Path.Combine(this.Folder, "chunks"));
-        var sha = SpaceGeometryChunkCodec.ComputeSha256Hex(chunk.Bytes);
-        if (sha != chunk.Ref.Sha256 || chunk.Bytes.LongLength != chunk.Ref.ByteLength)
-            throw new InvalidOperationException($"Chunk {chunk.Ref.Sha256} does not match its own bytes.");
-        this._chunks.Add(sha, this.Write(Path.Combine("chunks", sha + ".pesg"), chunk.Bytes));
+        // The encoder named these bytes in this process; the host verifies them once when it reads the file.
+        var relative = Path.Combine("chunks", chunk.Ref.Sha256 + ".pesg");
+        File.WriteAllBytes(Path.Combine(this.Folder, relative), chunk.Bytes);
+        WriteFault?.Invoke(relative);
+        this._chunks.Add(chunk.Ref.Sha256, new SpaceStagedFile(chunk.Ref.Sha256, chunk.Bytes.LongLength));
         this.ChunkBytes += chunk.Bytes.LongLength;
     }
 
@@ -191,12 +192,6 @@ public sealed class SpaceStaging : IDisposable {
         if (this._completed) return;
         try { if (Directory.Exists(this.Folder)) Directory.Delete(this.Folder, true); }
         catch (Exception ex) { Serilog.Log.Debug(ex, "Space staging {Folder} kept; the host sweeps stale staging", this.Folder); }
-    }
-
-    private SpaceStagedFile Write(string relative, byte[] bytes) {
-        File.WriteAllBytes(Path.Combine(this.Folder, relative), bytes);
-        WriteFault?.Invoke(relative);
-        return new SpaceStagedFile(SpaceGeometryChunkCodec.ComputeSha256Hex(bytes), bytes.LongLength);
     }
 
     private SpaceStagedFile WriteStreamed(string relative, Action<Stream> write) {

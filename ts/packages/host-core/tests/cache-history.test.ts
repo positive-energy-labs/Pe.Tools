@@ -738,7 +738,7 @@ describe("HeavyReadCache reclamation never reaches retained Space observation by
               chunks: [],
             },
           },
-          chunks: [],
+          chunks: new Map(),
           scene,
         });
         const key = cacheKey(HEAVY_READ_KINDS.spaceScene, host, sha256Hex(scene));

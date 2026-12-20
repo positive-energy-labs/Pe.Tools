@@ -58,6 +58,7 @@ internal static class Ingest {
         GeometryLedger.SourceLedger? ledger = null) {
         var added = 0;
         var solid = Faces(e, source, firstPrim, sink, xf, budget, symbols, read, ledger);
+        budget?.Observe();
         if (solid is not null) {
             rows.Add(solid);
             added++;
@@ -115,7 +116,7 @@ internal static class Ingest {
         var before = sink.Count;
         var nativeBefore = budget?.NativeTriangles ?? 0;
         try { using (ge) {
-            budget?.AfterNative();
+            budget?.Check();
             // Winding keeps native-copy parity; the caller's link transform is never corrected (SpaceSymbolGeometryProofTests).
             if (ge is not null) Walk(ge, xf, prim, sink, ref sawSolid, false, budget, symbols,
                 symbols is null ? "" : ledger?.DocumentKey ?? PeDocumentIdentity.KeyOf(e.Document).Value, o.DetailLevel, miss);
@@ -143,7 +144,7 @@ internal static class Ingest {
                 case Solid s:
                     budget?.Native();
                     using (var faces = s.Faces) {
-                    budget?.AfterNative();
+                    budget?.Check();
                     if (faces.Size == 0) break;
                     sawSolid = true;
                     foreach (Face f in faces) {
@@ -158,7 +159,7 @@ internal static class Ingest {
                         }
 
                         using (m) {
-                            budget?.AfterNative();
+                            budget?.Check();
                             if (m is not null) Emit(m, xf, prim, outp, reverseWinding, budget);
                         }
                         }
@@ -191,7 +192,7 @@ internal static class Ingest {
                     }
 
                     using (inner) {
-                    budget?.AfterNative();
+                    budget?.Check();
                     if (inner is not null) {
                         if (symbols is null)
                             Walk(inner, toHost, prim, outp, ref sawSolid, reverseWinding ^ local.HasReflection, budget, null, document, detail, miss);
@@ -238,7 +239,7 @@ internal static class Ingest {
         budget?.Mesh(m.NumTriangles, outp.Count);
         budget?.Native();
         var vertices = m.Vertices.Select(vertex => P(xf, vertex)).ToArray();
-        budget?.AfterNative();
+        budget?.Check();
         for (var i = 0; i < m.NumTriangles; i++) {
             var t = m.get_Triangle(i);
             var tri = new Tri {
