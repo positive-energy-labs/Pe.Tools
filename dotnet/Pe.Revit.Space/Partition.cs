@@ -237,12 +237,13 @@ internal sealed class Partition {
         out bool cachedInSession,
         out bool remembered,
         Action<ObservationKey>? onRecorded = null,
+        bool allowIfc = false,
         CancellationToken cancellationToken = default
     ) {
         hit = false;
         cachedInSession = false;
         remembered = false;
-        var ifcDoc = this.ResolveIfc(cancellationToken);
+        var ifcDoc = allowIfc ? this.ResolveIfc(cancellationToken) : null;
         IfcProductInfo? ifcProd = ifcDoc is not null && IfcLinkSource.TryGetProduct(ifcDoc, element, out var prod) ? prod : null;
         var nativeKey = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false, isIfc: false);
         var ifcKey = ifcProd is not null ? SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false, isIfc: true) : null;

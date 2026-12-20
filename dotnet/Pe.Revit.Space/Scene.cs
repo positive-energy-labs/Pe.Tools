@@ -115,8 +115,9 @@ public static class Scene {
             }
         }
 
+        var allowIfc = request.Picture && vertices is not null;
         var world = Timed("sources", () => SpaceWorld.SceneSources(document));
-        if (!overview && (context != SceneContextRepresentation.None || request.LinkedFocus is { Count: > 0 }))
+        if (allowIfc && !overview && (context != SceneContextRepresentation.None || request.LinkedFocus is { Count: > 0 }))
             foreach (var p in world.Partitions) if (p.Kind == SourceKind.IfcLink) IfcLinkSource.Prefetch(p);
         var host = world.Partitions[0];
         var oriented = new Oriented(budget);
@@ -145,7 +146,7 @@ public static class Scene {
             using var source = budget.Within(partition.Placement);
             var started = SceneBudget.Timestamp();
             try {
-                captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, writer is not null, out var hit, out var cached, out var remembered, onRecorded, cancellationToken);
+                captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, writer is not null, out var hit, out var cached, out var remembered, onRecorded, allowIfc: allowIfc, cancellationToken);
                 if (remembered) rememberedHits++;
                 if (hit) sessionHits++;
                 else {
@@ -242,14 +243,14 @@ public static class Scene {
 
         var focusGeometryCalls = 0;
         void ResolveLinkIfc(Partition link) {
-            if (overview || link.Kind != SourceKind.IfcLink || link.IfcResolved) return;
+            if (!allowIfc || overview || link.Kind != SourceKind.IfcLink || link.IfcResolved) return;
             using var source = budget.Within(link.Placement);
             Timed("ifcResolve", () => link.ResolveIfc(cancellationToken));
             budget.Observe();
         }
         void Warm(Partition link, IEnumerable<Element> elements) {
             ResolveLinkIfc(link);
-            var targets = link.IfcDoc is { } ifcDoc
+            var targets = allowIfc && link.IfcDoc is { } ifcDoc
                 ? elements.Where(e => !(IfcLinkSource.TryGetProduct(ifcDoc, e, out var prod) && ifcDoc.IsExactlyFaceted(prod)))
                 : elements;
             using var source = budget.Within(link.Placement);
@@ -690,13 +691,9 @@ public static class Scene {
             };
             var artifact = new SceneArtifact(receipt, sceneEvidence) {
                 StagedChunkBytes = (staging?.ChunkBytes ?? 0) - priorBytes,
-                Progress = world.Observations.Select(o => {
-                    var p = world.Partitions.FirstOrDefault(part => part.Placement == o.Placement);
-                    var readInfo = reads.GetValueOrDefault(o.Placement);
-                    return new SceneReadProgress(o.Placement, o.Availability, readInfo?.Counted ?? 0,
-                        visited.GetValueOrDefault(o.Placement), cursor.RemainingAt(o.Placement),
-                        p?.IfcMode ?? readInfo?.IfcMode, p?.IfcMode is not null ? p.IfcFallbackReason : readInfo?.IfcFallbackReason);
-                }).ToArray()
+                Progress = world.Observations.Select(o => new SceneReadProgress(o.Placement, o.Availability,
+                    reads.GetValueOrDefault(o.Placement)?.Counted ?? 0, visited.GetValueOrDefault(o.Placement),
+                    cursor.RemainingAt(o.Placement))).ToArray()
             };
             if (export is null) return (artifact, null, null);
             return (artifact, new SceneCaptureResult(artifact, export, work), null);

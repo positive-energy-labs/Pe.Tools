@@ -388,7 +388,36 @@ public sealed class IfcReaderTests {
     }
 
     [Test]
-    public void SceneProjector_And_Replay_PreserveEnclosingIfcSolid_KeepApproximate_And_UpgradeToNative() {
+    public void EmitRow_PreservesEnclosingIfcSolid_And_IfcKeyNeverAliasesNative() {
+        // Focus duct at (0,0,0)..(1,1,1); long enclosing Generic Model [-5,50]x[-5,5]x[-5,5] whose far cap at x=50
+        // is 49 ft away with small triangle reach (~9.4 ft < 49 - 10), so only PrimKind.Solid's ContainingBodyMask keeps it whole.
+        var ductBox = new Aabb(0, 0, 0, 1, 1, 1);
+        var ductTris = Box(new(0, 0, 0), new(1, 1, 1), 0);
+        var proximity = Bvh<Triangle3>.Build(ductTris);
+        var focusIndex = new SceneFocusIndex([ductBox]);
+        var emptyRuns = new SceneFocusIndex([]);
+        var crop = ductBox.Expand(10.0);
+
+        var envBox = new Aabb(-5, -5, -5, 50, 5, 5);
+        var envTris = Box(new(-5, -5, -5), new(50, 5, 5), 0);
+        var solidRow = new PrimRow(1, 2, "env-1", "Generic Models", PrimKind.Solid, envBox, envTris.Length);
+        var meshRow = solidRow with { Kind = PrimKind.Mesh };
+
+        // Direct picture emission (shared SceneProjector.EmitRow): Solid survives past 10 ft whole; Mesh trims the far cap.
+        var solidEmit = SceneProjector.EmitRow(solidRow, envTris, 0, envTris.Length, crop, proximity, focusIndex,
+            emptyRuns, hasRuns: false, padding: 10.0, isFocus: false, clip: false, remainingBudget: 1000, writer: null, static () => { });
+        Assert.That(solidEmit.Count, Is.EqualTo(12), "Enclosing IFC Solid must survive proximity trim whole");
+
+        var meshEmit = SceneProjector.EmitRow(meshRow, envTris, 0, envTris.Length, crop, proximity, focusIndex,
+            emptyRuns, hasRuns: false, padding: 10.0, isFocus: false, clip: false, remainingBudget: 1000, writer: null, static () => { });
+        Assert.That(meshEmit.Count, Is.LessThan(12), "Open PrimKind.Mesh far cap past 10 ft must trim");
+
+        // In-process session memory keys: IFC representation never aliases native representation.
+        var ifcKey = new ObservationKey("link-doc", "env-1", "v1", RepresentationKind.IfcMesh);
+        var nativeKey = new ObservationKey("link-doc", "env-1", "v1", RepresentationKind.NativeMesh);
+        Assert.That(ifcKey, Is.Not.EqualTo(nativeKey));
+
+        // Offline replay stays native-only: native Acquired link evidence answers Clearance normally.
         var hostPlacement = new Placement("host-doc", null);
         var linkPlacement = new Placement("host-doc", "link-1");
         var fence = new DocumentOpenFence("inc-1", "open-1", 0);
@@ -400,112 +429,31 @@ public sealed class IfcReaderTests {
             new(linkPlacement, "link-doc", new(RevisionKind.Observed, 1, "l1", null, fence, new("link-doc", "link", fence, 1)), idMat, SceneSourceState.Loaded, "")
         ]);
         var rules = new SpaceCaptureRules([SourceKind.Host, SourceKind.IfcLink], [], [PrimKind.Solid, PrimKind.Mesh], [], [], AcquisitionRequested: true);
-
-        // Focus duct at (0,0,0)..(1,1,1); long enclosing Generic Model [-5,50]x[-5,5]x[-5,5] whose far cap at x=50
-        // is 49 ft away with small triangle reach (~9.4 ft < 49 - 10), so only PrimKind.Solid's ContainingBodyMask keeps it whole.
-        var ductBox = new Aabb(0, 0, 0, 1, 1, 1);
-        var ductTris = Box(new(0, 0, 0), new(1, 1, 1), 0);
         var ductChunk = SpaceGeometryChunkCodec.Encode(
             new ObservationKey("host-doc", "duct-1", "v1", RepresentationKind.NativeMesh),
             "Ducts", [new PrimRow(0, 1, "duct-1", "Ducts", PrimKind.Solid, ductBox, ductTris.Length)], ductTris);
-
-        var envBox = new Aabb(-5, -5, -5, 50, 5, 5);
-        var envTris = Box(new(-5, -5, -5), new(50, 5, 5), 0);
-        var ifcSolidChunk = SpaceGeometryChunkCodec.Encode(
-            new ObservationKey("link-doc", "env-1", "v1", RepresentationKind.IfcMesh),
-            "Generic Models", [new PrimRow(0, 2, "env-1", "Generic Models", PrimKind.Solid, envBox, envTris.Length)], envTris);
-
-        var ifcSnap = new SpaceObservationSnapshot(
-            SpaceReplayProtocol.SchemaVersion, "obs-ifc", now, SpaceReplayProtocol.DefaultRuleVersion,
+        var nativeEnvChunk = SpaceGeometryChunkCodec.Encode(nativeKey, "Generic Models", [solidRow], envTris);
+        var nativeSnap = new SpaceObservationSnapshot(
+            SpaceReplayProtocol.SchemaVersion, "obs-native", now, SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt, basis,
-            [new SpaceSearch([reach], SpaceDetail.Mesh, rules, [new Omission(linkPlacement, "env-1", CoverageReason.Approximate, envBox)])],
-            [new CoverageGap(linkPlacement, "env-1", CoverageReason.Approximate, 1, envBox)],
+            [new SpaceSearch([reach], SpaceDetail.Mesh, rules, [])], [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, hostPlacement, "host-doc",
                     [new PlacedElementRef(1, "duct-1", ductChunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, ductBox, "Ducts")],
                     null, "Host", null),
                 new PlacedSourceSnapshot(1, SourceKind.IfcLink, linkPlacement, "link-doc",
-                    [new PlacedElementRef(2, "env-1", ifcSolidChunk.Ref.Sha256, AcquisitionOutcome.Approximate, AcquisitionReason.None, envBox, "Generic Models")],
+                    [new PlacedElementRef(2, "env-1", nativeEnvChunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, envBox, "Generic Models")],
                     99, "Link", null)
             ],
-            [ductChunk.Ref, ifcSolidChunk.Ref],
+            [ductChunk.Ref, nativeEnvChunk.Ref],
             FocusReadings: [new FocusReading(new SubjectExclusion("host-doc", hostPlacement, "duct-1"), FocusReadingStatus.Present, ductBox)]);
-
-        Assert.That(SpaceReplay.SnapshotDefect(ifcSnap), Is.Null);
-
-        var rawChunks = new Dictionary<string, byte[]>(StringComparer.Ordinal) {
-            [ductChunk.Ref.Sha256] = ductChunk.Bytes,
-            [ifcSolidChunk.Ref.Sha256] = ifcSolidChunk.Bytes,
-        };
-
-        // 1) Project through SpaceReplay.Execute(Scene): enclosing IFC Solid survives past 10 ft trim whole AND stays Approximate.
-        var sceneResp = SpaceReplay.Execute(
-            new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, ifcSnap, new SpaceReplayQuestion(
-                SpaceReplayQuestionKind.Scene,
-                Scene: new SceneReplayRequest([new SubjectExclusion("host-doc", hostPlacement, "duct-1")], 10.0, SceneContextRepresentation.Meshes))),
-            rawChunks);
-        Assert.That(sceneResp.Status, Is.EqualTo(SpaceReplayStatus.Answered));
-        Assert.That(sceneResp.Scene!.Artifact.Scene.Elements, Is.EqualTo(2));
-        Assert.That(sceneResp.Scene.Artifact.Scene.Triangles, Is.EqualTo(24), "Focus duct (12) + whole enclosing IFC Solid (12) must both survive 10 ft trim");
-        Assert.That(sceneResp.Scene.Omissions.Any(o => o.SubjectUniqueId == "env-1" && o.Reason == CoverageReason.Approximate), Is.True);
-
-        // Contrast: the same enclosing box marked PrimKind.Mesh gets trimmed away past 10 ft, proving Solid is what saves it.
-        var ifcMeshChunk = SpaceGeometryChunkCodec.Encode(
-            new ObservationKey("link-doc", "env-1", "v1", RepresentationKind.IfcMesh),
-            "Generic Models", [new PrimRow(0, 2, "env-1", "Generic Models", PrimKind.Mesh, envBox, envTris.Length)], envTris);
-        var meshSnap = ifcSnap with {
-            Sources = [
-                ifcSnap.Sources[0],
-                ifcSnap.Sources[1] with { Elements = [new PlacedElementRef(2, "env-1", ifcMeshChunk.Ref.Sha256, AcquisitionOutcome.Approximate, AcquisitionReason.None, envBox, "Generic Models")] }
-            ],
-            Chunks = [ductChunk.Ref, ifcMeshChunk.Ref]
-        };
-        var meshResp = SpaceReplay.Execute(
-            new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, meshSnap, new SpaceReplayQuestion(
-                SpaceReplayQuestionKind.Scene,
-                Scene: new SceneReplayRequest([new SubjectExclusion("host-doc", hostPlacement, "duct-1")], 10.0, SceneContextRepresentation.Meshes))),
-            new Dictionary<string, byte[]>(StringComparer.Ordinal) { [ductChunk.Ref.Sha256] = ductChunk.Bytes, [ifcMeshChunk.Ref.Sha256] = ifcMeshChunk.Bytes });
-        Assert.That(meshResp.Scene!.Artifact.Scene.Triangles, Is.LessThan(24), "Open PrimKind.Mesh far cap past 10 ft must trim");
-
-        // 2) Clearance over IFC Approximate snapshot refuses to claim clear (reports Gap Omitted).
         var clearance = SpaceReplay.Execute(
-            new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, ifcSnap, new SpaceReplayQuestion(
+            new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, nativeSnap, new SpaceReplayQuestion(
                 SpaceReplayQuestionKind.Clearance,
                 Clearance: new SweepClearanceRequest([[2, 0.5, 0.5], [6, 0.5, 0.5]], 0.5, 0.5, 0.25))),
-            rawChunks);
-        Assert.That(clearance.Status, Is.EqualTo(SpaceReplayStatus.Gap));
-        Assert.That(clearance.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted));
-
-        // 3) Compose Overview (Approximate, no chunk) -> IFC (Approximate, ifc-mesh) -> Native (Acquired, native-mesh).
-        var ovSnap = ifcSnap with {
-            ObservationId = "obs-ov", ObservedAt = now.AddSeconds(-10),
-            Sources = [
-                ifcSnap.Sources[0],
-                ifcSnap.Sources[1] with { Elements = [new PlacedElementRef(2, "env-1", null, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported, envBox, "Generic Models")] }
-            ],
-            Chunks = [ductChunk.Ref]
-        };
-        var ovPlusIfc = SpaceReplay.Compose([ovSnap, ifcSnap]);
-        Assert.That(ovPlusIfc.Snapshot!.Sources[1].Elements[0].ChunkSha256, Is.EqualTo(ifcSolidChunk.Ref.Sha256));
-        Assert.That(ovPlusIfc.Snapshot.Sources[1].Elements[0].Outcome, Is.EqualTo(AcquisitionOutcome.Approximate));
-
-        var nativeEnvChunk = SpaceGeometryChunkCodec.Encode(
-            new ObservationKey("link-doc", "env-1", "v1", RepresentationKind.NativeMesh),
-            "Generic Models", [new PrimRow(0, 2, "env-1", "Generic Models", PrimKind.Solid, envBox, envTris.Length)], envTris);
-        var nativeSnap = ifcSnap with {
-            ObservationId = "obs-native", ObservedAt = now.AddSeconds(10),
-            Searches = [new SpaceSearch([reach], SpaceDetail.Mesh, rules, [])],
-            Coverage = [],
-            Sources = [
-                ifcSnap.Sources[0],
-                ifcSnap.Sources[1] with { Elements = [new PlacedElementRef(2, "env-1", nativeEnvChunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, envBox, "Generic Models")] }
-            ],
-            Chunks = [ductChunk.Ref, nativeEnvChunk.Ref]
-        };
-        var upgraded = SpaceReplay.Compose([ifcSnap, nativeSnap]);
-        Assert.That(upgraded.Snapshot!.Sources[1].Elements[0].Outcome, Is.EqualTo(AcquisitionOutcome.Acquired));
-        Assert.That(upgraded.Snapshot.Sources[1].Elements[0].ChunkSha256, Is.EqualTo(nativeEnvChunk.Ref.Sha256));
-        Assert.That(upgraded.Snapshot.Coverage.Count, Is.EqualTo(0));
+            new Dictionary<string, byte[]>(StringComparer.Ordinal) { [ductChunk.Ref.Sha256] = ductChunk.Bytes, [nativeEnvChunk.Ref.Sha256] = nativeEnvChunk.Bytes });
+        Assert.That(clearance.Status, Is.EqualTo(SpaceReplayStatus.Answered));
+        Assert.That(clearance.Clearance!.Segments.Single().Verdict, Is.EqualTo("HIT"));
     }
 
     [Test, Category("LocalIfcPortfolio")]

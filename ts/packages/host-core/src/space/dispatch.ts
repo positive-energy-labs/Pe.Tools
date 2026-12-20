@@ -173,7 +173,7 @@ const acquire = Effect.fn("Space.acquire")(function* (
     const remaining = scene?.completeness?.deferredCandidates;
     if (pictureRound !== null && work)
       yield* Effect.logInfo(
-        `space.picture context=${request.contextRepresentation} slice=${slice + 1} totalMs=${work.cumulativeApiHoldMilliseconds} longestMs=${work.longestApiHoldMilliseconds} broad=${work.broadCandidates} extracted=${work.extractedElements} hits=${work.sessionHits} deferred=${remaining} newChunkBytes=${answer.body.stagedChunkBytes} phasesMs=${JSON.stringify(work.phaseMilliseconds)} bySource=${progress?.map((p) => [p.availability, p.broad, p.visitedThisRead, p.remaining, ...(p.ifcMode ? [p.ifcFallbackReason ? `${p.ifcMode}:${p.ifcFallbackReason}` : p.ifcMode] : [])].join("/")).join(",")}`,
+        `space.picture context=${request.contextRepresentation} slice=${slice + 1} totalMs=${work.cumulativeApiHoldMilliseconds} longestMs=${work.longestApiHoldMilliseconds} broad=${work.broadCandidates} extracted=${work.extractedElements} hits=${work.sessionHits} deferred=${remaining} newChunkBytes=${answer.body.stagedChunkBytes} phasesMs=${JSON.stringify(work.phaseMilliseconds)} bySource=${progress?.map((p) => [p.availability, p.broad, p.visitedThisRead, p.remaining].join("/")).join(",")}`,
       );
     if (continuation != null) {
       if (

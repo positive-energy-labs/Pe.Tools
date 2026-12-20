@@ -67,6 +67,8 @@ internal static class SpaceSnapshot {
                 // stand for it, so it is no row (Chadds SA 7 detailed: 35,374 geometry-less rows were 11 MB). A focus subject
                 // keeps its row, so the picture says it was not drawn rather than absent.
                 if (worst.Outcome == AcquisitionOutcome.Deferred && !focus.Contains((partition.Placement, subject.Key))) continue;
+                // A direct picture's link-memory snapshot retains only clean native link chunks, never IFC or partial rows.
+                if (linkChunksOnly && (worst.Outcome != AcquisitionOutcome.Acquired || worst.Reason != AcquisitionReason.None)) continue;
                 captured.TryGetValue(subject.Key, out var c);
                 var elementId = c?.ElementId ?? partition.Doc.GetElement(subject.Key)?.Id.Value() ?? 0;
                 var hostBox = partition.KnownBox(subject.Key);
@@ -76,10 +78,7 @@ internal static class SpaceSnapshot {
                 var run = c?.Run;
                 var orientedBox = c?.OrientedBox;
 
-                var hasMeshOutcome = (worst.Outcome == AcquisitionOutcome.Acquired
-                        || (!linkChunksOnly && worst.Outcome == AcquisitionOutcome.Approximate))
-                    && worst.Reason == AcquisitionReason.None;
-                if (!hasMeshOutcome || (worst.Outcome == AcquisitionOutcome.Approximate && (c?.Local is not { Rows.Length: > 0 } || c.Key is null))) {
+                if (worst.Outcome != AcquisitionOutcome.Acquired || worst.Reason != AcquisitionReason.None) {
                     elements.Add(new PlacedElementRef(elementId, subject.Key, null, worst.Outcome, worst.Reason,
                         hostBox, category, categoryId, heightRole, run, orientedBox));
                     continue;
@@ -104,7 +103,7 @@ internal static class SpaceSnapshot {
                         partition.CanUseSession);
                     byKey[key] = chunk;
                 }
-                elements.Add(new PlacedElementRef(elementId, subject.Key, chunk.Ref.Sha256, worst.Outcome, AcquisitionReason.None,
+                elements.Add(new PlacedElementRef(elementId, subject.Key, chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None,
                     hostBox, category ?? local.Rows[0].Category, categoryId, heightRole, run, orientedBox));
             }
             sources.Add(new PlacedSourceSnapshot(index, partition.Kind, observed.Placement, partition.DocumentKey, elements,

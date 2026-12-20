@@ -152,8 +152,7 @@ public sealed record SceneReceipt(string Format, string Frame, string HostDocume
     int OmittedElements, int UnavailableElements, int Sources, int UnreadSources, int DetachedElements, string Phase,
     SceneWork Work, SceneCompleteness Completeness, SceneLevelReceipt Levels, bool Remembered = false);
 /// <summary>Context inventory per placement, including sources no context read has reached yet.</summary>
-public sealed record SceneReadProgress(Placement Placement, SceneSourceState Availability, int Broad, int VisitedThisRead, int Remaining,
-    string? IfcMode = null, string? IfcFallbackReason = null);
+public sealed record SceneReadProgress(Placement Placement, SceneSourceState Availability, int Broad, int VisitedThisRead, int Remaining);
 public sealed record SceneArtifact(SceneReceipt Scene, SceneEvidence Evidence) : IEvidenced<SceneEvidence> {
     /// <summary>Single-use continuation for an unfinished capture. A yield never carries a staging receipt.</summary>
     public string? Continuation { get; init; }
