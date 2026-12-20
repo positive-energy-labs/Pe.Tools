@@ -186,7 +186,7 @@ export const pinBody = (
 /** A schema-valid C# `SceneArtifact` for `bytes`, with a private staging receipt. */
 const sceneArtifact = (
   bytes: Uint8Array,
-  staging: Pick<SpaceStagingReceipt, "token" | "chunks" | "scene" | "linkMemoryOnly">,
+  staging: Pick<SpaceStagingReceipt, "token" | "chunks" | "scene">,
 ) => {
   const id = sha256Hex(bytes);
   const url = `/pe/space/scenes/${id}/artifact`;
@@ -228,9 +228,7 @@ const sceneArtifact = (
         "basisValidations",
         "ledgerTouches",
         "sessionHits",
-        "rememberedHits",
       ),
-      remembered: false,
       completeness: {
         complete: true,
         acquisitionLimitedElements: 0,
@@ -313,12 +311,7 @@ export const projectingEngine = (picture: () => { bytes: Uint8Array; omissions: 
               status: "answered",
               provenance,
               scene: {
-                artifact: sceneArtifact(bytes, {
-                  token,
-                  chunks: [],
-                  scene: file,
-                  linkMemoryOnly: false,
-                }),
+                artifact: sceneArtifact(bytes, { token, chunks: [], scene: file }),
                 omissions,
               },
             };

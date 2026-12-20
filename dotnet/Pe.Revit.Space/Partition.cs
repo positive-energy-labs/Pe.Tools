@@ -238,17 +238,14 @@ internal sealed class Partition {
         SceneBudget budget,
         Ingest.SymbolMeshes symbols,
         SpaceAcquisitionStore.ReplayPrefix prefix,
-        bool allowRemembered,
         out bool hit,
         out bool cachedInSession,
-        out bool remembered,
         Action<ObservationKey>? onRecorded = null,
         bool allowIfc = false,
         CancellationToken cancellationToken = default
     ) {
         hit = false;
         cachedInSession = false;
-        remembered = false;
         var ifcDoc = allowIfc ? this.ResolveIfc(budget, cancellationToken) : null;
         IfcProductInfo? ifcProd = ifcDoc is not null && IfcLinkSource.TryGetProduct(ifcDoc, element, out var prod) ? prod : null;
         var nativeKey = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false, isIfc: false);
@@ -256,7 +253,7 @@ internal sealed class Partition {
         var key = ifcKey ?? nativeKey;
         SpaceAcquisitionStore.LocalGeometry local;
         if (this.CanUseSession) {
-            if (SpaceAcquisitionStore.TryGet(this.SessionScope, nativeKey, out var cachedNative, out remembered, allowRemembered)) {
+            if (SpaceAcquisitionStore.TryGet(this.SessionScope, nativeKey, out var cachedNative)) {
                 key = nativeKey;
                 local = cachedNative;
                 hit = true;

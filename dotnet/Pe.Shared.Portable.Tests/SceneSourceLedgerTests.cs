@@ -15,8 +15,8 @@ public sealed class SceneSourceLedgerTests {
     private static readonly Placement LinkFirst = new("host", "link-instance-1");
     private static readonly Placement LinkSecond = new("host", "link-instance-2");
 
-    /// <summary>Drives the ledger the way one scene call does: element reads per source, a remembered-only fetch and a
-    ///     final sample (<c>SceneBudget.Diagnostics</c>) taken outside any source.</summary>
+    /// <summary>Drives the ledger the way one scene call does: element reads per source, a span with no native
+    ///     call (the IFC open, <c>ifcResolve</c>) and a final sample (<c>SceneBudget.Diagnostics</c>) taken outside any source.</summary>
     private static (SceneSourceLedger Ledger, int TotalCalls) Read() {
         var ledger = new SceneSourceLedger(startBytes: 1_000, TicksPerSecond);
         var total = 0;
@@ -31,7 +31,7 @@ public sealed class SceneSourceLedgerTests {
         Element(Host, 1, 1_850, 5_000);
         Element(LinkSecond, 4, 2_850, 40_000);
         ledger.Enter(LinkFirst);
-        ledger.Exit(7_500); // remembered fetch for the first instance only: time, no native call, no sample
+        ledger.Exit(7_500); // IFC open for the first instance only: time, no native call, no sample
         ledger.Sample(3_000);
         return (ledger, total);
     }
@@ -52,7 +52,7 @@ public sealed class SceneSourceLedgerTests {
     }
 
     [Test]
-    public void RememberedOnlyLinkReportsItsFetchTimeWithZeroCalls() {
+    public void SourceWithoutNativeCallsReportsItsTimeWithZeroCalls() {
         var ledger = new SceneSourceLedger(startBytes: 0, TicksPerSecond);
         ledger.Enter(LinkFirst);
         ledger.Exit(12_000);

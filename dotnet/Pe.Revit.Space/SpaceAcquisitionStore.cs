@@ -49,9 +49,8 @@ internal static partial class SpaceAcquisitionStore {
         public LocalGeometry? Local { get; init; }
     }
 
-    internal sealed class CachedLocalCapture(LocalGeometry local, bool remembered = false) {
+    internal sealed class CachedLocalCapture(LocalGeometry local) {
         internal LocalGeometry Local { get; } = local;
-        internal bool Remembered { get; } = remembered;
         internal EncodedGeometryChunk? Encoded { get; set; }
     }
 
@@ -90,20 +89,14 @@ internal static partial class SpaceAcquisitionStore {
         lock (Sync) RemoveDocumentLocked(oldKey);
     }
 
-    internal static bool Contains(SourceContentScope scope, ObservationKey key) { lock (Sync) return Entries.Contains(scope, key); }
-    internal static bool TryGet(SourceContentScope scope, ObservationKey key, out LocalGeometry geometry) => TryGet(scope, key, out geometry, out _, false);
-    internal static bool TryGet(SourceContentScope scope, ObservationKey key, out LocalGeometry geometry, out bool remembered, bool allowRemembered) {
+    internal static bool TryGet(SourceContentScope scope, ObservationKey key, out LocalGeometry geometry) {
         lock (Sync) {
-            if (Entries.TryGet(scope, key, out var e) && (allowRemembered || !e.Remembered)) { (geometry, remembered) = (e.Local, e.Remembered); return true; }
-            (geometry, remembered) = (null!, false); return false;
-        }
-    }
-    internal static bool RecordRemembered(SourceContentScope scope, ObservationKey key, LocalGeometry geometry, EncodedGeometryChunk encoded) {
-        if (geometry.Outcome != AcquisitionOutcome.Acquired || !scope.IsValid) return false;
-        lock (Sync) {
-            if (Entries.TryGet(scope, key, out var e) && !e.Remembered) return false;
-            Entries.Store(scope, key, new CachedLocalCapture(geometry, true) { Encoded = encoded }, CollectPinnedScopesLocked);
-            Entries.Evict(); return Entries.Contains(scope, key);
+            if (Entries.TryGet(scope, key, out var entry)) {
+                geometry = entry.Local;
+                return true;
+            }
+            geometry = null!;
+            return false;
         }
     }
 
@@ -403,8 +396,8 @@ internal static partial class SpaceAcquisitionStore {
                 if (entry.Key is not { } obsKey) continue;
                 if (gathered.ContainsKey((entry.Scope, obsKey))) continue;
                 var meshKey = curves ? obsKey : obsKey with { Representation = RepresentationKind.NativeMesh };
-                if (Entries.TryGet(entry.Scope, meshKey, out var cached) && !cached.Remembered) gathered[(entry.Scope, obsKey)] = new(meshKey, cached.Local);
-                else if (Entries.TryGet(entry.Scope, obsKey, out cached) && !cached.Remembered) gathered[(entry.Scope, obsKey)] = new(obsKey, cached.Local);
+                if (Entries.TryGet(entry.Scope, meshKey, out var cached)) gathered[(entry.Scope, obsKey)] = new(meshKey, cached.Local);
+                else if (Entries.TryGet(entry.Scope, obsKey, out cached)) gathered[(entry.Scope, obsKey)] = new(obsKey, cached.Local);
                 else return false;
             }
         }

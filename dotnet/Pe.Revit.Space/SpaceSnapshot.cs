@@ -25,7 +25,10 @@ internal sealed record CapturedElement(
 ///     is exported as <see cref="AcquisitionOutcome.Partial" />, so replay treats it as a gap.
 /// </summary>
 internal static class SpaceSnapshot {
-    internal sealed record Export(SpaceObservationSnapshot Snapshot, IReadOnlyList<EncodedGeometryChunk> Chunks, bool LinkMemoryOnly);
+    internal sealed record Export(
+        SpaceObservationSnapshot Snapshot,
+        IReadOnlyList<EncodedGeometryChunk> Chunks
+    );
 
     /// <summary>Builds an immutable observation snapshot export from the operation's world.
     /// Every retainable capture (including overview and focus-only) exports its exact <paramref name="searches" />
@@ -36,8 +39,7 @@ internal static class SpaceSnapshot {
         SpatialEvidence evidence,
         SceneLevels? levels,
         IReadOnlyList<SpaceSearch> searches,
-        IReadOnlyList<FocusReading>? focusReadings = null,
-        bool linkChunksOnly = false
+        IReadOnlyList<FocusReading>? focusReadings = null
     ) {
         var basis = world.EvidenceBasis;
         var focus = (focusReadings ?? []).Select(f => (f.Subject.Placement, f.Subject.SubjectUniqueId)).ToHashSet();
@@ -52,10 +54,6 @@ internal static class SpaceSnapshot {
                     unread?.LinkInstanceId, unread?.Name, null));
                 continue;
             }
-            if (linkChunksOnly && !SpaceGeometryMemory.CanRemember(partition, out _, out _)) {
-                sources.Add(new(index, partition.Kind, observed.Placement, partition.DocumentKey, [], partition.LinkInstanceId, partition.Doc.Title, PeDocumentIdentity.SourceOf(partition.Doc).Value));
-                continue;
-            }
             var captured = new Dictionary<string, CapturedElement>(StringComparer.Ordinal);
             foreach (var c in partition.Captured)
                 if (!captured.TryGetValue(c.UniqueId, out var seen) || (seen.Local is null && seen.Run is null && seen.OrientedBox is null))
@@ -67,8 +65,6 @@ internal static class SpaceSnapshot {
                 // stand for it, so it is no row (Chadds SA 7 detailed: 35,374 geometry-less rows were 11 MB). A focus subject
                 // keeps its row, so the picture says it was not drawn rather than absent.
                 if (worst.Outcome == AcquisitionOutcome.Deferred && !focus.Contains((partition.Placement, subject.Key))) continue;
-                // A direct picture's link-memory snapshot retains only clean native link chunks, never IFC or partial rows.
-                if (linkChunksOnly && (worst.Outcome != AcquisitionOutcome.Acquired || worst.Reason != AcquisitionReason.None)) continue;
                 captured.TryGetValue(subject.Key, out var c);
                 var elementId = c?.ElementId ?? partition.Doc.GetElement(subject.Key)?.Id.Value() ?? 0;
                 var hostBox = partition.KnownBox(subject.Key);
@@ -112,12 +108,9 @@ internal static class SpaceSnapshot {
         var chunks = byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
         var readings = focusReadings is { Count: > 0 } ? focusReadings : null;
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", evidence.ObservedAt,
-            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searches,
-            linkChunksOnly ? [] : evidence.Coverage, sources,
-            chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings,
-            RevitBuild: SpaceGeometryMemory.RevitBuildOf(world.HostDocument),
-            ExtractorVersion: SpaceGeometryMemory.ExtractorVersion);
-        return new Export(snapshot, chunks, linkChunksOnly);
+            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searches, evidence.Coverage, sources,
+            chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings);
+        return new Export(snapshot, chunks);
     }
 }
 
@@ -137,7 +130,6 @@ public sealed class SpaceStaging : IDisposable {
 
     private readonly Dictionary<string, SpaceStagedFile> _chunks = new(StringComparer.Ordinal);
     private SpaceStagedFile? _snapshot;
-    private bool _linkMemoryOnly;
     private SpaceStagedFile? _scene;
     private bool _completed;
 
@@ -180,7 +172,6 @@ public sealed class SpaceStaging : IDisposable {
             throw new InvalidOperationException("Staged geometry disagrees with the final snapshot.");
         // Streamed: a large capture never asks Revit's managed heap for the whole document as one string.
         var snapshot = export.Snapshot with { ObservationId = this.Token };
-        this._linkMemoryOnly = export.LinkMemoryOnly;
         this._snapshot = this.WriteStreamed("snapshot.json", output => SpaceReplayProtocol.WriteJson(output, snapshot));
     }
 
@@ -194,7 +185,7 @@ public sealed class SpaceStaging : IDisposable {
     public SpaceStagingReceipt? Complete() {
         if (this._snapshot is null && this._scene is null) return null;
         this._completed = true;
-        return new SpaceStagingReceipt(this.Token, this._snapshot, this._chunks.Values.ToArray(), this._scene, this._linkMemoryOnly);
+        return new SpaceStagingReceipt(this.Token, this._snapshot, this._chunks.Values.ToArray(), this._scene);
     }
 
     public void Dispose() {

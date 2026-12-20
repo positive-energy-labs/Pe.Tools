@@ -161,16 +161,8 @@ public sealed record SpaceObservationSnapshot(
     IReadOnlyList<PlacedSourceSnapshot> Sources,
     IReadOnlyList<GeometryChunkRef> Chunks,
     SceneLevels? Levels = null,
-    IReadOnlyList<FocusReading>? FocusReadings = null,
-    string? RevitBuild = null,
-    string? ExtractorVersion = null
+    IReadOnlyList<FocusReading>? FocusReadings = null
 );
-
-/// <summary>Batch loopback lookup of cross-session remembered native link chunks in the Host's existing store.</summary>
-public sealed record SpaceLinkMemoryRequest(string RevitBuild, string ExtractorVersion, string SourceDocumentKey,
-    string DocumentVersion, string OpenWorksets, IReadOnlyList<ObservationKey> Keys);
-public sealed record SpaceLinkMemoryHit(int Index, string Sha256, byte[] Bytes);
-public sealed record SpaceLinkMemoryResponse(IReadOnlyList<SpaceLinkMemoryHit> Hits);
 
 /// <summary>One staged file: lowercase SHA-256 and exact byte length of what Revit wrote.</summary>
 public sealed record SpaceStagedFile(string Sha256, long ByteLength);
@@ -178,8 +170,8 @@ public sealed record SpaceStagedFile(string Sha256, long ByteLength);
 /// <summary>Operation-scoped private handoff: files live under &lt;host state&gt;/cache/space-staging/&lt;Token&gt;/
 ///     (<c>snapshot.json</c>, <c>chunks/&lt;sha&gt;.pesg</c>, <c>scene.psc1</c>). The host verifies lengths and digests, ingests via
 ///     SpaceObservations.publish, deletes the folder, strips this receipt and stamps the authority observation id.
-///     <see cref="Snapshot" /> is null (and <see cref="Chunks" /> empty) when no complete region was searched; a scene still stages its PSC1. <see cref="LinkMemoryOnly" />: the snapshot only hands link chunks to memory (a picture's), never an observation.</summary>
-public sealed record SpaceStagingReceipt(string Token, SpaceStagedFile? Snapshot, IReadOnlyList<SpaceStagedFile> Chunks, SpaceStagedFile? Scene, bool LinkMemoryOnly = false);
+///     <see cref="Snapshot" /> is null (and <see cref="Chunks" /> empty) when no complete region was searched; a scene still stages its PSC1.</summary>
+public sealed record SpaceStagingReceipt(string Token, SpaceStagedFile? Snapshot, IReadOnlyList<SpaceStagedFile> Chunks, SpaceStagedFile? Scene);
 
 /// <summary>Either a rectangular profile along a polyline or a proposed round run at zero clearance, in host feet.</summary>
 public sealed record SweepClearanceRequest(

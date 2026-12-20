@@ -35,15 +35,7 @@ import {
   spaceSearchSchema,
 } from "./snapshot-wire.ts";
 import { sourceObservationSchema, sourceReadingOf, sourceSchema } from "./sources.ts";
-import {
-  abandonGeometry,
-  indexLinkMemory,
-  lookupLinkMemory,
-  readGeometry,
-  retainGeometry,
-  stageGeometry,
-  type RememberedLinkHit,
-} from "./geometry.ts";
+import { abandonGeometry, readGeometry, retainGeometry, stageGeometry } from "./geometry.ts";
 
 export const SPACE_OBSERVATION_SCHEMA = "pe.space-observation/1";
 
@@ -266,7 +258,6 @@ export interface SpaceCapture {
   /** Each payload by the digest it was verified against where it crossed into this process. */
   readonly chunks: ReadonlyMap<Sha256, Uint8Array>;
   readonly scene: Uint8Array | null;
-  readonly linkMemoryOnly?: boolean;
 }
 export interface Published {
   readonly record: SpaceObservationRecord;
@@ -305,9 +296,6 @@ export class SpaceObservations extends Context.Service<
       sha256: Sha256,
       expectedSizeBytes?: number,
     ) => Effect.Effect<VerifiedBlob, Refused>;
-    readonly lookupLinkMemory: (
-      raw: unknown,
-    ) => Effect.Effect<ReadonlyArray<RememberedLinkHit>, Refused>;
   }
 >()("pe/SpaceObservations") {}
 
@@ -433,10 +421,8 @@ export const makeSpaceObservations: Effect.Effect<
       if (scene.sha256 !== manifest.scene.sha256)
         return yield* refused("space.invalid", 400, "Scene bytes do not match the manifest digest");
     }
-    const manifestRef = capture.linkMemoryOnly
-      ? null
-      : yield* put(textEncoder.encode(canonicalRouteInput(manifest)));
-    const observationId = manifestRef?.sha256 ?? ("" as Sha256);
+    const manifestRef = yield* put(textEncoder.encode(canonicalRouteInput(manifest)));
+    const observationId = manifestRef.sha256;
 
     if (capture.beforeCommit) yield* capture.beforeCommit(manifest);
     // Every await is behind us. Fence, then one synchronous transaction with nothing between.
@@ -454,8 +440,6 @@ export const makeSpaceObservations: Effect.Effect<
     return yield* authority
       .tx("space.observation.publish", (tx): Published => {
         retainGeometry(tx, writer);
-        indexLinkMemory(tx, manifest);
-        if (capture.linkMemoryOnly) return { record: null!, created: false };
         const existing = recordOf(tx, observationId);
         if (existing) return { record: existing, created: false };
         const commitSeq = Number(readKv(tx, NS_SEQ, SEQ_KEY) ?? 0) + 1;
@@ -466,7 +450,7 @@ export const makeSpaceObservations: Effect.Effect<
           observedAt: manifest.observedAt,
           basisId,
           origin: manifest.origin,
-          manifestSizeBytes: manifestRef!.sizeBytes,
+          manifestSizeBytes: manifestRef.sizeBytes,
           committedMs,
           commitSeq,
           supersedes: (capture.supersedes ?? []).flatMap((id) => {
@@ -601,7 +585,6 @@ export const makeSpaceObservations: Effect.Effect<
     committedThrough,
     readVerifiedObservation,
     readVerifiedBlob: (sha256, expectedSizeBytes) => readVerifiedBlob(sha256, expectedSizeBytes),
-    lookupLinkMemory: (request) => lookupLinkMemory(authority, request),
   });
 });
 

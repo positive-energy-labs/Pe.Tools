@@ -38,7 +38,6 @@ export const stagingReceiptSchema = z.strictObject({
   snapshot: stagedFileSchema.nullish().transform((v) => v ?? null),
   chunks: z.array(stagedFileSchema),
   scene: stagedFileSchema.nullish().transform((v) => v ?? null),
-  linkMemoryOnly: z.boolean().default(false),
 });
 
 /**
@@ -121,14 +120,9 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
   const scene = rehearsed ? null : receipt.scene;
   const staged = rehearsed ? { ...taken, scene: null } : taken;
   if (staged.snapshot) {
-    const raw = yield* Effect.try({
-      try: () => JSON.parse(textDecoder.decode(staged.snapshot!)) as Record<string, unknown>,
-      catch: (error) => refused("native.staging", 502, `Space snapshot: ${String(error)}`),
-    });
-    // Revit says so (SpaceSnapshot `linkChunksOnly`): never inferred from the snapshot's shape.
-    const linkOnly = !rehearsed && receipt.linkMemoryOnly;
     const manifest = yield* Effect.try({
-      try: () => manifestOfSnapshot(raw, linkOnly ? null : scene, origin),
+      try: () =>
+        manifestOfSnapshot(JSON.parse(textDecoder.decode(staged.snapshot!)), scene, origin),
       catch: (error) => refused("native.staging", 502, `Space snapshot: ${String(error)}`),
     });
     const published = yield* (yield* SpaceObservations).publish({
@@ -136,10 +130,9 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
       supersedes,
       beforeCommit,
       chunks: staged.chunks,
-      scene: linkOnly ? null : staged.scene,
-      linkMemoryOnly: linkOnly,
+      scene: staged.scene,
     });
-    if (!linkOnly) return published.record.observationId;
+    return published.record.observationId;
   }
   if (staged.scene && scene)
     yield* (yield* HeavyReadCache).putVerified(
