@@ -13,7 +13,7 @@
 // geometry (owner ruling 2026-12-20: every geometry row reports the geometry read by itself): from the scene call's
 // scene.work, readMs = the uncachedContext phase (the native read of context not already in the session store), native and
 // context geometry calls, elements/triangles extracted, and Revit private memory change over the call (end-start and
-// peak-start, GiB). The receipt has no per-source split (SceneWork aggregates host and links), so bySource reads "unsplit".
+// peak-start, GiB). SceneWork aggregates the host and every link, so each row covers "all sources".
 import { readFile, writeFile } from "node:fs/promises";
 
 type Call = { requestId: string; operation?: string; url: string; startMs: number; endMs?: number; bytes?: number; error?: string;
@@ -48,7 +48,7 @@ const geometry = (capture?: Call) => {
     nativeCalls: w.nativeGeometryCalls ?? "unsplit", contextCalls: w.contextGeometryCalls ?? "unsplit",
     elements: w.extractedElements ?? "unsplit", triangles: w.extractedTriangles ?? "unsplit",
     revitGiB: m ? gib(m.endPrivateBytes - m.startPrivateBytes) : "unsplit",
-    revitPeakGiB: m ? gib(m.peakPrivateBytes - m.startPrivateBytes) : "unsplit", bySource: "unsplit" };
+    revitPeakGiB: m ? gib(m.peakPrivateBytes - m.startPrivateBytes) : "unsplit", sources: "all sources" };
 };
 
 const rows = receipt.steps.map(st => {
