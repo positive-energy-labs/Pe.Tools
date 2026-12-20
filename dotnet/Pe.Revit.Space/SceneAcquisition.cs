@@ -38,7 +38,7 @@ internal sealed class SceneAcquisition {
             for (var i = this._staged.GetValueOrDefault(p.Placement); i < p.Captured.Count; i++) {
                 cancellation.ThrowIfCancellationRequested();
                 var row = p.Captured[i];
-                if (row is { Acquisition: { Outcome: AcquisitionOutcome.Acquired, Reason: AcquisitionReason.None },
+                if (row is { Acquisition: { Outcome: AcquisitionOutcome.Acquired or AcquisitionOutcome.Approximate, Reason: AcquisitionReason.None },
                         Local: { Rows.Length: > 0 } local, Key: { } key })
                     staging.Append(SpaceAcquisitionStore.GetOrEncodeChunk(p.SessionScope, key,
                         row.Category ?? local.Rows[0].Category, local, p.CanUseSession));

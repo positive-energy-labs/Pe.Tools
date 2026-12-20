@@ -425,6 +425,7 @@ public static class Scene {
                 foreach (var planned in plans) {
                     var p = planned.Source;
                     budget.Check();
+                    if (!overview && p.Kind == SourceKind.IfcLink) p.ResolveIfc();
                     var read = Timed("reach", () => p.Load(planned));
                     var kept = 0;
                     var failed = 0;
@@ -444,7 +445,8 @@ public static class Scene {
                         members.Add(new(p.Placement, p.Source, id, element.UniqueId, bounds));
                     }
                     reads.Add(p.Placement, new SceneSourceRead(read.Counted, kept, read.Excluded, read.RejectedAfterLoad,
-                        failed, read.Milliseconds, read.QueryMilliseconds, read.ExcludeMilliseconds, read.IterateMilliseconds));
+                        failed, read.Milliseconds, read.QueryMilliseconds, read.ExcludeMilliseconds, read.IterateMilliseconds,
+                        p.IfcFallbackReason));
                 }
             }
             plan.Cursor = new SceneAcquisitionCursor(request, world.EvidenceBasis, members, plan.FocusIndex, crop);
@@ -622,9 +624,11 @@ public static class Scene {
                 var sceneSources = evidence.Sources.Select(src => {
                     var p = world.Partitions.FirstOrDefault(part => part.Placement == src.Placement);
                     var unread = world.Unread.FirstOrDefault(u => u.PlacementChainUniqueId == src.Placement.LinkUniqueId);
+                    var srcRead = p is not null && reads.TryGetValue(p.Placement, out var r)
+                        ? (p.IfcFallbackReason is { } fb && r.IfcFallbackReason is null ? r with { IfcFallbackReason = fb } : r)
+                        : null;
                     return new SceneSource(src.Placement, src.DocumentKey ?? "", p?.LinkInstanceId ?? unread?.LinkInstanceId,
-                        src.ToHost, src.Availability, p?.Doc.Title ?? unread?.Name ?? "",
-                        p is not null && reads.TryGetValue(p.Placement, out var r) ? r : null,
+                        src.ToHost, src.Availability, p?.Doc.Title ?? unread?.Name ?? "", srcRead,
                         p is null ? null : PeDocumentIdentity.SourceOf(p.Doc).Value);
                 }).ToList();
                 return (null!, null, new SceneMetadata(SceneProjector.Format, evidence, crop ?? writtenBounds, writtenTris,
@@ -653,9 +657,13 @@ public static class Scene {
             };
             var artifact = new SceneArtifact(receipt, sceneEvidence) {
                 StagedChunkBytes = (staging?.ChunkBytes ?? 0) - priorBytes,
-                Progress = world.Observations.Select(o => new SceneReadProgress(o.Placement, o.Availability,
-                    reads.GetValueOrDefault(o.Placement)?.Counted ?? 0, visited.GetValueOrDefault(o.Placement),
-                    cursor.RemainingAt(o.Placement))).ToArray()
+                Progress = world.Observations.Select(o => {
+                    var p = world.Partitions.FirstOrDefault(part => part.Placement == o.Placement);
+                    var readInfo = reads.GetValueOrDefault(o.Placement);
+                    return new SceneReadProgress(o.Placement, o.Availability, readInfo?.Counted ?? 0,
+                        visited.GetValueOrDefault(o.Placement), cursor.RemainingAt(o.Placement),
+                        p?.IfcFallbackReason ?? readInfo?.IfcFallbackReason);
+                }).ToArray()
             };
             if (export is null) return (artifact, null, null);
             return (artifact, new SceneCaptureResult(artifact, export, work), null);
