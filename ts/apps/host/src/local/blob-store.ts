@@ -121,9 +121,9 @@ const isMissing = (error: unknown) =>
 export function makeDesktopCacheBlobStore(rootDir: string) {
   const cas = createCasStore(rootDir);
   const shardsRoot = join(rootDir, "blobs", "sha256");
-  const put = Effect.fn("DesktopCacheBlobStore.put")(function* (bytes: Uint8Array) {
+  const put = Effect.fn("DesktopCacheBlobStore.put")(function* (sha256: Sha256, bytes: Uint8Array) {
     const result = yield* Effect.tryPromise({
-      try: () => cas.putBytesAsync(bytes, { sync: false }),
+      try: () => cas.putBytesAsync(bytes, { sync: false, sha256 }),
       catch: (error) => toBlobError("put", null, error),
     });
     return { sha256: result.sha256 as Sha256, sizeBytes: result.sizeBytes } satisfies BlobRef;

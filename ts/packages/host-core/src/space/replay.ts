@@ -25,7 +25,7 @@ import type { Proposals } from "../selection/proposals.ts";
 import { OBSERVED, observedLabel, type SelectionLabel } from "../selection/schema.ts";
 import { Effect, Option } from "effect";
 import { z } from "zod";
-import { bytesCacheCodec } from "../cache/heavy-read-cache.ts";
+import type { Sha256 } from "../ports.ts";
 import { sha256Hex } from "../sha256.ts";
 import { SpaceRunner, SpaceStagingInbox, type SpaceRunnerError } from "../contributions.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
@@ -633,7 +633,11 @@ const publishProjection = Effect.fn("Space.publishProjection")(function* (
   if (!parsed.success) return yield* invalid(`Projected scene answer: ${parsed.error.message}`);
   if (parsed.data.artifact.id !== sha256)
     return yield* invalid("The projected answer names another picture");
-  yield* (yield* HeavyReadCache).put(spaceSceneCacheKey(sha256), bytesCacheCodec, staged.scene);
+  yield* (yield* HeavyReadCache).putVerified(
+    spaceSceneCacheKey(sha256),
+    sha256 as Sha256,
+    staged.scene,
+  );
   return parsed.data;
 });
 

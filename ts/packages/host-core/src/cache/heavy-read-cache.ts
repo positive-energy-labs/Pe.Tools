@@ -233,21 +233,24 @@ export const makeHeavyReadCache: Effect.Effect<
         }),
     });
     const sha = sha256Hex(bytes);
-    yield* Effect.acquireUseRelease(
-      Effect.sync(() => hold(sha)),
-      () => store(key, bytes, observation),
-      () => Effect.sync(() => release(sha)),
-    );
-    yield* reclaim;
+    yield* write(key, sha, bytes, observation);
     return { value, blob: { sha256: sha, sizeBytes: bytes.byteLength }, reused: false };
   });
 
+  const write = (key: CacheKey, sha: Sha256, bytes: Uint8Array, observation?: Observation) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => hold(sha)),
+      () => store(key, sha, bytes, observation),
+      () => Effect.sync(() => release(sha)),
+    ).pipe(Effect.andThen(reclaim));
+
   const store = Effect.fn("HeavyReadCache.store")(function* (
     key: CacheKey,
+    sha: Sha256,
     bytes: Uint8Array,
     observation?: Observation,
   ): Effect.fn.Return<void, Refused> {
-    const blob = yield* blobs.put(bytes).pipe(
+    const blob = yield* blobs.put(sha, bytes).pipe(
       Effect.mapError(
         () =>
           new Refused({
@@ -436,6 +439,7 @@ export const makeHeavyReadCache: Effect.Effect<
         codec,
       ),
     put,
+    putVerified: (key, sha256, bytes) => write(key, sha256, bytes),
     byId: (kind, id, codec) => find(kind, eq(cacheReading.observationId, id), codec),
     latest: (kind, scope, codec) => find(kind, eq(cacheReading.scopeKey, scope), codec),
     history,

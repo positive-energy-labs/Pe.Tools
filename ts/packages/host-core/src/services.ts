@@ -365,6 +365,13 @@ export class HeavyReadCache extends Context.Service<
       value: A,
       observation?: Observation,
     ) => Effect.Effect<Cached<A>, Refused>;
+    /** Raw bytes the Host already verified against `sha256` (a staged file), stored as they are:
+     *  no codec copy and no second hash. Reads verify, so a wrong digest is a miss. */
+    readonly putVerified: (
+      key: CacheKey,
+      sha256: Sha256,
+      bytes: Uint8Array,
+    ) => Effect.Effect<void, Refused>;
     readonly byId: <A>(
       kind: string,
       id: string,
