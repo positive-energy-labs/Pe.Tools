@@ -750,16 +750,16 @@
     if (document.hasFocus?.() && !keepsFocus(document.activeElement)) pe.focusReturn();
   };
   if (typeof document !== "undefined" && document.addEventListener) {
-    document.addEventListener("click", (event) => {
+    const returnAfterClick = (event) => {
       if (!event.isTrusted || keepsFocus(event.target)) return;
-      // After the Page's own handlers: one that moved focus into a field keeps it there. Enter in a field
-      // submits through a click on its button and leaves focus where it was, so that returns.
+      // Capture before handlers can focus a field. Enter submits without moving focus, so it returns.
       const before = document.activeElement;
       setTimeout(() => {
         const now = document.activeElement;
         if (now === before || !keepsFocus(now)) pe.focusReturn();
       });
-    });
+    };
+    document.addEventListener("click", returnAfterClick, { capture: true });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) pe.focusReturn();
     });
