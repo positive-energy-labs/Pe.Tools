@@ -28,7 +28,6 @@ builder.Services.Replace(ServiceDescriptor.Singleton<IExceptionOutputFormatter, 
 builder.Services.AddLogging(logging => logging.AddFilter("ModularPipelines", LogLevel.Critical));
 
 builder.Services.AddOptions<BuildOptions>().Bind(builder.Configuration.GetSection("Build"));
-builder.Services.AddOptions<BundleOptions>().Bind(builder.Configuration.GetSection("Bundle"));
 builder.Services.AddOptions<PublishOptions>().Bind(builder.Configuration.GetSection("Publish"));
 
 BuildCliArguments parsedArgs;

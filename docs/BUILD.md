@@ -309,13 +309,11 @@ Pack targets:
 
 ```powershell
 dotnet run --project .\build\Build.csproj -c Release -- pack desktop --configuration Release.R25
-dotnet run --project .\build\Build.csproj -c Release -- pack pea
 dotnet run --project .\build\Build.csproj -c Release -- pack installer
-dotnet run --project .\build\Build.csproj -c Release -- pack automation
 dotnet run --project .\build\Build.csproj -c Release -- pack all
 ```
 
-`pack` with no explicit target is equivalent to `pack all`. `pack pea` builds only the installed Pea payload package so it can be proved without compiling Revit add-ins or creating an MSI. `pack installer` also creates the Pea payload because the MSI embeds it.
+`pack` with no explicit target is equivalent to `pack all`; `desktop`, `installer` and `all` are the only targets.
 
 `pack installer` packages the single-server `Pe.Host.exe` (`t3-pe`) together with the bundled
 `@pe/host` server plugin (`pe-plugin.mjs`, built via `pnpm --dir ts --filter @pe/host build:plugin`).
@@ -360,8 +358,6 @@ service claim succeeds. The dev watcher restarts the same launcher when host sou
 Package outputs:
 
 - Desktop bundle: `.artifacts/packages/bundles/Pe.App.bundle.zip`
-- Pea payload: `.artifacts/packages/pea/Pe.Tools.pea.<version>.zip` plus `.json` manifest
-- Design Automation appbundle: `.artifacts/packages/automation/Pe.Dev.RevitAutomation.Worker.<year>.appbundle.zip`
 - Portable install package: `.artifacts/packages/installers/Pe.Tools.<version>.install.zip`
 - Installer: `.artifacts/packages/installers/*.msi`
 
@@ -403,12 +399,6 @@ year declared in `product.payloads.json`. Those years must come from the repo ma
 `Directory.Build.props`. The SDK clears the shared Revit staging root once before parallel year
 builds so stale payloads cannot survive while concurrent outputs remain isolated by year. Other pack
 targets may still use `--configuration` for a narrow artifact.
-
-`CreateAutomationBundleModule` likewise supplies only Pe.Tools policy: the worker project, eligible
-year matrix, output root, and product version. SDK `PeCreateAppBundle` builds each engine lane and
-owns the `.bundle`/`Contents` layout, `DBApplication` `.addin`, `PackageContents.xml`, zip, and hashed
-receipt. Keep APS authentication/submission in the interim `Pe.Dev.Cli` adapter; do not
-move Pe.Tools workflow semantics into the SDK or restore product-owned appbundle composition.
 
 ### Publish is a GitHub release workflow
 
@@ -513,8 +503,6 @@ The installed launcher starts Node at `bin/t3/dist/bin.mjs`. On first use this b
 The first unfiltered `pe_find` verifies the build commit and extracts `bin/host/src.tar.gz` into `cache/src/<sha256>`. Both caches publish a completed directory by renaming it. Older directories remain available to processes that still use them.
 
 Private `ts` packages are source-exported for development. Their Vite+ package configs use explicit `pack.entry` values so `vp pack` can still produce artifacts without mutating package exports back to `dist`; keep installed payload bundling as the artifact boundary instead of adding parallel `main` / `main-installed` source entrypoints.
-
-Artifact proof for `pack pea` touches no Revit. It proves archive shape and portable light CLI behavior, such as `--help` and host-operation contract search from a temp root. It does not prove attached-rung behavior, fresh-rung behavior, installed MSI registration, or full TUI rendering freshness.
 
 ### PATH-visible CLI decision
 
@@ -669,9 +657,7 @@ adapter; a future Pea/host workflow can replace it when product use proves the r
 | Package artifacts/MSI             | `dotnet run --project .\build\Build.csproj -c Release -- pack`                                                                                                                                               |
 | Package one year                  | `dotnet run --project .\build\Build.csproj -c Release -- pack --configuration Release.R25`                                                                                                                   |
 | Package desktop bundle only       | `dotnet run --project .\build\Build.csproj -c Release -- pack desktop --configuration Release.R25`                                                                                                           |
-| Package Pea payload only          | `dotnet run --project .\build\Build.csproj -c Release -- pack pea`                                                                                                                                           |
 | Package installer only            | `dotnet run --project .\build\Build.csproj -c Release -- pack installer`                                                                                                                                     |
-| Package automation appbundle only | `dotnet run --project .\build\Build.csproj -c Release -- pack automation`                                                                                                                                    |
 | Publish GitHub release artifacts  | `dotnet run --project .\build\Build.csproj -c Release -- pack publish`                                                                                                                                       |
 | Put installed shims on PATH         | `dotnet tool run pe-revit -- path ensure` (once); run checkout CLI via `dotnet tool run pe-revit -- ...` or `pnpm --dir ts --filter @pe/pea pea`                                                             |
 | Run source web dev explicitly     | `pnpm --dir ts dev`                                                                                                                                                                                          |

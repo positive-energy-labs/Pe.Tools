@@ -5,14 +5,6 @@ using ModularPipelines.Context;
 namespace Build;
 
 internal static partial class BuildDotNetCli {
-    public static Task BuildQuietAsync(
-        IModuleContext context,
-        string projectPath,
-        string configuration,
-        IReadOnlyCollection<(string Name, string? Value)> properties,
-        CancellationToken cancellationToken
-    ) => RunQuietAsync(context, BuildArguments("build", projectPath, configuration, properties), cancellationToken);
-
     public static Task BuildTargetQuietAsync(
         IModuleContext context,
         string projectPath,
@@ -23,19 +15,6 @@ internal static partial class BuildDotNetCli {
     ) {
         var arguments = BuildArguments("build", projectPath, configuration, properties);
         arguments.Add($"-t:{target}");
-        return RunQuietAsync(context, arguments, cancellationToken);
-    }
-
-    public static Task PublishQuietAsync(
-        IModuleContext context,
-        string projectPath,
-        string configuration,
-        IReadOnlyCollection<string> additionalArguments,
-        IReadOnlyCollection<(string Name, string? Value)> properties,
-        CancellationToken cancellationToken
-    ) {
-        var arguments = BuildArguments("publish", projectPath, configuration, properties);
-        arguments.InsertRange(4, additionalArguments);
         return RunQuietAsync(context, arguments, cancellationToken);
     }
 

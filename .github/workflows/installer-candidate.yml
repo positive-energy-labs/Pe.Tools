@@ -14,7 +14,7 @@ env:
 
 jobs:
   pack:
-    runs-on: blacksmith-16vcpu-windows-2025
+    runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 40
     env:
       PeDistributionBuild: "true" # Rehearsal artifacts use the SDK's unsigned distribution path.
@@ -73,14 +73,6 @@ jobs:
           dotnet restore dotnet/Pe.Dev.Catalog/Pe.Dev.Catalog.csproj -p:Configuration=Debug.R25
           # Host integration tests build the portable runner in plain Release.
           dotnet restore dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj -p:Configuration=Release
-
-      - name: Compile the release matrix
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $years = (Select-Xml -Path Directory.Build.props -XPath '/Project/PropertyGroup/PeRevitYears').Node.InnerText
-          foreach ($year in $years.Split(';')) {
-            dotnet build Pe.Tools.slnx -c "Release.R$($year.Substring(2))" --no-restore -v:q -nologo
-          }
 
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
