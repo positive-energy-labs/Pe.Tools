@@ -1,5 +1,5 @@
 // Numeric options arrive as script input (C1): pe.script("src/Profile.cs", { input: { maxElements: 2000 } }) from the Page,
-// pe_read script:@document-profiler/src/Profile.cs { input } from Pea. A name left out keeps the fallback written here.
+// pe_do({ key: "script:@document-profiler/src/Profile.cs", documentKey, input: { input: { maxElements: 2000 } } }) from Pea.
 // Everything that names a model (copy paths, the acknowledgement, candidates, anchors) stays source: a caller's input
 // must never be able to arm an experiment. Edit the captured Pod source, never the user's original model.
 public static class ProfilerSettings
