@@ -167,7 +167,7 @@ def get_or_pin_picks(s, name, ev, ids, pins, take):
     reqf.write_text(json.dumps({"ids": ids, "take": take}), encoding="utf8")
     cs = ev / "verbs-picks.cs"
     cs.write_text((HERE / "verbs.cs.template").read_text(encoding="utf8").replace("__REQ__", str(reqf)), encoding="utf8")
-    code, res, wall = s.pea("picks", ["script", "execute", "--file", str(cs), "--permission-mode", "NoTransaction", "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
+    code, res, wall = s.pea("picks", ["script", "execute", "--file", str(cs), "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
     if res is None or res.get("status") != "Succeeded" or len(res["data"]["picks"]) < take:
         raise RuntimeError(f"verb picks script failed or found too few ducts: exit {code} {json.dumps(res)[:600] if res else None}")
     pins[name] = {"picks": res["data"]["picks"], "ductsInFixture": res["data"]["ducts"], "fixtureIds": len(ids), "pinnedAtCommit": git("rev-parse", "--short", "HEAD"), "pinnedUtc": R.utc()}
@@ -453,7 +453,7 @@ def run_witness(args, out, results, pins):
         cs = ev / "witness.cs"
         cs.write_text((HERE / "census-witness.cs.template").read_text(encoding="utf8").replace("__REQ__", str(reqf)), encoding="utf8")
         before = ps.memory_info().private
-        code, res, wall = s.pea("witness-script", ["script", "execute", "--file", str(cs), "--permission-mode", "NoTransaction", "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
+        code, res, wall = s.pea("witness-script", ["script", "execute", "--file", str(cs), "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
         mod = s.modified()
         proc["script"] = {"status": (res or {}).get("status"), "wallS": round(wall, 1), "deltaMiB": round((ps.memory_info().private - before) / MIB, 1), "data": (res or {}).get("data"), "isModified": mod}
         if res is None or res.get("status") != "Succeeded" or mod is None or any(mod):

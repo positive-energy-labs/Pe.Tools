@@ -6,7 +6,8 @@ using System.Security.Cryptography;
 using Autodesk.Revit.DB;
 using Newtonsoft.Json;
 
-// M1-e same-frame witness, Revit half. Read-only (`pea script execute --permission-mode NoTransaction`).
+// M1-e same-frame witness, Revit half. Reads the model without modifying it.
+// Fill the placeholders, then run `pea script execute --file ifc-frame.cs --document-key <key> --json`.
 // For every loaded IFC link (link document path ends `.ifc.RVT`; the IFC source is that path minus `.RVT`), writes
 // Revit's own placement of the elements nearest the link's eight far corners: exact vertex boxes in the LINK document's
 // internal feet (the frame the IFC file is compared in) plus each instance's total transform into the host.

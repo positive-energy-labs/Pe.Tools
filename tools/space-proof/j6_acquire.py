@@ -746,8 +746,6 @@ def run_script_checked(
             "execute",
             "--file",
             str(script_path),
-            "--permission-mode",
-            "NoTransaction",
             "--document-key",
             doc_key,
             "--json",
