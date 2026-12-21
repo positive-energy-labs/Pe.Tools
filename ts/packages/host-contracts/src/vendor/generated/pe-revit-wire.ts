@@ -11,7 +11,7 @@ export interface SelectedSdkTypes {
   readonly UpdatePlan: SDK.UpdatePlan;
   readonly UpdateReceipt: SDK.UpdateReceipt;
 }
-export const contractSha256 = "ee2c77728bfdd4afebe2d062afac883b0b146c65085f1ac789eef917c34afed5";
+export const contractSha256 = "eff4fb7dbc40ced9687802ca10faec3d6cac0fb82af883879174535396bdb6b5";
 export const wire = {
   "ControlledPending": {"fields":{"case":{"literal":"controlled-pending"},"attempt":{"union":["AwaitingLaunch","LaunchedPending",{"fields":{"attempt":{"literal":"unrecognised"},"raw":"unknown"}}]},"desktop":{"optional":"string"},"detail":"string","devtoolsPort":{"optional":"number"},"execution":{"union":["null","SessionExecution"]},"facts":{"optional":"ProcessFactsView"},"id":"string","observedAtUtc":"string","origin":"string","project":{"union":["null","string"]},"receipt":{"union":["CheckoutReceipt","InstalledReceipt",{"fields":{"payload":{"literal":"unrecognised"},"raw":"unknown"}}]},"shape":"SessionShape","worktree":"string","year":"number"}},
   "AwaitingLaunch": {"fields":{"attempt":{"literal":"awaiting-launch"}}},
