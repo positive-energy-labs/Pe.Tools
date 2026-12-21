@@ -46,7 +46,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.248.tgz",
+    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.249.tgz",
     "@types/node": "^25.6.2",
     "@types/ws": "catalog:",
     "tsx": "catalog:",

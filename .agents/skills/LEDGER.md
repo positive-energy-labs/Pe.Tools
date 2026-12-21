@@ -248,7 +248,6 @@ Dated incidents that back a law. The law in a skill, a charter or AGENTS.md stay
 - 2026-08-18, AGENTS.md "Windows shell tax, never blind-retry": session mining found PowerShell quoting the top friction source across two months of history.
 - 2026-10-13, AGENTS.md "never stash in a worktree": wave C ran `git stash pop` and applied wave B's event-spine WIP, because every worktree shares one stash stack.
 - 2026-10-21, AGENTS.md "poll with short preview evaluates": a `preview_evaluate` past its 15 s limit wedged the /ducts page inside a React render, and it read as "stuck on pricing".
-- 2026-10-27, AGENTS.md "run dev link via dotnet tool": `pe-revit dev link` through the shim failed three times with "file in use", and the pinned-tool form linked `pe-revit` and `pea` to the root checkout.
 - undated (beta.118), AGENTS.md "the SDK reaps its children": the client-kill orphan theory was disproven in the field at beta.118.
 - 2026-11-04, delegate "replies use one reply template": 171 inbound messages averaging 900 characters of SHAs and deltas turned the pillar into a relay that wrote 320-character replies.
 - 2026-11-04, delegate "trial charters never prescribe topology": the testing-world pilot scripted two peers, a three-thread cap and a blind control that was not blind, and was revoked twice.

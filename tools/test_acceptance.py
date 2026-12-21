@@ -584,6 +584,68 @@ class DevSessionStartupTests(unittest.TestCase):
                 a.dev_session("fixture", state, ["--all-addins"])
         self.assertEqual([call.args[1] for call in sdk.call_args_list], ["session-start-plan", "session-start"])
 
+    def test_configuration_passes_through_and_checks_plan_and_receipt(self):
+        plan = {"exitCode": 0, "result": {
+            "phase": "planned", "shape": {"quarantine": False}, "configuration": "Release.R25",
+        }}
+        started = {"exitCode": 0, "result": {"session": {
+            "case": "controlled-active", "shape": {"quarantine": False},
+            "receipt": {"configuration": "Release.R25"},
+        }}}
+        state = {"docs": ["sample.rvt"], "sessions": [], "devYear": "2025"}
+        with (patch.object(a, "sdk", side_effect=[plan, started, {"exitCode": 0}]) as sdk,
+              patch.object(a, "save"), patch.object(a, "census")):
+            a.dev_session("fixture", state, ["--all-addins", "--configuration", "release.r25"])
+        expected_start = [
+            "session", "start", "--id", "acc-fixture", "--year", "2025",
+            "--configuration", "release.r25", "--all-addins", "--background",
+        ]
+        self.assertEqual(sdk.call_args_list[0].args[2], [*expected_start, "--plan"])
+        self.assertEqual(sdk.call_args_list[1].args[2], expected_start)
+
+        bad_plan = {"exitCode": 0, "result": {
+            "phase": "planned", "shape": {"quarantine": True}, "configuration": "Debug.R26",
+        }}
+        with (patch.object(a, "sdk", side_effect=[bad_plan]) as sdk, patch.object(a, "save") as save):
+            with self.assertRaisesRegex(SystemExit, "requested configuration Release.R26"):
+                a.dev_session("fixture", {"docs": ["sample.rvt"], "sessions": []}, ["--configuration", "Release.R26"])
+        sdk.assert_called_once()
+        save.assert_not_called()
+
+        mismatch_plan = {
+            "exitCode": 2,
+            "diagnostics": [{"code": "session.bad-invocation", "detail": "configuration 'Release.R25' targets Revit 2025, not 2026"}],
+            "result": {},
+        }
+        with (patch.object(a, "sdk", side_effect=[mismatch_plan]), patch.object(a, "save") as save):
+            with self.assertRaisesRegex(SystemExit, "targets Revit 2025, not 2026"):
+                a.dev_session("fixture", {"docs": ["sample.rvt"], "sessions": []}, ["--configuration", "Release.R25"])
+        save.assert_not_called()
+
+        good_plan = {"exitCode": 0, "result": {
+            "phase": "planned", "shape": {"quarantine": True}, "configuration": "Release.R26",
+        }}
+        bad_started = {"exitCode": 0, "result": {"session": {
+            "case": "controlled-active", "shape": {"quarantine": True},
+            "receipt": {"configuration": "Debug.R26"},
+        }}}
+        with (patch.object(a, "sdk", side_effect=[good_plan, bad_started]), patch.object(a, "save")):
+            with self.assertRaisesRegex(SystemExit, "requested configuration Release.R26"):
+                a.dev_session("fixture", {"docs": ["sample.rvt"], "sessions": []}, ["--configuration", "Release.R26"])
+
+    def test_setup_validates_configuration_option(self):
+        for bad in (
+            ["--installed", "--configuration", "Release.R25"],
+            ["--host-only", "--configuration", "Release.R25"],
+            ["--configuration"],
+            ["--configuration", "   "],
+            ["--configuration", "--web"],
+            ["--configuration", "Release.R26", "--configuration", "Debug.R26"],
+        ):
+            with self.subTest(args=bad), patch.object(a, "require_setup_admission"):
+                with self.assertRaisesRegex(SystemExit, "--configuration requires"):
+                    a.setup("cfg-bad", bad)
+
     def test_driver_requires_effective_quarantine_off_in_plan_and_session(self):
         with patch.object(sys, "path", [str(a.CHECKOUT / "ts" / "tests" / "e2e"), *sys.path]):
             import sdk_unwind_support as driver

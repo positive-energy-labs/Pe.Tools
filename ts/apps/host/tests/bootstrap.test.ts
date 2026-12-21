@@ -132,3 +132,42 @@ bootstrapTest(
     }),
   30000,
 );
+
+bootstrapTest("installed hosts refuse dev bootstrap alignment", () =>
+  Effect.gen(function* () {
+    const installedConfig = {
+      lane: "installed",
+      sourceRoot: null,
+      revitState: { kind: "machine" },
+    } as const;
+    const ports = Layer.merge(
+      createInMemoryTestLayer().layer,
+      Layer.succeed(HostContributions, {
+        routes: [],
+        steps: [makeRevitLaunchStep("pe-revit-cli", installedConfig)],
+      }),
+    );
+    const context = yield* Layer.build(hostCoreLayer().pipe(Layer.provideMerge(ports)));
+    const journal = Context.get(context, ActionJournal);
+    const human = {
+      requestId: crypto.randomUUID(),
+      caller: { kind: "human", via: "cli" },
+      readOnly: false,
+    } as const;
+    const error = yield* Effect.flip(
+      Effect.gen(function* () {
+        return yield* journal.execute(
+          bootstrapExecutor(installedConfig),
+          { id: "installed-refuse", year: "2026", confirmedVersion: GENERATED_FROM },
+          yield* writer(human),
+          { id: "installed-refuse", wait: true },
+        );
+      }).pipe(
+        Effect.provide(context),
+        Effect.provideService(RequestIdentity, human),
+        Effect.provide(FeedDepsNoopLayer),
+      ),
+    );
+    expect(error.message).toContain("self-host");
+  }),
+);

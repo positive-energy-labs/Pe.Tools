@@ -22,7 +22,7 @@ Pe.Tools has custom Revit, host, browser, and memory-admission tooling. Always v
 |---|---|
 | C# and Revit | `dotnet`; checkout-pinned `pe-revit` tool |
 | Host and web | VitePlus (`vp`) or `ts/package.json` scripts |
-| Pea and host ops | `pea` (verify checkout and host URL first) |
+| Pea and host ops | `pnpm --dir ts --filter @pe/pea pea` (checkout); installed `pea` shim (always installed; verify host URL first) |
 | Browser proof | `pea browser` (`@pe/browser`); harness preview only to show the user a page |
 | Windows Sandbox MSI | `python tools/release-sandbox/sandbox.py` (`start`, `exec`, `run`, `drive-ui`, `stop`, `status`) |
 
@@ -61,6 +61,7 @@ HTTP responses, source reads, screenshots, logs, and hot-reload verdicts are evi
 - The pinned `@pe/revit-client` package owns `pe-revit` argv and envelopes. Product code imports them from `@pe/host-contracts/pe-revit-contract`.
 - Revit-backed drives use their own controlled session, a disposable model copy, and an isolated `PE_TOOLS_PRODUCT_HOME` (pass the same `PE_TOOLS_PRODUCT_HOME` to `pea script`).
 - Use Revit 2026 for private add-in startup. The SDK loads only its own, the payload's and Revit's built-in add-ins by default on that year. Use `--all-addins` only when third-party add-ins are under test. Earlier years can report that private startup is unproven.
+- Pass `--configuration <C>` on `session start` (or `tools/acceptance.py setup`) to build a named checkout configuration such as `Release.R25` (non-Debug configurations imply `--snapshot`; `--year` must match the configuration's Revit year, e.g. `--year 2025 --all-addins --configuration Release.R25`).
 
 ## Host, web, Pea, and machine admission
 

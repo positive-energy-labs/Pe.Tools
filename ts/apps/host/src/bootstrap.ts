@@ -81,6 +81,10 @@ export const bootstrapExecutor = (
   key: "machine.bootstrap",
   bind: (input) =>
     Effect.gen(function* () {
+      if (config.lane === "installed")
+        return yield* bootstrapRefused(
+          "Installed builds self-host their Revit add-in and do not use the shared dev bootstrap.",
+        );
       if (input.confirmedVersion !== GENERATED_FROM)
         return yield* bootstrapRefused(
           `Confirm this host's pinned SDK ${GENERATED_FROM}, not ${input.confirmedVersion}.`,

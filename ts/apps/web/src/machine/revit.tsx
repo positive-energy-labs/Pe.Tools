@@ -62,7 +62,9 @@ export function RevitGroup({
   const selected = session ? sessions?.filter((entry) => keyOf(entry) === session) : sessions;
   return (
     <div className="flex flex-col gap-2" aria-label="Revit runtime">
-      <BootstrapAlignment machine={machine} refusal={refusal} />
+      {machine.host?.payload === "checkout" && (
+        <BootstrapAlignment machine={machine} refusal={refusal} />
+      )}
       {desk && <Button kind="quiet" label="Show the desk" onPress={() => desk.reveal(session)} />}
       {sessions === null ? (
         machine.legs.sessions?.error ? (
