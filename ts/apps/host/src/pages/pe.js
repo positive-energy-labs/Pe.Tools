@@ -14,7 +14,7 @@
  *   // Declare agent events in HTML: <script type="application/json" id="pe-agent">{"verdict":"passed and explanation"}</script>
  *   await pe.picture([1234], { expectedDocument });     // lens then view-image: { url, sha, at, viewId, viewName, registration }
  *   await pe.reading("checks/census.csx", run);          // one reading: { source, at, rows } with rows = what `run()` answered
- *   await pe.diff({ script: "./heals/taps.csx", expectedDocument }, ["Mark"]);
+ *   await pe.diff({ script: "./heals/taps.csx", expectedDocument, expect: [1234] }, ["Mark"]);
  *
  * `find`, `read` and `do` are the same words and keys as Pea's `pe_find`, `pe_read` and `pe_do`. The host knows which
  * page is calling from the page's own path (`pe.page` is the key it minted) and which document from the Page's
@@ -360,7 +360,7 @@
   };
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
-  const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
+  const act = async (key, input, expectedDocument, canOpen = () => true) => {
     const requestId = crypto.randomUUID();
     const opens = key.startsWith("page:") || (key.startsWith("route:") && key.endsWith(".open"));
     const frameOpen = opens && window.parent && window.parent !== window ? beginFrameOpen() : null;
@@ -379,7 +379,7 @@
         await sendAct(() =>
           client.response(
             "page.act",
-            doorInput({ key, input, expectedDocument, mode, id: requestId, opening }),
+            doorInput({ key, input, expectedDocument, id: requestId, opening }),
           ),
         ),
       );
@@ -442,18 +442,17 @@
   /**
    * Run C# in Revit, one door for every script. `keyOrPath` is a Pod's declared entrypoint, as its key
    * (`script:@sample-pod/src/Census.cs`) or, on that Pod's own Page, as a `.cs`/`.csx` path (`./checks/census.csx`
-   * beside index.html, `src/Census.cs` or `/src/Census.cs` from the Pod root). The Pod declares it in pod.json `entrypoints`; a path it
-   * does not declare is refused. A string with a newline is C# source and runs inline (Execute-body statements with
-   * `doc`, `uidoc`, `app`, `selection` in scope), for a scratch Page or a probe; nobody else can run that by name.
-   * `input` is the JSON object the script reads with `Arg<T>("name")`. For a declared script, `mode: "safe"`
-   * rolls back changes and `mode: "full"` uses the Pod declaration or WriteTransaction. Inline source
-   * uses `permissionMode`, which defaults to ReadOnly.
+   * beside index.html, `src/Census.cs` or `/src/Census.cs` from the Pod root). The Pod declares it in pod.json
+   * `entrypoints`; a path it does not declare is refused. A string with a newline is C# source and runs inline
+   * (Execute-body statements with `doc`, `uidoc`, `app`, `selection` in scope), for a scratch Page or a probe;
+   * nobody else can run that by name. `input` is the JSON object the script reads with `Arg<T>("name")`. Scripts
+   * own their Revit transactions natively; pass `rollback: true` to preview changes to the target document only.
    * Answers what the script gave `Result(...)`. Throws with the compiler's or the runtime's own words when the script
-   * did not succeed; the whole run record (status, diagnostics, output, artifacts) is `error.run` and `pe.lastRun`.
+   * did not succeed; the whole run record (status, diagnostics, output, artifacts, changes) is `error.run` and `pe.lastRun`.
    */
   pe.script = async (
     keyOrPath,
-    { input, mode, permissionMode, timeoutSeconds = 120, expectedDocument } = {},
+    { input, rollback, timeoutSeconds = 120, expectedDocument } = {},
   ) => {
     const inline = keyOrPath.includes("\n") || !/^script:@|\.csx?$/i.test(keyOrPath);
     let key = inline || keyOrPath.startsWith("script:@") ? keyOrPath : scriptKey(keyOrPath);
@@ -466,30 +465,15 @@
       if (!r.ok) return fail(r);
       scriptContent = await r.text();
     }
-    const permission =
-      mode === "safe"
-        ? "ReadOnly"
-        : mode === "full"
-          ? "WriteTransaction"
-          : (mode ?? permissionMode ?? "ReadOnly");
+    const body = {
+      ...(input === undefined ? {} : { input }),
+      ...(rollback === undefined ? {} : { rollback: Boolean(rollback) }),
+      timeoutSeconds,
+    };
     const row =
       scriptContent === undefined
-        ? await act(
-            key,
-            { input, timeoutSeconds },
-            expectedDocument,
-            mode === "safe" || mode === "full" ? mode : permission === "ReadOnly" ? "safe" : "full",
-          )
-        : await act(
-            "op:scripting.execute",
-            {
-              input,
-              timeoutSeconds,
-              scriptContent,
-              permissionMode: permission,
-            },
-            expectedDocument,
-          );
+        ? await act(key, body, expectedDocument)
+        : await act("op:scripting.execute", { ...body, scriptContent }, expectedDocument);
     // A settled script answers its run record; a failed one keeps the same record as the receipt's evidence.
     const answered = row.result ?? row.evidence?.result;
     const record = answered && typeof answered === "object" ? answered : null;
@@ -576,20 +560,15 @@
   };
 
   /**
-   * Run a script and answer what it changed, as rows a Page can draw. `run` is `{ script, input, mode,
-   * timeoutSeconds, expect }` with `script` and the rest as `pe.script` takes them. Every run record already says
-   * which elements it added, modified and deleted (`pe.lastRun.changes`); this reads their values around the run.
-   * The script runs twice: first ReadOnly, where Revit rolls every document change back and the record names what it
-   * would change, so those elements are read before; then for real, and the elements it did change are read after.
-   * Only the document is rolled back: whatever the script does outside it (an artifact, a file it writes, a send
-   * outward) happens on both runs. A script that cannot run ReadOnly (it owns its transactions, or edits a family)
-   * is refused before it starts: `dry.ran` is false with the reason in `dry.why`, and the only elements read before
-   * are the ids in `expect`, the ones the Page already knows the script is aimed at. Compared per element: its type,
-   * and each of `parameterNames`, on Revit's raw value, shown as Revit displays it. Answers `{ data, changes, dry,
-   * elements: [{ id, change, name, category }], rows: [{ id, change, parameter, before, after }], unchanged,
-   * unread }`; `change` is added, modified or deleted, `unread` counts modified elements that were not read before
-   * (they have no rows, because nothing says what changed on them), and `changes.summary` and `changes.undo` are the
-   * run's own words. Throws as `pe.script` does when the real run fails.
+   * Run a script once and answer what it changed, as rows a Page can draw. `run` is `{ script, input,
+   * rollback, timeoutSeconds, expect, expectedDocument }` with `script` and the rest as `pe.script` takes
+   * them. Elements in `expect` are read before the run; elements Revit observed as added or modified
+   * (`pe.lastRun.changes`) are read after. Compared per element: its type and each of `parameterNames`, on
+   * Revit's raw value, shown as Revit displays it. Answers `{ data, changes, elements: [{ id, change, name,
+   * category }], rows: [{ id, change, parameter, before, after }], unchanged, unread, truncated }`;
+   * `change` is added, modified or deleted, `unread` counts modified elements not read before (they were not
+   * in `expect`), and `changes.summary` and `changes.undo` are the run's own words. Throws as `pe.script`
+   * does when the run fails.
    */
   pe.diff = async (run, parameterNames = []) => {
     if (
@@ -599,10 +578,9 @@
       typeof run.script !== "string"
     )
       throw new Error(
-        'pe.diff takes the run itself: pe.diff({ script: "heals/x.csx", input, expect: [ids] }, parameterNames). The (elementIds, parameterNames, run) form is retired; the changed ids now come from the run.',
+        'pe.diff takes the run itself: pe.diff({ script: "heals/x.csx", input, expect: [ids], expectedDocument }, parameterNames).',
       );
-    const { script, input, mode, timeoutSeconds, expect = [] } = run;
-    const { expectedDocument } = run;
+    const { script, input, rollback, timeoutSeconds, expect = [], expectedDocument } = run;
     if (!expectedDocument)
       throw new Error("pe.diff requires the document act that produced its input.");
     // ponytail: reads at most 500 elements a side; `truncated` says so. Page the read if a Page ever draws more.
@@ -633,24 +611,8 @@
       return elements;
     };
     const ids = (changes, ...kinds) => kinds.flatMap((kind) => changes?.[kind]?.ids || []);
-    const dry = { ran: false, why: null, changes: null };
-    try {
-      await pe.script(script, { input, mode: "safe", timeoutSeconds, expectedDocument });
-      Object.assign(dry, { ran: true, changes: pe.lastRun?.changes ?? null });
-    } catch (error) {
-      if (!error.run) throw error;
-      dry.why = error.message;
-    }
-    const before = await read([
-      ...new Set([...ids(dry.changes, "modified", "deleted"), ...expect]),
-    ]);
-    // The real run keeps its changes: no mode is the declared one (full), never the safe default.
-    const data = await pe.script(script, {
-      input,
-      mode: mode ?? "full",
-      timeoutSeconds,
-      expectedDocument,
-    });
+    const before = await read([...new Set(expect)]);
+    const data = await pe.script(script, { input, rollback, timeoutSeconds, expectedDocument });
     const changes = pe.lastRun?.changes ?? null;
     const after = await read(ids(changes, "added", "modified"));
     const elements = [];
@@ -690,7 +652,6 @@
     return {
       data,
       changes,
-      dry,
       elements,
       rows,
       unchanged,
@@ -861,11 +822,11 @@
     for (const listener of pressListeners) listener(id, settledRow);
   };
   /**
-   * `<pe-do key="op:…" mode="safe|full" input='{"…":…}'>` — one catalog act as a button, by exact key: the row's
-   * icon, title and description, its refusal, busy while it runs, and that act's own settled receipt. `mode` is
-   * for scripts (safe = ReadOnly; full = the declared mode, or WriteTransaction). A document act captures the
-   * opening of the Page's document when pressed. Set `element.input` for input built in code. Every press fires a bubbling
-   * `pe-do` event whose `detail` is `{ key, state, receipt, error }` once it settles.
+   * `<pe-do key="op:…" input='{"…":…}'>` — one catalog act as a button, by exact key: the row's
+   * icon, title and description, its refusal, busy while it runs, and that act's own settled receipt.
+   * A document act captures the opening of the Page's document when pressed. Set `element.input` for input built
+   * in code. Every press fires a bubbling `pe-do` event whose `detail` is `{ key, state, receipt, error }` once
+   * it settles.
    */
   if (typeof customElements !== "undefined" && !customElements.get("pe-do"))
     customElements.define(
@@ -877,8 +838,8 @@
         #seed = null;
         #seen = 0;
         #problem; // a refused read of this row: its source is not answering
-        // A press between a catalog change and its re-read: what was clicked (row id = key and exact opening, input,
-        // mode), run only if the re-read answers that same act.
+        // A press between a catalog change and its re-read: what was clicked (row id = key and exact opening,
+        // input), run only if the re-read answers that same act.
         #queued = null;
         #unfollow;
         #pressChanged = (id, settledRow) => {
@@ -1080,7 +1041,6 @@
           return {
             input: this.input === undefined ? undefined : JSON.parse(JSON.stringify(this.input)),
             inputText: this.getAttribute("input"),
-            mode: this.getAttribute("mode"),
           };
         }
         /** Starts the action unless it is unresolved, unavailable or already running. Answers undefined when it did
@@ -1117,7 +1077,6 @@
           const { row, target, id } = opening;
           const isCurrent = () =>
             this.isConnected && this.#row === pendingPresses.get(id) && !this.#blocked(opening);
-          const mode = row.kind === "script" ? (clicked.mode ?? undefined) : undefined;
           let detail;
           try {
             const input = clicked.input ?? JSON.parse(clicked.inputText ?? "{}");
@@ -1128,7 +1087,7 @@
               else if (row.needs !== "session")
                 throw Error("This Page has no open document to act on.");
             }
-            const receipt = await act(row.key, input, expectedDocument, mode, isCurrent);
+            const receipt = await act(row.key, input, expectedDocument, isCurrent);
             const run = row.kind === "script" ? (receipt.result ?? receipt.evidence?.result) : null;
             const state = run && run.status !== "Succeeded" ? "failed" : receipt.state;
             const why = run?.diagnostics

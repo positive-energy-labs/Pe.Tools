@@ -23,10 +23,10 @@ import { gestures, openBrowser } from "@pe/browser";
 import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, request as nodeHttpRequest } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { reveal } from "@pe/host-contracts/credential-read";
 
@@ -54,6 +54,7 @@ import { mintContext, retireContext } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
 
+const repoRoot = resolve(import.meta.dirname, "../../../..");
 const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-b1-page-do-browser");
 const DOC_FENCE = { incarnationId: "inc-page-do", openId: "open-page-do-1", keyEpoch: 1 };
 const SESSION_ID = "revit-page-do-session";
@@ -97,7 +98,7 @@ const PAGE_HTML = `<!doctype html>
   <head><meta charset="utf-8"><title>Page Do Witness</title><script>window.__errs=[];window.addEventListener("error",(e)=>window.__errs.push(e.message));</script><script src="/pages/pe.js"></script></head>
   <body>
     <h1>Page Do Witness</h1>
-    <pe-do id="do-mutate" key="op:scripting.execute" input='{"scriptContent":"WriteLine(\\"browser-ok\\");","permissionMode":"WriteTransaction"}'>Run Script</pe-do>
+    <pe-do id="do-mutate" key="op:scripting.execute" input='{"scriptContent":"WriteLine(\\"browser-ok\\");"}'>Run Script</pe-do>
     <pe-do id="do-doc-query" key="op:revit.context.summary">Summary</pe-do>
     <pe-do id="do-host-query" key="op:host.status">Host Status</pe-do>
     <pe-do id="do-denied" key="op:aps.auth.token">APS Token</pe-do>
@@ -159,12 +160,24 @@ const PAGE_HTML = `<!doctype html>
             try {
               const result = await window.pe.read("scripting.execute", {
                 scriptContent: 'WriteLine("nope");',
-                permissionMode: "WriteTransaction",
               });
               payload = { ok: true, result };
             } catch (error) {
               payload = { ok: false, message: error?.message ?? String(error), status: error?.status ?? null };
             }
+          } else if (action === "probeScriptRollback") {
+            const expectedDocument = await window.pe.documentAct();
+            const data = await window.pe.script('WriteLine("preview");', {
+              rollback: true,
+              expectedDocument,
+            });
+            payload = { data, lastRun: window.pe.lastRun };
+          } else if (action === "probeDiffSingleRun") {
+            const expectedDocument = await window.pe.documentAct();
+            payload = await window.pe.diff(
+              { script: 'WriteLine("edit");', expect: [77], expectedDocument },
+              ["Diameter"],
+            );
           }
         } catch (error) {
           payload = { error: error?.message ?? String(error) };
@@ -213,8 +226,8 @@ const SHELL_HTML = `<!doctype html>
   </body>
 </html>`;
 
-test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 page.call, op queries answer via act, denied ops refuse through act, and pe.call stays read-only", async () => {
-  const dispatchedOps: string[] = [];
+test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 page.call, pe.script/pe.diff run once without modes, op queries answer via act, denied ops refuse through act, and pe.call stays read-only", async () => {
+  const dispatchedOps: Array<{ key: string; body: Record<string, unknown> }> = [];
   const wireRequests: Array<{ method: string; path: string; status?: number }> = [];
   const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-b1-page-do-browser-"));
   const stateDir = join(isolatedRoot, "state");
@@ -222,9 +235,12 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
   const firmHome = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools");
   const webRoot = join(isolatedRoot, "web-shell");
   mkdirSync(stateDir, { recursive: true });
-  mkdirSync(userHome, { recursive: true });
+  mkdirSync(join(userHome, "Pods"), { recursive: true });
   mkdirSync(firmHome, { recursive: true });
   mkdirSync(webRoot, { recursive: true });
+  cpSync(join(repoRoot, "examples", "pods", "hydronic"), join(userHome, "Pods", "hydronic"), {
+    recursive: true,
+  });
   writeFileSync(join(webRoot, "index.html"), SHELL_HTML);
 
   const prevProductHome = process.env.PE_TOOLS_PRODUCT_HOME;
@@ -278,6 +294,7 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
     selector: { lane: "dev", serviceName: "page-do-test", sourceRoot: null, installedRoot: null },
   };
 
+  let detailReadCount = 0;
   const transportLayer = Layer.succeed(
     RevitTransport,
     RevitTransport.of({
@@ -289,7 +306,8 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
         const body = request.body ? JSON.parse(request.body) : {};
         const opKey = String(body.key ?? body.operationKey ?? "");
         const requestId = String(body.requestId ?? randomUUID());
-        dispatchedOps.push(opKey);
+        const opBody = ((body.body ?? body.request) as Record<string, unknown> | undefined) ?? {};
+        dispatchedOps.push({ key: opKey, body: opBody });
         if (opKey === "host.ops.catalog") {
           return Effect.succeed(
             jsonReply({
@@ -298,18 +316,28 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
               verdict: "ok",
               result: {
                 hostContractVersion: HOST_CONTRACT_VERSION,
-                keys: ["host.ops.catalog", "scripting.execute", "revit.context.summary"],
+                keys: [
+                  "host.ops.catalog",
+                  "scripting.execute",
+                  "revit.context.summary",
+                  "revit.detail.elements",
+                  "mep.system.members",
+                  "mep.segment.sizes",
+                ],
               },
             }),
           );
         }
         if (opKey === "scripting.execute") {
+          const isPreview = opBody.rollback === true;
           return Effect.succeed(
             jsonReply({
               requestId,
               key: opKey,
               verdict: "ok",
-              touched: { kind: "wrote", created: [], modified: [77], deleted: [] },
+              touched: isPreview
+                ? { kind: "rolledBack" }
+                : { kind: "wrote", created: [], modified: [77, 88], deleted: [] },
               result: {
                 status: "Succeeded",
                 output: "browser-ok",
@@ -317,6 +345,101 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
                 revitVersion: "2026",
                 targetFramework: "net8.0-windows",
                 executionId: requestId,
+                data: { edited: 2, rollback: isPreview },
+                changes: {
+                  added: { ids: [], total: 0 },
+                  modified: { ids: [77, 88], total: 2 },
+                  deleted: { ids: [], total: 0 },
+                  transactions: ["Apply pipe diameters"],
+                  kept: !isPreview,
+                  summary: isPreview ? "Rolled back 2 modified elements" : "Modified 2 elements",
+                  overlapped: false,
+                },
+              },
+            }),
+          );
+        }
+        if (opKey === "revit.detail.elements") {
+          detailReadCount++;
+          const query = opBody.query as { elementIds?: number[] } | undefined;
+          const ids = query?.elementIds ?? [];
+          const diameter = detailReadCount === 1 ? "25 mm" : "32 mm";
+          return Effect.succeed(
+            jsonReply({
+              requestId,
+              key: opKey,
+              verdict: "ok",
+              result: {
+                documentTitle: "Hospital.rvt",
+                entries: ids.map((id) => ({
+                  elementId: id,
+                  elementUniqueId: `uid-${id}`,
+                  name: `Pipe ${id}`,
+                  categoryName: "Pipes",
+                  typeName: "Standard",
+                  requestedParameters: [
+                    { name: "Diameter", rawValue: diameter, displayValue: diameter },
+                  ],
+                })),
+              },
+            }),
+          );
+        }
+        if (opKey === "mep.system.members") {
+          return Effect.succeed(
+            jsonReply({
+              requestId,
+              key: opKey,
+              verdict: "ok",
+              result: {
+                systemUniqueId: "sys-1",
+                systems: [
+                  {
+                    uniqueId: "sys-1",
+                    name: "CHW-1",
+                    domain: "piping",
+                    source: {
+                      state: "Value",
+                      value: {
+                        baseConnectorId: 1,
+                        connectors: [{ connectorId: 1, peers: [{ uniqueId: "pipe-1" }] }],
+                      },
+                    },
+                  },
+                ],
+                elements: [
+                  {
+                    uniqueId: "pipe-1",
+                    elementId: 101,
+                    name: "Pipe",
+                    kind: "curve",
+                    flowCubicFeetPerSecond: { state: "Value", value: 1 / 28.316846592 },
+                    nominalDiameterFt: { state: "Value", value: 25 / 304.8 },
+                    lengthFt: { state: "Value", value: 10 / 0.3048 },
+                    segment: { state: "Value", value: { uniqueId: "seg-1" } },
+                    connectors: [{ peers: [] }],
+                  },
+                ],
+              },
+            }),
+          );
+        }
+        if (opKey === "mep.segment.sizes") {
+          return Effect.succeed(
+            jsonReply({
+              requestId,
+              key: opKey,
+              verdict: "ok",
+              result: {
+                segments: [
+                  {
+                    uniqueId: "seg-1",
+                    sizes: [
+                      { nominalDiameterFt: 25 / 304.8, innerDiameterFt: 25 / 304.8 },
+                      { nominalDiameterFt: 32 / 304.8, innerDiameterFt: 32 / 304.8 },
+                    ],
+                  },
+                ],
               },
             }),
           );
@@ -538,7 +661,52 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
         .toBe("succeeded");
       expect(countDoor("/act")).toBe(1);
       expect(countDoor("/call")).toBe(0);
-      expect(dispatchedOps.filter((k) => k === "scripting.execute")).toHaveLength(1);
+      const firstScriptCalls = dispatchedOps.filter((d) => d.key === "scripting.execute");
+      expect(firstScriptCalls).toHaveLength(1);
+      expect(firstScriptCalls[0]!.body.suppressDialogs).toBe(true);
+      expect(firstScriptCalls[0]!.body).not.toHaveProperty("permissionMode");
+      expect(firstScriptCalls[0]!.body).not.toHaveProperty("caller");
+      expect(firstScriptCalls[0]!.body).not.toHaveProperty("holdOrigin");
+
+      // 1b. `pe.script` with optional `rollback: true` runs ONCE with no mode/permissionMode and keeps result + changes!
+      wireRequests.length = 0;
+      const preview = await askPage<{
+        data: { edited: number; rollback: boolean };
+        lastRun: { changes?: { kept?: boolean } };
+      }>("probeScriptRollback");
+      expect(preview.data).toEqual({ edited: 2, rollback: true });
+      expect(preview.lastRun?.changes?.kept).toBe(false);
+      expect(countDoor("/act")).toBe(1);
+      const previewScriptCalls = dispatchedOps.filter((d) => d.key === "scripting.execute");
+      expect(previewScriptCalls).toHaveLength(2);
+      expect(previewScriptCalls[1]!.body.rollback).toBe(true);
+      expect(previewScriptCalls[1]!.body.suppressDialogs).toBe(true);
+      expect(previewScriptCalls[1]!.body).not.toHaveProperty("permissionMode");
+
+      // 1c. `pe.diff` executes ONE native run (no hidden dry run), returns truthful before/after rows + unread count!
+      wireRequests.length = 0;
+      detailReadCount = 0;
+      const diff = await askPage<{
+        data: { edited: number; rollback: boolean };
+        changes: { kept: boolean; modified: { ids: number[]; total: number } };
+        elements: Array<{ id: number; change: string }>;
+        rows: Array<{ id: number; parameter: string; before: string | null; after: string | null }>;
+        unread: number;
+        truncated: boolean;
+      }>("probeDiffSingleRun");
+      expect(countDoor("/act")).toBe(1);
+      expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(3);
+      expect(diff.data).toEqual({ edited: 2, rollback: false });
+      expect(diff.changes.kept).toBe(true);
+      expect(diff.rows).toContainEqual({
+        id: 77,
+        change: "modified",
+        parameter: "Diameter",
+        before: "25 mm",
+        after: "32 mm",
+      });
+      expect(diff.unread).toBe(1);
+      expect(diff.truncated).toBe(false);
 
       // 2. Click <pe-do id="do-doc-query"> (op:revit.context.summary): MUST send 1 page.act and 0 page.call!
       wireRequests.length = 0;
@@ -624,7 +792,7 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
       expect(deniedCall.message).toMatch(/Read|grant\.context-cannot-hold|403/i);
       expect(countDoor("/call")).toBe(1);
       expect(countDoor("/act")).toBe(0);
-      expect(dispatchedOps.filter((k) => k === "scripting.execute")).toHaveLength(1);
+      expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(3);
 
       // Trusted input exercises Page → parent emission. Only WebView2 can prove the native relay.
       const offset = await page.evaluate(() => {
@@ -686,6 +854,117 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
         )
         .toEqual(Array(4).fill("succeeded"));
       await focus(2); // Trusted click and settled action.
+
+      // 6. Load the real shipped Hydronic sizing Page in Chromium: Read system populates PageState,
+      //    choosing 32 mm updates PageState, and a changed document opening refuses Apply before dispatch!
+      const hydronicNav = await page.send("Page.navigate", {
+        url: `${baseUrl}/pages/hydronic--sizing/?target=${encodeURIComponent(DOC_KEY)}`,
+      });
+      expect(hydronicNav.errorText).toBeUndefined();
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() =>
+              Array.from(document.querySelectorAll("button")).map((b) => b.textContent?.trim()),
+            ),
+          { timeout: 10_000 },
+        )
+        .toContain("Read system");
+      await page.evaluate(() => {
+        const btn = Array.from(document.querySelectorAll("button")).find(
+          (b) => b.textContent?.trim() === "Read system",
+        );
+        (btn as HTMLButtonElement).click();
+      });
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () => document.querySelector('select[aria-label="Diameter for Pipe 101"]') !== null,
+            ),
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+      await page.evaluate(() => {
+        const sel = document.querySelector(
+          'select[aria-label="Diameter for Pipe 101"]',
+        ) as HTMLSelectElement;
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+        setter.call(sel, "32");
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () =>
+                (
+                  document.querySelector(
+                    'select[aria-label="Diameter for Pipe 101"]',
+                  ) as HTMLSelectElement | null
+                )?.value ?? null,
+            ),
+          { timeout: 5_000 },
+        )
+        .toBe("32");
+
+      // Reopen document with a new openId via real SSE before pressing Apply chosen diameters.
+      await settle(
+        Queue.offer(
+          sseQueue,
+          JSON.stringify({
+            incarnationId: DOC_FENCE.incarnationId,
+            seq: 1,
+            documents: [
+              {
+                openId: "open-page-do-2",
+                key: DOC_KEY,
+                source: DOC_KEY,
+                fence: { ...DOC_FENCE, openId: "open-page-do-2" },
+                title: "Hospital.rvt",
+                path: "/models/Hospital.rvt",
+                isActive: true,
+                isFamilyDocument: false,
+                changeRevision: 2,
+                projectHome: null,
+              },
+            ],
+          }),
+        ),
+      );
+      await expect
+        .poll(async () => (await settle(fleet.roster)).documents[0]?.act.fence.openId ?? null, {
+          timeout: 5_000,
+        })
+        .toBe("open-page-do-2");
+
+      const hydronicActsBefore = wireRequests.filter(
+        (r) => r.method === "POST" && r.path === "/pages/hydronic--sizing/act",
+      ).length;
+      const scriptsBeforeHydronicApply = dispatchedOps.filter(
+        (d) => d.key === "scripting.execute",
+      ).length;
+      await page.evaluate(() => {
+        const btn = Array.from(document.querySelectorAll("button")).find(
+          (b) => b.textContent?.trim() === "Apply chosen diameters",
+        );
+        (btn as HTMLButtonElement).click();
+      });
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () => document.querySelector('[role="status"]')?.textContent?.trim() ?? "",
+            ),
+          { timeout: 5_000 },
+        )
+        .toContain("The document changed");
+      expect(
+        wireRequests.filter((r) => r.method === "POST" && r.path === "/pages/hydronic--sizing/act"),
+      ).toHaveLength(hydronicActsBefore);
+      expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        scriptsBeforeHydronicApply,
+      );
       expect(errors).toEqual([]);
     } finally {
       await browser.close();
