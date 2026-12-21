@@ -150,20 +150,16 @@ public sealed record PackageSigningResult(
 
     public void VerifyPublishedAddin(string publishDirectory) {
         var appDirectory = Path.Combine(publishDirectory, "Pe.App");
-        var payload = Path.Combine(appDirectory, "Pe.App.dll");
-        var selectors = Directory.Exists(appDirectory)
-            ? Directory.EnumerateFiles(appDirectory, "Pe.Revit.Loader.*.dll", SearchOption.TopDirectoryOnly).ToArray()
-            : [];
+        var requireTimestamp = !IsUnsigned && RequiresTimestamp();
+        foreach (var name in new[] { "Pe.App.dll", "Pe.Revit.Loader.dll", "Pe.Revit.Bridge.dll" }) {
+            var path = Path.Combine(appDirectory, name);
+            if (!File.Exists(path))
+                throw new FileNotFoundException($"Published Revit add-in file is missing: '{path}'.", path);
 
-        if (!File.Exists(payload) || selectors.Length != 1)
-            throw new InvalidOperationException($"Expected one published Pe.App payload and selector under '{appDirectory}'.");
-
-        if (IsUnsigned) {
-            VerifyUnsignedFile(payload);
-            VerifyUnsignedFile(selectors[0]);
-        } else {
-            VerifySignedFile(payload, RequiresTimestamp());
-            VerifySignedFile(selectors[0], RequiresTimestamp());
+            if (IsUnsigned)
+                VerifyUnsignedFile(path);
+            else
+                VerifySignedFile(path, requireTimestamp);
         }
     }
 

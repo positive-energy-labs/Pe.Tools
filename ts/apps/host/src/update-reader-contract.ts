@@ -1,3 +1,4 @@
+import type { UpdatePhase, UpdateProgress } from "@pe/host-contracts/pe-revit-contract";
 import type { StoredFile } from "@pe/host-contracts/node/kinds";
 import type { FinalUpdateOutcome } from "@pe/host-contracts/agent";
 import { z } from "zod";
@@ -31,14 +32,15 @@ export type UpdateFact =
       readonly version: string | null;
       /** The installed version this update replaced, from the plan it was admitted against. */
       readonly fromVersion: string | null;
+      readonly finishedAtUtc: string;
       /** Admission to the last observed leg, the same window `UpdateResult` reports; null when unreadable. */
       readonly elapsedMs: number | null;
       /** The terminal SDK receipt: the source of phase timings, read for them on demand. */
-      readonly receipt: Receipt | null;
+      readonly receipt: Receipt | UpdateProgress | null;
       readonly detail: string | null;
       readonly automatic: boolean | null;
       /** The first leg that did not finish ok, and its exit code: the remote-safe failure reason. */
-      readonly failedLeg: Receipt["legs"][number]["name"] | null;
+      readonly failedLeg: Receipt["legs"][number]["name"] | UpdatePhase | null;
       readonly exitCode: number | null;
     };
 
@@ -51,6 +53,7 @@ export interface UpdateReaderOptions {
   /** The installed product manifest; the SDK resolves the install root from it (`update.not-installed` otherwise). */
   readonly manifest?: string;
   readonly serviceFile?: string;
+  readonly sessionFilesRoot?: string;
   /** Present means automatic updates are off; absent (the default) means on. */
   readonly automaticOff?: StoredFile<string, "state">;
   /** The spine's intake for update facts; absent in tests that do not observe them. */
