@@ -2,6 +2,8 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "types": [],
+    "skipLibCheck": false,
+    "noUncheckedSideEffectImports": true,
     "lib": ["es2023", "webworker"],
     "tsBuildInfoFile": "node_modules/.cache/standalone.tsbuildinfo"
   },

@@ -1,3 +1,5 @@
+import { routeStatePatchSchema, type RouteStatePatch } from "./draft.ts";
+import type { RouteWriteKind } from "./route-doc.ts";
 import type { Author } from "./author.ts";
 import type { GraphJsonValue as JsonValue } from "./route-graph.ts";
 /** Shared Work schemas and semantic commands. The host stamps authorship and checks revisions.
@@ -207,14 +209,7 @@ export const workQuery = (key: WorkKey): { target: DocumentKey } | { file: strin
     ? { target: key.target }
     : { file: `${key.file.home}/${key.file.path}` };
 
-/** A segment-array patch. Omit `value` to delete. Host-issued restore may replace the root at []. */
-const routeStatePatchSchema = z.strictObject({
-  path: z.array(z.union([z.string(), z.number()]), {
-    error: 'must be a segment array, e.g. ["scope","edit"]',
-  }),
-  value: z.unknown().optional(),
-});
-export type RouteStatePatch = z.infer<typeof routeStatePatchSchema>;
+export type { RouteStatePatch } from "./draft.ts";
 
 const historyMetaSchema: z.ZodType<JsonValue> = z.json();
 /** The host write door's history-detail refusals; every reader names them from here. */
@@ -300,7 +295,7 @@ export interface WorkEdit {
   readonly record: WorkEditRecord;
 }
 
-export type RouteWriteKind = "error" | "refused" | "advisory" | "partial";
+export type { RouteWriteKind } from "./route-doc.ts";
 
 export type RouteStateWriteResult =
   | {

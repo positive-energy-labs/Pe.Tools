@@ -13,12 +13,12 @@ import type { Command, Tool, WorkHandle } from "./command.ts";
 import type { CallPolicy } from "./call-policy.ts";
 import type { Home, OwnedHome } from "./product-homes.ts";
 import type { DocumentKey } from "./document-key.ts";
-import { workSchema, type Cells, type SubjectRecord, type WorkShape } from "./work-schema.ts";
-export { cell, workSchema, type Cell } from "./work-schema.ts";
+import { cellFor, workSchema } from "./work-schema.ts";
+import type { Cell as WorkCell, CellKey, SubjectRecord, WorkShape } from "./work-schema.ts";
 import type { ReadHandle } from "./handle.ts";
 import { hostRead, read, type HostRead, type ScopedPageField } from "./route.ts";
 import type { RouteStateSpec } from "./route-state.ts";
-import { SHEET_COMMANDS, type Placement } from "./slots/sheet.ts";
+import { SHEET_COMMANDS, type Domain, type Placement } from "./slots/sheet.ts";
 import { sheetWritesFor } from "./slots/sheet-command.ts";
 import { defineSettingOwners } from "./setting-owners.ts";
 import type { SubjectRefCode } from "./subject-ref.ts";
@@ -32,6 +32,10 @@ export * from "./product-bodies.ts";
 import type { DeclaredFiles, Emits, HostFiles } from "./product-bodies.ts";
 import type { LocalFootprint, LocalOperations } from "./product-bodies.ts";
 
+export { workSchema } from "./work-schema.ts";
+export type Cell<D extends Domain = Domain, K extends CellKey = CellKey> = WorkCell<D, K>;
+type Cells = Readonly<Record<string, Cell>>;
+export const cell = cellFor<Domain>();
 type Homes = Readonly<Record<string, Home>>;
 /** A home belongs to the product that first declares it, and keeps that owner where another uses it. */
 type Owned<Id extends string, H extends Homes> = {

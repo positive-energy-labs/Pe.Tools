@@ -1,5 +1,5 @@
 import type { Author } from "./author.ts";
-import type { RouteWriteKind } from "./route-state.ts";
+export type RouteWriteKind = "error" | "refused" | "advisory" | "partial";
 
 export type RouteRefusalCode = "stale_revision";
 

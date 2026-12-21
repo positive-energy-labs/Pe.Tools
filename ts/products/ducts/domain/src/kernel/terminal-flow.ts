@@ -1,5 +1,5 @@
 /** Lifted from `terminal-flows.ts` (the per-terminal precedence); network-free: one terminal, one confirmed slot, no trees, no load preview, no per-terminal fallback to Revit's flow. */
-import type { Immutable } from "@pe/host-contracts/agent/route-types";
+import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import type { DuctSnapshot } from "../types.ts";
 
 type Node = DuctSnapshot["nodes"][number];

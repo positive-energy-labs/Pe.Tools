@@ -1,11 +1,11 @@
 /** Heal proposals only; the native op re-checks and post-checks. Model feet, limits inches. */
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
-import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import type { DuctsDesign } from "@pe/ducts-contract/system-work";
 import type { Capture } from "./capture.ts";
 import { isOpposed, isVacant } from "./kernel/inferred-joins.ts";
 import { tolerate, topologyRulingsKey, verdictOf } from "./proximity.ts";
 import { subjectName } from "./words.ts";
-import { withStoredRulings } from "./rulings.ts";
+import { withStoredRulings } from "./stored-rulings.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 /**
@@ -44,11 +44,12 @@ export interface HealGroup {
   group: string;
   items: HealItem[];
 }
+type HardRepair = { ids: number[]; covers: string[]; note: string };
 export interface HealPlan {
   groups: HealGroup[];
   /** Every finding id a heal item answers; the inbox draws them in the Heal row, not on their own. */
   covered: ReadonlySet<string>;
-  hard: ReadonlyMap<string, { ids: number[]; covers: string[]; note: string }>;
+  hard: ReadonlyMap<string, HardRepair>;
 }
 
 type Element = DuctSnapshot["nodes"][number] | DuctSnapshot["segments"][number];
@@ -372,12 +373,9 @@ export const healRequestGroup = (group: HealGroup, only?: ReadonlySet<string>) =
 /** Fold one repair's ends and join before either the inbox or picture numbers findings. */
 export function healFindings(
   findings: readonly DuctFinding[],
-  plan:
-    | HealPlan
-    | import("@pe/ducts-contract/duct-systems/ducts-read").DuctsPricingData["analysis"]["heal"]
-    | null = null,
+  plan: HealPlan | { hard: Record<string, HardRepair> } | null = null,
 ) {
-  const hard: [string, { ids: number[]; covers: string[]; note: string }][] = !plan
+  const hard: [string, HardRepair][] = !plan
     ? []
     : plan.hard instanceof Map
       ? [...plan.hard]

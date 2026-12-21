@@ -1,7 +1,7 @@
 /** Domain names and write outcomes shared by the route and Pea. */
 import type { DuctApplyResult, DuctHealResult, DuctSnapshot } from "./types.ts";
 
-import { markOf } from "./terminal-flows.ts";
+import { markOf } from "./element-label.ts";
 
 /** Systems and root marks name groups; ordinal suffixes distinguish twins without group ids. */
 export function groupLabels(snapshot: DuctSnapshot): Map<string, string> {

@@ -1,7 +1,7 @@
 import { DUCT_UNIT_ROLES } from "../duct-inputs.ts";
 import { z } from "zod";
 import { ductAssumptionSchema, type ductSystemNameCells } from "../system-work.ts";
-import type { fanSubjectCells } from "../fans/product.ts";
+import type { fanSubjectCells } from "../work-cells.neutral.ts";
 import { ductsCriteriaLayerSchema, DUCT_UNIT_KINDS } from "../duct-inputs.ts";
 /**
  * How far an inferred join stands from the evidence (pressure-drop ledger, 2026-10-19: inference

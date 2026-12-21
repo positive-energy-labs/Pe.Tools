@@ -124,7 +124,7 @@ export interface Blocker {
 }
 
 /** How one fitting, or one path through a proposed fitting, is priced (the wire type, W1-F). */
-export type FittingPricing = import("./calc-read.ts").FittingPricing;
+export type FittingPricing = import("./fitting-pricing.ts").FittingPricing;
 
 /** A calculation assumption, never a model write. Points use snapshot coordinates (feet). */
 export interface HealProposal {
