@@ -10,7 +10,7 @@ import { sha256Hex } from "./store-values.ts";
  * ponytail: sync I/O blocks for one small file and passing Windows locks; add an async twin only
  * when a write is measured slow.
  */
-import { createHash, randomUUID, type Hash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   fstatSync,
@@ -31,7 +31,7 @@ import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import type { HomeWrite } from "../storage-types.ts";
 import { mintHomePath, mintStatePath } from "../store-paths.ts";
-import { StoredFile } from "./kinds.ts";
+import { assertStoredFile, type StoredFile } from "./kinds.ts";
 
 import { productPathNames } from "../contracts/product.ts";
 
@@ -55,41 +55,11 @@ const pause = (ms: number) => void Atomics.wait(new Int32Array(new SharedArrayBu
 const temporaryPath = (path: string) => path + "." + randomUUID() + ".tmp";
 const ensureParent = (path: string) => mkdirSync(dirname(path), { recursive: true });
 
-/** A state file over its kind's `maxBytes`: never read past the limit, never written over it. */
-class StateOverLimit extends Error {
-  constructor(path: string, maxBytes: number) {
-    super(`Saved state at ${path} is over its limit of ${maxBytes} bytes`);
-  }
-}
-
-/**
- * Through one open handle: a file already over the limit is refused before any byte is read, and
- * one that grows while it is read stops at `maxBytes` + 1 bytes.
- */
-function readAtMost(path: string, maxBytes: number): Buffer {
-  const file = openSync(path, "r");
-  try {
-    if (fstatSync(file).size > maxBytes) throw new StateOverLimit(path, maxBytes);
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for (;;) {
-      const chunk = Buffer.allocUnsafe(Math.min(1 << 20, maxBytes + 1 - total));
-      const read = readSync(file, chunk, 0, chunk.length, null);
-      if (read === 0) return Buffer.concat(chunks, total);
-      chunks.push(chunk.subarray(0, read));
-      total += read;
-      if (total > maxBytes) throw new StateOverLimit(path, maxBytes);
-    }
-  } finally {
-    closeSync(file);
-  }
-}
-
 /** The file's bytes, or null when it is missing. A passing hold is waited out, as a rename is. */
-const readOrNull = (path: string, maxBytes?: number): Buffer | null => {
+const readOrNull = (path: string): Buffer | null => {
   for (let attempt = 0; ; attempt++)
     try {
-      return maxBytes === undefined ? readFileSync(path) : readAtMost(path, maxBytes);
+      return readFileSync(path);
     } catch (error) {
       if (errno(error) === "ENOENT") return null;
       if (attempt >= 3 || !TRANSIENT.has(errno(error))) throw error;
@@ -279,11 +249,10 @@ export function readState<T>(
   path: StatePath,
   decode: (bytes: Buffer) => T,
   onInvalid: "discard" | "keep" | "fence" = "discard",
-  maxBytes?: number,
 ): StateRead<T> {
   let bytes: Buffer | null;
   try {
-    bytes = readOrNull(path, maxBytes);
+    bytes = readOrNull(path);
   } catch (error) {
     return unavailable(path, error);
   }
@@ -294,11 +263,8 @@ export async function readStateAsync<T>(
   file: string,
   decode: (bytes: Buffer) => T,
   onInvalid: "discard" | "keep" | "fence" = "discard",
-  maxBytes?: number,
 ): Promise<StateRead<T>> {
   const path = mintStatePath(file);
-  // A bounded kind reads through the one bounded handle read, never the whole-file reader.
-  if (maxBytes !== undefined) return readState(path, decode, onInvalid, maxBytes);
   let bytes: Buffer | null;
   for (let attempt = 0; ; attempt++)
     try {
@@ -356,10 +322,10 @@ export function read<T>(file: StoredFile<T, "home">): Stored<T>;
 export function read<T>(
   file: StoredFile<T, At>,
 ): Stored<T> | Extract<StateRead<T>, { kind: "unavailable" }> {
-  StoredFile.assert(file);
+  assertStoredFile(file);
   const decode = (bytes: Buffer) => decodeStored(file, bytes);
-  if (file.isState()) {
-    const result = readState(file.path, decode, file.kind.onInvalid, file.kind.maxBytes);
+  if (file.kind.at === "state") {
+    const result = readState(mintStatePath(file.path), decode, file.kind.onInvalid);
     return result.kind === "ok" ? result.value : result;
   }
   try {
@@ -386,68 +352,48 @@ function serializeStateSync<A>(path: StatePath, work: () => A): A {
 function changeState(
   path: StatePath,
   change: (bytes: Buffer | null) => Uint8Array | string | undefined,
-  maxBytes?: number,
 ) {
   serializeStateSync(path, () => {
     let bytes: Buffer | null;
     try {
-      bytes = readOrNull(path, maxBytes);
+      bytes = readOrNull(path);
     } catch (error) {
       throw new StateUnavailable(path, error);
     }
     const next = change(bytes);
-    if (next === undefined) return;
-    // The write keeps the bound the read holds: a change that would cross it writes nothing.
-    if (maxBytes !== undefined && Buffer.byteLength(next) > maxBytes)
-      throw new StateOverLimit(path, maxBytes);
-    writeAtomic(path, next);
+    if (next !== undefined) writeAtomic(path, next);
   });
 }
 
 /** Read the actual bytes every time. Only a successful projection of identical content is reusable. */
 export function createStateCache<T, P>(file: StoredFile<T, "state">, project: (value: T) => P) {
-  let cached: { hash: Hash; digest: string; value: P } | undefined;
+  assertStoredFile(file, "state");
+  const { path, kind } = file;
+  let cached: { digest: string; value: P } | undefined;
   const decode = (bytes: Buffer) => {
-    const hash = createHash("sha256").update(bytes);
-    const digest = hash.copy().digest("hex");
-    return cached?.digest === digest
-      ? { kind: "cached" as const, value: cached.value }
-      : { kind: "decoded" as const, value: decodeStoredValue(file, bytes), hash, digest };
+    const digest = sha256Hex(bytes);
+    return cached?.digest === digest ? cached : { digest, raw: decodeStoredValue(file, bytes) };
   };
   const finish = (found: StateRead<ReturnType<typeof decode>>): StateRead<P> => {
-    if (found.kind === "ok") {
-      const decoded = found.value;
-      if (decoded.kind === "cached") return { kind: "ok", value: decoded.value };
-      try {
-        const value = project(decoded.value);
-        cached = { hash: decoded.hash, digest: decoded.digest, value };
-        return { kind: "ok", value };
-      } catch (error) {
-        cached = undefined;
-        return unavailable(file.path, error);
-      }
+    if (found.kind !== "ok") {
+      cached = undefined;
+      return found;
     }
-    cached = undefined;
-    return found;
+    const entry = found.value;
+    try {
+      cached = "raw" in entry ? { digest: entry.digest, value: project(entry.raw) } : entry;
+      return { kind: "ok", value: cached.value };
+    } catch (error) {
+      cached = undefined;
+      return unavailable(path, error);
+    }
   };
   return {
-    matchesDigest(digest: string): boolean {
-      return cached !== undefined && digest === cached.digest;
-    },
-    read(): StateRead<P> {
-      return finish(readState(file.path, decode, file.kind.onInvalid, file.kind.maxBytes));
-    },
-    async readAsync(): Promise<StateRead<P>> {
-      return finish(
-        await readStateAsync(file.path, decode, file.kind.onInvalid, file.kind.maxBytes),
-      );
-    },
-    /** Publish the projection of the exact bytes the serialized owner confirmed it wrote. */
-    committed(value: P, bytes: string, append = false): void {
-      const hash = append ? cached?.hash : createHash("sha256");
-      if (!hash) return;
-      hash.update(bytes);
-      cached = { hash, digest: hash.copy().digest("hex"), value };
+    read: () => finish(readState(path, decode, kind.onInvalid)),
+    readAsync: async () => finish(await readStateAsync(path, decode, kind.onInvalid)),
+    /** Only the serialized owner can confirm a commit of these exact bytes. */
+    committed(value: P, bytes: string) {
+      cached = { digest: sha256Hex(bytes), value };
     },
   };
 }
@@ -467,26 +413,22 @@ export function updateState<T, Output>(
   change: (value: T | undefined) => Output,
   encode: (value: Output) => Uint8Array | string = JSON.stringify,
 ): Output {
-  StoredFile.assert(file, ["state"]);
+  assertStoredFile(file, "state");
   let next!: Output;
-  changeState(
-    file.path,
-    (bytes) => {
-      const read = decodeState(
-        file.path,
-        bytes,
-        (raw) => decodeStored<T>(file, raw).value,
-        file.kind.onInvalid,
-      );
-      const value = stateValue(read);
-      const current = read.kind === "missing" ? file.kind.empty?.() : value;
-      next = change(current);
-      return next === undefined || (read.kind === "ok" && Object.is(next, current))
-        ? undefined
-        : encode(next);
-    },
-    file.kind.maxBytes,
-  );
+  changeState(file.path, (bytes) => {
+    const read = decodeState(
+      file.path,
+      bytes,
+      (raw) => decodeStoredValue(file, raw),
+      file.kind.onInvalid,
+    );
+    const value = stateValue(read);
+    const current = read.kind === "missing" ? file.kind.empty?.() : value;
+    next = change(current);
+    return next === undefined || (read.kind === "ok" && Object.is(next, current))
+      ? undefined
+      : encode(next);
+  });
   return next;
 }
 export const appendStateLine = appendStoredLine;
@@ -504,7 +446,7 @@ function writeHome<T>(
   expectSha256: string | null,
   options?: { readonly restPrior?: boolean },
 ): HomeWrite {
-  StoredFile.assert(file, ["home"]);
+  assertStoredFile(file, "home");
   return writeHomeFile(file.path, bytes, {
     expectSha256,
     ...(options?.restPrior === false ? {} : { blobRoot: file.machine.blobs }),
@@ -513,7 +455,7 @@ function writeHome<T>(
 
 /** Presence is the entire format of a cross-process marker. */
 function stateMarker(file: StoredFile<string, "state">) {
-  StoredFile.assert(file, ["state"]);
+  assertStoredFile(file, "state");
   const target = file.path;
   return {
     present: () => !!statSync(target, { throwIfNoEntry: false }),
@@ -533,21 +475,16 @@ function updateFence<T, Output>(
   change: (current: StateRead<T>) => Output,
   encode: (value: Output) => Uint8Array | string = JSON.stringify,
 ): void {
-  StoredFile.assert(file, ["state"]);
+  assertStoredFile(file, "state");
   if (file.kind.onInvalid !== "fence") throw Error("Expected a replay fence");
-  changeState(
-    file.path,
-    (bytes) =>
-      encode(
-        change(decodeState(file.path, bytes, (raw) => decodeStored(file, raw).value, "fence")),
-      ),
-    file.kind.maxBytes,
+  changeState(file.path, (bytes) =>
+    encode(change(decodeState(file.path, bytes, (raw) => decodeStoredValue(file, raw), "fence"))),
   );
 }
 
 /** Live run evidence keeps the prior valid output on a successful overwrite. */
 function writeRunOutput<T>(file: StoredFile<T, "state">, bytes: Uint8Array | string): void {
-  StoredFile.assert(file, ["state"]);
+  assertStoredFile(file, "state");
   changeState(file.path, (prior) => {
     const read = decodeState(
       file.path,
@@ -571,11 +508,23 @@ const rest = (
 
 /** Publish machine evidence under its content address. Valid distinct evidence is a conflict. */
 function publishStateArtifact(file: StoredFile<unknown, "state">, bytes: Buffer): void {
-  StoredFile.assert(file, ["state"]);
+  assertStoredFile(file, "state");
   const hash = sha256Hex(bytes);
-  const exactAddress = basename(file.path).startsWith(hash + ".");
+  const name = basename(file.path);
+  const exactAddress = name.startsWith(hash + ".");
+  if (!exactAddress && /^[0-9a-f]{64}\./.test(name))
+    throw Error("Artifact hash does not match its address");
   changeState(file.path, (prior) => {
-    if (!prior) return bytes;
+    if (!prior) {
+      try {
+        writeAtomic(file.path, bytes, true);
+        return;
+      } catch (error) {
+        if (errno(error) !== "EEXIST") throw error;
+        prior = readOrNull(file.path);
+        if (!prior) throw error;
+      }
+    }
     if (prior.equals(bytes)) return;
     const decoded = decodeState(file.path, prior, (raw) => {
       if (exactAddress) {
