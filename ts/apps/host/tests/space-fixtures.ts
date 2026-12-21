@@ -5,18 +5,11 @@
  */
 import type { SpaceRunnerChunk } from "@pe/host-core";
 import { createHash } from "node:crypto";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
+import { checkoutSpaceRunner } from "../src/local/space-runner-path.ts";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
-export const RUNNER_BINARY = join(
-  REPO_ROOT,
-  "dotnet",
-  "Pe.Space.Runner",
-  "bin",
-  "Release",
-  "net8.0",
-  process.platform === "win32" ? "Pe.Space.Runner.exe" : "Pe.Space.Runner",
-);
+export const RUNNER_BINARY = checkoutSpaceRunner(REPO_ROOT, "Release");
 
 export const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 // 90-degree rotation around Z (+X -> +Y, +Y -> -X, +Z -> +Z) translated to (24, 14, 0), det = +1.
