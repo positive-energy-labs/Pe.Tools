@@ -211,6 +211,7 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             return;
         }
 
+        signing.SignAndVerifyFile(Path.Combine(output, "Pe.Browser.Guardian.exe"));
         signing.SignAndVerifyFile(Path.Combine(output, "tray", "Pe.Host.Tray.exe"));
         foreach (var path in new[] { "pe-plugin.mjs", "web/client/index.html", "pods/snowdon-ducts/pod.json", "src-manifest.json", "src.tar.gz" })
             files.GetFile(path).Exists.ShouldBeTrue($"Installed Host payload is missing {path}.");
