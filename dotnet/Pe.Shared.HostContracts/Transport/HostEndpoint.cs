@@ -12,7 +12,7 @@ namespace Pe.Shared.HostContracts.Transport;
 ///     manifest's business, not this type's.
 /// </summary>
 public static class HostEndpoint {
-    private static readonly HttpClient ProbeClient = new() {
+    private static readonly HttpClient ProbeClient = new(new HttpClientHandler { AllowAutoRedirect = false }) {
         Timeout = TimeSpan.FromMilliseconds(HostRuntimeDefaults.DefaultHostProbeTimeoutMs)
     };
 

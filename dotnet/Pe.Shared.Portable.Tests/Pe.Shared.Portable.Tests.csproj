@@ -26,6 +26,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <Compile Include="../Pe.Shared.HostContracts/Transport/NativeHostRequest.cs" Link="Host/NativeHostRequest.cs" />
         <Compile Include="../../eng/PrivateFixtures.cs" Link="PrivateFixtures.cs" />
         <Compile Include="../Pe.Revit.Scripting/Bootstrap/ScriptProjectGenerator.cs" Link="Scripting/Linked/ScriptProjectGenerator.cs" />
         <Compile Include="../Pe.Revit.Scripting/Bootstrap/ScriptFileTemplates.cs" Link="Scripting/Linked/ScriptFileTemplates.cs" />

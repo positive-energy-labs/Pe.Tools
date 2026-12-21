@@ -3,7 +3,6 @@ using Newtonsoft.Json.Linq;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Global.Services.Host;
 using Pe.Shared.HostContracts.Transport;
-using Pe.Shared.Product;
 using Pe.Shared.RevitData;
 using System.IO;
 using System.Net.Http;
@@ -68,19 +67,7 @@ internal static class CapabilityCatalogClient {
     }
 
     internal static HttpRequestMessage Request(HttpMethod method, Uri uri, CapabilityTarget? target = null) {
-        var service = HostEndpoint.RuntimeServiceName;
-        // Mirror hostContextTokenPath. The host mints this local operator credential beside its service receipt.
-        var credential = Path.Combine(ProductRuntimeLayout.Current.State.RootPath, "service", $"{service}.context");
-        string? token = null;
-        try { token = File.ReadAllText(credential).Trim(); }
-        catch (FileNotFoundException) { }
-        catch (DirectoryNotFoundException) { }
-        if (method == HttpMethod.Post && string.IsNullOrEmpty(token))
-            throw new InvalidOperationException("The host has not issued its local operator credential.");
-
-        var request = new HttpRequestMessage(method, uri);
-        request.Headers.Add(HostEndpoint.RuntimeServiceHeader, service);
-        if (!string.IsNullOrEmpty(token)) request.Headers.Add("x-pe-context", token);
+        var request = NativeHostRequest.Create(method, uri);
         if (target?.Session is { } session) request.Headers.Add("x-pe-bridge-session-id", session);
         if (target?.DocumentKey is { } key) request.Headers.Add("x-pe-document-key", Uri.EscapeDataString(key));
         return request;
