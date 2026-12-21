@@ -185,7 +185,7 @@ public static class PlacementBuildRules {
             || (ContainsIgnoreCase(text, "wrong port direction") && ContainsIgnoreCase(combined, "terminal")))
             return PlacementFailureKind.TerminalLoop;
 
-        if (ContainsIgnoreCase(text, "WriteTransaction")
+        if (ContainsIgnoreCase(text, "Placement writes require an open transaction")
             || ContainsIgnoreCase(text, "did not commit")
             || ContainsIgnoreCase(text, "could not start the placement unit"))
             return PlacementFailureKind.TransactionFailed;
