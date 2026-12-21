@@ -54,7 +54,7 @@ db.function("interrupt_run", () => {
   return null;
 });
 db.exec(`CREATE TEMP TRIGGER interrupt AFTER INSERT ON kv
-         WHEN NEW.ns = 'rehearsal_run' BEGIN SELECT interrupt_run(); END`);
+         WHEN NEW.ns = 'rehearsal_run' AND instr(NEW.key,'/')=0 BEGIN SELECT interrupt_run(); END`);
 const answer = await host.http(
   "/call",
   {

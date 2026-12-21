@@ -4,21 +4,12 @@
  * over its own on-disk pe.db, a scripted Revit wire standing in for the native producer, and rows
  * read straight from pe.db. Zero mocks.
  *
- * - CE-1c: adopting an alternative whose Work names a created element (as the host handed it out)
- *   is refused `rehearsal.not-reality`.
  * - CE-1d: a Pod file citing a rehearsal observation ID is not a Revit write; it is not refused.
  * - CE-3: a refused first run pins nothing; another recipe's restoration incident is kept.
  * - CE-4c: an incident's staged picture is never served.
  * - CE-4d: a read-only Page cannot run a rehearsal or write rehearsal rows.
  */
-import {
-  canonicalTargetKey,
-  parameterValuesWork,
-  type CanonicalTarget,
-  type DocumentKey,
-} from "@pe/host-contracts/agent";
 import { expect, test } from "vite-plus/test";
-import { trialIdentity } from "@pe/host-core/rehearsal";
 import { mintContext } from "../src/page-identity.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { bootRehearsalHost, peDbAll, type RehearsalAsk } from "./space-host.ts";
@@ -60,7 +51,7 @@ const unopened = {
   rollbackSucceeded: null,
   confirmed: false,
   residue: [],
-  checksPerformed: ["not-opened"],
+  checksPerformed: [],
 };
 
 /** Each case on its own rehearsal host, closed after. */
@@ -75,7 +66,7 @@ const withHost =
   };
 
 test(
-  "CE-1: adoption naming a created element is refused; a Pod note citing an observation is not",
+  "CE-1: a Pod note may cite a rehearsal observation",
   withHost(async ({ host, state, alternative, call }) => {
     const alt = await alternative("A");
     const region = stage(host.stateDir, trialRegion());
@@ -86,48 +77,10 @@ test(
       alternative: alt,
     });
     expect(ran.status, ran.text).toBe(200);
-    const [handed] = ran.json.createdUniqueIds as string[];
-    expect(handed).toBe(trialIdentity(ran.json.run, TRIAL_DUCT));
-    const observationId = rehearsalRows(host).find((r) => r.ns === "rehearsal_region")!.value;
-
-    // CE-1c: the alternative may hold it (alternative Work is not live), but adopting it into
-    // live Work is refused, and live Work does not move.
-    const paramKey = parameterValuesWork(DOC as DocumentKey);
-    const target: CanonicalTarget = {
-      ownerKind: "element",
-      stableTargetId: handed!,
-      parameterId: -1002001,
-      scope: "instance",
-    };
-    const revised = await host.http(
-      `/pe/alternatives/${alt.id}/work`,
-      {
-        expectedRevision: 0,
-        work: [
-          {
-            key: paramKey,
-            doc: {
-              targets: {
-                [canonicalTargetKey(target)]: { target, name: "Comments", value: "Adopted" },
-              },
-            },
-          },
-        ],
-      },
-      human,
-    );
-    expect(revised.status, revised.text).toBe(200);
-    const adopted = await host.http(
-      `/pe/alternatives/${alt.id}/adopt`,
-      { expectedRevision: 1, resolutions: [], views: [] },
-      human,
-    );
-    // The alternatives door reports refusals as invalid requests; the refusal is named inside.
-    expect(adopted.status, adopted.text).toBe(409);
-    expect(adopted.json.error.message).toContain(
-      `'${handed}' is an element a rehearsal created; rehearsal elements never address real writes.`,
-    );
-
+    const observationId = JSON.parse(
+      rehearsalRows(host).find((r) => r.key === ran.json.run)!.value,
+    ).observationId;
+    expect(observationId).toMatch(/^[a-f0-9]{64}$/);
     // CE-1d: a Pod note citing the rehearsal observation ID writes a host file, not Revit.
     const note = await host.http(
       "/actions",
@@ -155,20 +108,19 @@ test(
 
     state.next = (req) =>
       rehearsalOutcome(bound(req, RECIPE_A), {
-        method: null,
         state: "refused",
-        route: { kind: "refused", reason: "invalid-option-count", detail: "optionCount=0" },
         restoration: unopened,
         systems: [],
-        reason: "optionCount=0",
+        reason: "Rehearsal could borrow elements on a workshared document.",
       });
+    const before = host.wire.count();
     const first = await call("rehearsal.run", {
       kind: "duct-heal",
-      optionCount: 0,
       alternative: pinned,
     });
+    expect(first.json.reason).toContain("workshared");
+    expect(host.wire.keys().slice(before)).toEqual(["rehearsal.native-run"]);
     expect([first.status, first.json.state]).toEqual([200, "refused"]);
-    expect(rehearsalRows(host).filter((r) => r.ns === "rehearsal_pin")).toEqual([]);
 
     state.next = (req) => rehearsalOutcome(bound(req, RECIPE_B));
     const valid = await call("rehearsal.run", {
@@ -191,7 +143,7 @@ test(
           residue: [
             { elementId: 777, uniqueId: TRIAL_DUCT_2, kind: "rollback-failed", detail: "failed" },
           ],
-          checksPerformed: ["rollback-status", "modified-element-geometry"],
+          checksPerformed: ["rollback-status", "document-dirty-state"],
         },
         reason: "Rollback failed!",
       });
@@ -207,15 +159,10 @@ test(
     ]);
     expect(incident.json.error.message).toContain(`Run ${incidentRun} is kept as incident.`);
     const kept = rehearsalRows(host).find((r) => r.ns === "rehearsal_run" && r.key === incidentRun);
-    // The row is spelled once on the way in; the bare set is its private column beside it.
     expect(JSON.parse(kept!.value)).toMatchObject({
       state: "incident",
-      createdUniqueIds: [trialIdentity(incidentRun, TRIAL_DUCT_2)],
+      createdUniqueIds: [TRIAL_DUCT_2],
     });
-    const privateSet = rehearsalRows(host).find(
-      (r) => r.ns === "rehearsal_created" && r.key === incidentRun,
-    );
-    expect(JSON.parse(privateSet!.value)).toEqual({ uniqueIds: [TRIAL_DUCT_2], elementIds: [] });
   }),
   120_000,
 );
@@ -232,14 +179,8 @@ test(
       rehearsalOutcome(bound(req, RECIPE_A), {
         region: staged.receipt,
         restoration: {
-          opened: true,
-          revisionBefore: 5,
-          revisionAfter: 9,
-          opaque: true,
-          rollbackSucceeded: true,
-          confirmed: false,
-          residue: [{ elementId: 99, uniqueId: null, kind: "digest-mismatch", detail: "changed" }],
-          checksPerformed: ["rollback-status", "modified-element-geometry"],
+          ...rehearsalOutcome(bound(req, RECIPE_A)).restoration,
+          residue: [{ elementId: 99, uniqueId: null, kind: "still-present", detail: "changed" }],
         },
       });
     const incident = await call("rehearsal.run", { kind: "duct-heal", alternative: honesty });

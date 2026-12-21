@@ -41,11 +41,7 @@ import type { ScriptMode } from "./pod-index.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
 
 import { isReadEffect } from "@pe/host-contracts/contracts";
-import {
-  hostOwnedNativeMessage,
-  isHostOwnedNative,
-  type HostSessionScope,
-} from "@pe/host-contracts/operation-types";
+import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   Refused,
   RequestIdentity,
@@ -304,8 +300,6 @@ export async function actCapability(
   };
   if (!kind) return refuseUnsent("capability.not-actionable", `'${key}' is not a Do key.`);
   let operation = key.slice(3);
-  if (kind === "op" && isHostOwnedNative(operation))
-    return refuseUnsent("native.host-owned", hostOwnedNativeMessage(operation));
   if (
     kind === "op" &&
     !Object.hasOwn(commands, operation) &&

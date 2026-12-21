@@ -65,8 +65,9 @@ function Worksheet({ state }) {
         const current = await pe.documentAct();
         if (!pe.sameDocumentAct(current, reading.act)) throw Error('The document changed. Read again before applying.');
         const edits = result.rows.filter(r => state.chosen[r.uniqueId]).map(r => ({ uniqueId: r.uniqueId, expected: r.diameter, diameter: state.chosen[r.uniqueId] }));
-        const receipt = await pe.diff({ script: '/pages/sizing/Heal.cs', input: { edits }, expectedDocument: reading.act }, ['Diameter']);
-        await k.fire({ type: 'receipt', receipt });
+        const applied = await pe.script('/pages/sizing/Heal.cs', { input: { edits }, expectedDocument: reading.act });
+        if (!Array.isArray(applied?.rows)) throw Error('Heal.cs did not return before and after rows.');
+        await k.fire({ type: 'receipt', receipt: { rows: applied.rows } });
         await read(reading.system);
       }) })),
     state.receipt && h(ArtifactFrame, { label: 'Before and after' }, h(Code, { code: JSON.stringify(state.receipt.rows, null, 2), lang: 'json', head: 'copy', copyLabel: 'copy before and after' })));

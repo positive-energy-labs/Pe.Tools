@@ -31,12 +31,11 @@ import { Effect, Layer } from "effect";
 import { z } from "zod";
 import {
   cancelSdkStep,
-  classifySdkEnvelope,
-  classifySdkOpState,
+  classifyRevitCliReply,
+  classifyRevitCliOpState,
   SDK_REQUEST_ID,
   sdkEnvelope,
   type SdkCliLaunchConfig,
-  type SdkEnvelopeShape,
   type SdkOpRead,
 } from "./sdk-cli-step.ts";
 
@@ -117,45 +116,6 @@ export interface RevitCliStepOptions {
     document: DocumentActTarget,
   ) => Effect.Effect<void, { readonly message: string }>;
 }
-
-/** Map the canonical `sdk-dispatch.ts` envelope classification into a portable `AttemptOutcome`. */
-export function classifyRevitCliReply(
-  rawArgv: readonly string[],
-  args: readonly string[],
-  requestId: string,
-  envelope: SdkEnvelopeShape,
-  options?: { readonly expectSession?: string; readonly keepEnvelope?: boolean },
-): AttemptOutcome {
-  const c = classifySdkEnvelope(
-    { argv: rawArgv, expectSession: options?.expectSession },
-    args,
-    requestId,
-    envelope,
-    options?.keepEnvelope ?? false,
-  );
-  if (c.kind === "ok") return { kind: "succeeded", result: c.value };
-  if (c.kind === "refused") return { kind: "refused", message: c.message };
-  if (c.kind === "unknown")
-    return { kind: "unknown", dispatched: c.dispatched, message: c.message };
-  // A blocked queue admitted nothing; the journal has no wedge to act on (the rehearsal worker does).
-  if (c.kind === "wedged") return { kind: "unknown", dispatched: false, message: c.message };
-  return c.outcome === "cancelled"
-    ? { kind: "cancelled" }
-    : { kind: "failed", status: c.status, message: c.message, payload: c.payload };
-}
-
-/**
- * Delegate `pe-revit op result` recovery classification to the canonical `sdk-cli-step.ts` owner.
- * An op abandoned while still running stays uncertain for the journal: it may yet finish.
- */
-export const classifyRevitCliOpState = (
-  requestId: string,
-  envelope: SdkEnvelopeShape<SdkOpRead>,
-): AttemptOutcome => {
-  const c = classifySdkOpState(requestId, envelope);
-  if (c.kind === "wedged") return { kind: "unknown", dispatched: true, message: c.message };
-  return c.kind === "gone" ? { kind: "failed", status: 410, message: c.message } : c;
-};
 
 /** Build the desktop `StepContribution` for `pe-revit` CLI steps (dispatch, opState recovery, cancel). */
 export function makeRevitLaunchStep(

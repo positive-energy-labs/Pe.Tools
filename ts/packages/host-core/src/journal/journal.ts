@@ -52,7 +52,6 @@ import { kv } from "../../../host-internal/src/sqlite/schema-meta.ts";
 import { adoptionHead, recordAdoption } from "../history/alternative-rows.ts";
 import { insertReadingFacts } from "../reads/reading-facts.ts";
 import { homeWrite } from "../homes/schema.ts";
-import { notReality } from "../rehearsal/trial.ts";
 import {
   AuthorityDb,
   BlobStore,
@@ -1266,10 +1265,7 @@ export const makeJournal = () =>
                     status: CANCELLED,
                   })
                 : null);
-            // Rehearsal elements never address a real write (ADR 0075): every step's exact payload,
-            // checked as it is sent, whatever command built it.
-            const refusal =
-              stopped ?? (route instanceof Refused ? route : null) ?? notReality(spec.input);
+            const refusal = stopped ?? (route instanceof Refused ? route : null);
             const step: Step = {
               id: stepId,
               key: spec.key,

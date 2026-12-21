@@ -3,8 +3,6 @@ export { desktopBlobStoreLayer } from "./blob-store.ts";
 export { desktopCacheDbLayer } from "./cache-db.ts";
 export { desktopContentStoreLayer } from "./content-store.ts";
 export {
-  classifyRevitCliOpState,
-  classifyRevitCliReply,
   desktopSpaceRunnerLayer,
   encodeSpaceReplayFrame,
   makeRevitLaunchStep,
@@ -17,6 +15,8 @@ export { desktopPrincipalVerifierLayer } from "./principal-verifier.ts";
 export { SdkBridgeDiscovery, type SdkBridgeSession } from "./revit-discovery.ts";
 export { desktopRevitTransportLayer } from "./revit-transport.ts";
 export {
+  classifyRevitCliOpState,
+  classifyRevitCliReply,
   peRevitLaunchForConfig,
   runPeRevitCliWithConfig,
   SDK_REQUEST_ID,

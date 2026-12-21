@@ -189,9 +189,8 @@ internal sealed class RevitDataRequestService {
             if (Lib.Mep.DuctWritePreflight.Refusal(document, request) is { } guard)
                 return Lib.Mep.DuctHealer.RefusedPreviewResult(request, guard);
             var execution = Lib.Mep.DuctHealer.Rehearse(document, request, new RehearsalRunSpec(
-                Name: "ducts.heal.preview", RecipeKind: RehearsalRecipeKind.DuctHeal,
-                RecipeSha256: Lib.Mep.DuctHealer.ComputeRecipeSha(request),
-                TrackElementIds: Lib.Mep.DuctHealer.TargetElementIds(request), Scope: scope, CancellationToken: cancellationToken));
+                "ducts.heal.preview", Lib.Mep.DuctHealer.ComputeRecipeSha(request),
+                Scope: (TransactRead)scope, CancellationToken: cancellationToken));
             return UnwrapRehearsalPreview(document, execution, Lib.Mep.DuctHealer.TargetElementIds(request), cancellationToken);
         } catch (BridgeOperationException) { throw; }
         catch (OperationCanceledException) { throw; }
@@ -201,7 +200,7 @@ internal sealed class RevitDataRequestService {
         }
     }
 
-    private static T UnwrapRehearsalPreview<T>(Autodesk.Revit.DB.Document document, RehearsalExecution<T> execution, IEnumerable<long> ids, CancellationToken cancellationToken) {
+    internal static T UnwrapRehearsalPreview<T>(Autodesk.Revit.DB.Document document, RehearsalExecution<T> execution, IEnumerable<long> ids, CancellationToken cancellationToken) {
         var outcome = execution.Outcome;
         if (outcome.State == RehearsalState.Cancelled) throw new OperationCanceledException(outcome.Reason, cancellationToken);
         if (outcome.State == RehearsalState.Incident)
@@ -211,8 +210,8 @@ internal sealed class RevitDataRequestService {
         if (outcome.State == RehearsalState.Refused) {
             if (Lib.WorksharingDisclosures.Disclose(document, ids) is { } disclosed) {
                 var named = string.Join(", ", disclosed.Elements.Select(e => $"{e.Id} {e.Name} ({e.Status})"));
-                var message = $"Rehearsal refused on a workshared model ({outcome.Route.Reason}): it could borrow {named}. Plan instead, or run on a detached worker; nothing was opened.";
-                throw BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", "DuctsRehearsalWouldBorrow", message, "Plan the write, or rehearse on a detached worker / non-workshared copy.")]);
+                var message = $"Rehearsal refused on a workshared model. It could borrow {named}. No transaction was opened.";
+                throw BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", "DuctsRehearsalWouldBorrow", message, "Plan the write, or rehearse on a non-workshared copy.")]);
             }
             var detail = outcome.Reason ?? "Rehearsal was refused before opening any transaction.";
             throw BridgeOperationExceptions.Conflict(detail, [BridgeOperationExceptions.Issue("$", "RehearsalRefused", detail, "Resolve the rehearsal precondition and retry.")]);
@@ -239,9 +238,8 @@ internal sealed class RevitDataRequestService {
             if (Lib.Mep.DuctWritePreflight.Refusal(document, request) is { } guard)
                 return Lib.Mep.DuctFanAssigner.RefusedResult(document, request, true, guard);
             var execution = Lib.Mep.DuctFanAssigner.Rehearse(document, request, new RehearsalRunSpec(
-                Name: "ducts.assign-fan.preview", RecipeKind: RehearsalRecipeKind.DuctAssignFan,
-                RecipeSha256: Lib.Mep.DuctFanAssigner.ComputeRecipeSha(request),
-                TrackElementIds: [request.SystemId, request.UnitId], Scope: scope, CancellationToken: cancellationToken));
+                "ducts.assign-fan.preview", Lib.Mep.DuctFanAssigner.ComputeRecipeSha(request),
+                Scope: (TransactRead)scope, CancellationToken: cancellationToken));
             return UnwrapRehearsalPreview(document, execution, [request.SystemId, request.UnitId], cancellationToken);
         } catch (BridgeOperationException) { throw; }
         catch (OperationCanceledException) { throw; }

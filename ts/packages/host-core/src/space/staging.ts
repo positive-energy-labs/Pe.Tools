@@ -97,10 +97,7 @@ export const evidenceOf = (value: unknown): Record<string, unknown> | null => {
  * references). Null when Revit staged no searched region; a picture without a capture goes only to
  * the disposable cache. The one producer of a staged capture, live or rehearsed.
  *
- * A rehearsal's own picture is taken (its staging folder cleared) but never kept or cached: its
- * PSC1 bytes name the trial's created elements by their bare Revit ids, and the host does not
- * re-encode PSC1/PESG (that would be a second codec beside Pe.Space). Rehearsed pictures are refused
- * by name in `space.query` until native writes trial ids at encode time.
+ * Rehearsals retain queryable regions only. Do not populate the observed scene cache.
  */
 export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(function* (
   raw: unknown,

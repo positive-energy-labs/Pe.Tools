@@ -258,9 +258,6 @@ function forwarded(entry: string, origin: string) {
       return /\/node_modules\/@pe\/revit-client\/pe-service\.ts$/.test(origin);
     case `${contracts}agent/catalog.ts`:
       return origin === `${contractPackage}generated/host-ops.generated.ts`;
-    // The host answers' generated free-text positions (`scripts/host-answers.ts` classifies them).
-    case `${contracts}operation-types.ts`:
-      return origin === `${contractPackage}generated/host-answers.generated.ts`;
     default:
       return false;
   }
