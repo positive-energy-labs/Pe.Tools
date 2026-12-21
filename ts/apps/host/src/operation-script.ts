@@ -56,7 +56,7 @@ export async function resolvePodActScript(key: string, page?: string, pointer?: 
   }
   await requirePackageEnabled(pod.id, podsRoots, await projectPodIds(pointer));
   const { sourceBundle } = await capturePackage(pod);
-  return { sourceBundle, podDirectory: pod.directory, mode: script.mode };
+  return { sourceBundle, podDirectory: pod.directory };
 }
 
 const sourceBundleSchema = z.object({
@@ -79,30 +79,13 @@ export function runPodScript(
   step: StepRunner,
   /** The run's exact act: its key says where, its fence says which open lifetime. */
   target: { readonly act: DocumentActTarget; readonly sessionId: string },
-  input: Record<string, unknown>,
+  sealedInput: Record<string, unknown>,
   requestId?: string,
   probeRequestId?: string,
 ): Effect.Effect<unknown, Refused> {
   return Effect.gen(function* () {
-    const captured =
-      input.sourcePath != null && input.sourceBundle == null
-        ? yield* Effect.tryPromise({
-            try: () => freezeScript(input),
-            catch: (error) =>
-              error instanceof Refused
-                ? error
-                : scriptRefused(error instanceof Error ? error.message : String(error)),
-          })
-        : undefined;
-    const sealedInput = captured
-      ? {
-          ...input,
-          sourceBundle: captured.sourceBundle,
-          ...(captured.podDirectory && input.podDirectory == null
-            ? { podDirectory: captured.podDirectory }
-            : {}),
-        }
-      : input;
+    if (sealedInput.sourcePath != null && sealedInput.sourceBundle == null)
+      return yield* scriptRefused("Original script has no sealed source bundle");
     const model = yield* Effect.try({
       try: () => {
         const bundle = sourceBundleSchema.nullish().parse(sealedInput.sourceBundle);

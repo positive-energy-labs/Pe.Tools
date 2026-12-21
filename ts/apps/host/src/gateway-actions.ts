@@ -43,10 +43,8 @@ import { commandLeafRefusal, fleetResolveSession, fleetRosterRow } from "./fleet
 import { stepCheck } from "./gateway-action-contract.ts";
 import {
   admitScript,
-  consentedRead,
   gatewayTarget,
   operationDefinition,
-  readsOnly,
   requireEligibleCaller,
 } from "./gateway-catalog.ts";
 import { applyHomeEdits, withHomesServices, type HomesServices } from "./home-apply.ts";
@@ -209,14 +207,8 @@ export function gatewayExecutor(
           const actual = ctx.target ?? ({ kind: "host" } as const);
           if (actual.kind === "sdk-session")
             return yield* productRefusal("Native operations require an exact attachment");
-          if (readsOnly(key, input) && actual.kind === "document" && !("fence" in actual))
-            return yield* productRefusal(
-              "The document target lacks an exact key and fence",
-              "missing",
-            );
 
           const target = actual.kind === "document" ? actual : undefined;
-          const readTarget = consentedRead(ctx.by.caller, key, input, target) ? target : undefined;
           const session =
             actual.kind === "host" || isTsOnlyOperationKey(key)
               ? undefined
@@ -313,7 +305,7 @@ export function gatewayExecutor(
               if (!target) return yield* productRefusal("Scripts require an exact document target");
               footprint.push(
                 ...(yield* productTry("script.admit", () =>
-                  admitScript(ctx.by.caller, target, "/actions", !!readTarget),
+                  admitScript(ctx.by.caller, target, "/actions"),
                 )),
               );
               if (script) {

@@ -615,7 +615,6 @@ export const httpRoutes = {
     z.strictObject({
       key: z.string().min(1),
       input: z.unknown().optional(),
-      mode: z.enum(["safe", "full"]).optional(),
       id: z.uuid().optional(),
       opening: placeOpenIdentitySchema.optional(),
       expectedDocument: documentActTargetSchema.optional(),

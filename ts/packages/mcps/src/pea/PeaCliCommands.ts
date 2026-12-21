@@ -22,7 +22,7 @@ import {
   assertPendingDoMatch,
   cliDo,
   doTarget,
-  parseCliPermissionMode,
+  parseScriptDoInput,
   readCliStdin,
   readPlaceOpening,
   resolveCliScriptContent,
@@ -47,6 +47,73 @@ const readFileMissingOk = (path: string) => {
 };
 const pendingConflict = (id: string | undefined) =>
   Error(`Action '${id}' has an unacknowledged immutable request`);
+
+const toKebabName = (name: string) =>
+  name.replace(/[A-Z]/g, (match, offset: number) => (offset > 0 ? "-" : "") + match.toLowerCase());
+
+interface CliTokenLike {
+  readonly kind: string;
+  readonly name?: string;
+  readonly rawName?: string;
+  readonly value?: string;
+  readonly inlineValue?: boolean;
+}
+
+interface CliOptionContextLike {
+  readonly name?: string;
+  readonly commandPath?: readonly string[];
+  readonly toKebab?: boolean;
+  readonly args?: Record<
+    string,
+    {
+      readonly type?: string;
+      readonly short?: string;
+      readonly toKebab?: boolean;
+      readonly negatable?: boolean;
+    }
+  >;
+  readonly tokens?: readonly CliTokenLike[];
+}
+
+/** Reject undeclared flags and invalid inline boolean values before any CLI command runs or dispatches. */
+export function assertKnownCliOptions(ctx: CliOptionContextLike): void {
+  const tokens = ctx.tokens;
+  if (!Array.isArray(tokens) || tokens.length === 0) return;
+  const declared = ctx.args ?? {};
+  const longNames = new Set<string>();
+  const booleanLongNames = new Set<string>();
+  const shortNames = new Set<string>();
+  for (const [rawArg, schema] of Object.entries(declared)) {
+    const longName = ctx.toKebab || schema?.toKebab ? toKebabName(rawArg) : rawArg;
+    longNames.add(longName);
+    if (schema?.type === "boolean") {
+      booleanLongNames.add(longName);
+      if (schema.negatable) {
+        longNames.add(`no-${longName}`);
+        booleanLongNames.add(`no-${longName}`);
+      }
+    }
+    if (schema?.short) shortNames.add(schema.short);
+  }
+  const commandLabel = ctx.commandPath?.length ? ctx.commandPath.join(" ") : (ctx.name ?? "pea");
+  for (const token of tokens) {
+    if (token.kind === "option-terminator") break;
+    if (token.kind !== "option" || !token.rawName || !token.name) continue;
+    if (token.rawName.startsWith("--")) {
+      if (!longNames.has(token.name))
+        throw new Error(
+          `Unknown option '${token.rawName}' for '${commandLabel}'. Scripts own their Revit transactions natively; use --rollback to preview changes.`,
+        );
+      if (booleanLongNames.has(token.name) && token.inlineValue)
+        throw new Error(
+          `Boolean option '${token.rawName}' does not accept an inline value ('=${token.value ?? ""}').`,
+        );
+    } else if (token.rawName.startsWith("-")) {
+      if (!shortNames.has(token.name))
+        throw new Error(`Unknown option '${token.rawName}' for '${commandLabel}'.`);
+    }
+  }
+}
 
 export class PeaCliCommands {
   constructor(private readonly options: PeaCliCommandOptions = {}) {}
@@ -254,7 +321,6 @@ export class PeaCliCommands {
           type: "string",
           description: "Path to a JSON request object. Cannot be combined with --request.",
         },
-        mode: { type: "string", description: "Script mode: safe or full." },
       },
       toKebab: true,
       run: async (ctx) => {
@@ -275,8 +341,8 @@ export class PeaCliCommands {
           return;
         }
         const doKey = doCapabilityKindOf(key) ? key : `op:${key}`;
+        const isScriptKey = doCapabilityKindOf(doKey) === "script";
         const target = doTarget(scope);
-        const mode = asOptionalString(ctx.values.mode) as "safe" | "full" | undefined;
         const result = await cliDo({
           hostBaseUrl: scope.hostBaseUrl,
           actionId,
@@ -288,24 +354,28 @@ export class PeaCliCommands {
               if (rawInline && rawFile)
                 throw new Error("Provide either --request or --request-file, not both.");
               const rawText = rawInline ?? (rawFile ? readFileMissingOk(rawFile) : undefined);
+              const parsedInput =
+                rawText !== undefined
+                  ? (JSON.parse(rawText) as Record<string, unknown>)
+                  : undefined;
+              if (isScriptKey) parseScriptDoInput(parsedInput);
               return assertPendingDoMatch(actionId, pending, {
                 key: doKey,
-                mode,
                 target,
-                input: rawText !== undefined ? JSON.parse(rawText) : undefined,
+                input: parsedInput,
                 hasInput: rawText !== undefined,
               });
             }
-            const input = parseOptionalJson(ctx.values.request, ctx.values.requestFile) as
+            const rawInput = parseOptionalJson(ctx.values.request, ctx.values.requestFile) as
               | Record<string, unknown>
               | undefined;
+            const input = isScriptKey ? parseScriptDoInput(rawInput) : rawInput;
             const opening = capabilityOpensPlace(doKey)
               ? await readPlaceOpening(scope.hostBaseUrl, actionId)
               : undefined;
             return {
               key: doKey,
               ...(input !== undefined && { input }),
-              ...(mode && { mode }),
               ...(opening && { opening }),
               ...(target && { target }),
             };
@@ -320,7 +390,7 @@ export class PeaCliCommands {
     return define({
       name: "execute",
       description:
-        "Execute a C# Revit script through the host from inline content, stdin, a file, or a declared pod entrypoint. ReadOnly by default: document changes are rolled back and discarded.",
+        "Execute a C# Revit script through the host from inline content, stdin, a file, or a declared pod entrypoint. Scripts own their transactions natively; pass --rollback to preview changes to the target document only.",
       args: {
         ...commonArgs,
         file: { type: "string", description: "Read inline script content from a local file." },
@@ -338,10 +408,9 @@ export class PeaCliCommands {
           type: "string",
           description: "Synthetic source filename used for diagnostics.",
         },
-        permissionMode: {
-          type: "string",
-          description:
-            "Script permission mode: ReadOnly (default), WriteTransaction (document edits), or NoTransaction (for SaveAs-like APIs that reject open transactions).",
+        rollback: {
+          type: "boolean",
+          description: "Preview changes to the target document only and roll them back.",
         },
         timeoutSeconds: {
           type: "number",
@@ -359,14 +428,14 @@ export class PeaCliCommands {
         "pea script execute --file scratch\\Probe.cs",
         "pea script execute --file scratch\\Probe.cs --json",
         "pea script execute --source-path src\\SampleScript.cs",
-        "pea script execute --source-path src\\Fix.cs --permission-mode WriteTransaction --document-key <key>",
+        "pea script execute --source-path src\\Fix.cs --rollback --document-key <key>",
         "Get-Content .\\Probe.cs | pea script execute --stdin --source-name Probe.cs",
       ].join("\n"),
       run: async (ctx) => {
         try {
           const sourcePath = firstNonBlank(ctx.values.sourcePath);
           const sourceName = firstNonBlank(ctx.values.sourceName);
-          const permissionMode = parseCliPermissionMode(ctx.values.permissionMode);
+          const rollback = ctx.values.rollback === true ? true : undefined;
           const timeoutSeconds =
             typeof ctx.values.timeoutSeconds === "number" &&
             Number.isFinite(ctx.values.timeoutSeconds)
@@ -398,7 +467,7 @@ export class PeaCliCommands {
                   sourcePath,
                   workspaceKey: ctx.explicit.workspace ? ctx.values.workspace : undefined,
                   sourceName,
-                  permissionMode,
+                  rollback,
                   timeoutSeconds,
                   scriptContent,
                 };
@@ -421,7 +490,7 @@ export class PeaCliCommands {
                   ...(scriptContent && { scriptContent }),
                   ...(sourcePath && { sourcePath }),
                   ...(sourceName && { sourceName }),
-                  ...(permissionMode && { permissionMode }),
+                  ...(rollback !== undefined && { rollback }),
                   ...(timeoutSeconds !== undefined && { timeoutSeconds }),
                 },
                 ...(target && { target }),

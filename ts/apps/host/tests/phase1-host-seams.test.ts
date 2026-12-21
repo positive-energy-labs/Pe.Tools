@@ -3,7 +3,8 @@ import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credenti
  * Wave 2 Phase 1 desktop seam proofs (zero mocks):
  * 1. Two independent `HomeFiles.layer` instances own isolated reader maps with duplicate validation (zero module globals).
  * 2. `makeRevitLaunchStep` pre-send exact-process/document fence refusal + `expectSession`/`keepEnvelope` reply classification.
- * 3. Consented read-only `scripting.execute` via `POST /call` runs through `journal.execute` (zero `journal.admit`), preserving caller requestId, exact document target, native body, and receipt status semantics (`succeeded` 200 & `script.failed` 409).
+ * 3. Legacy read-only `scripting.execute` `/call` backdoor is retired: `POST /call` refuses
+ *    `scripting.execute` with `409 operation.mutation` and zero Revit dispatches or journal rows.
  */
 import { NodeHttpServer } from "@effect/platform-node";
 import { documentKeySchema } from "@pe/host-contracts/agent";
@@ -188,7 +189,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     });
   });
 
-  test("Consented read-only scripting.execute via POST /call runs through journal.execute (200 succeeded & 409 script.failed)", async () => {
+  test("scripting.execute via POST /call is refused as operation.mutation (readOnlyScript backdoor retired)", async () => {
     const encoder = new TextEncoder();
     const docKey = documentKeySchema.parse("doc-ro-script-phase1");
     const docFence = { incarnationId: "inc-ro", openId: "open-ro-1", keyEpoch: 1 };
@@ -347,22 +348,21 @@ describe("Wave 2 Phase 1 desktop seams", () => {
         [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(docFence)),
       });
 
-      const okRes = await fetch(`http://127.0.0.1:${port}/call`, {
+      const refusedCall = await fetch(`http://127.0.0.1:${port}/call`, {
         method: "POST",
         headers: baseHeaders(),
         body: JSON.stringify({
           key: "scripting.execute",
-          request: { source: "Console.WriteLine(42);", permissionMode: "ReadOnly" },
+          request: { scriptContent: "Console.WriteLine(42);" },
         }),
       });
-      const okText = await okRes.text();
-      expect(okRes.status, okText).toBe(200);
-      expect(JSON.parse(okText)).toEqual({ status: "Succeeded", output: "count=42" });
-      expect(sent[0]?.key).toBe("scripting.execute");
-      expect(sent[0]?.body).toEqual({
-        source: "Console.WriteLine(42);",
-        permissionMode: "ReadOnly",
-      });
+      const refusedText = await refusedCall.text();
+      expect(refusedCall.status, refusedText).toBe(409);
+      const refusedBody = JSON.parse(refusedText) as {
+        error?: { code?: string; message?: string };
+      };
+      expect(refusedBody.error?.code, refusedText).toBe("operation.mutation");
+      expect(sent.filter((s) => s.key === "scripting.execute")).toHaveLength(0);
 
       const readAll = () =>
         settle(
@@ -374,33 +374,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
             }),
           ),
         );
-      const afterOk = await readAll();
-      expect(afterOk).toHaveLength(1);
-      expect(afterOk[0]).toMatchObject({
-        key: "scripting.execute",
-        state: "succeeded",
-        target: { kind: "document", key: docKey, session: "revit-ro-session" },
-      });
-
-      failNext = true;
-      const failRes = await fetch(`http://127.0.0.1:${port}/call`, {
-        method: "POST",
-        headers: baseHeaders(),
-        body: JSON.stringify({
-          key: "scripting.execute",
-          request: { source: "bad syntax", permissionMode: "ReadOnly" },
-        }),
-      });
-      const failText = await failRes.text();
-      expect(failRes.status, failText).toBe(409);
-      const failBody = JSON.parse(failText) as {
-        error?: { code?: string; message?: string };
-      };
-      expect(failBody.error?.code, failText).toBe("script.failed");
-      const afterFail = await readAll();
-      const failedReceipt = afterFail.find((r) => r.state === "failed");
-      expect(failedReceipt).toBeDefined();
-      expect(failBody.error?.message).toContain(failedReceipt!.id);
+      expect(await readAll()).toHaveLength(0);
     } finally {
       retireContext(ctxToken);
       server.close();

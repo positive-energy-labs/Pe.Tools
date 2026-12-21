@@ -19,6 +19,7 @@ import {
   assertPendingDoMatch,
   callHostDoRaw,
   cliDo,
+  parseScriptDoInput,
   readPlaceOpening,
 } from "../shared/scripting.ts";
 import { createTool, type McpToolContext, type PeaToolHost } from "../shared/tool.ts";
@@ -153,7 +154,7 @@ export const peFind = createTool({
         source: await peSourceTree(),
         diagnostics: catalog.diagnostics,
         map: capabilityMap(offered),
-        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Nothing asks before a command runs. Two acts on a project document come back held for the person at once (synchronize with central, save over or discard its state): report the hold and carry on. A file sent outward is not held; it goes at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts can reach sibling documents and must declare their complete footprint.",
+        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Synchronize stays separate from Apply; Pea may synchronize, save over, or discard project state when directed on the intended target. Files sent outward go at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts own their Revit transactions natively (Transact) and can reach sibling open documents; rollback: true previews only the target document and does not undo changes to sibling documents or external files.",
       };
     const rows = Agent.findCapabilities(offered, input);
     const documentsObservedAt = catalog.machine.legs.attachments?.observedAtUtc ?? "unknown";
@@ -201,7 +202,6 @@ const runInputSchema = z.object({
     .describe(
       "SDK selection {id} or {pid} for session work. Document requests may instead use flat documentKey and session.",
     ),
-  mode: z.enum(["safe", "full"]).optional(),
   expectedRevision: z
     .number()
     .int()
@@ -251,7 +251,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
   inputSchema: peDoInputSchema,
   execute: async (input, context) => {
     if (input.kind === "page") {
@@ -286,12 +286,13 @@ export const peDo = createTool({
       });
     try {
       const id = parsed.actionId ?? derivedDoId(context);
-      const wantInput = coerceJsonObject(parsed.input) as Record<string, unknown> | undefined;
+      const rawInput = coerceJsonObject(parsed.input) as Record<string, unknown> | undefined;
+      const wantInput =
+        Agent.doCapabilityKindOf(key) === "script" ? parseScriptDoInput(rawInput) : rawInput;
       const wantTarget = toDoTarget(target, documentKey, session);
       const build = async () => ({
         key,
         input: wantInput,
-        mode: parsed.mode,
         target: wantTarget,
         opening: Agent.capabilityOpensPlace(key)
           ? await readPlaceOpening(context.host.baseUrl, id)
@@ -307,7 +308,6 @@ export const peDo = createTool({
                 pending
                   ? assertPendingDoMatch(id, pending, {
                       key,
-                      mode: parsed.mode,
                       target: wantTarget,
                       input: wantInput,
                       hasInput: true,
@@ -442,7 +442,7 @@ async function executeTool(
   }
 }
 
-function formatDoOutcome(key: string, outcome: Agent.CapabilityActOutcome, rawScript = false) {
+function formatDoOutcome(key: string, outcome: Agent.CapabilityActOutcome) {
   if (outcome.kind === "refused")
     return { ...refuse(key, JSON.stringify({ refusal: outcome })), refusal: outcome };
   if (outcome.kind !== "executed") return { ok: true, key, result: outcome };
@@ -456,7 +456,7 @@ function formatDoOutcome(key: string, outcome: Agent.CapabilityActOutcome, rawSc
       ...(receipt.target.kind === "document" ? { documentKey: receipt.target.key } : {}),
     } satisfies ResolvedTarget,
     result:
-      !rawScript && receipt.key === "scripting.execute" && receipt.state === "succeeded"
+      receipt.key === "scripting.execute" && receipt.state === "succeeded"
         ? scriptResultForModel(receipt)
         : receiptForModel(receipt),
   };
@@ -546,17 +546,6 @@ async function dispatch(
         source: row.package,
         bytesBase64: answer.bytesBase64,
       };
-    }
-    case "script": {
-      const outcome = await callHostDoRaw(host.baseUrl, {
-        key: row.key,
-        input: payload,
-        target: documentTarget(input.target),
-        mode: "safe",
-      });
-      if (outcome.kind !== "executed") return { ok: false, target: scopeTarget, result: outcome };
-      const { ok, target = scopeTarget, result } = formatDoOutcome(row.key, outcome, true);
-      return { ok, target, result };
     }
     case "route-doc":
     case "route-command": {
@@ -770,6 +759,8 @@ async function dispatch(
       }
       throw Error(`Unknown route operation '${row.key}'`);
     }
+    default:
+      throw Error(`Use pe_do to run '${row.key}'.`);
   }
 }
 

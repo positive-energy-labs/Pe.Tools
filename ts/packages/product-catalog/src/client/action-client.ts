@@ -1,8 +1,7 @@
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { z } from "zod";
-import { retainedScriptIntent } from "./script-intent.ts";
-import { refusalSchema } from "@pe/host-contracts/agent";
+import { parseContributionKey, refusalSchema } from "@pe/host-contracts/agent";
 import {
   contextFetch as fetch,
   invocationContext,
@@ -180,8 +179,24 @@ export async function recoverAction(
       throw Error(`Acknowledged action '${id}' is unavailable; retain its id for recovery`);
     return undefined;
   }
-  const script = retainedScriptIntent(key, input, original.input);
-  if (script) ({ key, input } = script);
+  const scriptRef = parseContributionKey(key);
+  if (scriptRef?.kind === "script") {
+    const bundle = original.input.sourceBundle as
+      | { files?: { path: string; bytesBase64: string }[] }
+      | undefined;
+    const manifest = bundle?.files?.find((file) => file.path.toLowerCase() === "pod.json");
+    const manifestId = manifest
+      ? JSON.parse(
+          new TextDecoder("utf-8").decode(
+            Uint8Array.from(atob(manifest.bytesBase64), (c) => c.charCodeAt(0)),
+          ),
+        ).id
+      : undefined;
+    if (manifestId !== scriptRef.packageId || original.input.sourcePath !== scriptRef.path)
+      throw Error(`Script '${key}' conflicts with its sealed source identity`);
+    key = "scripting.execute";
+    input = { ...original.input, ...input };
+  }
   if (target === undefined && original.target.kind === "document")
     throw Error("Target choose: missing. Pass the original documentKey to recover this action.");
   if (typeof target === "string") {

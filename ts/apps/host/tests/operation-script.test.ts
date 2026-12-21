@@ -1,69 +1,120 @@
 /**
- * Real-filesystem, real-Effect tests for `operation-script.ts` and shipped Pod Page callers:
- * - Single-pass `freezeScript` capture from workspace (returns `sourceBundle` + `podDirectory`,
- *   respects `scriptPodMemberBounds`, rejects duplicates/invalid members and disabled Pods).
- * - `scriptMemberFacts` source evidence includes manifest, project, `.cs` helpers, and selected `.csx`,
- *   excluding unselected `.csx`.
- * - `runPodScript` runs model probes (`revit.detail.elements` with `probeRequestId`), refuses
- *   `wrong-model`, preserves `requestId`, and avoids re-capturing an already-sealed `sourceBundle`.
- * - `resolvePodActScript` admits shipped `examples/pods/` without manifest `mode` and returns
- *   `sourceBundle` + `podDirectory`.
- * - `requireScriptSuccess` maps `Succeeded`, `Cancelled`, and `RuntimeFailed` diagnostics cleanly.
- * - Shipped `examples/pods/hydronic/pages/sizing/index.html` runs `Heal.cs` once via `pe.script`
- *   (never `pe.diff`), uses script result `rows` for before/after, performs independent readback,
- *   and refuses a changed opening before dispatch.
+ * Real-filesystem and real in-process Host + SQLite + Layer-swapped `RevitTransport` proofs
+ * (zero mocks, zero fake StepRunners, zero cast services) for `operation-script.ts` and
+ * `gateway-actions.ts` script stamping:
+ * 1. Real filesystem & `pe.db` `PodIndex` admission of shipped Pods without manifest `mode`,
+ *    single-pass `freezeScript`, `scriptPodMemberBounds`, `scriptMemberFacts`, and `requireScriptSuccess`.
+ * 2. Real booted Host (`desktopHostLayer` + `makePeAppLayer` + `ActionJournal` + `POST /actions`):
+ *    - Workspace capture forwards `podDirectory` from the same capture and stamps `suppressDialogs`
+ *      (`false` for human, `true` for pea) with zero `caller`/`holdOrigin`/`permissionMode`.
+ *    - Model probes (`for.probes`) run `revit.detail.elements` with their own `probeStepId`,
+ *      settle `incomplete` (HTTP 409) without executing `scripting.execute`, and pass on matching probes.
+ *    - Replay identity recovers the persisted `pe.db` receipt with 0 new transport dispatches,
+ *      and rejects reused `actionId` with changed input (`409 action.id-reused`).
+ *    - Changed opening fence (`openId`) refuses before dispatching to `RevitTransport`.
  */
-import { createHash } from "node:crypto";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdirSync } from "node:fs";
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { createServer, request as nodeHttpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { documentKeySchema, type DocumentActTarget } from "@pe/host-contracts/agent";
+import { NodeHttpServer } from "@effect/platform-node";
+import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
+import { HOST_CONTEXT_HEADER, hostProcessIdentity } from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
 import { scriptPodMemberBounds } from "@pe/host-contracts/generated";
 import {
-  HomeRead,
+  serviceCredentials,
+  type ServiceHostHandle,
+} from "@pe/host-contracts/node/service-credentials";
+import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
+import {
+  ActionJournal,
   Refused,
-  RequestIdentity,
-  RevitRead,
-  WorkRead,
-  type BindContext,
-  type RequestIdentityValue,
-  type RevitFleet,
-  type StepRunner,
-  type Writer,
+  RevitFleet,
+  RevitTransport,
+  RunRegistry,
+  type RevitSessionRef,
+  type WireRequest,
 } from "@pe/host-core";
-import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
-import { Effect, Layer } from "effect";
+import { closeAllSharedPeDbs, closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "effect";
+import { HttpRouter } from "effect/http";
 import { afterEach, describe, expect, test } from "vite-plus/test";
-import { mkdtemp, stateMachine } from "../../../tests/isolated-home/storage.ts";
-import { gatewayExecutor } from "../src/gateway-actions.ts";
+import {
+  mkdtemp,
+  mkdtempSync as makeIsolatedTempDir,
+  stateMachine,
+} from "../../../tests/isolated-home/storage.ts";
+import { makePeAppLayer } from "../src/app.ts";
+import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import {
+  desktopPeDbPath,
+  resolveDesktopHostConfig,
+  toDesktopCapabilities,
+} from "../src/desktop-config.ts";
 import {
   freezeScript,
   requireScriptSuccess,
   resolvePodActScript,
-  runPodScript,
   scriptMemberFacts,
 } from "../src/operation-script.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
 import {
   bindPodIndex,
   createPodIndex,
   listPackages,
   stopPackageDiscovery,
 } from "../src/pod-index.ts";
+import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const cleanup: string[] = [];
 const prevHome = process.env.PE_TOOLS_PRODUCT_HOME;
 const prevShared = process.env.PE_TOOLS_SHARED_ROOT;
+const encoder = new TextEncoder();
 
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+const jsonReply = (payload: unknown, status = 200) => ({
+  status,
+  body: encoder.encode(JSON.stringify(payload)),
+});
 
-const DOC_ACT: DocumentActTarget = {
-  key: documentKeySchema.parse("fixture:hydronic-model"),
-  fence: { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 },
-};
+function rawHttp(
+  url: string,
+  options: { method?: string; headers?: Record<string, string>; body?: string } = {},
+): Promise<{ status: number; text: string }> {
+  return new Promise((resolvePromise, reject) => {
+    const parsed = new URL(url);
+    const req = nodeHttpRequest(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: options.method ?? "GET",
+        headers: options.headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () =>
+          resolvePromise({
+            status: res.statusCode ?? 0,
+            text: Buffer.concat(chunks).toString("utf8"),
+          }),
+        );
+      },
+    );
+    req.on("error", reject);
+    if (options.body !== undefined) req.write(options.body);
+    req.end();
+  });
+}
 
 afterEach(async () => {
   bindPodIndex(undefined);
@@ -89,29 +140,7 @@ async function makeTempHome(prefix: string) {
   return { root, home, pods, state };
 }
 
-function makeStepRunner(handler: (step: Parameters<StepRunner["native"]>[0]) => unknown): {
-  step: StepRunner;
-  calls: Parameters<StepRunner["native"]>[0][];
-} {
-  const calls: Parameters<StepRunner["native"]>[0][] = [];
-  const step: StepRunner = {
-    native: (req) => {
-      calls.push(req);
-      return Effect.succeed({
-        stepId: req.requestId ?? `step-${calls.length}`,
-        ranOn: null,
-        evidence: null,
-        outcome: { kind: "succeeded", result: handler(req) },
-      });
-    },
-    contributed: () =>
-      Effect.fail(new Refused({ problem: "unsupported", message: "unused", status: 500 })),
-    confirm: () => Effect.void,
-  };
-  return { step, calls };
-}
-
-describe("operation-script single-pass capture, probes, and shipped Pods", () => {
+describe("operation-script contracts and real in-process Host execution", () => {
   test("resolvePodActScript and freezeScript admit shipped Pods without manifest mode and carry podDirectory", async () => {
     const { pods, state } = await makeTempHome("pe-opscript-shipped-");
     for (const folder of ["hydronic", "snowdon-circuits", "snowdon-ducts", "document-profiler"]) {
@@ -129,7 +158,6 @@ describe("operation-script single-pass capture, probes, and shipped Pods", () =>
       expect(resolved && "problem" in resolved).toBe(false);
       if (resolved && !("problem" in resolved)) {
         expect(resolved.podDirectory).toBe(join(pods, "hydronic"));
-        expect(resolved.mode).toBeUndefined();
         expect(resolved.sourceBundle.files.map((f) => f.path).sort()).toEqual([
           "pages/sizing/Heal.cs",
           "pod.json",
@@ -145,7 +173,6 @@ describe("operation-script single-pass capture, probes, and shipped Pods", () =>
           "script:@hydronic/Heal.cs is no declared script of an admitted package; did you mean /pages/sizing/Heal.cs?",
       });
 
-      // Single-pass workspace capture returns filtered compiler inputs and podDirectory.
       const frozen = await freezeScript({
         workspaceKey: "hydronic",
         sourcePath: "pages/sizing/Heal.cs",
@@ -156,7 +183,6 @@ describe("operation-script single-pass capture, probes, and shipped Pods", () =>
         "pod.json",
       ]);
 
-      // Disabled Pod is refused on both workspace capture and supplied-bundle freeze.
       await index.setEnabled("pod:hydronic", false);
       await expect(
         freezeScript({ workspaceKey: "hydronic", sourcePath: "pages/sizing/Heal.cs" }),
@@ -180,7 +206,6 @@ describe("operation-script single-pass capture, probes, and shipped Pods", () =>
     const runCsx = 'WriteLine("run");';
     const otherCsx = 'WriteLine("other");';
     const helperCs = "public static class Helper {}";
-    const readme = "not a compiler input";
 
     const frozen = await freezeScript({
       sourcePath: "src/Run.csx",
@@ -191,7 +216,7 @@ describe("operation-script single-pass capture, probes, and shipped Pods", () =>
           { path: "src/Run.csx", bytesBase64: b64(runCsx) },
           { path: "src/Other.csx", bytesBase64: b64(otherCsx) },
           { path: "src/Helper.cs", bytesBase64: b64(helperCs) },
-          { path: "README.md", bytesBase64: b64(readme) },
+          { path: "README.md", bytesBase64: b64("not a compiler input") },
         ],
       },
     });
@@ -214,7 +239,6 @@ describe("operation-script single-pass capture, probes, and shipped Pods", () =>
       },
     ]);
 
-    // Case-colliding duplicate and disallowed member paths are rejected.
     await expect(
       freezeScript({
         sourcePath: "src/Run.csx",
@@ -233,7 +257,6 @@ describe("operation-script single-pass capture, probes, and shipped Pods", () =>
       }),
     ).rejects.toThrow(/Invalid captured Pod member/);
 
-    // File count exceeding generated scriptPodMemberBounds is rejected.
     const tooMany = Array.from({ length: scriptPodMemberBounds.maxFileCount + 1 }, (_, i) => ({
       path: `src/F${i}.cs`,
       bytesBase64: "",
@@ -243,95 +266,25 @@ describe("operation-script single-pass capture, probes, and shipped Pods", () =>
     ).rejects.toThrow(/file count/i);
   });
 
-  test("runPodScript preserves model probes, replay request ids, and skips redundant disk capture for sealed bundles", async () => {
-    const manifest = JSON.stringify({
-      schemaVersion: 2,
-      id: "probe-pod",
-      name: "Probe",
-      version: "1.0.0",
-      entrypoints: [{ sourcePath: "src/Run.cs" }],
-      for: { title: "Snowdon", probes: [{ elementId: 42, uniqueId: "uid-42" }] },
-    });
-    const sealedBundle = {
-      files: [
-        { path: "pod.json", bytesBase64: b64(manifest) },
-        {
-          path: "src/Run.cs",
-          bytesBase64: b64(
-            "public sealed class Run : PeScriptContainer { public override void Execute() {} }",
-          ),
-        },
-      ],
-    };
-
-    // Even with no Pod on disk (and pointing at a non-existent home), a pre-sealed bundle runs
-    // directly to the probe and scripting.execute without re-capturing or re-checking disk.
-    const missingHome = join(tmpdir(), `pe-opscript-none-${Date.now()}`);
-    process.env.PE_TOOLS_PRODUCT_HOME = missingHome;
-
-    // 1. Wrong model probe refuses 409 wrong-model before scripting.execute.
-    const wrong = makeStepRunner(() => ({
-      documentTitle: "OtherModel",
-      entries: [{ elementId: 42, elementUniqueId: "uid-other" }],
-    }));
-    await expect(
-      settle(
-        runPodScript(
-          wrong.step,
-          { act: DOC_ACT, sessionId: "sess-1" },
-          { sourcePath: "src/Run.cs", sourceBundle: sealedBundle, podDirectory: "/pods/probe-pod" },
-          "req-exec-1",
-          "req-probe-1",
-        ),
-      ),
-    ).rejects.toMatchObject({ problem: "wrong-model", status: 409 });
-    expect(wrong.calls).toHaveLength(1);
-    expect(wrong.calls[0]).toMatchObject({
-      key: "revit.detail.elements",
-      via: "scripting.execute",
-      requestId: "req-probe-1",
-    });
-
-    // 2. Matching probe dispatches scripting.execute with exact requestId and sealed body.
-    const right = makeStepRunner((req) =>
-      req.key === "revit.detail.elements"
-        ? { documentTitle: "Snowdon", entries: [{ elementId: 42, elementUniqueId: "uid-42" }] }
-        : { status: "Succeeded", output: "ok" },
-    );
-    const value = await settle(
-      runPodScript(
-        right.step,
-        { act: DOC_ACT, sessionId: "sess-1" },
-        { sourcePath: "src/Run.cs", sourceBundle: sealedBundle, podDirectory: "/pods/probe-pod" },
-        "req-exec-2",
-        "req-probe-2",
-      ),
-    );
-    expect(value).toEqual({ status: "Succeeded", output: "ok" });
-    expect(right.calls.map((c) => [c.key, c.requestId])).toEqual([
-      ["revit.detail.elements", "req-probe-2"],
-      ["scripting.execute", "req-exec-2"],
-    ]);
-    expect(right.calls[1]?.body).toMatchObject({
-      sourcePath: "src/Run.cs",
-      podDirectory: "/pods/probe-pod",
-      sourceBundle: sealedBundle,
-    });
-  });
-
   test("requireScriptSuccess distinguishes Succeeded, Cancelled, and error diagnostics", () => {
     expect(() => requireScriptSuccess({ status: "Succeeded" })).not.toThrow();
-    expect(() =>
+    try {
       requireScriptSuccess({
         status: "Cancelled",
         diagnostics: [{ severity: "Error", message: "Stopped by caller\nstack line" }],
-      }),
-    ).toThrow(Refused);
+      });
+      expect.unreachable("Expected Cancelled to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(Refused);
+      expect((error as Refused).problem).toBe("script.cancelled");
+      expect((error as Refused).status).toBe(499);
+    }
     try {
       requireScriptSuccess({
         status: "RuntimeFailed",
         diagnostics: [{ severity: "Error", message: "Diameter changed\nat Heal.Execute()" }],
       });
+      expect.unreachable("Expected RuntimeFailed to throw");
     } catch (error) {
       expect(error).toBeInstanceOf(Refused);
       expect((error as Refused).problem).toBe("script.failed");
@@ -340,322 +293,444 @@ describe("operation-script single-pass capture, probes, and shipped Pods", () =>
     }
   });
 
-  test("Hydronic sizing Page runs Heal.cs once via pe.script, keeps script before/after rows, reads back independently, and refuses stale openings", async () => {
-    const html = await readFile(
-      join(repoRoot, "examples", "pods", "hydronic", "pages", "sizing", "index.html"),
-      "utf8",
-    );
-    expect(html).not.toContain("pe.diff");
-    expect(html).not.toContain("permissionMode");
-    expect(html).toContain("pe.script('/pages/sizing/Heal.cs'");
-    expect(html).toContain("pe.sameDocumentAct(current, reading.act)");
-    expect(html).toContain("await read(reading.system)");
+  test("real in-process Host + SQLite + RevitTransport: caller suppressDialogs stamping, captured podDirectory, model probes, replay id, and stale opening refusal", async () => {
+    const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-opscript-host");
+    const DOC_FENCE = { incarnationId: "inc-opscript", openId: "open-opscript-1", keyEpoch: 1 };
+    const SESSION_ID = "revit-opscript-session";
 
-    // Execute the shipped Page's actual apply flow by importing its sibling size.mjs and running
-    // the exact script block with a minimal real pe adapter.
-    const modSource = /<script type="module">([\s\S]*?)<\/script>/.exec(html)?.[1];
-    expect(modSource).toBeTruthy();
-    const { fromRevit, size } = await import(
-      new URL("../../../../examples/pods/hydronic/pages/sizing/size.mjs", import.meta.url).href
-    );
-    const body = modSource!.replace(/^\s*import[^\n]*\n/, "");
+    const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-opscript-host-"));
+    cleanup.push(isolatedRoot);
+    const stateDir = join(isolatedRoot, "state");
+    const userHome = join(isolatedRoot, "user-home");
+    const firmHome = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools");
+    const podsRoot = join(userHome, "Pods");
+    mkdirSync(stateDir, { recursive: true });
+    mkdirSync(podsRoot, { recursive: true });
+    mkdirSync(firmHome, { recursive: true });
 
-    const calls: { method: string; args: unknown[] }[] = [];
-    let currentAct = { ...DOC_ACT };
-    let pipeDiameterFt = 25 / 304.8;
-    let renderedTree: unknown;
-
-    const makeMembers = () => ({
-      systemUniqueId: "sys-1",
-      systems: [
-        {
-          uniqueId: "sys-1",
-          name: "CHW-1",
-          domain: "piping",
-          source: {
-            state: "Value",
-            value: {
-              baseConnectorId: 1,
-              connectors: [{ connectorId: 1, peers: [{ uniqueId: "pipe-1" }] }],
-            },
-          },
-        },
-      ],
-      elements: [
-        {
-          uniqueId: "pipe-1",
-          elementId: 101,
-          name: "Pipe",
-          kind: "curve",
-          flowCubicFeetPerSecond: { state: "Value", value: 1 / 28.316846592 },
-          nominalDiameterFt: { state: "Value", value: pipeDiameterFt },
-          lengthFt: { state: "Value", value: 10 / 0.3048 },
-          segment: { state: "Value", value: { uniqueId: "seg-1" } },
-          connectors: [{ peers: [] }],
-        },
-      ],
-    });
-    const segments = {
-      segments: [
-        {
-          uniqueId: "seg-1",
-          sizes: [
-            { nominalDiameterFt: 25 / 304.8, innerDiameterFt: 25 / 304.8 },
-            { nominalDiameterFt: 32 / 304.8, innerDiameterFt: 32 / 304.8 },
-          ],
-        },
-      ],
-    };
-
-    const expand = (node: unknown): unknown => {
-      if (!node || typeof node !== "object") return node;
-      const el = node as { type?: unknown; props?: Record<string, unknown>; children?: unknown[] };
-      if (typeof el.type === "function")
-        return expand((el.type as (p: unknown) => unknown)(el.props));
-      return { ...el, children: (el.children ?? []).flat(Infinity).map(expand) };
-    };
-    const allNodes = (
-      node: unknown,
-    ): Array<{ type?: unknown; props?: Record<string, unknown> }> => {
-      if (!node || typeof node !== "object") return [];
-      const el = node as { type?: unknown; props?: Record<string, unknown>; children?: unknown[] };
-      return [el, ...(el.children ?? []).flat(Infinity).flatMap(allNodes)];
-    };
-
-    let kernelState: Record<string, unknown> = {};
-    const pe = {
-      uiReady: Promise.resolve(),
-      ui: {
-        h: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
-          type,
-          props: props ?? {},
-          children,
-        }),
-        createRoot: () => ({
-          render: (tree: unknown) => {
-            renderedTree = expand(tree);
-          },
-        }),
-        Fragment: "fragment",
-        Button: "Button",
-        Input: "Input",
-        Code: "Code",
-        ArtifactFrame: "ArtifactFrame",
-        HintHost: "HintHost",
-      },
-      target: async () => ({ title: "Hydronic", kind: "project" }),
-      documentAct: async () => currentAct,
-      sameDocumentAct: (a: DocumentActTarget | undefined, b: DocumentActTarget | undefined) =>
-        !!a?.fence &&
-        !!b?.fence &&
-        a.key === b.key &&
-        a.fence.openId === b.fence.openId &&
-        a.fence.incarnationId === b.fence.incarnationId &&
-        a.fence.keyEpoch === b.fence.keyEpoch,
-      refuse: (msg: string) => calls.push({ method: "refuse", args: [msg] }),
-      read: async (key: string, input: unknown, act: unknown) => {
-        calls.push({ method: "read", args: [key, input, act] });
-        if (key === "mep.system.members") return makeMembers();
-        if (key === "mep.segment.sizes") return segments;
-        throw Error(`Unexpected read ${key}`);
-      },
-      script: async (
-        path: string,
-        opts: {
-          input?: { edits?: Array<{ uniqueId: string; expected: number; diameter: number }> };
-          expectedDocument?: unknown;
-        },
-      ) => {
-        calls.push({ method: "script", args: [path, opts] });
-        pipeDiameterFt = opts.input!.edits![0]!.diameter / 304.8;
-        return {
-          rows: opts.input!.edits!.map((e) => ({
-            elementId: 101,
-            uniqueId: e.uniqueId,
-            before: e.expected,
-            after: e.diameter,
-          })),
-        };
-      },
-      state: async ({
-        reduce,
-        base,
-        render,
-      }: {
-        reduce: (s: Record<string, unknown>, e: Record<string, unknown>) => Record<string, unknown>;
-        base: Record<string, unknown>;
-        render: (s: Record<string, unknown>) => void;
-      }) => {
-        kernelState = base;
-        const k = {
-          get state() {
-            return kernelState;
-          },
-          fire: async (event: Record<string, unknown>) => {
-            kernelState = reduce(kernelState, event);
-            render(kernelState);
-          },
-        };
-        render(kernelState);
-        return k;
-      },
-    };
-    const document = { getElementById: () => ({}) };
-
-    const runPage = new Function(
-      "fromRevit",
-      "size",
-      "pe",
-      "document",
-      `return (async () => {\n${body}\n})();`,
-    );
-    await runPage(fromRevit, size, pe, document);
-
-    const findButton = (label: string) =>
-      allNodes(renderedTree).find((n) => n.type === "Button" && n.props?.label === label);
-
-    // 1. Read system, choose 32 mm, apply -> ONE Heal.cs script run + independent readback!
-    await (findButton("Read system")!.props!.onPress as () => Promise<void>)();
-    const select = allNodes(renderedTree).find(
-      (n) => n.type === "select" && n.props?.["aria-label"] === "Diameter for Pipe 101",
-    );
-    await (select!.props!.onChange as (e: { target: { value: string } }) => Promise<void>)({
-      target: { value: "32" },
-    });
-    const readsBeforeApply = calls.filter((c) => c.method === "read").length;
-    await (findButton("Apply chosen diameters")!.props!.onPress as () => Promise<void>)();
-
-    const scriptCalls = calls.filter((c) => c.method === "script");
-    expect(scriptCalls).toHaveLength(1);
-    expect(scriptCalls[0]!.args).toEqual([
-      "/pages/sizing/Heal.cs",
-      {
-        input: { edits: [{ uniqueId: "pipe-1", expected: 25, diameter: 32 }] },
-        expectedDocument: DOC_ACT,
-      },
-    ]);
-    expect((kernelState.receipt as { rows: unknown[] }).rows).toEqual([
-      { elementId: 101, uniqueId: "pipe-1", before: 25, after: 32 },
-    ]);
-    // Independent readback ran after Heal.cs and updated the reading to 32 mm.
-    expect(calls.filter((c) => c.method === "read").length).toBeGreaterThan(readsBeforeApply);
-    expect((kernelState.reading as { pipes: Array<{ diameter: number }> }).pipes[0]!.diameter).toBe(
-      32,
-    );
-
-    // 2. Changed opening fence refuses BEFORE dispatching Heal.cs!
-    const selectAfter = allNodes(renderedTree).find(
-      (n) => n.type === "select" && n.props?.["aria-label"] === "Diameter for Pipe 101",
-    );
-    await (selectAfter!.props!.onChange as (e: { target: { value: string } }) => Promise<void>)({
-      target: { value: "25" },
-    });
-    currentAct = { ...DOC_ACT, fence: { ...DOC_ACT.fence, openId: "open-2" } };
-    await (findButton("Apply chosen diameters")!.props!.onPress as () => Promise<void>)();
-    expect(calls.filter((c) => c.method === "script")).toHaveLength(1);
-    const status = allNodes(renderedTree).find((n) => n.props?.role === "status");
-    expect(String((status as { children?: unknown[] })?.children?.[0])).toContain(
-      "The document changed",
-    );
-  });
-
-  test("gatewayExecutor stamps suppressDialogs by caller kind and passes the same captured podDirectory", async () => {
-    const { pods, state } = await makeTempHome("pe-opscript-gw-");
-    await cp(join(repoRoot, "examples", "pods", "hydronic"), join(pods, "hydronic"), {
+    // Seed real shipped Hydronic Pod and a model-probed Pod on disk.
+    await cp(join(repoRoot, "examples", "pods", "hydronic"), join(podsRoot, "hydronic"), {
       recursive: true,
     });
-    const index = createPodIndex({
-      machine: stateMachine(state),
-      packages: () => listPackages({ podsRoots: pods }),
-    });
-    bindPodIndex(index);
-    await index.ready;
-    try {
-      const fleet = {
-        roster: Effect.succeed({
-          sessions: [
-            {
-              sessionId: "sess-1",
-              process: { id: 4242, startUtcUnixMs: 1_700_000_000_000 },
-              revitVersion: "2026",
-            },
-          ],
+    await mkdir(join(podsRoot, "probe-pod", "src"), { recursive: true });
+    await writeFile(
+      join(podsRoot, "probe-pod", "pod.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        id: "probe-pod",
+        name: "Probe Pod",
+        version: "1.0.0",
+        entrypoints: [{ sourcePath: "src/Run.cs", name: "Run" }],
+        for: { title: "Snowdon", probes: [{ elementId: 42, uniqueId: "uid-42" }] },
+      }),
+    );
+    await writeFile(
+      join(podsRoot, "probe-pod", "src", "Run.cs"),
+      "public sealed class Run : PeScriptContainer { public override void Execute() => Result(new { ok = true }); }\n",
+    );
+
+    process.env.PE_TOOLS_PRODUCT_HOME = userHome;
+    process.env.PE_TOOLS_SHARED_ROOT = firmHome;
+
+    const baseOwnership = resolveDesktopHostConfig();
+    const hostOwnership = {
+      ...baseOwnership,
+      rootPath: stateDir,
+      stateTree: () => stateTree(stateDir),
+    };
+    const scope = Scope.makeUnsafe();
+    const server = createServer();
+    let port = 0;
+    const handle = Deferred.makeUnsafe<ServiceHostHandle>();
+    const readRuntime: DesktopReadRuntime = {};
+    const dbPath = desktopPeDbPath(hostOwnership);
+    const sseQueue = await settle(Queue.unbounded<string>());
+    await settle(
+      Queue.offer(
+        sseQueue,
+        JSON.stringify({
+          incarnationId: DOC_FENCE.incarnationId,
+          seq: 0,
           documents: [
             {
-              sessionId: "sess-1",
-              act: DOC_ACT,
-              title: "Hydronic",
+              openId: DOC_FENCE.openId,
+              key: DOC_KEY,
+              source: DOC_KEY,
+              fence: DOC_FENCE,
+              title: "Snowdon.rvt",
+              path: "/models/Snowdon.rvt",
+              isActive: true,
               isFamilyDocument: false,
+              changeRevision: 1,
+              projectHome: null,
             },
           ],
-          complete: true,
         }),
-      } as unknown as RevitFleet["Service"];
-      const executor = gatewayExecutor(
-        "scripting.execute",
-        fleet,
-        () => Effect.void,
-        undefined as never,
-      );
-      const runFor = async (identity: RequestIdentityValue) => {
-        const { step, calls } = makeStepRunner(() => ({
-          status: "Succeeded",
-          output: "",
-          diagnostics: [],
-          revitVersion: "2026",
-          targetFramework: "net8.0-windows",
-          executionId: "exec-1",
-        }));
-        const stubReads = Layer.mergeAll(
-          FeedDepsNoopLayer,
-          Layer.succeed(RequestIdentity, identity),
-          Layer.succeed(RevitRead, {} as RevitRead["Service"]),
-          Layer.succeed(WorkRead, {} as WorkRead["Service"]),
-          Layer.succeed(HomeRead, {} as HomeRead["Service"]),
-        );
-        const ctx: BindContext = {
-          by: identity as Writer,
-          requestId: "act-script-1",
-          admissionId: "act-script-1",
-          target: { kind: "document", ...DOC_ACT, session: "sess-1" },
-          incarnation: "inc-1",
-          readReceipts: () => Effect.succeed([]),
-        };
-        const bound = await settle(
-          executor
-            .bind({ workspaceKey: "hydronic", sourcePath: "pages/sizing/Heal.cs" }, ctx)
-            .pipe(Effect.provide(stubReads)),
-        );
-        await settle(executor.run(bound.prepared, step));
-        return calls[0]!.body as Record<string, unknown>;
-      };
+      ),
+    );
 
-      const humanBody = await runFor({
-        requestId: "req-human",
-        caller: { kind: "human", via: "local" },
-        readOnly: false,
-      });
-      expect(humanBody.suppressDialogs).toBe(false);
-      expect(humanBody.podDirectory).toBe(join(pods, "hydronic"));
-      expect(humanBody).not.toHaveProperty("caller");
-      expect(humanBody).not.toHaveProperty("holdOrigin");
+    const sessionRef: RevitSessionRef = {
+      sessionId: SESSION_ID,
+      process: { id: process.pid, startUtcUnixMs: 1_700_000_000_000, instanceId: "inst-opscript" },
+      year: 2026,
+      sdkSessionId: "sdk-opscript",
+      buildStamp: "opscript-test",
+      selector: {
+        lane: "dev",
+        serviceName: "opscript-test",
+        sourceRoot: null,
+        installedRoot: null,
+      },
+    };
 
-      const peaBody = await runFor({
-        requestId: "req-pea",
-        caller: {
-          kind: "pea",
-          context: "ctx-1",
-          thread: "thread-1",
-          run: { thread: "thread-1", turn: "turn-1" },
+    let probeMatches = false;
+    let mutateProbePodOnProbe = false;
+    let dropProbeResponse = false;
+    const settledProbes = new Map<string, Record<string, unknown>>();
+    const dispatched: Array<{ key: string; requestId: string; body: Record<string, unknown> }> = [];
+
+    const transportLayer = Layer.succeed(
+      RevitTransport,
+      RevitTransport.of({
+        roster: Stream.make({ sessions: [sessionRef], complete: true }).pipe(
+          Stream.concat(Stream.never),
+        ),
+        events: () => Stream.fromQueue(sseQueue),
+        exchange: (_sessionId: string, request: WireRequest) => {
+          if (request.method === "GET" && request.path.startsWith("/op/")) {
+            if (dropProbeResponse) {
+              return Effect.succeed({ status: 503, body: new Uint8Array() });
+            }
+            const id = request.path.slice("/op/".length);
+            const settled = settledProbes.get(id);
+            return Effect.succeed(
+              settled
+                ? jsonReply(settled)
+                : jsonReply(
+                    {
+                      requestId: id,
+                      key: "revit.detail.elements",
+                      verdict: "refused",
+                      code: "UnknownRequest",
+                      message: "Unknown request",
+                    },
+                    404,
+                  ),
+            );
+          }
+          const raw = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
+          const opKey = String(raw.key ?? raw.operationKey ?? "");
+          const requestId = String(raw.requestId ?? randomUUID());
+          const opBody = ((raw.body ?? raw.request) as Record<string, unknown> | undefined) ?? {};
+          if (opKey !== "host.ops.catalog") {
+            dispatched.push({ key: opKey, requestId, body: opBody });
+          }
+          if (opKey === "host.ops.catalog") {
+            return Effect.succeed(
+              jsonReply({
+                requestId,
+                key: opKey,
+                verdict: "ok",
+                result: {
+                  hostContractVersion: HOST_CONTRACT_VERSION,
+                  keys: ["host.ops.catalog", "scripting.execute", "revit.detail.elements"],
+                },
+              }),
+            );
+          }
+          if (opKey === "revit.detail.elements") {
+            const replyPayload = {
+              requestId,
+              key: opKey,
+              verdict: "ok",
+              result: {
+                documentTitle: probeMatches ? "Snowdon.rvt" : "WrongModel.rvt",
+                entries: [
+                  {
+                    elementId: 42,
+                    elementUniqueId: probeMatches ? "uid-42" : "uid-wrong",
+                  },
+                ],
+              },
+            };
+            settledProbes.set(requestId, replyPayload);
+            if (dropProbeResponse) {
+              return Effect.succeed({ status: 503, body: new Uint8Array() });
+            }
+            if (mutateProbePodOnProbe) {
+              mutateProbePodOnProbe = false;
+              return Effect.promise(async () => {
+                await writeFile(
+                  join(podsRoot, "probe-pod", "src", "Run.cs"),
+                  'WriteLine("mutated-after-bind");\n',
+                );
+                return jsonReply(replyPayload);
+              });
+            }
+            return Effect.succeed(jsonReply(replyPayload));
+          }
+          if (opKey === "scripting.execute") {
+            return Effect.succeed(
+              jsonReply({
+                requestId,
+                key: opKey,
+                verdict: "ok",
+                result: {
+                  status: "Succeeded",
+                  output: "ok",
+                  diagnostics: [],
+                  revitVersion: "2026",
+                  targetFramework: "net8.0-windows",
+                  executionId: requestId,
+                  data: { rows: [{ elementId: 101, uniqueId: "pipe-1", before: 25, after: 32 }] },
+                },
+              }),
+            );
+          }
+          return Effect.succeed(jsonReply({ requestId, key: opKey, verdict: "ok", result: {} }));
         },
-        readOnly: false,
-      });
-      expect(peaBody.suppressDialogs).toBe(true);
-      expect(peaBody.podDirectory).toBe(join(pods, "hydronic"));
-      expect(peaBody).not.toHaveProperty("caller");
-      expect(peaBody).not.toHaveProperty("holdOrigin");
-    } finally {
-      await index.close();
+      }),
+    );
+
+    const coreLayer = desktopHostLayer(hostOwnership, {
+      readRuntime,
+      ports: {
+        authorityDb: { path: dbPath },
+        cacheDb: { path: join(stateDir, "cache.db") },
+        blobs: { rootDir: join(stateDir, "blobs") },
+        revitTransportLayer: transportLayer,
+        principalVerifier: { port: () => port },
+      },
+    });
+    const { routes, services } = makePeAppLayer(
+      {
+        config: hostOwnership,
+        coreLayer,
+        readRuntime,
+        capabilities: { ...toDesktopCapabilities(hostOwnership), revit: true },
+        lifecycle: { handle },
+        webRoot: isolatedRoot,
+      },
+      () => port,
+    );
+    const fullServices = services.pipe(
+      Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
+    );
+    const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
+    const serviceLayer = Layer.succeedContext(serviceContext);
+    const httpEffect = await settle(
+      HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(Scope.provide(scope)),
+    );
+    const handler = await settle(
+      NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
+    );
+    server.on("request", (req, res) => handler(req, res));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const addr = server.address();
+    port = addr && typeof addr !== "string" ? addr.port : 0;
+
+    const claimed = await serviceCredentials.claimServiceHost(productRoot(baseOwnership), {
+      name: hostOwnership.serviceName,
+      port,
+      version: "0.0.0-test",
+      lane: hostOwnership.lane,
+      sourceRoot: hostOwnership.sourceRoot ?? undefined,
+      executablePath: process.execPath,
+      shutdown: hostProcessIdentity.shutdownPath,
+      health: hostProcessIdentity.healthPath,
+      policy: { evicts: [] },
+    });
+    if (!claimed.claimed) throw new Error("Failed to claim test service host");
+    Deferred.doneUnsafe(handle, Effect.succeed(claimed.handle));
+
+    const fleet = Context.get(serviceContext, RevitFleet);
+    const journal = Context.get(serviceContext, ActionJournal);
+    const runs = Context.get(serviceContext, RunRegistry);
+    await settle(runs.open({ thread: "thread-opscript", turn: "turn-1" }, [], false));
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      const roster = await settle(fleet.roster);
+      if (roster.documents.some((d) => d.act.key === DOC_KEY)) break;
+      await new Promise((r) => setTimeout(r, 20));
     }
-  });
+
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const humanCtx = mintContext({ kind: "human", via: "local" });
+    const peaCtx = mintContext({
+      kind: "pea",
+      context: "ctx-opscript",
+      thread: "thread-opscript",
+      run: { thread: "thread-opscript", turn: "turn-1" },
+    });
+
+    const postAction = async (
+      ctxToken: ReturnType<typeof mintContext>,
+      id: string,
+      input: Record<string, unknown>,
+      fence = DOC_FENCE,
+    ) =>
+      rawHttp(`${baseUrl}/actions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: reveal(ctxToken),
+        },
+        body: JSON.stringify({
+          id,
+          key: "scripting.execute",
+          target: { kind: "document", key: DOC_KEY, fence },
+          input,
+        }),
+      });
+
+    try {
+      // 1. Human caller running shipped Hydronic Pod via workspaceKey -> 1 dispatch with
+      //    suppressDialogs: false, exact captured podDirectory, and zero legacy stamps.
+      const humanId = randomUUID();
+      const humanRes = await postAction(humanCtx, humanId, {
+        workspaceKey: "hydronic",
+        sourcePath: "pages/sizing/Heal.cs",
+      });
+      expect(humanRes.status, humanRes.text).toBe(202);
+      const humanReceipt = await settle(journal.wait(humanId));
+      expect(humanReceipt.state).toBe("succeeded");
+      expect(dispatched).toHaveLength(1);
+      expect(dispatched[0]!.key).toBe("scripting.execute");
+      expect(dispatched[0]!.body.suppressDialogs).toBe(false);
+      expect(dispatched[0]!.body.podDirectory).toBe(join(podsRoot, "hydronic"));
+      expect(dispatched[0]!.body).not.toHaveProperty("caller");
+      expect(dispatched[0]!.body).not.toHaveProperty("holdOrigin");
+      expect(dispatched[0]!.body).not.toHaveProperty("permissionMode");
+
+      // 2. Same actionId + same intent replays persisted pe.db receipt with 0 new dispatches;
+      //    same actionId + different input refuses 409 action.id-reused.
+      const replayRes = await postAction(humanCtx, humanId, {
+        workspaceKey: "hydronic",
+        sourcePath: "pages/sizing/Heal.cs",
+      });
+      expect([200, 202], replayRes.text).toContain(replayRes.status);
+      expect(dispatched).toHaveLength(1);
+
+      const reuseRes = await postAction(humanCtx, humanId, {
+        workspaceKey: "hydronic",
+        sourcePath: "pages/sizing/Heal.cs",
+        rollback: true,
+      });
+      expect(reuseRes.status, reuseRes.text).toBe(409);
+      expect(reuseRes.text).toContain("action.id-reused");
+      expect(dispatched).toHaveLength(1);
+
+      // 3. Pea caller gets suppressDialogs: true (even if input tries suppressDialogs: false) and the same captured podDirectory.
+      const peaId = randomUUID();
+      const peaRes = await postAction(peaCtx, peaId, {
+        workspaceKey: "hydronic",
+        sourcePath: "pages/sizing/Heal.cs",
+        suppressDialogs: false,
+      });
+      expect(peaRes.status, peaRes.text).toBe(202);
+      const peaReceipt = await settle(journal.wait(peaId));
+      expect(peaReceipt.state).toBe("succeeded");
+      expect(dispatched).toHaveLength(2);
+      expect(dispatched[1]!.body.suppressDialogs).toBe(true);
+      expect(dispatched[1]!.body.podDirectory).toBe(join(podsRoot, "hydronic"));
+
+      // 4. Model probe mismatch refuses before scripting.execute; matching probe runs both with distinct step IDs.
+      probeMatches = false;
+      const wrongProbeId = randomUUID();
+      const wrongRes = await postAction(humanCtx, wrongProbeId, {
+        workspaceKey: "probe-pod",
+        sourcePath: "src/Run.cs",
+      });
+      expect(wrongRes.status, wrongRes.text).toBe(202);
+      const wrongReceipt = await settle(journal.wait(wrongProbeId));
+      expect(wrongReceipt.state).toBe("incomplete");
+      if (wrongReceipt.state === "incomplete") {
+        expect(wrongReceipt.status).toBe(409);
+        expect(wrongReceipt.error).toContain("this Pod is for Snowdon");
+      }
+      expect(dispatched.slice(2).map((d) => d.key)).toEqual(["revit.detail.elements"]);
+
+      probeMatches = true;
+      mutateProbePodOnProbe = true;
+      const rightProbeId = randomUUID();
+      const rightRes = await postAction(humanCtx, rightProbeId, {
+        workspaceKey: "probe-pod",
+        sourcePath: "src/Run.cs",
+      });
+      expect(rightRes.status, rightRes.text).toBe(202);
+      const rightReceipt = await settle(journal.wait(rightProbeId));
+      expect(rightReceipt.state).toBe("succeeded");
+      const probePair = dispatched.slice(3);
+      expect(probePair.map((d) => d.key)).toEqual(["revit.detail.elements", "scripting.execute"]);
+      expect(probePair[0]!.requestId).not.toBe(probePair[1]!.requestId);
+      expect(probePair[1]!.body.podDirectory).toBe(join(podsRoot, "probe-pod"));
+      // Cut 3 proof: mutating src/Run.cs on disk between bind and execution STILL dispatches the original sealed bytes!
+      const dispatchedFiles = (
+        probePair[1]!.body.sourceBundle as { files: Array<{ path: string; bytesBase64: string }> }
+      ).files;
+      const dispatchedRunCs = dispatchedFiles.find((f) => f.path === "src/Run.cs");
+      expect(Buffer.from(dispatchedRunCs!.bytesBase64, "base64").toString("utf8")).toBe(
+        "public sealed class Run : PeScriptContainer { public override void Execute() => Result(new { ok = true }); }\n",
+      );
+
+      // 4b. Cut 3 proof: inline rollback (no sourcePath / no sourceBundle) dispatches rollback: true cleanly.
+      const beforeInlineRollback = dispatched.length;
+      const inlineRollbackId = randomUUID();
+      const inlineRes = await postAction(humanCtx, inlineRollbackId, {
+        scriptContent: 'WriteLine("inline-preview");',
+        rollback: true,
+      });
+      expect(inlineRes.status, inlineRes.text).toBe(202);
+      const inlineReceipt = await settle(journal.wait(inlineRollbackId));
+      expect(inlineReceipt.state).toBe("succeeded");
+      expect(dispatched.slice(beforeInlineRollback)).toHaveLength(1);
+      expect(dispatched[beforeInlineRollback]!.key).toBe("scripting.execute");
+      expect(dispatched[beforeInlineRollback]!.body.rollback).toBe(true);
+      expect(dispatched[beforeInlineRollback]!.body).not.toHaveProperty("sourceBundle");
+
+      // 4c. Cut 3 proof: lost probe response settles via recovery without blind scripting.execute rerun!
+      dropProbeResponse = true;
+      const beforeLostProbe = dispatched.length;
+      const lostProbeId = randomUUID();
+      const lostRes = await postAction(humanCtx, lostProbeId, {
+        workspaceKey: "probe-pod",
+        sourcePath: "src/Run.cs",
+      });
+      expect(lostRes.status, lostRes.text).toBe(202);
+      const unknownReceipt = await settle(journal.wait(lostProbeId));
+      expect(unknownReceipt.state, JSON.stringify(unknownReceipt)).toBe("unknown");
+      expect(dispatched.slice(beforeLostProbe).map((d) => d.key)).toEqual([
+        "revit.detail.elements",
+      ]);
+      dropProbeResponse = false;
+      await settle(journal.reconcile(SESSION_ID));
+      const recoveredLost = await settle(journal.wait(lostProbeId));
+      expect(recoveredLost.state).toBe("incomplete");
+      expect(recoveredLost.steps).toHaveLength(1);
+      expect(recoveredLost.steps[0]?.state).toBe("succeeded");
+      expect(dispatched.slice(beforeLostProbe).map((d) => d.key)).toEqual([
+        "revit.detail.elements",
+      ]);
+
+      // 5. Changed opening fence (stale openId) refuses before any RevitTransport dispatch.
+      const beforeStale = dispatched.length;
+      const staleRes = await postAction(
+        humanCtx,
+        randomUUID(),
+        { workspaceKey: "hydronic", sourcePath: "pages/sizing/Heal.cs" },
+        { ...DOC_FENCE, openId: "open-stale-999" },
+      );
+      expect(staleRes.status, staleRes.text).toBe(409);
+      expect(dispatched).toHaveLength(beforeStale);
+    } finally {
+      retireContext(humanCtx);
+      retireContext(peaCtx);
+      await claimed.handle.release();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+      await settle(Scope.close(scope, Exit.void));
+      closeSharedPeDb(dbPath);
+    }
+  }, 60_000);
 });

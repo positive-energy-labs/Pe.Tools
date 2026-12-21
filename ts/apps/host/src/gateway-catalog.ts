@@ -184,23 +184,6 @@ export function admitAnonymousCall(caller: Caller, key: string): void {
     );
 }
 
-/**
- * A script whose requested mode is ReadOnly (the contract default). Revit rolls back its changes to
- * the target document and the native sibling fence rolls back a commit on any other open document,
- * so the target needs no write authority. It is a read for a human, and for Pea or a Page that
- * names its target (ADR 0062). NoTransaction and WriteTransaction are always writes.
- */
-export const readsOnly = (key: string, input: unknown): boolean => {
-  if (key !== "scripting.execute") return false;
-  const run = (input ?? {}) as { permissionMode?: unknown; sourcePath?: unknown };
-  // A Pod entrypoint run that names no mode takes the mode pod.json declares (native
-  // `PodManifest.ModeFor`), which may write, so it is a read only when it says ReadOnly. Inline
-  // source defaults to ReadOnly.
-  return run.sourcePath == null
-    ? (run.permissionMode ?? "ReadOnly") === "ReadOnly"
-    : run.permissionMode === "ReadOnly";
-};
-
 /** Only authenticated human and Pea invocations author shared Work. */
 export const workActorOf = (caller: Caller) => {
   const actor = shellTimelineActor(caller);
@@ -228,32 +211,12 @@ export function requireHuman(caller: Caller, door: string, what: string) {
       );
 }
 
-/** Who may run a ReadOnly script on `target` without write authority. A Page reads as Pea does. */
-export const consentedRead = (
-  caller: Caller,
-  key: string,
-  input: unknown,
-  target?: { readonly key: string },
-): boolean =>
-  // TODO(readonly-script-isolation): docs/features/routes/LEDGER.md#s7-d090a2a7d4 User ruling
-  // 2026-10-29: Pea ReadOnly scripts must run without approval; do not restore blanket approval.
-  readsOnly(key, input) &&
-  (caller.kind === "human" ||
-    ((caller.kind === "pea" || caller.kind === "page" || pairedDevice(caller)) && !!target));
-
-/** Admit a script action on `target`, returning its document footprint (empty for ReadOnly reads). */
+/** Admit a script action on `target`, returning its document footprint. */
 export function admitScript(
   caller: Caller,
   target: { readonly key: DocumentKey; readonly fence?: DocumentActTarget["fence"] },
   door: string,
-  readOnly: boolean,
 ): Footprint {
-  const readConsent =
-    caller.kind === "human" ||
-    caller.kind === "pea" ||
-    caller.kind === "page" ||
-    pairedDevice(caller);
-  if (readOnly && readConsent) return [];
   if (caller.kind === "anonymous")
     throw refuse("context.missing", 401, `Refused at ${door}: no caller context.`);
   if (caller.kind === "service" || (caller.kind === "external-mcp" && !pairedDevice(caller)))

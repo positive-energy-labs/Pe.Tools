@@ -1,5 +1,6 @@
 export {
   PeaCliCommands,
+  assertKnownCliOptions,
   peDo,
   peFind,
   peRead,

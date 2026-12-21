@@ -144,7 +144,6 @@ export const contributionSourceSchema = z.strictObject({
   path: packageMemberPathSchema,
   sha256: packageMemberSchema.shape.sha256,
 });
-export const scriptModeSchema = z.enum(["ReadOnly", "WriteTransaction", "NoTransaction"]);
 const contributionProjectionSchema = z
   .strictObject({
     key: contributionKeySchema,
@@ -154,8 +153,6 @@ const contributionProjectionSchema = z
     projection: capabilityProjectionSchema.optional(),
     /** The optional icon declared on a script entrypoint in pod.json. */
     icon: packageMemberPathSchema.optional(),
-    /** A script's declared mode. `ReadOnly` makes its row a read; absent, the caller chooses. */
-    mode: scriptModeSchema.optional(),
   })
   .refine(({ key, sourcePath }) => {
     const reference = parseContributionKey(key);

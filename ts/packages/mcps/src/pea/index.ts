@@ -6,7 +6,7 @@ import { diagram } from "../shared/diagram.ts";
 import { revitDocsFetch, revitDocsSearch } from "../shared/revit-docs.ts";
 import { peDo, peFeedback, peFind, pePageAppend, peRead } from "./capability-tools.ts";
 export { peDo, peFind, peRead } from "./capability-tools.ts";
-export { PeaCliCommands } from "./PeaCliCommands.ts";
+export { PeaCliCommands, assertKnownCliOptions } from "./PeaCliCommands.ts";
 
 const captureView = createCaptureViewTool(async (host, documentKey, session) => {
   return new HostRpcCaller({

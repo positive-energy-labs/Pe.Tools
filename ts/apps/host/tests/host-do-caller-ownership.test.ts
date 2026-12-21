@@ -36,6 +36,7 @@ import {
   type CapabilityActOutcome,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
+import { execFile as execFileCb } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
@@ -55,8 +56,9 @@ import {
   type ServerResponse,
 } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
 
 import { reveal } from "@pe/host-contracts/credential-read";
 
@@ -557,7 +559,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           target: { kind: "document", key: DOC_KEY },
           input: {
             scriptContent: 'WriteLine("no-enrichment");',
-            permissionMode: "WriteTransaction",
           },
         }),
       });
@@ -703,7 +704,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           headers: pageHeaders,
           body: JSON.stringify({
             key: "scripting.execute",
-            request: { scriptContent: 'WriteLine("nope");', permissionMode: "WriteTransaction" },
+            request: { scriptContent: 'WriteLine("nope");' },
             expectedDocument: { key: DOC_KEY, fence: host.currentFence() },
           }),
         },
@@ -728,7 +729,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const doRes = await mcp.callTool("pe_do", {
         key: "op:scripting.execute",
         documentKey: DOC_KEY,
-        input: { scriptContent: 'WriteLine("p107");', permissionMode: "WriteTransaction" },
+        input: { scriptContent: 'WriteLine("p107");' },
       });
       expect(doRes.isError).toBe(true);
       expect(doRes.text).toMatch(/read-only|auth\.read-only|403/i);
@@ -790,9 +791,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           JSON.stringify({
             id: "stop-pod",
             title: "Stop Pod",
-            entrypoints: [
-              { sourcePath: "src/Mutate.cs", name: "Mutate", mode: "WriteTransaction" },
-            ],
+            entrypoints: [{ sourcePath: "src/Mutate.cs", name: "Mutate" }],
           }),
         );
         writeFileSync(join(podDir, "src", "Mutate.cs"), 'WriteLine("named-pod-script");\n');
@@ -856,7 +855,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const inFlightA = mcpA.callTool("pe_do", {
         key: "op:scripting.execute",
         documentKey: DOC_KEY,
-        input: { scriptContent: 'WriteLine("in-flight-op");', permissionMode: "WriteTransaction" },
+        input: { scriptContent: 'WriteLine("in-flight-op");' },
       });
       const reqIdA = await settle(Deferred.await(inFlightSeen));
       await settle(
@@ -873,7 +872,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const nextA = await mcpA.callTool("pe_do", {
         key: "op:scripting.execute",
         documentKey: DOC_KEY,
-        input: { scriptContent: 'WriteLine("after-stop-op");', permissionMode: "WriteTransaction" },
+        input: { scriptContent: 'WriteLine("after-stop-op");' },
       });
       expect(nextA.isError || nextA.parsed.ok === false).toBe(true);
       expect(scriptDispatches.length).toBe(beforeAfterStopA);
@@ -886,7 +885,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const inFlightB = mcpB.callTool("pe_do", {
         key: "script:@stop-pod/src/Mutate.cs",
         documentKey: DOC_KEY,
-        mode: "full",
       });
       const reqIdB = await settle(Deferred.await(inFlightSeen));
       await settle(
@@ -903,7 +901,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const nextB = await mcpB.callTool("pe_do", {
         key: "script:@stop-pod/src/Mutate.cs",
         documentKey: DOC_KEY,
-        mode: "full",
       });
       expect(nextB.isError || nextB.parsed.ok === false).toBe(true);
       expect(scriptDispatches.length).toBe(beforeAfterStopB);
@@ -938,7 +935,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
             actionId: callActionId,
             request: JSON.stringify({
               scriptContent: 'WriteLine("cli-call-retry");',
-              permissionMode: "WriteTransaction",
             }),
           },
         } as never);
@@ -971,7 +967,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
             actionId: callActionId,
             request: JSON.stringify({
               scriptContent: 'WriteLine("cli-call-retry");',
-              permissionMode: "WriteTransaction",
             }),
           },
         } as never);
@@ -1002,7 +997,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         actionId: scriptActionId,
       }).execute({
         scriptContent: 'WriteLine("cli-script-retry");',
-        permissionMode: "WriteTransaction",
       });
       const dispatchesAfterScript1 = dispatched.filter((d) => d.key === "scripting.execute").length;
       expect(dispatchesAfterScript1).toBe(2);
@@ -1017,7 +1011,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         actionId: scriptActionId,
       }).execute({
         scriptContent: 'WriteLine("cli-script-retry");',
-        permissionMode: "WriteTransaction",
       });
       expect(recoveredScriptResult).toEqual(firstScriptResult);
       expect(dispatched.filter((d) => d.key === "scripting.execute").length).toBe(
@@ -1038,7 +1031,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           id: resendId,
           key: "op:scripting.execute",
           target: { kind: "document", key: DOC_KEY },
-          input: { scriptContent: 'WriteLine("resend-once");', permissionMode: "WriteTransaction" },
+          input: { scriptContent: 'WriteLine("resend-once");' },
         }),
       });
       expect(resend1.status, resend1.text).toBe(200);
@@ -1057,7 +1050,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           id: resendId,
           key: "op:scripting.execute",
           target: { kind: "document", key: DOC_KEY },
-          input: { scriptContent: 'WriteLine("resend-once");', permissionMode: "WriteTransaction" },
+          input: { scriptContent: 'WriteLine("resend-once");' },
         }),
       });
       expect(resend2.status, resend2.text).toBe(200);
@@ -1077,7 +1070,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           target: { kind: "document", key: DOC_KEY },
           input: {
             scriptContent: 'WriteLine("future-resend");',
-            permissionMode: "WriteTransaction",
           },
         }),
       });
@@ -1103,7 +1095,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           target: { kind: "document", key: DOC_KEY },
           input: {
             scriptContent: 'WriteLine("cli-call-retry");',
-            permissionMode: "WriteTransaction",
           },
         }),
       });
@@ -1301,7 +1292,7 @@ process.exit(1);
         },
         body: JSON.stringify({
           key: "op:scripting.execute",
-          input: { scriptContent: 'WriteLine("no-target");', permissionMode: "WriteTransaction" },
+          input: { scriptContent: 'WriteLine("no-target");' },
         }),
       });
       expect(missingTargetRes.status).toBe(200);
@@ -1629,7 +1620,7 @@ process.exit(1);
       const outboxDir = join(stateTree(host.stateDir).state, host.serviceName, "do-outbox");
       const listOutboxFiles = () => (existsSync(outboxDir) ? readdirSync(outboxDir) : []);
 
-      // --- Path A: pea host call with named script:@... in FULL mode -> lost ack -> journal discard + doc reopen -> 2nd & 3rd retry ---
+      // --- Path A: pea host call with named script:@... -> lost ack -> journal discard + doc reopen -> 2nd & 3rd retry ---
       const namedId = randomUUID();
       await expect(
         new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 350 })
@@ -1638,7 +1629,6 @@ process.exit(1);
             values: {
               host: host.baseUrl,
               key: "script:@b1-01-named-pod/src/Fix.cs",
-              mode: "full",
               actionId: namedId,
               documentKey: DOC_KEY,
             },
@@ -1648,14 +1638,13 @@ process.exit(1);
           } as never),
       ).rejects.toThrow();
 
-      // Verify full typed Do record (preserving mode: "full") persisted in do-outbox!
+      // Verify full typed Do record persisted in do-outbox!
       const namedFiles = listOutboxFiles();
       expect(namedFiles.length).toBeGreaterThanOrEqual(1);
       const savedNamed = namedFiles
         .map((f) => JSON.parse(readFileSync(join(outboxDir, f), "utf8")) as Record<string, unknown>)
         .find((r) => r.actionId === namedId);
       expect(savedNamed).toBeTruthy();
-      expect((savedNamed?.request as { mode?: string; key?: string })?.mode).toBe("full");
       expect((savedNamed?.request as { key?: string })?.key).toBe(
         "script:@b1-01-named-pod/src/Fix.cs",
       );
@@ -1676,7 +1665,6 @@ process.exit(1);
             values: {
               host: host.baseUrl,
               key: "script:@b1-01-named-pod/src/Fix.cs",
-              mode: "full",
               actionId: namedId,
               documentKey: DOC_KEY,
             },
@@ -1708,7 +1696,6 @@ process.exit(1);
               documentKey: DOC_KEY,
               workspace: "default",
               scriptContent: 'WriteLine("lost-ack-legacy-script");',
-              permissionMode: "WriteTransaction",
               json: false,
               stdin: false,
             },
@@ -1740,7 +1727,6 @@ process.exit(1);
               documentKey: DOC_KEY,
               workspace: "default",
               scriptContent: 'WriteLine("lost-ack-legacy-script");',
-              permissionMode: "WriteTransaction",
               json: true,
               stdin: false,
             },
@@ -1910,7 +1896,6 @@ process.exit(1);
         actionId: foreignActionId,
         key: "script:@b1-02-foreign-pod/src/Run.cs",
         documentKey: DOC_KEY,
-        mode: "full",
       });
       expect(runA.isError, runA.text).toBe(false);
 
@@ -1924,7 +1909,6 @@ process.exit(1);
         actionId: foreignActionId,
         key: "script:@b1-02-foreign-pod/src/Run.cs",
         documentKey: DOC_KEY,
-        mode: "full",
       });
       expect(retryB.isError, retryB.text).toBe(true);
       const refusalB = (retryB.parsed as { refusal?: { code?: string } }).refusal;
@@ -1938,7 +1922,6 @@ process.exit(1);
           id: foreignActionId,
           key: "script:@b1-02-foreign-pod/src/Run.cs",
           target: { kind: "document", key: DOC_KEY },
-          mode: "full",
         }),
       });
       expect(humanDirect.status).toBe(200);
@@ -1952,7 +1935,6 @@ process.exit(1);
         values: {
           host: host.baseUrl,
           key: "script:@b1-02-foreign-pod/src/Run.cs",
-          mode: "full",
           actionId: foreignActionId,
           documentKey: DOC_KEY,
         },
@@ -1971,7 +1953,6 @@ process.exit(1);
         actionId: foreignActionId,
         key: "script:@b1-02-foreign-pod/src/Run.cs",
         documentKey: DOC_KEY,
-        mode: "full",
       });
       expect(retryA.isError, retryA.text).toBe(false);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
@@ -2141,7 +2122,7 @@ process.exit(1);
           headers: docPageHeaders,
           body: JSON.stringify({
             key: "op:scripting.execute",
-            input: { scriptContent: 'WriteLine("no-fence");', permissionMode: "WriteTransaction" },
+            input: { scriptContent: 'WriteLine("no-fence");' },
           }),
         },
       );
@@ -2161,7 +2142,6 @@ process.exit(1);
             },
             input: {
               scriptContent: 'WriteLine("stale-fence");',
-              permissionMode: "WriteTransaction",
             },
           }),
         },
@@ -2297,7 +2277,6 @@ process.exit(1);
               documentKey: DOC_KEY,
               workspace: "default",
               file: tmpScriptFile,
-              permissionMode: "WriteTransaction",
               json: false,
               stdin: false,
             },
@@ -2321,7 +2300,6 @@ process.exit(1);
             documentKey: DOC_KEY,
             workspace: "default",
             file: tmpScriptFile,
-            permissionMode: "WriteTransaction",
             json: false,
             stdin: false,
           },
@@ -2353,7 +2331,6 @@ process.exit(1);
             documentKey: DOC_KEY,
             workspace: "default",
             file: tmpScriptFile,
-            permissionMode: "WriteTransaction",
             json: true,
             stdin: false,
           },
@@ -2381,7 +2358,6 @@ process.exit(1);
           documentKey: DOC_KEY,
           request: JSON.stringify({
             scriptContent: 'WriteLine("legacy-call-ok");',
-            permissionMode: "WriteTransaction",
           }),
         },
         explicit: {},
@@ -2420,7 +2396,7 @@ process.exit(1);
           id: randomUUID(),
           key: "op:scripting.execute",
           target: { kind: "document", key: DOC_KEY, fence: oldFence },
-          input: { scriptContent: 'WriteLine("stale");', permissionMode: "WriteTransaction" },
+          input: { scriptContent: 'WriteLine("stale");' },
         }),
       });
       expect(staleFresh.status, staleFresh.text).toBe(200);
@@ -2600,7 +2576,6 @@ process.exit(1);
           documentKey: DOC_KEY,
           input: {
             scriptContent: 'WriteLine("b1-07-standalone");',
-            permissionMode: "WriteTransaction",
           },
           timeoutSeconds: 5,
         } as never,
@@ -2634,7 +2609,6 @@ process.exit(1);
           documentKey: DOC_KEY,
           input: {
             scriptContent: 'WriteLine("b1-07-standalone");',
-            permissionMode: "WriteTransaction",
           },
           timeoutSeconds: 5,
         } as never,
@@ -2702,7 +2676,6 @@ process.exit(1);
       const addedSessId = randomUUID();
       const addedSessInput = {
         scriptContent: 'WriteLine("legacy-added-sess");',
-        permissionMode: "WriteTransaction",
       };
       insertLegacy(
         addedSessId,
@@ -2746,7 +2719,7 @@ process.exit(1);
       });
       expect(omittedReplay.kind).toBe("executed");
 
-      // 3. Legacy named-script row with sealed sourceBundle + input:{foo:1} + WriteTransaction:
+      // 3. Legacy named-script row with sealed sourceBundle + input:{foo:1} (no mode):
       const namedFullId = randomUUID();
       const sealedBundle = {
         files: [
@@ -2770,7 +2743,6 @@ process.exit(1);
       const namedStoredInput = {
         sourcePath: "src/Run.cs",
         sourceBundle: sealedBundle,
-        permissionMode: "WriteTransaction",
         input: { foo: 1 },
       };
       insertLegacy(
@@ -2787,11 +2759,10 @@ process.exit(1);
         ),
         { status: "Succeeded", executionId: "leg-named", revitVersion: "2026", output: "ok-named" },
       );
-      // Matching mode:"full" + input:{foo:1} recovers!
+      // Matching input:{foo:1} recovers!
       const okNamed = await postDo({
         id: namedFullId,
         key: "script:@leg-pod/src/Run.cs",
-        mode: "full",
         target: { kind: "document", key: DOC_KEY },
         input: { input: { foo: 1 } },
       });
@@ -2800,7 +2771,6 @@ process.exit(1);
       const badInput = await postDo({
         id: namedFullId,
         key: "script:@leg-pod/src/Run.cs",
-        mode: "full",
         target: { kind: "document", key: DOC_KEY },
         input: { input: { foo: 2 } },
       });
@@ -2810,52 +2780,56 @@ process.exit(1);
       const missingInput = await postDo({
         id: namedFullId,
         key: "script:@leg-pod/src/Run.cs",
-        mode: "full",
         target: { kind: "document", key: DOC_KEY },
         input: {},
       });
       expect(missingInput.kind).toBe("refused");
       if (missingInput.kind === "refused") expect(missingInput.code).toBe("action.id-reused");
-      // Mismatched mode:"safe" against stored WriteTransaction MUST refuse action.id-reused!
-      const badModeSafe = await postDo({
+      // Mismatched rollback:true against stored non-rollback run MUST refuse action.id-reused!
+      const badRollbackAdded = await postDo({
         id: namedFullId,
         key: "script:@leg-pod/src/Run.cs",
-        mode: "safe",
         target: { kind: "document", key: DOC_KEY },
-        input: { input: { foo: 1 } },
+        input: { input: { foo: 1 }, rollback: true },
       });
-      expect(badModeSafe.kind).toBe("refused");
-      if (badModeSafe.kind === "refused") expect(badModeSafe.code).toBe("action.id-reused");
-      // Mismatched mode:"full" against stored ReadOnly MUST also refuse action.id-reused!
-      const namedSafeId = randomUUID();
-      const safeStoredInput = {
+      expect(badRollbackAdded.kind).toBe("refused");
+      if (badRollbackAdded.kind === "refused")
+        expect(badRollbackAdded.code).toBe("action.id-reused");
+      // Mismatched omitted rollback against stored rollback:true MUST also refuse action.id-reused!
+      const namedRollbackId = randomUUID();
+      const rollbackStoredInput = {
         sourcePath: "src/Run.cs",
         sourceBundle: sealedBundle,
-        permissionMode: "ReadOnly",
+        rollback: true,
       };
       insertLegacy(
-        namedSafeId,
+        namedRollbackId,
         "scripting.execute",
         { kind: "document", key: DOC_KEY, fence, session: SESSION_ID },
-        safeStoredInput,
+        rollbackStoredInput,
         sha256Hex(
           canonicalRouteInput({
             key: "scripting.execute",
             target: { kind: "document", key: DOC_KEY, fence },
-            input: safeStoredInput,
+            input: rollbackStoredInput,
           }),
         ),
-        { status: "Succeeded", executionId: "leg-safe", revitVersion: "2026", output: "ok-safe" },
+        {
+          status: "Succeeded",
+          executionId: "leg-rollback",
+          revitVersion: "2026",
+          output: "ok-rollback",
+        },
       );
-      const badModeFull = await postDo({
-        id: namedSafeId,
+      const badRollbackOmitted = await postDo({
+        id: namedRollbackId,
         key: "script:@leg-pod/src/Run.cs",
-        mode: "full",
         target: { kind: "document", key: DOC_KEY },
         input: {},
       });
-      expect(badModeFull.kind).toBe("refused");
-      if (badModeFull.kind === "refused") expect(badModeFull.code).toBe("action.id-reused");
+      expect(badRollbackOmitted.kind).toBe("refused");
+      if (badRollbackOmitted.kind === "refused")
+        expect(badRollbackOmitted.code).toBe("action.id-reused");
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
     } finally {
       retireContext(cliCtx);
@@ -2967,7 +2941,7 @@ process.exit(1);
           id: runningId,
           key: "op:scripting.execute",
           target: { kind: "document", key: DOC_KEY },
-          input: { scriptContent: 'WriteLine("slow");', permissionMode: "WriteTransaction" },
+          input: { scriptContent: 'WriteLine("slow");' },
         }),
       });
       await runningStarted;
@@ -3017,4 +2991,369 @@ process.exit(1);
       await host.close();
     }
   });
+
+  test("W1-SCRIPT-INTENT: real gunshi CLI parser and MCP refuse unsupported preview/mode flags and inputs with 0 dispatches while normal and rollback previews succeed", async () => {
+    const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
+    const peaBearer = "pea-w1-script-intent";
+    const mcpSessions = new Map([
+      [
+        peaBearer,
+        {
+          thread: "thr-w1-intent",
+          turn: "turn-w1-intent",
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "owner" as const,
+        },
+      ],
+    ]);
+    const host = await bootHost({
+      mcpSessions,
+      setupHomes: ({ userHome }) => {
+        const podDir = join(userHome, "Pods", "intent-pod");
+        mkdirSync(join(podDir, "src"), { recursive: true });
+        writeFileSync(
+          join(podDir, "pod.json"),
+          JSON.stringify({
+            id: "intent-pod",
+            title: "Intent Pod",
+            entrypoints: [{ sourcePath: "src/Run.cs", name: "Run" }],
+          }),
+        );
+        writeFileSync(join(podDir, "src", "Run.cs"), 'WriteLine("intent-pod-ok");\n');
+      },
+      exchange: defaultScriptExchange(dispatched),
+    });
+    const cliCtx = mintContext({ kind: "human", via: "cli" });
+    const prevHostCtx = process.env[HOST_CONTEXT_VARIABLE];
+    const prevRuntimeRoot = process.env.PE_HOST_RUNTIME_ROOT;
+    const isolatedOutbox = makeIsolatedTempDir(join(tmpdir(), "pe-w1-intent-outbox-"));
+    process.env[HOST_CONTEXT_VARIABLE] = reveal(cliCtx);
+    process.env.PE_HOST_RUNTIME_ROOT = isolatedOutbox;
+    const outboxDir = join(stateTree(isolatedOutbox).state, host.serviceName, "do-outbox");
+    const countOutbox = () => (existsSync(outboxDir) ? readdirSync(outboxDir).length : 0);
+    const tsRoot = resolve(import.meta.dirname, "../../..");
+    const jitiCliPath = join(tsRoot, "node_modules", "jiti", "lib", "jiti-cli.mjs");
+    const peaMainPath = join(tsRoot, "apps", "pea", "src", "main.ts");
+    const execFileAsync = promisify(execFileCb);
+    const runRealPeaCli = async (argv: string[]) => {
+      try {
+        const { stdout, stderr } = await execFileAsync(
+          process.execPath,
+          [jitiCliPath, peaMainPath, ...argv],
+          { env: process.env, timeout: 20_000 },
+        );
+        return { code: 0, stdout, stderr };
+      } catch (err) {
+        const e = err as { code?: number; stdout?: string; stderr?: string };
+        return {
+          code: typeof e.code === "number" ? e.code : 1,
+          stdout: e.stdout ?? "",
+          stderr: e.stderr ?? "",
+        };
+      }
+    };
+    try {
+      // 1. Real `pea` CLI (`ts/apps/pea/src/main.ts`) refuses unsupported preview/mode flags (space and = forms)
+      //    and boolean =value with exact parser error messages and 0 dispatches!
+      const badCases: Array<[string[], RegExp]> = [
+        [
+          [
+            "host",
+            "call",
+            "--host",
+            host.baseUrl,
+            "--key",
+            "op:scripting.execute",
+            "--document-key",
+            DOC_KEY,
+            "--request",
+            JSON.stringify({ scriptContent: 'WriteLine("no");' }),
+            "--mode",
+            "safe",
+          ],
+          /Unknown option '--mode' for 'host call'/,
+        ],
+        [
+          [
+            "host",
+            "call",
+            `--host=${host.baseUrl}`,
+            "--key=op:scripting.execute",
+            `--document-key=${DOC_KEY}`,
+            `--request=${JSON.stringify({ scriptContent: 'WriteLine("no");' })}`,
+            "--mode=safe",
+          ],
+          /Unknown option '--mode' for 'host call'/,
+        ],
+        [
+          [
+            "host",
+            "call",
+            "--host",
+            host.baseUrl,
+            "--key",
+            "script:@intent-pod/src/Run.cs",
+            "--document-key",
+            DOC_KEY,
+            "--request",
+            JSON.stringify({ mode: "safe" }),
+          ],
+          /unrecognized_keys[\s\S]*"mode"/,
+        ],
+        [
+          [
+            "script",
+            "execute",
+            "--host",
+            host.baseUrl,
+            "--document-key",
+            DOC_KEY,
+            "--script-content",
+            'WriteLine("no");',
+            "--permission-mode",
+            "ReadOnly",
+          ],
+          /Unknown option '--permission-mode' for 'script execute'/,
+        ],
+        [
+          [
+            "script",
+            "execute",
+            `--host=${host.baseUrl}`,
+            `--document-key=${DOC_KEY}`,
+            '--script-content=WriteLine("no");',
+            "--permission-mode=ReadOnly",
+          ],
+          /Unknown option '--permission-mode' for 'script execute'/,
+        ],
+        [
+          [
+            "script",
+            "execute",
+            "--host",
+            host.baseUrl,
+            "--document-key",
+            DOC_KEY,
+            "--script-content",
+            'WriteLine("no");',
+            "--rollback=false",
+          ],
+          /Boolean option '--rollback' does not accept an inline value \('=false'\)/,
+        ],
+      ];
+      for (const [argv, pattern] of badCases) {
+        const res = await runRealPeaCli(argv);
+        expect(res.code, `expected non-zero for ${argv.join(" ")}: ${res.stderr}`).not.toBe(0);
+        expect(res.stderr, `stderr for ${argv.join(" ")}`).toMatch(pattern);
+      }
+      // `--` terminator stops option checking so trailing tokens do not trigger Unknown option.
+      const termRes = await runRealPeaCli(["host", "call", "--", "--mode", "safe"]);
+      expect(termRes.code).not.toBe(0);
+      expect(termRes.stderr).toMatch(/Provide --key <operation\.key>\./);
+      expect(termRes.stderr).not.toMatch(/Unknown option/);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+      expect(countOutbox()).toBe(0);
+
+      // 2. Legitimate CLI parsing: --help works, --rollback --json dispatches rollback:true, and host call succeeds!
+      expect((await runRealPeaCli(["host", "call", "--help"])).code).toBe(0);
+      expect((await runRealPeaCli(["script", "execute", "--help"])).code).toBe(0);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+
+      const previewCli = await runRealPeaCli([
+        "script",
+        "execute",
+        "--host",
+        host.baseUrl,
+        "--document-key",
+        DOC_KEY,
+        "--script-content",
+        'WriteLine("cli-preview");',
+        "--rollback",
+        "--json",
+      ]);
+      expect(previewCli.code, previewCli.stderr).toBe(0);
+      expect(JSON.parse(previewCli.stdout.trim())).toMatchObject({ status: "Succeeded" });
+      const scriptCallsAfterPreview = dispatched.filter((d) => d.key === "scripting.execute");
+      expect(scriptCallsAfterPreview).toHaveLength(1);
+      expect((scriptCallsAfterPreview[0]!.body as Record<string, unknown>).rollback).toBe(true);
+
+      const callCli = await runRealPeaCli([
+        "host",
+        "call",
+        "--host",
+        host.baseUrl,
+        "--key",
+        "op:scripting.execute",
+        "--document-key",
+        DOC_KEY,
+        "--request",
+        JSON.stringify({ scriptContent: 'WriteLine("cli-call-ok");' }),
+      ]);
+      expect(callCli.code, callCli.stderr).toBe(0);
+      const callJsonStart = callCli.stdout.indexOf("{");
+      expect(callJsonStart, callCli.stdout).toBeGreaterThanOrEqual(0);
+      expect(
+        (JSON.parse(callCli.stdout.slice(callJsonStart).trim()) as CapabilityActOutcome).kind,
+      ).toBe("executed");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
+
+      // 3. MCP pe_find hint + pe_read refusal (R3) + pe_do strict named-script input validation + rollback preview!
+      await settle(host.runs.open({ thread: "thr-w1-intent", turn: "turn-w1-intent" }, [], false));
+      const mcp = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearer}` });
+      const findRes = await mcp.callTool("pe_find", {});
+      expect(findRes.isError, findRes.text).toBe(false);
+      const hint = String((findRes.parsed as { hint?: string }).hint ?? "");
+      expect(hint).toContain("Transact");
+      expect(hint).toContain("rollback: true");
+      expect(hint).toContain("Synchronize stays separate from Apply");
+      expect(hint).not.toContain("complete footprint");
+      expect(hint).not.toContain("come back held");
+      expect(peDo.description).toContain("Synchronize stays separate from Apply");
+      expect(peDo.description).not.toContain("result that says held");
+
+      const readScript = await mcp.callTool("pe_read", {
+        key: "script:@intent-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+      });
+      expect(readScript.isError || readScript.parsed.ok === false).toBe(true);
+
+      const badMcpInput = await mcp.callTool("pe_do", {
+        key: "script:@intent-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+        input: { mode: "safe" },
+      });
+      expect(badMcpInput.isError || badMcpInput.parsed.ok === false).toBe(true);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
+
+      const okMcpPreview = await mcp.callTool("pe_do", {
+        key: "script:@intent-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+        input: { rollback: true },
+      });
+      expect(okMcpPreview.isError, okMcpPreview.text).toBe(false);
+      const scriptCallsAfterMcp = dispatched.filter((d) => d.key === "scripting.execute");
+      expect(scriptCallsAfterMcp).toHaveLength(3);
+      expect((scriptCallsAfterMcp[2]!.body as Record<string, unknown>).rollback).toBe(true);
+
+      // 4. Raw HTTP POST /pe/do: named script:@... rejects top-level input.mode/permissionMode/non-bool rollback
+      //    BEFORE admission/dispatch, raw op:scripting.execute is already guarded by native.input, and nested
+      //    script arguments (input.input.mode) + rollback + timeoutSeconds + replay by original id all work!
+      const countDbCommands = () => {
+        const db = new DatabaseSync(host.dbPath, { readOnly: true });
+        try {
+          return (db.prepare("SELECT COUNT(*) AS n FROM command").get() as { n: number }).n;
+        } finally {
+          db.close();
+        }
+      };
+      const postRawDo = (body: Record<string, unknown>) =>
+        rawHttp(`${host.baseUrl}/pe/do`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [HOST_CONTEXT_HEADER]: reveal(cliCtx),
+          },
+          body: JSON.stringify(body),
+        });
+      const dispatchesBeforeRaw = dispatched.filter((d) => d.key === "scripting.execute").length;
+      const cmdsBeforeRaw = countDbCommands();
+      for (const badInput of [
+        { mode: "safe" },
+        { permissionMode: "ReadOnly" },
+        { rollback: "false" },
+      ]) {
+        const res = await postRawDo({
+          id: randomUUID(),
+          key: "script:@intent-pod/src/Run.cs",
+          target: { kind: "document", key: DOC_KEY },
+          input: badInput,
+        });
+        expect(res.status, `named script ${JSON.stringify(badInput)} -> ${res.text}`).toBe(400);
+      }
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw,
+      );
+      expect(countDbCommands()).toBe(cmdsBeforeRaw);
+
+      // Existing native schema guard on raw op:scripting.execute (no redundant control needed):
+      for (const badOpInput of [
+        { scriptContent: 'WriteLine("no");', permissionMode: "ReadOnly" },
+        { scriptContent: 'WriteLine("no");', mode: "safe" },
+      ]) {
+        const res = await postRawDo({
+          id: randomUUID(),
+          key: "op:scripting.execute",
+          target: { kind: "document", key: DOC_KEY },
+          input: badOpInput,
+        });
+        expect(res.status, res.text).toBe(200);
+        const outcome = JSON.parse(res.text) as CapabilityActOutcome;
+        expect(outcome.kind, res.text).toBe("refused");
+        if (outcome.kind === "refused") expect(outcome.code).toBe("native.input");
+      }
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw,
+      );
+
+      // Ordinary nested script args (input.input.mode/permissionMode) + rollback + timeoutSeconds succeed,
+      // and retry by original id recovers even after the Pod script file changes on disk!
+      const nestedId = randomUUID();
+      const nestedPayload = {
+        id: nestedId,
+        key: "script:@intent-pod/src/Run.cs",
+        target: { kind: "document", key: DOC_KEY },
+        input: {
+          input: { mode: "safe", permissionMode: "ReadOnly" },
+          rollback: true,
+          timeoutSeconds: 30,
+        },
+      };
+      const nestedRes = await postRawDo(nestedPayload);
+      expect(nestedRes.status, nestedRes.text).toBe(200);
+      expect((JSON.parse(nestedRes.text) as CapabilityActOutcome).kind).toBe("executed");
+      const callsAfterNested = dispatched.filter((d) => d.key === "scripting.execute");
+      expect(callsAfterNested).toHaveLength(dispatchesBeforeRaw + 1);
+      expect(callsAfterNested.at(-1)!.body).toMatchObject({
+        input: { mode: "safe", permissionMode: "ReadOnly" },
+        rollback: true,
+        timeoutSeconds: 30,
+      });
+
+      writeFileSync(
+        join(host.userHome, "Pods", "intent-pod", "src", "Run.cs"),
+        'WriteLine("changed-on-disk");\n',
+      );
+      const replayRes = await postRawDo(nestedPayload);
+      expect(replayRes.status, replayRes.text).toBe(200);
+      expect((JSON.parse(replayRes.text) as CapabilityActOutcome).kind).toBe("executed");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw + 1,
+      );
+
+      const reusedDiffRes = await postRawDo({
+        ...nestedPayload,
+        input: {
+          input: { mode: "different" },
+          rollback: true,
+          timeoutSeconds: 30,
+        },
+      });
+      expect(reusedDiffRes.status, reusedDiffRes.text).toBe(200);
+      const reusedOutcome = JSON.parse(reusedDiffRes.text) as CapabilityActOutcome;
+      expect(reusedOutcome.kind).toBe("refused");
+      if (reusedOutcome.kind === "refused") expect(reusedOutcome.code).toBe("action.id-reused");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw + 1,
+      );
+    } finally {
+      if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
+      else process.env[HOST_CONTEXT_VARIABLE] = prevHostCtx;
+      if (prevRuntimeRoot === undefined) delete process.env.PE_HOST_RUNTIME_ROOT;
+      else process.env.PE_HOST_RUNTIME_ROOT = prevRuntimeRoot;
+      retireContext(cliCtx);
+      rmSync(isolatedOutbox, { recursive: true, force: true });
+      await host.close();
+    }
+  }, 60_000);
 });

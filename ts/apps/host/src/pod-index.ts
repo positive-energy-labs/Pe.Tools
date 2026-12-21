@@ -4,7 +4,6 @@ import {
   message,
   packageIdSchema,
   packageMemberPathSchema,
-  scriptModeSchema,
   type CapabilityIcon,
 } from "@pe/host-contracts/agent";
 import type { MemberIssue } from "./local-ops.ts";
@@ -46,15 +45,12 @@ type ContributionKind = z.infer<typeof contributionKindSchema>;
 
 export type PageNeeds = z.infer<typeof pageNeedsSchema>;
 
-export type ScriptMode = z.infer<typeof scriptModeSchema>;
-
 type PluginStatus = { id: string; status: "active" | "disabled" | "error"; error?: string };
 
 type Entrypoint = {
   sourcePath: string;
   name: string | null;
   description: string | null;
-  mode: ScriptMode | null;
   icon?: string;
 };
 export type PackageMember = {
@@ -70,7 +66,6 @@ export type PackageContribution = {
   key: string;
   name: string;
   description: string | null;
-  mode?: ScriptMode;
   icon?: string;
 };
 export type AdmittedPackage = {
@@ -117,7 +112,7 @@ const FATAL = new Set(["PackageMemberInvalid", "DuplicatePodId"]);
 const DEBRIS = new Set(
   ".state output bin obj node_modules .git .vs .idea .cache cache dist .artifacts".split(" "),
 );
-const ENTRYPOINT_KEYS = new Set(["sourcePath", "name", "description", "mode", "icon"]);
+const ENTRYPOINT_KEYS = new Set(["sourcePath", "name", "description", "icon"]);
 
 export class PackageDiscoveryExceeded extends Error {
   readonly code = "pod.discovery.exceeded";
@@ -352,9 +347,6 @@ function parseEntrypoints(
         out.some((i) => i.sourcePath.toLowerCase() === path.toLowerCase())
       )
         throw Error("Invalid or duplicate script sourcePath");
-      const mode = scriptModeSchema.nullish().safeParse(e.mode);
-      if (!mode.success)
-        throw Error(`${path}: mode must be ReadOnly, WriteTransaction or NoTransaction`);
       const icon = e.icon === undefined ? undefined : packageMemberPathSchema.parse(e.icon);
       if (icon !== undefined && (!imageMediaType(icon) || !members.some((m) => m.path === icon)))
         throw Error(`${path}: icon '${icon}' must be an admitted image member`);
@@ -362,7 +354,6 @@ function parseEntrypoints(
         sourcePath: path,
         name: typeof e.name === "string" ? e.name : null,
         description: typeof e.description === "string" ? e.description : null,
-        mode: mode.data ?? null,
         ...(icon === undefined ? {} : { icon }),
       });
       if (!members.some((m) => m.path === path))
@@ -403,7 +394,6 @@ async function readPackageDirectory(
           key: contributionKey({ kind, packageId: value.id, path }),
           name: e?.name ?? path.split("/").at(-1)!,
           description: e?.description ?? null,
-          ...(e?.mode ? { mode: e.mode } : {}),
           ...(e?.icon ? { icon: e.icon } : {}),
         },
       ];
