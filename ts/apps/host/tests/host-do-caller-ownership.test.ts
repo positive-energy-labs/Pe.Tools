@@ -1357,10 +1357,30 @@ process.exit(1);
         };
         const docPayload = { key: DOC_KEY, fence: host.currentFence() };
 
+        // Reject missing or invalid `unsaved` on `instances.restart` BEFORE SQLite allocation or SDK dispatch!
+        for (const bad of [
+          { label: "instances.restart missing unsaved", input: { session: sessionPayload } },
+          {
+            label: "instances.restart invalid unsaved",
+            input: { session: sessionPayload, unsaved: "drop" },
+          },
+        ]) {
+          const badRes = await mcp.callTool("pe_do", {
+            key: "op:instances.restart",
+            target: { id: SDK_SESSION_ID },
+            input: bad.input,
+          });
+          expect(badRes.isError, `${bad.label}: ${badRes.text}`).toBe(true);
+        }
+        expect(countRows()).toEqual(beforeCounts);
+        expect(readSdkCalls()).toHaveLength(0);
+        expect(readSelectionDocListCalls()).toBe(0);
+
         const cases: ReadonlyArray<{
           label: string;
           args: Record<string, unknown>;
           expectArgv: readonly string[];
+          expectUnsaved?: "keep" | "discard";
           forbidArgv?: readonly string[];
           expectedDocListTotal: number;
         }> = [
@@ -1424,11 +1444,10 @@ process.exit(1);
               SDK_SESSION_ID,
               "--doc",
               "open-b1-1",
-              "--unsaved",
-              "discard",
               "--expect-session",
               receiptPath,
             ],
+            expectUnsaved: "discard",
             expectedDocListTotal: 3,
           },
           {
@@ -1443,11 +1462,10 @@ process.exit(1);
               "stop",
               "--id",
               SDK_SESSION_ID,
-              "--unsaved",
-              "discard",
               "--expect-session",
               receiptPath,
             ],
+            expectUnsaved: "discard",
             expectedDocListTotal: 3,
           },
           {
@@ -1462,19 +1480,18 @@ process.exit(1);
               "reset",
               "--id",
               SDK_SESSION_ID,
-              "--unsaved",
-              "discard",
               "--expect-session",
               receiptPath,
             ],
+            expectUnsaved: "discard",
             expectedDocListTotal: 3,
           },
           {
-            label: "instances.restart",
+            label: "instances.restart unsaved keep",
             args: {
               key: "op:instances.restart",
               target: { id: SDK_SESSION_ID },
-              input: { session: sessionPayload },
+              input: { session: sessionPayload, unsaved: "keep" },
             },
             expectArgv: [
               "session",
@@ -1485,6 +1502,26 @@ process.exit(1);
               "--expect-session",
               receiptPath,
             ],
+            expectUnsaved: "keep",
+            expectedDocListTotal: 3,
+          },
+          {
+            label: "instances.restart unsaved discard",
+            args: {
+              key: "op:instances.restart",
+              target: { id: SDK_SESSION_ID },
+              input: { session: sessionPayload, unsaved: "discard" },
+            },
+            expectArgv: [
+              "session",
+              "hr",
+              "--id",
+              SDK_SESSION_ID,
+              "--restart",
+              "--expect-session",
+              receiptPath,
+            ],
+            expectUnsaved: "discard",
             expectedDocListTotal: 3,
           },
         ];
@@ -1499,6 +1536,13 @@ process.exit(1);
           const calls = readSdkCalls();
           expect(calls, c.label).toHaveLength(idx + 1);
           expect(calls[idx], c.label).toEqual(expect.arrayContaining([...c.expectArgv]));
+          if (c.expectUnsaved) {
+            const flagPositions = calls[idx]!.flatMap((token, i) =>
+              token === "--unsaved" ? [i] : [],
+            );
+            expect(flagPositions, c.label).toHaveLength(1);
+            expect(calls[idx]![flagPositions[0]! + 1], c.label).toBe(c.expectUnsaved);
+          }
           for (const forbidden of c.forbidArgv ?? []) {
             expect(calls[idx], c.label).not.toContain(forbidden);
           }

@@ -100,15 +100,15 @@ export const instancesActions = {
   },
   "instances.restart": {
     catalogEffect: "SessionWrite",
-    says: "Restart the explicitly supplied session incarnation, discarding unsaved changes and reopening its documents. Held for Pea, as the person's act, when a project document has unsaved changes.",
+    says: "Restart the explicitly supplied session incarnation, keeping (saving first and refusing unsaveable documents) or discarding unsaved changes as the caller chose, then reopening saved sources.",
     dirties: ["sdk"],
     needs: "session",
     effect: "command",
-    input: sessionInput,
+    input: sessionInput.extend({ unsaved }),
   },
   "instances.stop": {
     catalogEffect: "SessionWrite",
-    says: "Stop the explicitly supplied session incarnation, keeping or discarding unsaved changes as the caller chose. Held for Pea, as the person's act, when a project document has unsaved changes.",
+    says: "Stop the explicitly supplied session incarnation, keeping or discarding unsaved changes as the caller chose.",
     dirties: ["sdk"],
     needs: "session",
     effect: "command",
@@ -116,7 +116,7 @@ export const instancesActions = {
   },
   "instances.reset": {
     catalogEffect: "SessionWrite",
-    says: "Recover a stuck session incarnation: dismiss its windows, cancel its operations, close its documents keeping or discarding unsaved work, and restart it if still blocked (or always, with restart). Held for Pea, as the person's act, when a project document has unsaved changes.",
+    says: "Recover a stuck session incarnation: dismiss its windows, cancel its operations, close its documents keeping or discarding unsaved work, and restart it if still blocked (or always, with restart).",
     dirties: ["sdk"],
     needs: "session",
     effect: "command",
@@ -136,7 +136,7 @@ export const instancesActions = {
   },
   "instances.save": {
     catalogEffect: "SessionWrite",
-    says: "Save the explicitly supplied document lifetime in place, by Save As to a new file (the open document then lives at that file and the old file keeps its last save), or by synchronizing with central, optionally returning its workshared ownership. For Pea, an in-place save or a synchronize of a project document is held as the person's act; a Save As to a new path and a family document are not. A Save As of an acquired document records the new file as that acquisition's artifact; cleanup keeps it.",
+    says: "Save the explicitly supplied document lifetime in place, by Save As to a new file (the open document then lives at that file and the old file keeps its last save), or by synchronizing with central, optionally returning its workshared ownership. A Save As of an acquired document records the new file as that acquisition's artifact; cleanup keeps it.",
     dirties: ["sdk"],
     needs: "document",
     effect: "command",
@@ -156,7 +156,7 @@ export const instancesActions = {
   },
   "instances.cleanup": {
     catalogEffect: "SessionWrite",
-    says: "Release one acquisition by its id: close its document (keep refuses while it holds changes no handover saved; discard drops them, and is held for Pea on a project document), stop the Revit it started once nothing else is open there, and remove its temporary copies. A handover's result, diff plan and baseline are kept.",
+    says: "Release one acquisition by its id: close its document (keep refuses while it holds changes no handover saved; discard drops them), stop the Revit it started once nothing else is open there, and remove its temporary copies. A handover's result, diff plan and baseline are kept.",
     dirties: ["sdk"],
     needs: "nothing",
     effect: "command",
@@ -164,7 +164,7 @@ export const instancesActions = {
   },
   "instances.close": {
     catalogEffect: "SessionWrite",
-    says: "Close the explicitly supplied document lifetime (its key and fence), keeping or discarding unsaved changes as the caller chose. Held for Pea, as the person's act, when a project document has unsaved changes.",
+    says: "Close the explicitly supplied document lifetime (its key and fence), keeping or discarding unsaved changes as the caller chose.",
     dirties: ["sdk"],
     needs: "document",
     effect: "command",

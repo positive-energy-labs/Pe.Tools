@@ -898,7 +898,7 @@ export function instancesExecutors(
             "instances.restart",
             step,
             p.target,
-            (s) => sessionHrArgv({ ...s, restart: true }),
+            (s) => sessionHrArgv({ ...s, restart: true, unsaved: p.input.unsaved }),
             p.stepId,
             undefined,
             { adoptStepId: p.adoptStepId },
