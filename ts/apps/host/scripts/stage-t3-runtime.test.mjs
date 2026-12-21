@@ -5,12 +5,15 @@ import { once } from "node:events";
 import {
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -274,8 +277,10 @@ if (import.meta.main) console.log(JSON.stringify([sibling, ...process.argv.slice
   ]);
   assert.equal(readFileSync(join(tree, "dist", "bin.mjs"), "utf8"), bin);
   rmSync(join(tree, "dist", "client", "index.html"));
+  rmSync(join(tree, "resource-monitor"), { recursive: true });
   launch();
   assert.equal(readFileSync(join(tree, "dist", "client", "index.html"), "utf8"), "client");
+  assert.ok(existsSync(join(tree, "resource-monitor", "t3-resource-monitor.exe")));
   assert.deepEqual(readdirSync(dirname(tree)).sort(), [sha256, sha256 + ".lock"]);
   rmSync(join(install, "bin", "t3", "runtime.tar.gz"));
   assert.deepEqual(JSON.parse(launch()), [
@@ -353,7 +358,8 @@ test(
     assert.deepEqual(await Promise.all(readers), Array(2).fill(join(old.tree, "dist")));
     const original = statSync(old.tree).ino;
     const legacy = join(old.cache, old.sha256);
-    cpSync(old.tree, legacy, { recursive: true });
+    // An old launcher can publish a second tree after the supervisor has selected managed/.
+    renameSync(extracted(dirname(dirname(old.entry))), legacy);
     const outsiders = [".x-active", ".d-active", "my-data", "b".repeat(64), "c".repeat(64)];
     for (const name of outsiders) {
       const path = join(dirname(old.tree), name);
@@ -374,8 +380,11 @@ test(
     }
     // The supervisor is gone. Drive the actual --import hook in the serving child.
     const preload = new URL("./stage-t3-runtime.mjs", import.meta.url);
-    preload.search = new URLSearchParams({ cache: old.cache, sha256: old.sha256 });
-    const orphan = hold(join(old.tree, "dist", "bin.mjs"), [], ["--import", preload.href]);
+    const lease = (directory) => {
+      preload.search = new URLSearchParams({ cache: old.cache, sha256: old.sha256, directory });
+      return ["--import", preload.href];
+    };
+    const orphan = hold(join(old.tree, "dist", "bin.mjs"), [], lease(old.tree));
     assert.equal(await orphan.message(), join(old.tree, "dist"));
     await publish();
     assert.equal(statSync(old.tree).ino, original);
@@ -387,5 +396,70 @@ test(
     assert.ok(existsSync(join(legacy, "dist", "bin.mjs")));
     for (const name of outsiders)
       assert.ok(existsSync(join(dirname(old.tree), name, "dist", "bin.mjs")));
+
+    // With only the legacy extraction left, every launcher must use it in place, even offline.
+    const legacyEntry = join(legacy, "dist", "bin.mjs");
+    const before = statSync(legacyEntry).ino;
+    rmSync(join(dirname(old.entry), "..", "runtime.tar.gz"));
+    await assert.rejects(
+      promisify(execFile)(process.execPath, [...lease(old.tree), legacyEntry]),
+      /Prepared T3 runtime changed/,
+    );
+    const active = [
+      hold(legacyEntry),
+      hold(old.entry),
+      hold(checkout, [old.cache, old.sha256, old.archive]),
+      hold(legacyEntry, [], lease(legacy)),
+    ];
+    await Promise.all(
+      active.map(async (reader) => assert.equal(await reader.message(), join(legacy, "dist"))),
+    );
+    await Promise.all([publish(), publish()]);
+    assert.equal(statSync(legacyEntry).ino, before);
+    assert.ok(!existsSync(old.tree));
+    assert.ok(!existsSync(join(legacy, "dist", ".pe-runtime")));
+    await Promise.all(
+      active.map(async (reader) => {
+        const lazy = reader.message();
+        reader.child.send("import");
+        assert.equal(await lazy, "lazy");
+        assert.equal(await reader.exit, 0);
+      }),
+    );
   },
 );
+
+test("the bootstrap refuses incomplete or linked legacy trees without repairing them", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "pe-stage-t3-links-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const { entry, tree, cache, sha256 } = await stageEntry(root, "t3", 'console.log("entered")');
+  const legacy = join(cache, sha256);
+  const outside = extracted(dirname(dirname(entry)));
+  const refuse = async (reason) => {
+    await assert.rejects(promisify(execFile)(process.execPath, [entry]), reason);
+    assert.ok(!existsSync(tree));
+    assert.ok(existsSync(join(outside, "dist", "bin.mjs")));
+  };
+  symlinkSync(outside, dirname(cache), "junction");
+  await refuse(/Invalid T3 cache/);
+  assert.ok(!existsSync(join(outside, "t3-runtime")));
+  rmSync(dirname(cache));
+  mkdirSync(cache, { recursive: true });
+  symlinkSync(outside, legacy, "junction");
+  await refuse(/Non-portable T3 runtime entry/);
+  rmSync(legacy);
+  cpSync(outside, legacy, { recursive: true });
+  const client = join(legacy, "dist", "client");
+  rmSync(client, { recursive: true });
+  await refuse(/Incomplete T3 runtime/);
+  assert.ok(!existsSync(client));
+  symlinkSync(join(outside, "dist", "client"), client, "junction");
+  await refuse(/Non-portable T3 runtime entry/);
+  rmSync(client);
+  cpSync(join(outside, "dist", "client"), client, { recursive: true });
+  const lazy = join(legacy, "dist", "sibling.mjs");
+  rmSync(lazy);
+  linkSync(join(outside, "dist", "sibling.mjs"), lazy);
+  await refuse(/Non-portable T3 runtime entry/);
+  assert.equal(statSync(lazy).nlink, 2);
+});
