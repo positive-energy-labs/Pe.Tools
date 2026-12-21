@@ -6,12 +6,12 @@ import {
   sourcedValueSchema as resolved,
   type ValueResolution,
 } from "@pe/host-contracts/agent/work-value";
-import type { Author } from "@pe/host-contracts/agent/draft";
+import type { Author } from "@pe/host-contracts/agent/author";
 import { settingWrittenSchema } from "@pe/host-contracts/agent/tiered-setting";
 import { schemaOf, type Domain, type DomainValue } from "@pe/host-contracts/agent/slots/sheet";
-import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
-export { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
-export type { DuctUnitKind } from "@pe/host-contracts/generated";
+import { DUCT_UNIT_KINDS } from "./vocabulary.neutral.ts";
+export { DUCT_UNIT_KINDS } from "./vocabulary.neutral.ts";
+export type { DuctUnitKind } from "./vocabulary.neutral.ts";
 export type DuctFlow = number;
 export const DUCT_PARAMETER_KEYS = [
   "requiredEsp",

@@ -74,7 +74,7 @@ import {
   type DuctsInputs,
   type Resolved,
 } from "@pe/ducts-contract/duct-inputs";
-import { resolveValue } from "@pe/host-contracts/agent";
+import { resolveValue } from "@pe/host-contracts/agent/work-value";
 import { hashCanonical, type Capture } from "../../capture.ts";
 import { elementSubject } from "../../work-subject.ts";
 import { peerTarget } from "../../kernel/inferred-joins.ts";
@@ -226,10 +226,11 @@ class Pricer {
   private cause: string | undefined;
   /** Loss-rule key to table, where a person swapped one (`inputs.tables`). */
   readonly choices: Choices;
-  constructor(
-    readonly input: PricingInput,
-    readonly g: Graph,
-  ) {
+  readonly input: PricingInput;
+  readonly g: Graph;
+  constructor(input: PricingInput, g: Graph) {
+    this.input = input;
+    this.g = g;
     this.choices = Object.fromEntries(
       Object.entries(input.inputs.tables).map(([key, table]) => [key, table.value]),
     );

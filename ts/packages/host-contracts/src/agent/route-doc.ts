@@ -1,5 +1,5 @@
-import { type Author } from "./author.ts";
-import { isRecord, type RouteWriteKind } from "./route-state.ts";
+import type { Author } from "./author.ts";
+import type { RouteWriteKind } from "./route-state.ts";
 
 export type RouteRefusalCode = "stale_revision";
 
@@ -38,4 +38,8 @@ function sortJson(value: unknown): unknown {
       .sort()
       .map((key) => [key, sortJson(value[key])]),
   );
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

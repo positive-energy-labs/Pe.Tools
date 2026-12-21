@@ -1,11 +1,11 @@
 /** What the Work has edit for a write, counted from the document alone. */
 import { workElementId } from "./work-subject.ts";
-import { decode, type Immutable } from "@pe/host-contracts/agent";
-import { fanWriteSegments, type FanWriteCell } from "@pe/ducts-contract/product/fans";
+import { decode } from "@pe/host-contracts/agent/subject-ref";
+import { fanWriteSegments, type FanWriteCell } from "@pe/ducts-contract/work-cells.neutral";
 import type { DuctsApplyInput, DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
-import type { WorkPath } from "@pe/host-contracts/agent";
+import type { WorkPath, Immutable } from "@pe/host-contracts/agent/route-types";
 import type { FansDocument } from "@pe/ducts-contract/fans/fans";
-import type { DuctsApply } from "@pe/host-contracts/generated";
+import type { DuctApplyResult } from "./types.ts";
 
 import { pendingRulings } from "./rulings.ts";
 import type { DuctSnapshot } from "./types.ts";
@@ -79,7 +79,7 @@ export const pendingCount = (
 /** Retire only Fans Work cells whose transmitted native writes succeeded; held and refused cells stay edit. No /duct-systems cell is retired here (D9). */
 export function appliedCellPaths(
   input: DuctsApplyInput,
-  response: DuctsApply.Res.Response,
+  response: DuctApplyResult,
   subjects: Readonly<Record<string, string>>,
   cells: readonly (readonly [string, string])[],
 ): WorkPath[] {

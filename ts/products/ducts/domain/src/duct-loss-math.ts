@@ -1,4 +1,3 @@
-import { GALVANIZED_STEEL_ROUGHNESS } from "@pe/ducts-contract/duct-loss-read";
 import {
   altshulTsalFriction,
   darcyLoss,
@@ -26,6 +25,9 @@ export type DuctInput = {
   /** Air density (lbm/ft³); 0.075 is standard air. */
   density: number;
 };
+
+/** Galvanized steel absolute roughness in feet. */
+export const GALVANIZED_STEEL_ROUGHNESS = 0.0003;
 
 /** ASHRAE absolute roughness, ft. */
 export const materials = {

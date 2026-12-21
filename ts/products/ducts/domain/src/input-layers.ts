@@ -1,10 +1,6 @@
 import { DUCTS_DEFAULT_CRITERIA, type DuctsFirm } from "@pe/ducts-contract/duct-inputs";
-import {
-  stagedDucts,
-  type DuctsDesign,
-  type StagedCell,
-} from "@pe/ducts-contract/duct-systems/ducts";
-import type { fanSubjectCells } from "@pe/ducts-contract/product/fans";
+import { stagedDucts, type DuctsDesign, type StagedCell } from "@pe/ducts-contract/system-work";
+import type { fanSubjectCells } from "@pe/ducts-contract/work-cells.neutral";
 import type { WorkLayer } from "./calc/inputs.ts";
 // The engine default: what a criterion runs on when no home tier states it. Velocity limits are
 // Manual D's rules of thumb (trunk 900 supply, 700 return); 0.03 in-wg is the grille placeholder;

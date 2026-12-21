@@ -6,11 +6,7 @@ import { neutralFansWork } from "@pe/ducts-contract/fans/fans";
  * the findings of both beside the snapshot's own issues, each naming who clears it. Cached per
  * snapshot for the last Work. The tolerated snapshot is cached per proximity verdict set.
  */
-import {
-  stagedValues,
-  workingPhaseOf,
-  type DuctsDesign,
-} from "@pe/ducts-contract/duct-systems/ducts";
+import { stagedValues, workingPhaseOf, type DuctsDesign } from "@pe/ducts-contract/system-work";
 import { type DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 
 import { passThrough } from "./pass-through.ts";

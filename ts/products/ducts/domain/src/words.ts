@@ -1,8 +1,7 @@
 /** Domain names and write outcomes shared by the route and Pea. */
-import type { DuctsApply, DuctsHeal } from "@pe/host-contracts/generated";
+import type { DuctApplyResult, DuctHealResult, DuctSnapshot } from "./types.ts";
 
 import { markOf } from "./terminal-flows.ts";
-import type { DuctSnapshot } from "./types.ts";
 
 /** Systems and root marks name groups; ordinal suffixes distinguish twins without group ids. */
 export function groupLabels(snapshot: DuctSnapshot): Map<string, string> {
@@ -57,10 +56,10 @@ const countsWord = (counts: object, none: string) =>
     .map(([outcome, n]) => `${n} ${outcome}`)
     .join(" · ") || none;
 
-export const healWords = (response: DuctsHeal.Res.Response) =>
+export const healWords = (response: DuctHealResult) =>
   countsWord(response.counts, "nothing to heal");
 
-export const outcomeWords = (response: DuctsApply.Res.Response) =>
+export const outcomeWords = (response: DuctApplyResult) =>
   countsWord(response.counts, "nothing to write");
 
 /** Subject names never contain element identities; targets carry those separately. */

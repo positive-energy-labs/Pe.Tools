@@ -1,4 +1,4 @@
-import type { Immutable } from "@pe/host-contracts/agent";
+import type { Immutable } from "@pe/host-contracts/agent/route-types";
 import type { DuctSnapshot } from "./types.ts";
 
 /**

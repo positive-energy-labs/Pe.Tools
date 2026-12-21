@@ -1,20 +1,21 @@
 import { nativeResponseDefinitionSchema } from "@pe/host-contracts/native-schemas";
 import type { DuctsApplyPlan } from "@pe/host-contracts/generated";
-import {
-  ductsDocumentSchema,
-  ductSystemNameCells,
-  type DuctsRouteDocument,
+import type { DuctsRouteDocument } from "../system-work.ts";
+export {
+  ductsDesign,
+  stagedOf,
+  families,
+  stagedDucts,
+  stagedValues,
+  workingPhaseOf,
+  type DuctsDesign,
+  type InvalidStagedCell,
+  type StagedCell,
 } from "../system-work.ts";
-import { fanSubjectCells } from "../fans/product.ts";
 import { z } from "zod";
-import { uniqueIdSchema } from "@pe/host-contracts/agent";
+import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { cellPatches } from "@pe/host-contracts/agent/draft";
 import type { FanIssue } from "../fans/fans-inputs.ts";
-import { criteriaLayer, criteriaMeta } from "../duct-inputs.ts";
-
-import type { Author } from "@pe/host-contracts/agent/draft";
-import type { FansDocument } from "../fans/fans.ts";
-
 /** A deadhead has no encounter closer, so neither button nor staging can accept it. */
 export function encounterPatches(
   issue: FanIssue,
@@ -29,114 +30,6 @@ export function encounterPatches(
     rung: { value: { kind: "verdict", verdict: choice } },
   });
 }
-
-/** What pricing reads: both Works' cells side by side (FANSPLIT Q4); ducts owns `writeIntent`. */
-export type DuctsDesign = DuctsRouteDocument & FansDocument;
-export const ductsDesign = (ducts: DuctsRouteDocument | null, fans: FansDocument): DuctsDesign => ({
-  ...fans,
-  ...(ducts ?? ductsDocumentSchema.parse({})),
-});
-
-/**
- * One staged cell as the resolver reads it (wave 2 amendment 2): the value, the caller the host
- * stamped (`by`), and the evidence the caller cited, else the cell's own location, which says where
- * the evidence lives and claims nothing more. A cell with no human or Pea stamp is not handed over
- * at all: the runtime sets such stored Work aside before it is read, and no author is ever invented.
- */
-export type StagedCell<V> = { value: V; by: "human" | "pea"; ref: string } | InvalidStagedCell;
-/** A stored cell the host could not read (`{ invalid: reason }`), at its Work location: handed on so the resolver blocks fallback (P-040). */
-export type InvalidStagedCell = { invalid: string; ref: string };
-type Work = "fans" | "duct-systems";
-type Stored<V = unknown> = {
-  invalid?: string;
-  edit?: { value?: V; by?: Author; ref?: string } | null;
-};
-type Segment<V = unknown> = Readonly<Record<string, Stored<V> | undefined>>;
-type ValueIn<S> = S extends Segment<infer V> ? V : never;
-export const stagedOf = <V>(work: Work, segment: string, cells: Segment<V>) =>
-  Object.fromEntries<StagedCell<V>>(
-    Object.entries(cells).flatMap(([key, cell]): [string, StagedCell<V>][] => {
-      if (cell?.invalid)
-        return [[key, { invalid: cell.invalid, ref: `work:${work}/${segment}/${key}` }]];
-      const edit = cell?.edit;
-      return edit?.value === undefined || (edit.by !== "human" && edit.by !== "pea")
-        ? []
-        : [
-            [
-              key,
-              {
-                value: edit.value,
-                by: edit.by,
-                ref: edit.ref?.trim() ? edit.ref : `work:${work}/${segment}/${key}`,
-              },
-            ],
-          ];
-    }),
-  );
-// Every staged value, stamped or not: the model's stored rulings are laid under Work as cells no
-// caller wrote (`withStoredRulings`), and `stagedValues` prices them without naming anyone.
-const bareOf = <V>(_work: Work, _segment: string, cells: Segment<V>) =>
-  Object.fromEntries(
-    Object.entries(cells).flatMap(([key, cell]): [string, V][] =>
-      cell?.edit?.value === undefined ? [] : [[key, cell.edit.value]],
-    ),
-  );
-
-/** One entry per declared cell family of a Work, so a cell added to the declaration is staged with no list here. */
-export function families<D, K extends keyof D & string>(
-  read: typeof stagedOf,
-  work: Work,
-  doc: D | null,
-  names: readonly K[],
-): { [S in K]: Record<string, StagedCell<ValueIn<D[S]>>> };
-export function families<D, K extends keyof D & string>(
-  read: typeof bareOf,
-  work: Work,
-  doc: D | null,
-  names: readonly K[],
-): { [S in K]: Record<string, ValueIn<D[S]>> };
-export function families(
-  read: (work: Work, segment: string, cells: Segment) => unknown,
-  work: Work,
-  doc: Readonly<Record<string, Segment>> | null,
-  names: readonly string[],
-) {
-  return Object.fromEntries(names.map((name) => [name, read(work, name, doc?.[name] ?? {})]));
-}
-
-/** Staged edits only, per segment, each as a `StagedCell`. */
-export function stagedDucts(doc: DuctsRouteDocument | null, fans: FansDocument) {
-  return {
-    criteria: criteriaLayer(doc ?? {}),
-    /** Who staged each criterion and its ref; without it a staged criterion has no author and cannot resolve. */
-    criteriaMeta: criteriaMeta(doc ?? {}),
-    ...families(stagedOf, "duct-systems", doc, ductSystemNameCells),
-    ...families(stagedOf, "fans", fans, fanSubjectCells),
-    labelParameter: doc?.labelParameter?.edit?.value ?? null,
-    workingPhase: doc?.workingPhase?.edit?.value ?? null,
-  };
-}
-
-/**
- * The staged values alone, per segment, for a reader that prices and never attributes: group
- * pricing and the survey, which phase 3 retires with the group write path. Departs from "every
- * consumer reads the cell" (wave 2 amendment 2) because those readers resolve no provenance; the
- * resolver, and anything that names an author, reads `stagedDucts`.
- */
-export function stagedValues(doc: DuctsRouteDocument | null, fans: FansDocument) {
-  return {
-    ...stagedDucts(doc, fans),
-    ...families(bareOf, "duct-systems", doc, ductSystemNameCells),
-    ...families(bareOf, "fans", fans, fanSubjectCells),
-  };
-}
-
-/**
- * The phase the route reads the network in: the staged edit, whoever wrote it; an edited null
- * reads every element.
- */
-export const workingPhaseOf = (doc: DuctsRouteDocument | null) =>
-  doc?.workingPhase?.edit?.value ?? null;
 
 /**
  * What `sheet.plan` and `sheet.apply` send; the host calls the native

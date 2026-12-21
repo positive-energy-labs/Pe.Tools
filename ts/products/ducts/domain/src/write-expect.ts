@@ -1,7 +1,6 @@
-import type { DuctsApply } from "@pe/host-contracts/generated";
-import type { DuctSnapshot } from "./types.ts";
+import type { DuctEvidence, DuctSnapshot } from "./types.ts";
 
-export type DuctWriteExpect = DuctsApply.Req.DuctWriteExpect;
+export type DuctWriteExpect = { reads: DuctEvidence[] };
 
 /**
  * What a duct write expects to find: the native evidence of every read the proposal decided from, verbatim.

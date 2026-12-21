@@ -1,5 +1,17 @@
 import { z } from "zod";
-import { cell, product as declare, workSchema, type Cell } from "@pe/host-contracts/agent/product";
+import { product as declare, type Cell } from "@pe/host-contracts/agent/product";
+import {
+  fanCells,
+  fanWrites as writes,
+  type FansWorkSchema,
+  type SubjectCell,
+} from "../work-cells.neutral.ts";
+export {
+  fanWriteSegments,
+  fanSubjectCells,
+  type FanWriteCell,
+  type FansWorkSchema,
+} from "../work-cells.neutral.ts";
 import {
   localField,
   listFields,
@@ -14,9 +26,10 @@ import {
   type Domain,
   type DomainValue,
 } from "@pe/host-contracts/agent/slots/sheet";
-import type { Immutable, RouteStatePatch } from "@pe/host-contracts/agent";
-import { DUCT_UNIT_ROLES, elementSubjectRecord } from "../duct-inputs.ts";
-import { lossSheetNative, product as ducts, type LossHome } from "../product.ts";
+import type { Immutable } from "@pe/host-contracts/agent/route-types";
+import type { RouteStatePatch } from "@pe/host-contracts/agent/route-state";
+import { elementSubjectRecord } from "../duct-inputs.ts";
+import { lossSheetNative, product as ducts } from "../product.ts";
 import { admissionPreflight } from "./admission.ts";
 import { peaGuide } from "./pea/ducts-skill.ts";
 import { contract } from "@pe/host-contracts/agent/handle";
@@ -37,50 +50,6 @@ import {
   ductsCalcOverviewSchema,
   ductsCalcResponseSchema,
 } from "./calc-read.ts";
-
-const cfm = { kind: "number", min: 0, unit: "cfm", digits: 0 } as const;
-const esp = {
-  kind: "object",
-  fields: { inWg: { kind: "number", min: 0, unit: "in-wg", digits: 4 } },
-} as const;
-const drop = { ...esp, metadata: { source: z.string().optional() } };
-const fanCells = {
-  // A pick among fan scopes: the browser lists the scopes its read offers, and every side
-  // (Host, Pea, Browser) projects the same enum domain.
-  writeIntent: cell(
-    {
-      kind: "enum",
-      shape: z.strictObject({
-        walk: z.strictObject({ unitId: z.number().int(), portIndex: z.number().int() }).optional(),
-      }),
-      choices: [{ value: null, label: "None", description: "Clear the write scope" }],
-    },
-    "route",
-    { label: "Write scope" },
-  ),
-  roles: cell(
-    {
-      kind: "object",
-      fields: {
-        role: {
-          kind: "enum",
-          shape: z.enum(DUCT_UNIT_ROLES),
-          choices: [
-            { value: "fan", label: "Fan" },
-            { value: "passive", label: "Passive" },
-          ],
-        },
-      },
-    },
-    "subject",
-  ),
-  equipmentFlows: cell(cfm, "subject"),
-  ratedEsp: cell(esp, "subject"),
-  flows: cell(cfm, "subject"),
-  terminalDrops: cell(drop, "subject"),
-  componentDrops: cell(drop, "subject"),
-};
-export type FansWorkSchema = ReturnType<typeof workSchema<typeof fanCells>>;
 
 const fansDesignSchema = z.lazy(
   (): z.ZodObject<FansWorkSchema["shape"] & typeof ductsDocumentSchema.shape> =>
@@ -215,16 +184,6 @@ export const fansPanes = {
   ledger: "calc-ledger",
 } as const;
 const roster = ["calc", () => ({ fan: [], calcPath: "" })] as const;
-const writes = {
-  losses: ["roles"],
-  fittingResults: [],
-  specificCoefficient: [],
-  specificLoss: ["componentDrops"],
-  requiredEsp: [],
-  fanFlow: ["equipmentFlows"],
-  terminalFlow: ["flows"],
-  terminalDrop: ["terminalDrops"],
-} as const satisfies Record<LossHome, readonly (keyof typeof fanCells)[]>;
 export const product = declare({
   id: "fans",
   says: "Inspect fan paths, inputs and pressure requirements",
@@ -287,19 +246,6 @@ export const product = declare({
   guide: peaGuide,
   preflights: [admissionPreflight((): FansWorkSchema => product.work.schema)],
 });
-/** The cells a /fans apply lands, from the declared `writes`; every list of written cells derives from this one. */
-export const fanWriteSegments = Object.values(writes).flat();
-export type FanWriteCell = (typeof fanWriteSegments)[number];
-
-type SubjectCell = {
-  [K in keyof typeof fanCells]: (typeof fanCells)[K]["per"] extends "subject" ? K : never;
-}[keyof typeof fanCells];
-function subjectCells(cells: typeof fanCells): SubjectCell[];
-function subjectCells(cells: Readonly<Record<string, Cell>>) {
-  return Object.keys(cells).filter((name) => cells[name]?.per === "subject");
-}
-/** The per-element cells, from the declaration: what pricing reads as staged Fans Work. */
-export const fanSubjectCells = subjectCells(fanCells);
 type EditableValue<D extends Domain> = D extends {
   kind: "object";
   fields: infer F extends Readonly<Record<string, Domain>>;

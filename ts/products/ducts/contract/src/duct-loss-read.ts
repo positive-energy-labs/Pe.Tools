@@ -24,10 +24,7 @@ export const ductLossData = z.object({
     .nullable(),
 });
 
-/** Galvanized steel absolute roughness in feet. */
-export const GALVANIZED_STEEL_ROUGHNESS = 0.0003;
-
-import { executionTargetSchema } from "@pe/host-contracts/agent";
+import { executionTargetSchema } from "@pe/host-contracts/agent/target";
 import { contract } from "@pe/host-contracts/agent/handle";
 
 /** The one declaration of each read this route serves: the pane and the host body both take it from here. */

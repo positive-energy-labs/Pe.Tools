@@ -1,4 +1,4 @@
-import type { FanWriteCell } from "@pe/ducts-contract/product/fans";
+import type { FanWriteCell } from "@pe/ducts-contract/work-cells.neutral";
 
 /** A written Fans cell, or the required ESP, which a claim writes and no Work cell holds. */
 export type CellSegment = FanWriteCell | "esp";
