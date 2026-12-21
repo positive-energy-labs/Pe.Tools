@@ -1521,13 +1521,19 @@ export function createPagesHandler(
   function pagePlace(slug: string, url: URL, target: Agent.DocumentKey | null) {
     const query = Object.fromEntries(url.searchParams);
     const { target: _target, ...pageQuery } = query;
-    const address = Agent.routeAddress("page");
+    const carry: Agent.Carry = {};
+    for (const key of Agent.carryKeys) {
+      const value =
+        key === "target" ? Agent.documentKeyCodec.safeParse(query[key]).data : query[key]?.trim();
+      if (value) carry[key] = value;
+    }
+    if (target) carry.target = target;
     return new Response(null, {
       status: 302,
       headers: {
-        location: address.link(
+        location: Agent.routeAddress("page").link(
           { page: Agent.oneName(slug), query: pageQuery },
-          { ...Agent.routeCarry(query), ...(target ? { target } : {}) },
+          carry,
         ),
       },
     });

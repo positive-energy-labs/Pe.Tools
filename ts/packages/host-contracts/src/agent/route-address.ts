@@ -19,8 +19,8 @@ import { routeDeclarations, type RouteKey } from "./route-manifest.ts";
 export type { RouteKey } from "./route-manifest.ts";
 import { threadListFields } from "./routes/shared.ts";
 export {
+  carryKeys,
   placeQuery,
-  routeCarry,
   serializeRouteQuery,
   windowHeldKeys,
   windowKeys,
@@ -370,10 +370,6 @@ export const routeKeys = Object.keys(routeDeclarations) as [RouteKey, ...RouteKe
 /** The route a key names, or null: the check for a route that arrives as text. */
 export const routeOf = (key: string): RouteKey | null =>
   routeKeys.find((route) => route === key) ?? null;
-
-/** The route whose path `pathname` is, or null. */
-export const routeAt = (pathname: string): RouteKey | null =>
-  routeKeys.find((key) => routeDeclarations[key].path === pathname) ?? null;
 
 /** The routes that lease a mounted view to Pea. */
 export const routeViewRoutes = routeKeys.filter((key): key is RouteViewRoute => {

@@ -6,7 +6,7 @@ import { jsonValue, placeOpenTicketSchema, placeSchema, THREAD_TABS_MAX } from "
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
-export const domain = z.enum(shellDomains);
+const domain = z.enum(shellDomains);
 const counter = z.int().nonnegative();
 export const shellBasisSchema = z.strictObject({
   incarnation: counter,

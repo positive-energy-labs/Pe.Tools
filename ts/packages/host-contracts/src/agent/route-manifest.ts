@@ -48,7 +48,7 @@ const APP_TASKS = [
   "Ask / automate",
   "Explore / maintain",
 ] as const;
-export type AppTask = (typeof APP_TASKS)[number] | "Inspect changes";
+type AppTask = (typeof APP_TASKS)[number] | "Inspect changes";
 
 /** static: draws without the host. read: draws host readings (`useReading`). work: edits a Work (`useWork`). */
 type RouteKind = "static" | "read" | "work";

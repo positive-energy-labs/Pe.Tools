@@ -1,5 +1,4 @@
 import { routeManifest, type RouteManifestEntry } from "./route-manifest.ts";
-export { type AppTask } from "./route-manifest.ts";
 
 /** The surfaces a route declares its own mount for. */
 type RouteSurface = keyof RouteManifestEntry["surfaces"];
