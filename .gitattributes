@@ -29,7 +29,6 @@ tools/git-hooks/** text eol=lf
 *.generated.cs text eol=lf
 *.generated.ts text eol=lf
 *.generated.json text eol=lf
-ts/packages/host-contracts/src/native-adapter.schema.json text eol=lf
 
 # Company acceptance inputs retain their original bytes, including mixed line endings.
 

@@ -17,7 +17,6 @@ const contracts = `${contractPackage}src/`;
 const tooling = new Set([
   "apps/host/scripts/run-t3-pe.ts",
   "apps/web/vite.config.ts",
-  "packages/host-contracts/scripts/native-adapter-schema.ts",
   "packages/host-contracts/scripts/route-links-cs.ts",
   "packages/host-contracts/scripts/verify-live.ts",
 ]);
@@ -187,6 +186,7 @@ const insulation = [
       ["agent/subject-ref.ts", "documentKeyOf"],
       ["agent/subject-ref.ts", "nameOf"],
       ["native-adapter.ts", "NativeMessageEvent"],
+      ["native-adapter.ts", "nativeMessageSchema"],
       ["native-adapter.ts", "NativeWebView"],
       ["native-adapter.ts", "RendererMessage"],
       ["native-adapter.ts", "postRendererMessage"],
@@ -232,10 +232,6 @@ const insulation = [
 
 // These declarations are the tooling-only surface that predates the guard.
 const toolingOnly = [
-  [
-    "native-adapter.ts#nativeAdapterSchema",
-    "packages/host-contracts/scripts/native-adapter-schema.ts",
-  ],
   ["node/service-identity.ts#devFrontendPort", "apps/web/vite.config.ts"],
   ["node/service-identity.ts#devT3Home", "apps/host/scripts/run-t3-pe.ts"],
 ] as const;
