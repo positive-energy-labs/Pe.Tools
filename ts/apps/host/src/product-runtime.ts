@@ -24,13 +24,19 @@ export function bindProducts(
   // Each product's bodies take what they need from the offer; one that needs more fails `tsc` here.
   hosts: readonly ReturnType<typeof implement<ProductDeclaration, HostOffers>>[],
 ) {
-  // Immutable per-product home readers merged with duplicate validation; wired per Host Layer.
-  const productHomeReaders = Object.freeze(
-    merged(
-      "home reader",
-      hosts.map(({ homeReaders }) => homeReaders),
-    ),
+  const owners = new Map<string, string>();
+  const homes = hosts.flatMap(({ product }) =>
+    Object.values(product.homes)
+      .filter((home) => home.read === "product")
+      .map((home) => ({ home, id: product.id })),
   );
+  for (const { home, id } of homes) {
+    if (home.owner !== id) continue;
+    if (owners.has(home.key)) throw Error(`Duplicate product home ${home.key}`);
+    owners.set(home.key, id);
+  }
+  for (const { home } of homes)
+    if (owners.get(home.key) !== home.owner) throw Error(`No owner for product home ${home.key}`);
   // One store keeps every product's captures by kind alone, so a kind has one declaring product.
   const kinds = merged(
     "capture kind",
@@ -38,7 +44,6 @@ export function bindProducts(
   );
   return {
     productReads: hosts.flatMap(({ reads }) => reads),
-    productHomeReaders,
     /** Every declared `http` route with its body: the call route mounts each, and names none. */
     productHttp: hosts.flatMap(({ http }) => http),
     productLocal: merged(

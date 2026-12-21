@@ -4,7 +4,7 @@ import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
 import { desktopHomeId, desktopProject } from "@pe/host-internal/home-files";
 import { acceptProjectHomeAsync } from "@pe/host-internal/target-homes";
 import { existsSync, unlinkSync, watch, type FSWatcher } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isStateTemporary } from "../run-files.ts";
 
@@ -16,6 +16,7 @@ import {
   type BlobRef,
   type ContentAddress,
   type ContentEntry,
+  type ContentFolder,
   type Expect,
   type HomeRef,
   type HomeTier,
@@ -120,6 +121,80 @@ async function readBytesOrNull(path: string): Promise<Uint8Array | null> {
     if (isMissing(error)) return null;
     throw error;
   }
+}
+
+const inside = (base: string, path: string) => {
+  const rel = relative(base, path);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+};
+
+const physical = (path: string) =>
+  realpath(path).catch((error) => {
+    if (isMissing(error) || errnoOf(error) === "ELOOP") return null;
+    throw error;
+  });
+
+// A catalog folder may itself link elsewhere in this home. Resolve only referenced files:
+// no recursive descent into cycles, no source bytes or digests just to establish membership.
+async function childFolders(root: string, directory: string, signal: AbortSignal) {
+  const result: ContentFolder<ContentError>[] = [];
+  const home = await physical(root);
+  const base = await physical(directory);
+  if (!home || !base || !inside(home, base)) return result;
+  const entries = await readdir(base, { withFileTypes: true }).catch((error) => {
+    if (isMissing(error)) return [];
+    throw error;
+  });
+  for (const entry of entries) {
+    signal.throwIfAborted();
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+    let dir;
+    try {
+      dir = await physical(join(base, entry.name));
+      if (
+        !dir ||
+        !inside(home, dir) ||
+        dir === base ||
+        inside(dir, base) ||
+        !(await stat(dir)).isDirectory()
+      )
+        continue;
+    } catch (error) {
+      // A broken child must not hide its readable siblings.
+      const unavailable = () => Effect.fail(toContentError("read", error));
+      result.push({ name: entry.name, read: unavailable, has: unavailable });
+      continue;
+    }
+    // A linked manifest belongs to the home. A source must stay inside this catalog.
+    const member = (path: string, boundary: string) =>
+      validateRelPath("read", path, false).pipe(
+        Effect.flatMap((parts) =>
+          Effect.tryPromise({
+            try: async () => {
+              const real = await physical(join(dir, ...parts));
+              return real && inside(boundary, real) && (await stat(real)).isFile() ? real : null;
+            },
+            catch: (error) => toContentError("read", error),
+          }),
+        ),
+      );
+    result.push({
+      name: entry.name,
+      has: (path) => member(path, dir).pipe(Effect.map(Boolean)),
+      read: (path) =>
+        member(path, home).pipe(
+          Effect.flatMap((file) =>
+            file === null
+              ? Effect.succeed(null)
+              : Effect.tryPromise({
+                  try: (signal) => readFile(file, { signal }),
+                  catch: (error) => toContentError("read", error),
+                }),
+          ),
+        ),
+    });
+  }
+  return result;
 }
 
 /**
@@ -471,6 +546,16 @@ export function desktopContentStoreLayer(
         locate,
         projectPublicId: (id) => idToRecord.get(id)?.publicId ?? null,
         read,
+        folders: (under) =>
+          Effect.gen(function* () {
+            const segments = yield* validateRelPath("list", under.relPath, false);
+            const home = yield* resolveHome("list", under);
+            const path = yield* resolveTargetPath("list", home, segments);
+            return yield* Effect.tryPromise({
+              try: (signal) => childFolders(home.root, path, signal),
+              catch: (error) => toContentError("list", error),
+            });
+          }),
         list,
         write,
         remove,

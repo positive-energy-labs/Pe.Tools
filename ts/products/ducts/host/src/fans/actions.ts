@@ -1,7 +1,6 @@
 import { Effect } from "effect";
 import { FeedDeps, Refused, RequestIdentity } from "@pe/host-core";
 import { product } from "@pe/ducts-contract/product/fans";
-import { readCatalogs } from "../duct-catalogs.ts";
 import { workElementId } from "@pe/ducts-domain/work-subject";
 import { elementLabeler } from "@pe/ducts-domain/element-label";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
@@ -162,26 +161,13 @@ function fanRulings(
 }
 
 const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPreparation) {
-  let {
-    intent,
-    read,
-    readNative,
-    snapshot,
-    design,
-    doc,
-    fans,
-    firm,
-    pointer,
-    deps,
-    appliedAt,
-    flow,
-  } = p;
+  let { intent, read, readNative, snapshot, design, doc, fans, firm, appliedAt, flow } = p;
 
   const walk = intent.walk;
   if (!walk) return yield* productRefusal(fanWriteScopeMessage);
   const tables = yield* readNative("ducts.tables", { ids: TABLE_IDS });
   const grids = toGrids(tables);
-  const catalogs = yield* readCatalogs(deps.files, pointer);
+  const catalogs = yield* p.catalogs;
   const work = workLayer(design);
   // One fan port's calc inputs, as its worksheet reads them: its walk, the far side of accepted joins, and the ruled roster.
   const context = yield* Effect.context<RequestIdentity | FeedDeps>();

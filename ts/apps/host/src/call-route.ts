@@ -63,7 +63,6 @@ import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
 import { localHistory } from "./reads/history-routes.ts";
 import { syncImpact } from "./sync-impact.ts";
 import { compareSyncOccurrences } from "./sync-store.ts";
-import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
@@ -780,7 +779,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     Effect.map(Context.pick(HomesService, ContentStore, AuthorityDb, RunRegistry)),
   );
   const pictures = yield* PictureCaptureStore;
-  const homeFiles = yield* HomeFiles;
   const captureReads = yield* FiberSet.make();
   const runCallback = yield* FiberSet.runtimePromise(captureReads)();
   const kept = new CaptureKinds({
@@ -789,7 +787,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     roster: fleet.roster,
     run: runCallback,
   });
-  const offer: Offer = { cache, files: homeFiles, captures: { kept } };
+  const offer: Offer = { cache, captures: { kept } };
   composition.readRuntime.productFile = (name, args, opening) =>
     Effect.gen(function* () {
       const file = productFiles[name];

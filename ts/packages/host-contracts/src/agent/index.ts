@@ -104,7 +104,7 @@ export { type Safety } from "./handle.ts";
 export { updateEvidence } from "./machine.ts";
 export { inventoryKnown, type MentionMachine } from "./mention.ts";
 export { sameFields } from "./place-acts.ts";
-export { type Emitting, type OwnRead } from "./product-bodies.ts";
+export { type Emitting } from "./product-bodies.ts";
 export {
   retainedConsumedSchema,
   retainedFootprintSchema,
