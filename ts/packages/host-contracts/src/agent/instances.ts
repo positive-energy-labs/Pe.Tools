@@ -54,7 +54,6 @@ export const instancesLaunchSchema = z.union([
       "Choose copy true for a disposable copy or false to open the original in the background.",
     ),
 ]);
-export type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
 
 const sessionInput = z.strictObject({
   session: z.strictObject({ selection: sdkSessionSelectionSchema, process: nativeProcessSchema }),
@@ -94,7 +93,8 @@ export const instancesActions = {
   },
   "instances.open": {
     catalogEffect: "SessionWrite",
-    says: "Open a path, cld:// model or recent:title into a session or new Revit. Use copy:true with into.start for a disposable local file or an immutable cld:// cloudVersion. Revit opens only the copy, with detach for projects. No reload or template with copy. For a background file open explicitly choose copy:true or copy:false (original). Save As to keep a separate result. Inspect the receipt before retrying an incomplete open.",
+    native: ["instances.inspect-copy"],
+    says: "Open a path, cld:// model or recent:title into a session or new Revit. Use copy:true with into.start for a disposable local file or an immutable cld:// cloudVersion. Revit inspects the copy and detaches workshared projects. No reload or template with copy. For a background file open explicitly choose copy:true or copy:false (original). Save As to keep a separate result. Inspect the receipt before retrying an incomplete open.",
     dirties: ["sdk"],
     needs: "nothing",
     effect: "command",

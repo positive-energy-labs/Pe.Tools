@@ -1,8 +1,8 @@
 import {
   nativeProcessSchema,
   sameOpenFence,
-  type InstancesLaunch,
-  type InstancesStart,
+  instancesLaunchSchema,
+  instancesStartSchema,
   type Consumed,
   type DocumentActTarget,
   type Footprint,
@@ -10,6 +10,8 @@ import {
   type SdkSessionSelection,
 } from "@pe/host-contracts/agent";
 import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
+import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import type { HostOps } from "@pe/host-contracts/generated";
 import { sessionMayBeLive } from "@pe/host-contracts/pe-api";
 import {
   docCloseArgv,
@@ -60,7 +62,7 @@ import {
   sdkEnvelope as sdkEnvelopeEffect,
   type SdkCliLaunchConfig,
 } from "./local/index.ts";
-import { hostMachineFace, receiptProcessOf, type AttachmentRead } from "./machine.ts";
+import { cliStamp, hostMachineFace, receiptProcessOf, type AttachmentRead } from "./machine.ts";
 import { resolveHomeRecent } from "./revit-home.ts";
 import { documentCensus, sdkDocumentActSchema } from "./sdk-document-identity.ts";
 import { resolveStartProject } from "./session-route.ts";
@@ -489,6 +491,8 @@ const controlRun = (
     );
   });
 
+type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
+type InstancesStart = z.infer<typeof instancesStartSchema>;
 type CopyEvidence = { path: string; sha256: string; bytes: number; storageId?: string };
 type LaunchPrepared = {
   target: Target | null;
@@ -528,10 +532,7 @@ const bindLaunch = Effect.fn("Instances.bindLaunch")(function* (
     original?.reload,
     original?.copy === undefined && !original?.template && !original?.reload,
   );
-  const id =
-    start && (launch?.copy || start.owner === "pea")
-      ? `pea-${randomUUID().replaceAll("-", "")}`
-      : undefined;
+  const id = start && (launch?.copy || start.owner === "pea") ? `pea-${randomUUID()}` : undefined;
   if (start) footprint.push({ kind: "session", session: id ?? `new:${ctx.admissionId}` });
   if (launch && !original?.template && !original?.reload) {
     const source = yield* productIO("revit-home.recent", () =>
@@ -585,6 +586,18 @@ const bindLaunch = Effect.fn("Instances.bindLaunch")(function* (
   };
 });
 
+// Validate the existing ancestor before creating anything below it.
+async function ensureCopyHome(path: string): Promise<void> {
+  try {
+    await plainPath(path, true);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || dirname(path) === path) throw error;
+    await ensureCopyHome(dirname(path));
+    await mkdir(path, { recursive: true });
+    await plainPath(path, true);
+  }
+}
+
 async function verifyCopy(path: string, expected?: string) {
   await plainPath(path);
   const bytes = await hashFile(path);
@@ -601,9 +614,9 @@ async function copyDocument(
   const path = p.destination!;
   const root = dirname(path);
   const home = dirname(root);
-  await mkdir(home, { recursive: true });
-  await plainPath(home, true);
+  await ensureCopyHome(home);
   await mkdir(root);
+  await plainPath(root, true);
   const spec = p.launch!;
   if (spec.copy && spec.cloudVersion) {
     if (!deps.downloadVersion) throw Error("Immutable cloud download is unavailable.");
@@ -661,6 +674,65 @@ const startSession = Effect.fn("Instances.startSession")(function* (
   };
 });
 
+// The SDK may return before the new process appears in the host's fleet. Wait only for
+// that incarnation, never for a display refresh or for any session of the same year.
+const inspectCopy = Effect.fn("Instances.inspectCopy")(function* (
+  step: StepRunner,
+  target: Target,
+  copy: CopyEvidence,
+) {
+  const { process, selection } = target;
+  const key = "instances.inspect-copy";
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const roster = yield* productIO("copy.roster", () => hostMachineFace.roster());
+    const matches = roster.filter(
+      (s) =>
+        s.pid === process.pid && s.processStartUtcUnixMs === Date.parse(process.processStartUtc),
+    );
+    const [socket] = matches;
+    if (!socket) {
+      yield* Effect.sleep("500 millis");
+      continue;
+    }
+    if (
+      matches.length !== 1 ||
+      socket.documents?.length !== 0 ||
+      socket.documentIdentity !== DOCUMENT_IDENTITY_AUTHORITY ||
+      !("id" in selection)
+    )
+      return yield* productRefusal("Copy inspection requires one empty, identified session.");
+    const body: HostOps[typeof key]["request"] = {
+      session: socket.session,
+      family: extname(copy.path) === ".rfa",
+      sha256: copy.sha256,
+    };
+    const response = yield* step
+      // The inspection's journaled UUID selects the one directory on both sides.
+      .native({
+        key,
+        sessionId: socket.session,
+        requestId: selection.id.slice("pea-".length),
+        body,
+        target: null,
+      })
+      .pipe(Effect.flatMap(stepResult));
+    const facts = yield* productTry("copy.inspect", () =>
+      nativeResponseSchema(key).parse(response),
+    );
+    if (
+      facts.sha256 !== copy.sha256 ||
+      relative(copy.path, facts.path) ||
+      (body.family && facts.workshared)
+    )
+      return yield* productRefusal(
+        "Native copy inspection disagrees with the verified destination.",
+      );
+    yield* productIO("file.verify", () => verifyCopy(copy.path, copy.sha256));
+    return facts.workshared;
+  }
+  return yield* productRefusal("The new Revit process did not attach for copy inspection.");
+});
+
 const openDocument = Effect.fn("Instances.open")(function* (
   config: DesktopHostConfigValue,
   deps: InstancesActionDependencies,
@@ -675,9 +747,9 @@ const openDocument = Effect.fn("Instances.open")(function* (
   const opened = copy?.path ?? spec.source;
   const reload = !spec.copy ? spec.reload : undefined;
   const template = !spec.copy && spec.template;
-  // No byte signature can authorize a connected open. Never retry a project without detach.
-  const detach = spec.detach || (!!copy && extname(opened) === ".rvt");
-  if (copy) yield* productIO("file.verify", () => verifyCopy(opened, copy.sha256));
+  const detach = copy ? yield* inspectCopy(step, target, copy) : spec.detach;
+  if (copy && spec.detach && !detach)
+    return yield* productRefusal("The copy is standalone and cannot be detached.");
   const answer = yield* runSdkStep<Envelope<DocOpResult>>(step, "instances.open", {
     expectSession: selected.expectSession,
     keepEnvelope: true,
@@ -690,9 +762,22 @@ const openDocument = Effect.fn("Instances.open")(function* (
       links: spec.copy && spec.cloudVersion ? "refuse" : spec.links,
       reload: !!reload,
       unsynced: !template && !reload && isCloudSource(opened) ? "keep" : undefined,
-      expectDoc: reload ?? (template || copy ? "new" : "absent"),
+      // An SDK source expects "new" only for detached creation. Detached windowed
+      // opens cannot check missing links until after activation.
+      window: copy && detach ? "headless" : undefined,
+      expectDoc: reload ?? (template || (copy && detach) ? "new" : "absent"),
     }),
-  });
+  }).pipe(
+    Effect.mapError((e) =>
+      copy
+        ? productRefusal(
+            `${e.message} Open unresolved. Inspect ${p.id} and ${opened} before another attempt.`,
+            e.problem,
+            e.status,
+          )
+        : e,
+    ),
+  );
   const { result: document, resolved } = answer;
   const result = {
     opened,
@@ -707,7 +792,8 @@ const openDocument = Effect.fn("Instances.open")(function* (
     resolved.processStartUtc !== process.processStartUtc ||
     !("id" in selection) ||
     resolved.id !== selection.id ||
-    answer.exitCode !== 0
+    answer.exitCode !== 0 ||
+    document.state !== "ok"
   )
     return yield* productRefusal("The copy open did not attest the started session and process.");
   const act = yield* productTry("sdk.open", () => sdkDocumentActSchema.parse(document.document));
@@ -720,11 +806,13 @@ const openDocument = Effect.fn("Instances.open")(function* (
     !native ||
     !matchesAct(act, sdkDocumentActSchema.safeParse(native).data ?? {}) ||
     native.isCloud !== false ||
-    typeof native.isDetached !== "boolean" ||
-    typeof native.isWorkshared !== "boolean" ||
-    (native.isWorkshared && !native.isDetached) ||
+    native.isDetached !== detach ||
+    native.isWorkshared !== detach ||
+    native.isFamily !== (extname(opened) === ".rfa") ||
     native.centralPath !== null ||
+    document.document.centralPath !== null ||
     native.source !== act.key ||
+    document.document.source !== act.key ||
     [document.document.path, native.path].some((path) =>
       path === null ? !native.isDetached : relative(opened, path) !== "",
     )
@@ -732,6 +820,46 @@ const openDocument = Effect.fn("Instances.open")(function* (
     return yield* productRefusal(
       `Revit did not confirm an independent opening of ${opened}. Inspect the session and copy before continuing.`,
     );
+  // The admitted source must still be the same after handoff. Only a positively
+  // identified untouched standalone opening can be closed on a failed post-check.
+  if (p.sha256) {
+    const source = yield* productIO("file.source", () => verifyCopy(spec.source, p.sha256)).pipe(
+      Effect.result,
+    );
+    if (source._tag === "Failure") {
+      const before = cliStamp.parse(document.document.stamp);
+      const after = cliStamp.parse(native.stamp);
+      if (
+        !detach &&
+        before?.isModified === false &&
+        after?.isModified === false &&
+        before.saves === after.saves &&
+        native.changeRevision !== null &&
+        document.document.changeRevision === native.changeRevision
+      ) {
+        yield* productIO("file.verify", () => verifyCopy(copy.path, copy.sha256));
+        yield* runSdkStep(step, "instances.open.close", {
+          expectSession: selected.expectSession,
+          document: act,
+          process,
+          argv: docCloseArgv({
+            ...selected,
+            doc: act.fence.openId,
+            expectDoc: act,
+            unsaved: "keep",
+          }),
+        });
+        const remaining = yield* listDocuments(config, selection, process);
+        if (remaining.length === 0)
+          return yield* productRefusal(
+            `Source verification failed. Closed the unchanged copy and retained ${opened}. ${source.failure.message}`,
+          );
+      }
+      return yield* productRefusal(
+        `Source verification failed. Inspect ${p.id} opening ${act.fence.openId} and ${opened}. ${source.failure.message}`,
+      );
+    }
+  }
   return {
     result: { ...result, copiedFrom: spec.source, copy, native, detached: native.isDetached },
   };

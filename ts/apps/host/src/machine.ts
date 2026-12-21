@@ -809,9 +809,6 @@ const liveMachine = () => {
   if (!hostMachine) throw Error("Machine census is unavailable.");
   return hostMachine;
 };
-/** The host Machine's InputClock, late-bound like the face below; no owner, no clock. */
-const hostMachineClock = (stamped: (clock: ClockStamp) => void) =>
-  hostMachine ? hostMachine.observe((_, clock) => stamped(clock)) : () => {};
 export const hostMachineFace: MachineOwnerPromise = {
   refresh: () => liveMachine().refresh(),
   roster: () => liveMachine().roster(),

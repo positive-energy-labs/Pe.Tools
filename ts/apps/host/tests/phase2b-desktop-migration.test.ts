@@ -1,10 +1,16 @@
 import {
   bindWork,
+  instancesActions,
   documentKeySchema,
   type Caller,
   type DocumentActTarget,
 } from "@pe/host-contracts/agent";
 import { workAuthor } from "@pe/host-core/identity";
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { buildCapabilities } from "@pe/product-catalog/capability-rows";
+import { commandLeafRefusal } from "../src/fleet-helpers.ts";
+import { operationRows } from "../src/ops-catalog.ts";
+import { scriptSourceRevision } from "../src/script-revision.ts";
 import { hostTimeline } from "../src/reads/work-timeline.ts";
 import type { CloudVersion } from "../src/cloud-version.ts";
 /**
@@ -20,10 +26,20 @@ import type { CloudVersion } from "../src/cloud-version.ts";
 import { NodeFileSystem } from "@effect/platform-node";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { FINDING_KINDS, type SheetSlotData } from "@pe/host-contracts/agent/slots";
 import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
@@ -205,6 +221,244 @@ const makeRoster = (): FleetRoster => ({
   complete: true,
 });
 
+// The desktop contribution's real missing-config refusal is the stopping point on Linux.
+// File effects and all admission, request ID, refusal and reopen paths use the production owners.
+async function copyJournal(
+  dir: string,
+  downloadVersion?: ReturnType<typeof cloudVersionDownloader>,
+) {
+  const scope = Scope.makeUnsafe();
+  const config = resolveDesktopHostConfig();
+  const layer = desktopHostLayer(config, {
+    ports: {
+      authorityDb: { path: join(dir, "pe.db") },
+      cacheDb: { path: join(dir, "cache.db") },
+      blobs: { rootDir: join(dir, "blobs") },
+      contributions: { steps: [makeRevitLaunchStep()] },
+    },
+  });
+  const ctx = await settle(Layer.build(layer).pipe(Scope.provide(scope)));
+  const journal = Context.get(ctx, ActionJournal);
+  const identity: RequestIdentityValue = {
+    requestId: randomUUID(),
+    caller: { kind: "human", via: "local" },
+    readOnly: false,
+  };
+  const by = await settle(writer(identity).pipe(Effect.provide(ctx)));
+  const home = join(dir, "pea-work");
+  const open = instancesExecutors({ config, peaWork: home, downloadVersion })["instances.open"]!;
+  return {
+    home,
+    execute: (
+      input: unknown,
+      id: string = randomUUID(),
+      afterBind?: (destination: string) => void,
+    ) =>
+      settle(
+        journal
+          .execute(
+            afterBind
+              ? {
+                  ...open,
+                  bind: (raw, ctx) =>
+                    open.bind(raw, ctx).pipe(
+                      Effect.tap(({ footprint }) =>
+                        Effect.sync(() => {
+                          afterBind(footprint.find((f) => f.kind === "file")!.path);
+                        }),
+                      ),
+                    ),
+                }
+              : open,
+            input,
+            by,
+            { id },
+          )
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      ),
+    read: (id: string) =>
+      settle(journal.read({ id }).pipe(Effect.provideService(RequestIdentity, identity))),
+    close: async () => {
+      await settle(Scope.close(scope, Exit.void));
+      closeAllSharedPeDbs();
+    },
+  };
+}
+
+const start = { year: "2026", owner: "pea", addins: "off" } as const;
+const into = { start };
+
+test("the session copy read belongs to instances.open and stays out of operation and capability discovery", () => {
+  const key = "instances.inspect-copy";
+  expect(hostOpCatalog.find((op) => op.key === key)).toMatchObject({
+    internal: true,
+    needs: "nothing",
+    effect: "Read",
+  });
+  expect(commandLeafRefusal(key, undefined)).toContain(key);
+  expect(commandLeafRefusal(key, "instances.open")).toBeNull();
+  expect(operationRows(hostOpCatalog).some((op) => op.key === key)).toBe(false);
+  const keys = buildCapabilities(
+    { ops: hostOpCatalog, routes: [], packages: [], skills: [] },
+    scriptSourceRevision,
+  ).map((row) => row.key);
+  expect(keys).toContain("op:instances.open");
+  expect(keys).not.toContain(`op:${key}`);
+});
+
+test("a disposable opening is explicit, exclusive, and recovered by action ID after SQLite reopen", async () => {
+  const dir = makeIsolatedTempDir(join(tmpdir(), "pe-copy-"));
+  cleanup.push(dir);
+  const source = join(dir, "Project.rvt");
+  const bytes = Buffer.from("synthetic disposable file");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  writeFileSync(source, bytes);
+  const before = statSync(source);
+  const input = { source, into, copy: true };
+  const id = randomUUID();
+  const first = await copyJournal(dir);
+  let destination: string;
+  let stepId: string;
+  try {
+    for (const bad of [
+      { source, into },
+      { ...input, into: { session: { pid: 123 } } },
+      { ...input, template: true },
+      { ...input, reload: DOC_ACT },
+      { ...input, detach: false },
+      { ...input, source: "cloud:model" },
+      { ...input, source: "relative.rvt" },
+      { ...input, source: join(dir, "template.rte") },
+    ]) {
+      const badId = randomUUID();
+      await expect(first.execute(bad, badId)).rejects.toBeInstanceOf(Refused);
+      expect(await first.read(badId)).toHaveLength(0);
+    }
+    expect(readdirSync(dir)).not.toContain("pea-work");
+    const [row, retry] = await Promise.all([first.execute(input, id), first.execute(input, id)]);
+    expect(row.state).toBe("failed");
+    if (row.state === "failed") expect(row.error).toContain("Desktop host config is required");
+    expect(row.steps).toHaveLength(1);
+    stepId = row.steps[0]!.id;
+    expect(retry.steps[0]!.id).toBe(stepId);
+    expect(row.consumes).toContainEqual({
+      kind: "file",
+      probe: { path: source },
+      expected: sha256,
+    });
+    destination = row.effects.find((f) => f.kind === "file")!.path;
+    const [slot] = readdirSync(first.home);
+    expect(readdirSync(first.home)).toHaveLength(1);
+    expect(destination).toBe(join(first.home, slot!, "model.rvt"));
+    expect(row.claims).toContainEqual({
+      kind: "session-slot",
+      selector: { year: start.year, selection: { id: slot } },
+    });
+    const invocation = z
+      .object({
+        argv: z.array(z.string()),
+        copy: z.object({ sha256: z.string(), path: z.string() }),
+      })
+      .parse(row.steps[0]!.input);
+    expect(invocation.argv[invocation.argv.indexOf("--id") + 1]).toBe(slot);
+    expect(invocation.argv[invocation.argv.indexOf("--expect-session") + 1]).toBe("absent");
+    expect(invocation.argv).toContain("--background");
+    expect(invocation.argv).toContain("--snapshot");
+    expect(invocation.argv).not.toContain(source);
+    expect(invocation.copy).toEqual({ sha256, path: destination });
+    expect(readFileSync(destination)).toEqual(bytes);
+    writeFileSync(destination, "edited");
+    expect(readFileSync(source)).toEqual(bytes);
+    expect(statSync(source).mtimeMs).toEqual(before.mtimeMs);
+  } finally {
+    await first.close();
+  }
+  writeFileSync(source, "new source");
+  const reopened = await copyJournal(dir);
+  try {
+    const row = await reopened.execute(input, id);
+    expect(row.steps.map((s) => s.id)).toEqual([stepId]);
+    expect(row.state).toBe("failed");
+    await expect(reopened.execute({ ...input, upgrade: true }, id)).rejects.toMatchObject({
+      problem: "action.id-reused",
+      status: 409,
+    });
+    expect(readFileSync(destination, "utf8")).toBe("edited");
+    expect(readdirSync(reopened.home)).toHaveLength(1);
+    const second = await reopened.execute(input);
+    const other = second.effects.find((f) => f.kind === "file")!.path;
+    expect(other).not.toBe(destination);
+    expect(readFileSync(other, "utf8")).toBe("new source");
+    expect(readFileSync(destination, "utf8")).toBe("edited");
+  } finally {
+    await reopened.close();
+  }
+});
+
+test("copies refuse changed source bytes, reserved folder collisions, hard links and redirected work roots before SDK dispatch", async () => {
+  const dir = makeIsolatedTempDir(join(tmpdir(), "pe-copy-races-"));
+  cleanup.push(dir);
+  const source = join(dir, "Project.rvt");
+  writeFileSync(source, "bound");
+  const input = { source, into, copy: true };
+  const journal = await copyJournal(dir);
+  try {
+    const changed = await journal.execute(input, randomUUID(), () =>
+      writeFileSync(source, "changed"),
+    );
+    expect(changed.state).toBe("failed");
+    expect(changed.steps).toHaveLength(0);
+    if (changed.state === "failed") expect(changed.error).toMatch(/admitted bytes/);
+    const collision = await journal.execute(input, randomUUID(), (path) => {
+      mkdirSync(dirname(path));
+      writeFileSync(path, "unrelated");
+    });
+    expect(collision.state).toBe("failed");
+    expect(collision.steps).toHaveLength(0);
+    expect(readFileSync(collision.effects.find((f) => f.kind === "file")!.path, "utf8")).toBe(
+      "unrelated",
+    );
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(elsewhere);
+    const alias = join(dir, "alias.rvt");
+    linkSync(source, alias);
+    await expect(journal.execute({ ...input, source: alias })).rejects.toMatchObject({
+      problem: "file.source",
+    });
+    const other = join(elsewhere, "other.rvt");
+    writeFileSync(other, "unrelated");
+    const redirected = join(dir, "redirected");
+    mkdirSync(redirected);
+    symlinkSync(elsewhere, join(redirected, "pea-work"), "junction");
+    const nested = await copyJournal(redirected);
+    try {
+      const blocked = await nested.execute({ ...input, source: other });
+      expect(blocked.state).toBe("failed");
+      expect(blocked.steps).toHaveLength(0);
+      expect(readdirSync(elsewhere)).toEqual(["other.rvt"]);
+    } finally {
+      await nested.close();
+    }
+  } finally {
+    await journal.close();
+  }
+});
+
+test("ordinary open, template, reload and empty background start remain discoverable", () => {
+  const parse = instancesActions["instances.open"].input;
+  const source = "recent:Hospital";
+  expect(parse.parse({ source, into, copy: false }).source).toBe(source);
+  expect(parse.parse({ source, into: { start: { ...start, owner: "you" } } }).source).toBe(source);
+  expect(parse.parse({ source: "floor.rte", into, template: true })).toHaveProperty(
+    "template",
+    true,
+  );
+  expect(
+    parse.parse({ source: DOC_KEY, into: { session: { pid: 1 } }, reload: DOC_ACT }),
+  ).toHaveProperty("reload", DOC_ACT);
+  expect(instancesActions["instances.start"].input.parse(start)).toEqual(start);
+});
+
 describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
   test("readFleet (D-011): forwards matched.act on target.key, preserves null on session-only, and refuses stale fence", async () => {
     const dispatched: Array<{
@@ -378,6 +632,42 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
           join(dir, "bad.rvt"),
         ),
       ).rejects.toThrow(/APS project must match/);
+      expect(seenAuth).toHaveLength(3);
+      const journal = await copyJournal(dir, download);
+      const input = { source, into, copy: true, cloudVersion: version };
+      try {
+        for (const bad of [
+          { ...input, copy: false },
+          { ...input, links: "allow" },
+          { ...input, source: dest },
+        ])
+          await expect(journal.execute(bad)).rejects.toBeInstanceOf(Refused);
+        expect(seenAuth).toHaveLength(3);
+        const row = await journal.execute(input);
+        const path = row.effects.find((f) => f.kind === "file")!.path;
+        expect(readFileSync(path)).toEqual(payload);
+        expect(readdirSync(dirname(path))).toEqual(["model.rvt"]);
+        expect(row.steps[0]!.input).toHaveProperty("copy", {
+          path,
+          sha256: expectedSha,
+          bytes: payload.length,
+          storageId: result.storageId,
+        });
+        expect(seenAuth.slice(3)).toEqual(seenAuth.slice(0, 3));
+        const wrong = await journal.execute({
+          ...input,
+          cloudVersion: { ...version, itemId: "other" },
+        });
+        expect(wrong.state).toBe("failed");
+        if (wrong.state === "failed") expect(wrong.error).toMatch(/lineage/);
+        expect(wrong.steps).toHaveLength(0);
+        expect(readdirSync(dirname(wrong.effects.find((f) => f.kind === "file")!.path))).toEqual(
+          [],
+        );
+        expect(seenAuth).toHaveLength(7);
+      } finally {
+        await journal.close();
+      }
     } finally {
       server.close();
     }

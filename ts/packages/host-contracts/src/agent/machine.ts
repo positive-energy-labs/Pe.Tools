@@ -55,7 +55,7 @@ export const machineHostSchema = z
   .readonly();
 
 /** One roster row: the session that reported it and the open lifetime it minted. */
-export const machineAttachmentDocumentSchema = z
+const machineAttachmentDocumentSchema = z
   .object({
     session: z.string().min(1),
     openId: z.string().min(1),
