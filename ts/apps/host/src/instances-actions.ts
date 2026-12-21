@@ -798,8 +798,14 @@ const openDocument = Effect.fn("Instances.open")(function* (
     native.isDetached !== detach ||
     native.isWorkshared !== detach ||
     native.isFamily !== (extname(opened) === ".rfa") ||
-    native.centralPath !== null ||
-    document.document.centralPath !== null ||
+    // Revit 2026 on SDK beta.249 reports an empty central path on both reads of a detached draft.
+    native.centralPath !== document.document.centralPath ||
+    (native.centralPath !== null &&
+      !(
+        detach === true &&
+        document.document.central === "detached" &&
+        native.centralPath === ""
+      )) ||
     native.source !== act.key ||
     document.document.source !== act.key ||
     [document.document.path, native.path].some((path) =>
