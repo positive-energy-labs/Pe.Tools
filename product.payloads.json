@@ -16,7 +16,7 @@
   },
   "release": {
     "build": "dotnet run --project build -- pack",
-    "artifacts": ["RevitBundle", "Msi", "InstallZip"],
+    "artifacts": ["RevitBundle", "Msi"],
     "smokePaths": [
       "app/bin/host/Pe.Host.exe",
       "app/bin/host/pe-plugin.mjs",

@@ -17,10 +17,6 @@ public sealed record ProductLayoutAuthority(
     public string GetSdkInstallerRevitPayloadRoot() =>
         Path.Combine(this.Artifacts.PublishRoot, "installer", "revit");
 
-    public string GetInstallPackagePath(string version) =>
-        Path.Combine(this.Artifacts.InstallerPackagesRoot,
-            $"{ProductIdentity.ProductName}.{SanitizeFileNameSegment(version)}.install.zip");
-
     public string GetSdkInstallerOutputRoot() =>
         Path.Combine(this.Artifacts.ArtifactsRoot, "out", "installers");
 
