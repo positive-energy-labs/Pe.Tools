@@ -9,7 +9,7 @@ namespace Pe.Revit.Operations;
 // A handler's effect is the scope type in its signature. No scope parameter = Read.
 // Signature rule (OpRegistry.Define): (request[, document][, scope][, CancellationToken]).
 // The runner (Pe.Revit.Global OpRunner) hands the scope in and reads it back with the change monitor to state
-// what the call touched. An op never states that itself, and a scope an op builds for itself is read by nobody.
+// what the call touched. Only the scope the runner supplied contributes scope facts to that verdict.
 
 /// <summary>What a temporary change sets on a view; named on the answer when its undo does not hold.</summary>
 [Flags]
@@ -67,7 +67,7 @@ public abstract class OperationScope(Document? document) {
         try { return work(); } finally { _ = this._discarding.Remove(document); }
     }
 
-    /// <summary>Used by <see cref="Pe.Revit.Rehearsal.RehearsalRunner" /> so an op's TransactRead scope tracks discarding and rollback failures.</summary>
+    /// <summary>Marks a discard interval only. The caller owns rollback and must report any failure.</summary>
     internal T DiscardingInternal<T>(Document document, Func<T> work) => this.Discarding(document, work);
 
     internal void MarkRollbackFailed() => this.RollbackFailed = true;
@@ -289,6 +289,12 @@ public static class OperationMonitor {
         return window;
     }
 
+    // A script preview can edit another open document. Only the target opening is temporary.
+    // Observers run on the API thread and must invalidate or re-read if recovery is uncertain.
+    internal static Window? PreviewOf(string openId) {
+        lock (Gate) return Open.FirstOrDefault(window => window.PreviewOpenId == openId);
+    }
+
     private static void OnDocumentChanged(object? sender, DocumentChangedEventArgs args) {
         lock (Gate) if (Open.Count == 0) return;
         var document = args.GetDocument();
@@ -335,6 +341,28 @@ public static class OperationMonitor {
         public OperationScope? Scope { get; }
         internal Document? IdsOf { get; }
         private readonly List<(long Order, bool Own)> _rollbacks = [];
+        internal string? PreviewOpenId { get; private set; }
+        private HashSet<(TrackedDocument, Action<TrackedDocument>)>? _onFailure;
+        internal void OnPreviewFailure(TrackedDocument tracked, Action<TrackedDocument> refresh) =>
+            (this._onFailure ??= []).Add((tracked, refresh));
+
+        public T Preview<T>(Func<T> work) {
+            var document = this.IdsOf ?? throw new InvalidOperationException("A preview requires its observed document.");
+            var scope = new TransactRead(document);
+            this.PreviewOpenId = PeDocumentIdentity.TryGetOpenId(document, out var id) ? id : null;
+            try { return scope.Run("Script preview", work); }
+            finally {
+                this.PreviewOpenId = null;
+                this.RecoveryUncertain |= scope.Facts().Undiscarded;
+                if (this.RecoveryUncertain && this._onFailure != null)
+                    foreach (var (tracked, refresh) in this._onFailure) {
+                        try { refresh(tracked); }
+                        catch (Exception ex) { Serilog.Log.Warning(ex, "Failed to refresh document state after uncertain preview"); }
+                    }
+                this._onFailure = null;
+            }
+        }
+
         public bool RecoveryUncertain { get; internal set; }
         public bool Unconfirmed { get { lock (Gate) return this.RecoveryUncertain || this._rollbacks.Count != 0; } }
         /// <summary>Another window was open at some point in this one's life, so its changes may be another call's.</summary>

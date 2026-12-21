@@ -175,7 +175,7 @@ public sealed class RevitScriptExecutionService(
             ExecuteContainer(type, context, request, cancellation, output, diagnostics, within);
             return Finish(diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error)
                 ? ScriptExecutionStatus.RuntimeFailed : ScriptExecutionStatus.Succeeded);
-        } catch (OperationCanceledException) {
+        } catch (OperationCanceledException) when (cancellation.Token.IsCancellationRequested) {
             var message = cancellation.IsTimeout ? $"Script execution exceeded the {cancellation.TimeoutSeconds}s timeout."
                 : "Script execution was cancelled.";
             diagnostics.Insert(0, ScriptDiagnosticFactory.Error("cancel", $"{message} {output.Changes?.Summary}", typeName));
@@ -210,7 +210,7 @@ public sealed class RevitScriptExecutionService(
             script.Execute();
             return true;
         }
-        bool Work() => request.Rollback ? new TransactRead(document).Run("Script preview", Run) : Run();
+        bool Work() => request.Rollback ? window.Preview(Run) : Run();
 
         context.ObserveFailures = accessor => report.Observe(accessor, true);
         application.FailuresProcessing += report.OnFailures;

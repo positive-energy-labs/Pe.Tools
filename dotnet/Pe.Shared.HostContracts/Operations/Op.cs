@@ -532,10 +532,8 @@ public static class OpCallGate {
     public static void Require(HostOperationDefinition definition, string? derivedCommand, string? payloadJson = null) {
         if (definition.Internal && string.IsNullOrWhiteSpace(derivedCommand))
             throw BridgeOperationExceptions.BadRequest($"'{definition.Key}' is internal; invoke its derived command.");
-        // Rule: a plain read may not dump whole-model geometry, so a Document-subject Read touching Geometry needs a
-        // narrower subject. A TransactRead is exempt: it rolls back, and proving restoration needs a whole-model
-        // baseline (rehearsal.native-run's pre-scan). What still holds: a TransactRead answers its op's typed outcome,
-        // never a raw geometry dump; hold any future Document+Geometry TransactRead to that in review.
+        // Whole-document geometry reads need a narrower subject. A TransactRead can inspect
+        // geometry to verify its edits and restoration, returning only its typed operation outcome.
         if (definition.Effect is OpEffect.Read
             && definition.Touches.HasFlag(OpTouches.Geometry) && definition.Subject == OpSubject.Document
             && definition.Needs != OpNeeds.FamilyDocument)

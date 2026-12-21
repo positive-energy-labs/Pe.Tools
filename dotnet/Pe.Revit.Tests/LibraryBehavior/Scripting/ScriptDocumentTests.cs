@@ -1,4 +1,5 @@
 using Pe.Revit.Loader.Documents;
+using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Scripting.Execution;
 using Pe.Shared.HostContracts.Scripting;
 
@@ -31,8 +32,14 @@ public sealed class ScriptDocumentTests {
     public void Preview_rolls_back_only_the_target_and_reports_the_other_write(UIApplication uiApplication) => Verify(uiApplication, true);
 
     private static void Verify(UIApplication uiApplication, bool preview) {
+        using var tracker = new DocumentTracker(uiApplication);
+        tracker.Observed += (tracked, change) => DocumentCacheMaintenance.Observe(tracked, change, false);
         var (target, sibling) = OpenPair(uiApplication);
+        static bool Cached(Document doc) => DocShadow.For(doc).GetParameterEvidencePrimitives(doc, true).CacheHit;
         try {
+            _ = Cached(target);
+            _ = Cached(sibling);
+            Assert.That(Cached(target) && Cached(sibling), Is.True);
             var result = Run(uiApplication, target, CommitOnSibling(sibling.Title) + CommitOnTarget, "both", preview);
             Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), Words(result));
             Assert.That(result.Output, Does.Contain("sibling commit Committed"));
@@ -48,6 +55,8 @@ public sealed class ScriptDocumentTests {
             Assert.That(other.DocumentKey, Is.EqualTo(PeDocumentIdentity.KeyOf(sibling).Value));
             Assert.That(other.Transactions, Is.EqualTo(new[] { "Rename sibling" }));
             Assert.That(other.Kept, Is.True);
+            Assert.That(Cached(target), Is.EqualTo(preview), "Only the previewed target was restored.");
+            Assert.That(Cached(sibling), Is.False, "The sibling edit must invalidate its own cache.");
         } finally { _ = sibling.Close(false); }
     }
 

@@ -1,4 +1,5 @@
 using Pe.Revit.Global.Services.Host;
+using Pe.Revit.Loader;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Scripting;
 
@@ -62,6 +63,21 @@ public sealed partial class ScriptRunProofTests {
         } finally { _ = document.Close(false); }
     }
 
+    [TestCase("System.OperationCanceledException")]
+    [TestCase("System.Threading.Tasks.TaskCanceledException")]
+    public void Local_cancellation_is_a_runtime_failure_with_the_script_stack(string exceptionType) {
+        var (document, _, _) = Seeded();
+        try {
+            var script = $"throw new {exceptionType}(\"cancelled by the script\");";
+            var (ran, result) = Run(document, script, "local-cancellation");
+            var diagnostic = Said(result, "runtime", ScriptDiagnosticSeverity.Error).Single();
+            Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
+            Assert.That(diagnostic, Does.Contain(exceptionType).And.Contain("cancelled by the script").And.Contain("InlineScript.Execute"));
+            Assert.That(Said(result, "cancel", ScriptDiagnosticSeverity.Error), Is.Empty);
+            Assert.That(SdkOperationReply.FromRun(ran).Verdict, Is.Not.EqualTo(BridgeWire.Verdicts.Cancelled));
+        } finally { _ = document.Close(false); }
+    }
+
     [Test]
     public void Caller_Stop_after_two_commits_unwinds_the_group() {
         var (document, delete, keep) = Seeded();
@@ -77,6 +93,7 @@ public sealed partial class ScriptRunProofTests {
             var (ran, result) = Run(document, Seeds(script, delete, keep), "stop", cancellation: stop.Token);
             Assert.That(result.Output, Does.Contain("commit 1: Committed").And.Contain("commit 2: Committed"));
             Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Cancelled));
+            Assert.That(SdkOperationReply.FromRun(ran).Verdict, Is.EqualTo(BridgeWire.Verdicts.Cancelled));
             Assert.That(Snapshot.Of(document, delete, keep).Facts, Is.EqualTo(before.Facts));
             Assert.That(ran.Touched, Is.InstanceOf<Touched.RolledBack>());
             Assert.That(result.Changes!.Kept, Is.False);

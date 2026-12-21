@@ -69,15 +69,13 @@ internal static class RehearsalRunner {
         OperationMonitor.Attach(document.Application);
         using var watch = OperationMonitor.Watch(scope, document, scope);
         var ctx = new RehearsalStepContext(document, spec, watch);
-        var mark = OperationMonitor.Mark();
         var opened = false;
         var rolledBack = false;
         var revision = before.Revision;
         var opaque = true;
         var residue = new List<RehearsalResidue>();
         var checks = new List<string>();
-        var created = new List<string>();
-        var ids = new List<long>();
+        var created = new Dictionary<long, string>();
         T? result = default;
         IReadOnlyList<DuctSystem> systems = [];
         SpaceStagingReceipt? region = null;
@@ -94,12 +92,12 @@ internal static class RehearsalRunner {
                     systems = readSystems?.Invoke(ctx, result) ?? [];
                     ctx.ThrowIfCancellationRequested();
                     region = spec.Capture?.Invoke(ctx);
-                    foreach (var e in ctx.Created()) {
-                        created.Add(e.UniqueId);
-                        ids.Add(e.Id.Value());
-                    }
-                    ctx.ThrowIfCancellationRequested();
                 } catch (Exception ex) { failure = ex; }
+                // A step can throw after committing. Keep its IDs before rollback without replacing its error.
+                try {
+                    foreach (var e in ctx.Created()) created.Add(e.Id.Value(), e.UniqueId);
+                    ctx.ThrowIfCancellationRequested();
+                } catch (Exception ex) { failure ??= ex; }
                 return true;
             });
             rolledBack = !scope.Facts().Undiscarded;
@@ -109,9 +107,11 @@ internal static class RehearsalRunner {
             checks.Add("document-not-modifiable");
             if (dirty != document.IsModified) residue.Add(new(0, null, "document-dirty-after-rollback", "The document dirty state changed."));
             checks.Add("document-dirty-state");
-            foreach (var id in ctx.Added)
-                if (document.GetElement(id.ToElementId()) is { } e)
-                    residue.Add(new(id, e.UniqueId, "still-present", "A created element survived rollback."));
+            foreach (var id in ctx.Added) {
+                if (document.GetElement(id.ToElementId()) is not { } e) continue;
+                created[id] = e.UniqueId;
+                residue.Add(new(id, created[id], "still-present", "A created element survived rollback."));
+            }
             checks.Add("added-absent");
             foreach (var id in ctx.Deleted)
                 if (document.GetElement(id.ToElementId()) is null)
@@ -125,8 +125,7 @@ internal static class RehearsalRunner {
         }
 
         var restored = rolledBack && residue.Count == 0;
-        if (restored) OperationMonitor.RolledBack(document, mark);
-        else scope.MarkRollbackFailed();
+        if (!restored) scope.MarkRollbackFailed();
         var cancelled = failure is OperationCanceledException && spec.CancellationToken.IsCancellationRequested;
         if (restored && !cancelled && failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
         var state = !restored ? RehearsalState.Incident : cancelled ? RehearsalState.Cancelled : RehearsalState.Confirmed;
@@ -135,6 +134,6 @@ internal static class RehearsalRunner {
             opened ? rolledBack : null, restored, residue, checks);
         var confirmed = state == RehearsalState.Confirmed;
         return new(new(run, spec.RecipeSha256, spec.Alternative, key, fence, state, restoration,
-            confirmed ? systems : [], region, created, ids, reason), confirmed ? result : default);
+            confirmed ? systems : [], region, created.Values.ToArray(), created.Keys.ToArray(), reason), confirmed ? result : default);
     }
 }

@@ -48,12 +48,14 @@ internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDi
             .Select(group => {
                 var (before, failure) = group.First();
                 var next = all.ElementAtOrDefault(before);
+                // Outcome describes the transaction at commit. A later group rollback changes
+                // retention (Changes.Kept), not Revit's decision about the transaction.
+                var committed = next != null && next.DocumentKey == failure.DocumentKey && next.Transactions.Contains(failure.Transaction);
                 var outcome = window.Unconfirmed || window.Overlapped ? ScriptFailureOutcome.Unknown
-                    : next == null || next.DocumentKey != failure.DocumentKey || !next.Transactions.Contains(failure.Transaction) || next.RolledBack
-                        ? ScriptFailureOutcome.RolledBack : failure.Outcome;
+                    : committed ? failure.Outcome : ScriptFailureOutcome.RolledBack;
                 return failure with { Outcome = outcome };
             }).ToList();
-        var target = all.Where(change => change.Ids != null && (!change.Contained || change.RolledBack)).ToList();
+        var target = all.Where(change => change.Ids != null && (!change.Contained || change.RolledBack || window.RecoveryUncertain)).ToList();
         var commits = target.Where(change => !change.RolledBack).ToList();
         var rolled = commits.Count == 0 && target.Count > 0;
         // Keep a preview's ids inspectable. If a script caught an inner group's exception,
