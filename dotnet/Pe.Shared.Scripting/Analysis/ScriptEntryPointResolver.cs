@@ -22,11 +22,6 @@ public sealed class ScriptEntryPointResolver(
             .ToList();
     }
 
-    public IReadOnlyList<string> ResolveContainerTypeNames(string sourceContent) {
-        var root = CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot();
-        return ResolveContainerDeclarations(root).Select(GetFullTypeName).ToList();
-    }
-
     public bool IsStatementBody(string sourceContent) =>
         IsStatementBody(CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot());
 
@@ -36,8 +31,8 @@ public sealed class ScriptEntryPointResolver(
 
     /// <summary>
     ///     The one wrapping of a statement body, for an inline snippet and a Pod entrypoint alike: leading using
-    ///     directives stay at file scope and the rest becomes `Execute()` of one container. A file that declares a
-    ///     type is returned as written.
+    ///     directives stay at file scope and the rest becomes `Execute()` of one container. Other compilation units,
+    ///     including standalone imports, are returned as written.
     /// </summary>
     public string WrapStatementBody(string sourceContent) {
         var root = CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot();
@@ -74,20 +69,10 @@ public sealed class ScriptEntryPointResolver(
             type.Type.ToString().EndsWith($".{this._baseContainerTypeName}", StringComparison.Ordinal)) == true;
 
     private static string GetFullTypeName(ClassDeclarationSyntax declaration) {
-        var names = new Stack<string>();
-        names.Push(declaration.Identifier.ValueText);
-
-        for (SyntaxNode? node = declaration.Parent; node != null; node = node.Parent) {
-            switch (node) {
-            case BaseNamespaceDeclarationSyntax namespaceDeclaration:
-                names.Push(namespaceDeclaration.Name.ToString());
-                break;
-            case ClassDeclarationSyntax containingClass:
-                names.Push(containingClass.Identifier.ValueText);
-                break;
-            }
-        }
-
-        return string.Join(".", names);
+        var ancestors = declaration.Ancestors().Reverse().ToList();
+        var namespaces = ancestors.OfType<BaseNamespaceDeclarationSyntax>().Select(node => node.Name.ToString());
+        var classes = ancestors.OfType<TypeDeclarationSyntax>().Select(node => node.Identifier.ValueText);
+        var nested = string.Join("+", classes.Append(declaration.Identifier.ValueText));
+        return string.Join(".", namespaces.Append(nested));
     }
 }

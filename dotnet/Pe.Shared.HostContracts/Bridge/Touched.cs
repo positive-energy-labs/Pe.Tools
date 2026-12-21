@@ -72,14 +72,6 @@ public abstract record Touched {
         public override string Kind => "wrote";
     }
 
-    /// <summary>A commit the op's scope did not allow. The call fails; the runner does not roll it back.</summary>
-    public sealed record Unauthorized(List<string> Transactions, int Added, int Modified, int Deleted) : Touched {
-        public int Added { get; } = Count(Added);
-        public int Modified { get; } = Count(Modified);
-        public int Deleted { get; } = Count(Deleted);
-        public override string Kind => "unauthorized";
-    }
-
     public sealed record Unknown(TouchedUnknownReason Reason) : Touched {
         public override string Kind => "unknown";
     }
@@ -106,9 +98,7 @@ public sealed record OpReceiptResponse {
 
     /// <summary>A success always writes its <c>payload</c> key, as JSON <c>null</c> when the op returned nothing.</summary>
     public static OpReceiptResponse Ok(JRaw? payload, Touched touched, JRaw? evidence = null) =>
-        (touched ?? throw new ArgumentNullException(nameof(touched))) is Touched.Unauthorized
-            ? throw new ArgumentException("A success cannot carry touched: unauthorized; that call fails.", nameof(touched))
-            : new OpReceiptResponse(touched) { Payload = payload ?? new JRaw("null"), Evidence = evidence };
+        new(touched ?? throw new ArgumentNullException(nameof(touched))) { Payload = payload ?? new JRaw("null"), Evidence = evidence };
 
     public static OpReceiptResponse Failed(string error, int statusCode, Touched touched, string? outcome = null) =>
         new(touched ?? throw new ArgumentNullException(nameof(touched))) {
@@ -148,7 +138,6 @@ public sealed class TouchedConverter : JsonConverter<Touched> {
             "restored" => new Touched.Restored(Get<List<ViewRef>>("views")),
             "restoreFailed" => new Touched.RestoreFailed(Get<List<ViewLeft>>("views")),
             "wrote" => new Touched.Wrote(Get<List<string>>("transactions"), Get<int>("added"), Get<int>("modified"), Get<int>("deleted")),
-            "unauthorized" => new Touched.Unauthorized(Get<List<string>>("transactions"), Get<int>("added"), Get<int>("modified"), Get<int>("deleted")),
             "unknown" => new Touched.Unknown(Get<TouchedUnknownReason>("reason")),
             _ => throw new JsonSerializationException($"Unknown touched kind '{kind}'")
         };
