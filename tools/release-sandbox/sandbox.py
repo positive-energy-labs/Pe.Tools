@@ -8,7 +8,7 @@ Usage:
     python tools/release-sandbox/sandbox.py status
     python tools/release-sandbox/sandbox.py start --run-dir <dir> [--map HOST=GUEST[:ro|:rw]]...
     python tools/release-sandbox/sandbox.py exec --id <id> [--system|--user] (--cmd CMD | --ps FILE_OR_CODE)
-    python tools/release-sandbox/sandbox.py run --mode <clean-install|direct-upgrade|auto-update> --spec <spec.json> --run-dir <dir>
+    python tools/release-sandbox/sandbox.py run --mode <clean-install|direct-upgrade|auto-update|staged-update> --spec <spec.json> --run-dir <dir>
     python tools/release-sandbox/sandbox.py drive-ui --id <id> --out <evidence_subdir> [--prompt TEXT]
     python tools/release-sandbox/sandbox.py stop [--id <id> | --all]
 """
@@ -653,7 +653,7 @@ def main(argv: list[str]) -> int:
     p_exec.add_argument("--timeout", type=int, default=300)
 
     p_run = sub.add_parser("run", help="Prepare and run a full Sandbox release gate")
-    p_run.add_argument("--mode", choices=["clean-install", "direct-upgrade", "auto-update"], required=True)
+    p_run.add_argument("--mode", choices=["clean-install", "direct-upgrade", "auto-update", "staged-update"], required=True)
     p_run.add_argument("--spec", required=True, type=Path)
     p_run.add_argument("--run-dir", required=True, type=Path)
     p_run.add_argument("--quiet-seconds", type=int, default=120)
