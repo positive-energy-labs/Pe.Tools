@@ -7,7 +7,7 @@ import { gunzipSync } from "node:zlib";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { AuthorityDb, HostConfig, HostFactStart } from "@pe/host-core";
 import { closeSharedPeDb, openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
-import { Context, Effect, FiberSet, Layer } from "effect";
+import { Context, Effect, FiberSet, Layer, type Scope } from "effect";
 import { PostHog } from "posthog-node";
 import { expect } from "vite-plus/test";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
@@ -22,7 +22,7 @@ import {
   recordUpdateFact,
   writeActivityExport,
 } from "../src/receipt-export.ts";
-import type { Receipt } from "../src/update-record.ts";
+import { validateReceipt, type Receipt } from "../src/update-record.ts";
 import { effectTest } from "./effect-test.ts";
 
 type WireEvent = {
@@ -83,7 +83,7 @@ const withFileDb = <A, E>(
   body: (
     db: AuthorityDb["Service"],
     run: <R, Err>(e: Effect.Effect<R, Err>) => Promise<R>,
-  ) => Effect.Effect<A, E>,
+  ) => Effect.Effect<A, E, Scope.Scope>,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -130,81 +130,86 @@ effectTest(
           requestTimeout: 1000,
         });
 
-      const receipt: Receipt = {
-        requestId: updateRequestId,
-        planId: updateRequestId,
-        receiptPath: join(root, `${updateRequestId}.100-1.started.json`),
-        state: "failed",
-        outcome: { installation: "failed", restoration: "skipped", successor: "skipped" },
-        legs: [
-          {
-            name: "download",
-            status: "ok",
-            observedAtUtc: "2026-12-21T10:00:00.000Z",
-            argument: null,
-            detail: null,
-            exitCode: null,
-          },
-          {
-            name: "handoff",
-            status: "ok",
-            observedAtUtc: "2026-12-21T10:00:02.000Z",
-            argument: null,
-            detail: null,
-            exitCode: null,
-          },
-          {
-            name: "install",
-            status: "started",
-            observedAtUtc: "2026-12-21T10:00:03.000Z",
-            argument: null,
-            detail: null,
-            exitCode: null,
-          },
-          {
-            name: "install",
-            status: "failed",
-            observedAtUtc: "2026-12-21T10:00:09.000Z",
-            argument: null,
-            detail: null,
-            exitCode: 1603,
-          },
-          {
-            name: "done",
-            status: "failed",
-            observedAtUtc: "2026-12-21T10:00:10.000Z",
-            argument: null,
-            detail: null,
-            exitCode: 1603,
-          },
-        ],
-        readerPath: null,
-        reopen: [],
-        restartYears: [],
-        stub: null,
-        timings: {
-          phases: [
+      const receipt: Receipt = validateReceipt(
+        {
+          requestId: updateRequestId,
+          planId: updateRequestId,
+          receiptPath: join(root, `${updateRequestId}.100-1.started.json`),
+          state: "failed",
+          outcome: { installation: "failed", restoration: "none", successor: "none" },
+          legs: [
             {
-              phase: "download",
-              status: "measured",
-              durationMs: 1200,
+              name: "download",
+              status: "ok",
+              observedAtUtc: "2026-12-21T10:00:00.000Z",
+              argument: null,
               detail: null,
-              observedAtUtc: null,
-              fileCount: null,
+              exitCode: null,
             },
             {
-              phase: "windows-installer",
-              status: "failed",
-              durationMs: 6000,
+              name: "handoff",
+              status: "ok",
+              observedAtUtc: "2026-12-21T10:00:02.000Z",
+              argument: null,
               detail: null,
-              observedAtUtc: null,
-              fileCount: null,
+              exitCode: null,
+            },
+            {
+              name: "install",
+              status: "started",
+              observedAtUtc: "2026-12-21T10:00:03.000Z",
+              argument: null,
+              detail: null,
+              exitCode: null,
+            },
+            {
+              name: "install",
+              status: "failed",
+              observedAtUtc: "2026-12-21T10:00:09.000Z",
+              argument: null,
+              detail: null,
+              exitCode: 1603,
+            },
+            {
+              name: "failure",
+              status: "failed",
+              observedAtUtc: "2026-12-21T10:00:10.000Z",
+              argument: null,
+              detail: null,
+              exitCode: 1603,
             },
           ],
-          installerActions: [{ name: "InstallValidate", durationMs: 420 }],
+          readerPath: null,
+          reopen: [],
+          restartYears: [],
+          stub: null,
+          timings: {
+            phases: [
+              {
+                phase: "download",
+                status: "measured",
+                durationMs: 1200,
+                detail: null,
+                observedAtUtc: "2026-12-21T10:00:00.000Z",
+                fileCount: null,
+              },
+              {
+                phase: "windows-installer",
+                status: "failed",
+                durationMs: 6000,
+                detail: null,
+                observedAtUtc: "2026-12-21T10:00:09.000Z",
+                fileCount: null,
+              },
+            ],
+            installerActions: [{ name: "InstallValidate", durationMs: 420 }],
+            successor: null,
+          },
+          timingsStatus: "published",
         },
-        timingsStatus: "published",
-      };
+        updateRequestId,
+        updateRequestId,
+      );
 
       let agentFeedbackId = "";
       // 1. Session 1: write update diagnostic + agent feedback while collector fails (503 / dropped ack).
@@ -308,8 +313,8 @@ effectTest(
         failed_install_ms: 6000,
         install_validate_ms: 420,
         download_to_handoff_ms: 2000,
+        handoff_to_install_ms: 1000,
         install_wall_ms: 6000,
-        journal_span_ms: 10000,
         failed_leg: "install",
         exit_code: 1603,
         update_diagnostic: "failed",
@@ -602,8 +607,8 @@ effectTest(
                 Layer.succeed(HostConfig, {
                   lane: "dev",
                   buildStamp: "dev",
-                  version: "dev",
                   serviceName: desktopConfig.serviceName,
+                  revit: false,
                 }),
                 Layer.succeed(HostFactStart, 0),
               ),

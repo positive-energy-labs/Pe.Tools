@@ -86,7 +86,7 @@ test("local messages never cross the wire, recent keeps 8 non-navigation faults,
       code: "navigation",
       navigation: {
         source: "link",
-        destination: "ducts",
+        destination: "fans",
         history: "push",
         place: null,
         refusal: null,
