@@ -27,6 +27,8 @@
   },
   "scripts": {
     "pea": "vp exec jiti src/main.ts",
+    "bundle:reads": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack --filter pea-reads",
+    "example:reads": "node examples/duct-study.mjs",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
     "dev": "vp pack --watch",
     "test": "vp test",
