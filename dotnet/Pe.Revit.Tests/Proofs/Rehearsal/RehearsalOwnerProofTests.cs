@@ -42,8 +42,10 @@ public sealed class RehearsalOwnerProofTests {
     // Only the unsaved, inactive document created by ProveIncident may enter this deliberately broken recipe.
     private static Document? _isolated;
     private static string? _incidentReason;
+    private const string StepFailure = "Recipe interrupted after the level commit.";
+    public sealed record IncidentRequest(bool ThrowAfterCommit);
 
-    private static RehearsalExecution<DuctHealResult> InterruptRollback(Document doc, TransactRead scope) {
+    private static RehearsalExecution<DuctHealResult> InterruptRollback(Document doc, TransactRead scope, bool throwAfterCommit = false) {
         if (_isolated is null || !ReferenceEquals(_isolated, doc))
             throw new InvalidOperationException("The incident proof requires its own disposable document.");
         using var blocker = new Transaction(doc, "Prevent group rollback");
@@ -52,6 +54,7 @@ public sealed class RehearsalOwnerProofTests {
                 _ = ctx.CommitStep("incident level", () => Level.Create(doc, 42).UniqueId);
                 if (blocker.Start() != TransactionStatus.Started)
                     throw new InvalidOperationException("Could not hold the inner transaction open.");
+                if (throwAfterCommit) throw new InvalidOperationException(StepFailure);
                 return new DuctHealResult(true, [], new(0, 0, 0));
             });
             _incidentReason = execution.Outcome.Reason;
@@ -64,8 +67,8 @@ public sealed class RehearsalOwnerProofTests {
 
     [Op("test.rehearsal.incident", OpSubject.None, OpTouches.Geometry, Does = "Interrupt rollback on a disposable project.",
         Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
-    private static RehearsalOutcome Incident(NoRequest _, ProjectDocument doc, TransactRead scope) =>
-        InterruptRollback(doc.Value, scope).Outcome;
+    private static RehearsalOutcome Incident(IncidentRequest request, ProjectDocument doc, TransactRead scope) =>
+        InterruptRollback(doc.Value, scope, request.ThrowAfterCommit).Outcome;
 
     [Op("test.rehearsal.preview", OpSubject.None, OpTouches.Geometry, Does = "Unwrap a duct preview after interrupted rollback.",
         Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
@@ -76,15 +79,21 @@ public sealed class RehearsalOwnerProofTests {
     public void Rollback_failure_preserves_incident_and_observed_commit(UIApplication ui) => ProveIncident(ui, false);
 
     [Test]
+    public void Rollback_failure_preserves_recipe_error_and_survivor_ids(UIApplication ui) =>
+        ProveIncident(ui, preview: false, throwAfterCommit: true);
+
+    [Test]
     public void Rollback_failure_preserves_duct_preview_error_and_observed_commit(UIApplication ui) => ProveIncident(ui, true);
 
-    private static void ProveIncident(UIApplication ui, bool preview) {
+    private static void ProveIncident(UIApplication ui, bool preview, bool throwAfterCommit = false) {
         var doc = DuctWriteGuardProofTests.Project(ui.Application);
         try {
             Assert.That(ui.ActiveUIDocument?.Document.Equals(doc), Is.Not.True);
             Assert.That(doc.PathName, Is.Empty);
             _isolated = doc;
-            var run = Run(doc, preview ? "test.rehearsal.preview" : "test.rehearsal.incident", new NoRequest());
+            var run = preview
+                ? Run(doc, "test.rehearsal.preview", new NoRequest())
+                : Run(doc, "test.rehearsal.incident", new IncidentRequest(throwAfterCommit));
             var reply = SdkOperationReply.FromRun(run);
             Assert.That(run.Touched, Is.TypeOf<Touched.Wrote>(), run.Error?.Message);
             var effects = (Touched.Wrote)run.Touched;
@@ -115,6 +124,18 @@ public sealed class RehearsalOwnerProofTests {
             Assert.That((bool?)wire["restoration"]!["confirmed"], Is.False);
             Assert.That((bool?)wire["restoration"]!["rollbackSucceeded"], Is.False);
             Assert.That((string?)wire["reason"], Is.EqualTo(_incidentReason));
+            if (throwAfterCommit) {
+                var rollback = outcome.Restoration.Residue.Single(r => r.Kind == "rollback-failed");
+                Assert.That(outcome.Reason, Does.Contain(StepFailure).And.Contain(rollback.Detail));
+                var level = outcome.Restoration.Residue.Single(r =>
+                    r.Kind == "still-present" && doc.GetElement(r.ElementId.ToElementId()) is Level);
+                Assert.That(level.UniqueId, Is.EqualTo(doc.GetElement(level.ElementId.ToElementId()).UniqueId));
+                Assert.That(wire["createdElementIds"]!.Values<long>(), Does.Contain(level.ElementId));
+                Assert.That(wire["createdUniqueIds"]!.Values<string>(), Does.Contain(level.UniqueId));
+                Assert.That(wire["restoration"]!["residue"]!.Any(r =>
+                    (string?)r["kind"] == "still-present" && (long?)r["elementId"] == level.ElementId &&
+                    (string?)r["uniqueId"] == level.UniqueId), Is.True);
+            }
         } finally {
             _isolated = null;
             _incidentReason = null;
