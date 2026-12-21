@@ -36,12 +36,18 @@
       "app/bin/t3/dist/archive-cache.mts",
       "app/bin/t3/runtime.tar.gz",
       "app/bin/space/Pe.Space.Runner.exe",
-      "app/bin/space/Pe.Space.Runner.dll",
-      "app/bin/space/Pe.Space.Runner.deps.json",
-      "app/bin/space/Pe.Space.Runner.runtimeconfig.json",
+      "app/bin/space/Pe.Space.Runner.exe.config",
+      "app/bin/space/Pe.Space.Runner.xml",
       "app/bin/space/Pe.Space.dll",
+      "app/bin/space/Pe.Space.xml",
       "app/bin/space/Pe.Shared.RevitData.dll",
-      "app/bin/space/coreclr.dll"
+      "app/bin/space/Pe.Shared.RevitData.xml",
+      "app/bin/space/Pe.Shared.Product.dll",
+      "app/bin/space/Pe.Shared.Product.xml",
+      "app/bin/space/Pe.Shared.StorageRuntime.dll",
+      "app/bin/space/Pe.Shared.StorageRuntime.xml",
+      "app/bin/space/Pe.Bcl.Compat.dll",
+      "app/bin/space/Newtonsoft.Json.dll"
     ]
   },
   "years": ["2023", "2024", "2025", "2026"],
