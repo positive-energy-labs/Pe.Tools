@@ -49,7 +49,6 @@ import {
   readsOnly,
   requireEligibleCaller,
 } from "./gateway-catalog.ts";
-import { scriptCallerEvidence } from "./guards.ts";
 import { applyHomeEdits, withHomesServices, type HomesServices } from "./home-apply.ts";
 import { podFolderConflict, pruneEmptyDirs } from "./installed-pods.ts";
 import { validateNativeInput } from "./native-input.ts";
@@ -126,6 +125,7 @@ type PreparedGateway =
         readonly sourceBundle: {
           readonly files: ReadonlyArray<{ readonly path: string; readonly bytesBase64: string }>;
         };
+        readonly podDirectory?: string;
       };
     };
 
@@ -318,7 +318,14 @@ export function gatewayExecutor(
               );
               if (script) {
                 yield* productTry("input.invalid", () =>
-                  validateInput({ ...input, sourceBundle: script!.sourceBundle }, metadata),
+                  validateInput(
+                    {
+                      ...input,
+                      sourceBundle: script!.sourceBundle,
+                      ...(script!.podDirectory ? { podDirectory: script!.podDirectory } : {}),
+                    },
+                    metadata,
+                  ),
                 );
               }
             } else {
@@ -518,12 +525,18 @@ export function gatewayExecutor(
           )
             return yield* productRefusal("Original script has no sealed source bundle");
           const capturedInput = prepared.script
-            ? { ...prepared.input, sourceBundle: prepared.script.sourceBundle }
+            ? {
+                ...prepared.input,
+                sourceBundle: prepared.script.sourceBundle,
+                ...(prepared.script.podDirectory
+                  ? { podDirectory: prepared.script.podDirectory }
+                  : {}),
+              }
             : prepared.input;
           const body: Record<string, unknown> = prepared.projectFolder
             ? { path: prepared.projectFolder.pointer }
             : key === "scripting.execute"
-              ? { ...capturedInput, ...scriptCallerEvidence(prepared.by.caller) }
+              ? { ...capturedInput, suppressDialogs: prepared.by.caller.kind !== "human" }
               : capturedInput;
 
           let value: unknown;
