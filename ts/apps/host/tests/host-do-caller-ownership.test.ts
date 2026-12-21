@@ -3195,6 +3195,117 @@ process.exit(1);
       const scriptCallsAfterMcp = dispatched.filter((d) => d.key === "scripting.execute");
       expect(scriptCallsAfterMcp).toHaveLength(3);
       expect((scriptCallsAfterMcp[2]!.body as Record<string, unknown>).rollback).toBe(true);
+
+      // 4. Raw HTTP POST /pe/do: named script:@... rejects top-level input.mode/permissionMode/non-bool rollback
+      //    BEFORE admission/dispatch, raw op:scripting.execute is already guarded by native.input, and nested
+      //    script arguments (input.input.mode) + rollback + timeoutSeconds + replay by original id all work!
+      const countDbCommands = () => {
+        const db = new DatabaseSync(host.dbPath, { readOnly: true });
+        try {
+          return (db.prepare("SELECT COUNT(*) AS n FROM command").get() as { n: number }).n;
+        } finally {
+          db.close();
+        }
+      };
+      const postRawDo = (body: Record<string, unknown>) =>
+        rawHttp(`${host.baseUrl}/pe/do`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [HOST_CONTEXT_HEADER]: reveal(cliCtx),
+          },
+          body: JSON.stringify(body),
+        });
+      const dispatchesBeforeRaw = dispatched.filter((d) => d.key === "scripting.execute").length;
+      const cmdsBeforeRaw = countDbCommands();
+      for (const badInput of [
+        { mode: "safe" },
+        { permissionMode: "ReadOnly" },
+        { rollback: "false" },
+      ]) {
+        const res = await postRawDo({
+          id: randomUUID(),
+          key: "script:@intent-pod/src/Run.cs",
+          target: { kind: "document", key: DOC_KEY },
+          input: badInput,
+        });
+        expect(res.status, `named script ${JSON.stringify(badInput)} -> ${res.text}`).toBe(400);
+      }
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw,
+      );
+      expect(countDbCommands()).toBe(cmdsBeforeRaw);
+
+      // Existing native schema guard on raw op:scripting.execute (no redundant control needed):
+      for (const badOpInput of [
+        { scriptContent: 'WriteLine("no");', permissionMode: "ReadOnly" },
+        { scriptContent: 'WriteLine("no");', mode: "safe" },
+      ]) {
+        const res = await postRawDo({
+          id: randomUUID(),
+          key: "op:scripting.execute",
+          target: { kind: "document", key: DOC_KEY },
+          input: badOpInput,
+        });
+        expect(res.status, res.text).toBe(200);
+        const outcome = JSON.parse(res.text) as CapabilityActOutcome;
+        expect(outcome.kind, res.text).toBe("refused");
+        if (outcome.kind === "refused") expect(outcome.code).toBe("native.input");
+      }
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw,
+      );
+
+      // Ordinary nested script args (input.input.mode/permissionMode) + rollback + timeoutSeconds succeed,
+      // and retry by original id recovers even after the Pod script file changes on disk!
+      const nestedId = randomUUID();
+      const nestedPayload = {
+        id: nestedId,
+        key: "script:@intent-pod/src/Run.cs",
+        target: { kind: "document", key: DOC_KEY },
+        input: {
+          input: { mode: "safe", permissionMode: "ReadOnly" },
+          rollback: true,
+          timeoutSeconds: 30,
+        },
+      };
+      const nestedRes = await postRawDo(nestedPayload);
+      expect(nestedRes.status, nestedRes.text).toBe(200);
+      expect((JSON.parse(nestedRes.text) as CapabilityActOutcome).kind).toBe("executed");
+      const callsAfterNested = dispatched.filter((d) => d.key === "scripting.execute");
+      expect(callsAfterNested).toHaveLength(dispatchesBeforeRaw + 1);
+      expect(callsAfterNested.at(-1)!.body).toMatchObject({
+        input: { mode: "safe", permissionMode: "ReadOnly" },
+        rollback: true,
+        timeoutSeconds: 30,
+      });
+
+      writeFileSync(
+        join(host.userHome, "Pods", "intent-pod", "src", "Run.cs"),
+        'WriteLine("changed-on-disk");\n',
+      );
+      const replayRes = await postRawDo(nestedPayload);
+      expect(replayRes.status, replayRes.text).toBe(200);
+      expect((JSON.parse(replayRes.text) as CapabilityActOutcome).kind).toBe("executed");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw + 1,
+      );
+
+      const reusedDiffRes = await postRawDo({
+        ...nestedPayload,
+        input: {
+          input: { mode: "different" },
+          rollback: true,
+          timeoutSeconds: 30,
+        },
+      });
+      expect(reusedDiffRes.status, reusedDiffRes.text).toBe(200);
+      const reusedOutcome = JSON.parse(reusedDiffRes.text) as CapabilityActOutcome;
+      expect(reusedOutcome.kind).toBe("refused");
+      if (reusedOutcome.kind === "refused") expect(reusedOutcome.code).toBe("action.id-reused");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        dispatchesBeforeRaw + 1,
+      );
     } finally {
       console.log = origLog;
       process.stdout.write = origStdoutWrite;

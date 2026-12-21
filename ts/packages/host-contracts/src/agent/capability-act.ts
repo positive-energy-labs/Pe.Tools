@@ -25,6 +25,11 @@ export const capabilityOpensPlace = (key: string) => {
   const kind = doCapabilityKindOf(key);
   return kind === "page" || kind === "tool";
 };
+export const scriptActInputSchema = z.strictObject({
+  input: z.record(z.string(), z.json()).optional(),
+  rollback: z.boolean().optional(),
+  timeoutSeconds: z.number().finite().positive().optional(),
+});
 export const capabilityActRequestSchema = z.union([
   capabilityActBody.extend({
     key: z
@@ -35,12 +40,24 @@ export const capabilityActRequestSchema = z.union([
       .refine(capabilityOpensPlace, "Expected a tool or Page key"),
     opening: placeOpenIdentitySchema,
   }),
-  capabilityActBody.extend({
-    key: z
-      .templateLiteral([z.enum(["op", "script", "revit"]), ":", z.string()])
-      .refine((key) => doCapabilityKindOf(key) !== null, "Expected a command key"),
-    opening: z.never().optional(),
-  }),
+  capabilityActBody
+    .extend({
+      key: z
+        .templateLiteral([z.enum(["op", "script", "revit"]), ":", z.string()])
+        .refine((key) => doCapabilityKindOf(key) !== null, "Expected a command key"),
+      opening: z.never().optional(),
+    })
+    .superRefine((req, ctx) => {
+      if (doCapabilityKindOf(req.key) !== "script" || req.input === undefined) return;
+      const parsed = scriptActInputSchema.safeParse(req.input);
+      if (!parsed.success)
+        for (const issue of parsed.error.issues)
+          ctx.addIssue({
+            code: "custom",
+            path: ["input", ...issue.path],
+            message: issue.message,
+          });
+    }),
 ]);
 export type CapabilityActRequest = z.infer<typeof capabilityActRequestSchema>;
 

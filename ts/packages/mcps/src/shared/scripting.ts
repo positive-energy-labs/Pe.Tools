@@ -6,6 +6,7 @@ import {
   capabilityActOutcomeSchema,
   capabilityActRequestSchema,
   documentKeySchema,
+  scriptActInputSchema,
   type CapabilityActOutcome,
   type CapabilityActRequest,
   type ExecutionTarget,
@@ -33,17 +34,11 @@ export const scriptExecuteInputSchema = z.strictObject({
   timeoutSeconds: z.number().int().min(1).max(3600).optional(),
 });
 
-const scriptDoInputSchema = z.strictObject({
-  input: z.record(z.string(), z.unknown()).optional(),
-  rollback: z.boolean().optional(),
-  timeoutSeconds: z.number().finite().positive().optional(),
-});
-
 export function parseScriptDoInput(
   value: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
-  return scriptDoInputSchema.parse(value);
+  return scriptActInputSchema.parse(value);
 }
 export const scriptBootstrapInputSchema = z.object({ workspaceKey: z.string().optional() });
 const opCancelInputSchema = z.object({ requestId: z.string() });
