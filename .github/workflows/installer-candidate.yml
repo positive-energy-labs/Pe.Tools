@@ -48,6 +48,7 @@ jobs:
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '.config/dotnet-tools.json', 'nuget.config', '**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install WiX and its Util extension
         working-directory: ${{ runner.temp }}

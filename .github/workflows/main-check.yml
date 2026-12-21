@@ -58,6 +58,7 @@ jobs:
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '.config/dotnet-tools.json', 'nuget.config', '**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
 
       # Includes the junction tests: deleting a worktree must never empty the shared pnpm store.
       - name: Test worktree cleanup on this runner's Git
@@ -158,6 +159,7 @@ jobs:
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '.config/dotnet-tools.json', 'nuget.config', '**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Locate the pnpm store
         id: pnpm
@@ -169,6 +171,7 @@ jobs:
         with:
           path: ${{ steps.pnpm.outputs.store }}
           key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'ts/pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install Node dependencies
         run: |
