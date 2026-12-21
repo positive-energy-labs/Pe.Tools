@@ -1,5 +1,6 @@
 import { NodeHttpServer, NodeWS } from "@effect/platform-node";
-import { appRouteByPath, ROUTE_DIRECTORY } from "@pe/host-contracts/agent";
+import { appRouteByPath } from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
@@ -239,9 +240,9 @@ const PE_HTTP_PREFIXES = [
 // `/apple-touch-icon*.png` is T3's: its own pages name it, and an iOS home-screen shortcut asks for it.
 const ROOT_STATIC_ASSET = /^\/(?!apple-touch-icon)[^/]+\.(?:ico|svg|png|webmanifest|txt)$/i;
 
-const PE_UI_ROUTE_PREFIXES = ROUTE_DIRECTORY.map((route) => route.path).filter(
-  (path) => path.length > 1,
-);
+const PE_UI_ROUTE_PREFIXES = routeManifest
+  .map((route) => route.path)
+  .filter((path) => path.length > 1);
 
 /**
  * Explicit prefix ownership for Pe HTTP routes. NEVER hard-codes T3 exclusions:

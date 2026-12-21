@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
+import { documentKeySchema } from "./document-key.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
 import { registerRowSchema } from "./notice-feed.ts";
 import { jsonValue, placeOpenTicketSchema, placeSchema, THREAD_TABS_MAX } from "./places.ts";
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
-export const domain = z.enum(shellDomains);
+const domain = z.enum(shellDomains);
 const counter = z.int().nonnegative();
 export const shellBasisSchema = z.strictObject({
   incarnation: counter,
@@ -178,8 +178,6 @@ const refusalText = {
   "invalid-place-link": "This tool link contains values the tool cannot use.",
 } satisfies Record<ShellActRefusal["reason"], string>;
 export const shellRefusalText = (reason: ShellActRefusal["reason"]) => refusalText[reason];
-const shellDispatchFenceSchema = z.strictObject({ reads, target: documentActTargetSchema });
-export type ShellDispatchFence = z.infer<typeof shellDispatchFenceSchema>;
 
 const shellOutcomeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("success"), value: z.unknown() }),

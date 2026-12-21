@@ -72,7 +72,3 @@ export const immutable = <T>(value: T): T => {
   freeze(copy);
   return copy;
 };
-
-// What an Inventory read fences on. `sessions` is a Revit sample, so a read holds across it.
-export const inventoryIdentity = ({ Inventory: { outcome } }: HostCut) =>
-  outcome.kind === "success" && [outcome.value.documents, outcome.value.saveAs];

@@ -1,5 +1,4 @@
 import {
-  callerRunRefSchema,
   documentKeySchema,
   SHELL_TIMELINE_LIMIT,
   SHELL_TIMELINE_READ,
@@ -29,19 +28,15 @@ import type { HostFactEntry } from "../host-facts.ts";
 import { captureGapReason, type CaptureState, type SyncOccurrence } from "../sync-store.ts";
 
 import { feedDep } from "@pe/host-contracts/agent/feed";
-import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session";
 import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
-import { DateTime, Effect, Option } from "effect";
+import { Effect, Option } from "effect";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
 import { keepsLocalHistory } from "./history-routes.ts";
 import { readPromise } from "./read-promise.ts";
 
-/** Immutable causal identity, minted before the harness receives a prompt. */
-type RunRef = z.infer<typeof callerRunRefSchema>;
-
 /**
  * Moves with this document's lifecycle and receipts, and with `shell`: the host publishes it for
- * every shell-log fact and Pea session change (`publishFeedSources`). A Work write moves it too,
+ * every shell-log fact (`publishFeedSources`). A Work write moves it too,
  * and its fact names only that Work: the Timeline cannot name every Work at a document from its
  * args (Wave 2 owes that dep). Its design owners (History seal, alternatives, pins, rehearsals) and
  * imported syncs publish `feedDep.document` for each document key it consults, moved keys included.
@@ -57,7 +52,7 @@ export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
         feedDep.receipts(document),
         feedDep.document(document),
       ]);
-      if (!runtime.shellTimeline) return projectShellTimeline(document, [], [], []);
+      if (!runtime.shellTimeline) return projectShellTimeline(document, [], []);
       const { caller } = yield* RequestIdentity;
       const access = { localHistory: keepsLocalHistory(caller) };
       const { view, documents } = yield* readPromise(() =>
@@ -104,23 +99,6 @@ export function shellTimelineLogFact(
     (!document || event.document === document || event.next === document)
   );
 }
-
-type PeaSession = {
-  view: {
-    ref: RunRef["thread"];
-    title: string;
-    runs: readonly {
-      ref: RunRef;
-      phase: RunPhase;
-      startedAt?: DateTime.Utc;
-      endedAt?: DateTime.Utc;
-      reason?: string;
-    }[];
-  };
-  stale?: boolean;
-};
-
-const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
 
 /**
  * One imported sync with the Space observations taken at exactly its `After` basis, and whether its
@@ -353,7 +331,6 @@ export function projectShellTimeline(
   document: DocumentKey,
   writes: readonly WorkWriteAck[],
   entries: readonly HostFactEntry[],
-  sessions: readonly PeaSession[] = [],
   syncs: readonly TimelineSync[] = [],
   design: TimelineDesign = NO_DESIGN,
 ): ShellTimeline {
@@ -381,8 +358,6 @@ export function projectShellTimeline(
     // Only a capture that can be served is a baseline: a lost one never decides "same content".
     if (sync.capture === "retained") previous = occurrence;
   }
-  /** Runs a receipt on this document names. Joined by id, never by time. */
-  const receiptRuns = new Set<string>();
   for (const ack of writes) {
     if (ack.kind === "publish" || ack.key.binding !== "document" || ack.key.target !== document)
       continue;
@@ -407,15 +382,10 @@ export function projectShellTimeline(
   const runPhases = new Map<string, ShellTimelineEvent["kind"]>();
   for (const entry of entries) {
     const { event } = entry;
-    if (event.kind === "receipt" && event.receipt.body.kind === "document-read") {
-      const { target, run } = event.receipt.body;
-      if (target.key === document) receiptRuns.add(runKey(run));
-    } else if (event.kind === "receipt" && event.receipt.body.kind === "action") {
+    if (event.kind === "receipt" && event.receipt.body.kind === "action") {
       const { receipt } = event;
       const action = event.receipt.body.value;
       if (!receiptMatchesDocument(action, document)) continue;
-      if (action.caller.kind === "pea" && action.caller.run)
-        receiptRuns.add(runKey(action.caller.run));
       const previous = runPhases.get(action.id);
       const kind =
         action.state === "running"
@@ -461,27 +431,6 @@ export function projectShellTimeline(
       });
     }
   }
-  for (const { view, stale } of sessions) {
-    for (const [index, run] of view.runs.entries()) {
-      // A queued run has no start, so it has no span yet.
-      if (!run.startedAt || !receiptRuns.has(runKey(run.ref))) continue;
-      events.push({
-        kind: "pea-run",
-        lane: "pea",
-        scope,
-        source: { owner: "thread", id: view.ref, revision: index },
-        at: DateTime.toEpochMillis(run.startedAt),
-        endedAt: run.endedAt ? DateTime.toEpochMillis(run.endedAt) : null,
-        run: run.ref,
-        phase: stale && isActiveRun(run.phase) ? "unknown" : run.phase,
-        actor: { kind: "pea", thread: view.ref, run: run.ref },
-        label: view.title,
-        detail: run.reason ?? null,
-        target: { kind: "thread", thread: view.ref },
-      });
-    }
-  }
-
   // Owner replay order breaks equal timestamps, including distinct revisions of the same item.
   return { events: events.sort((left, right) => left.at - right.at).slice(-SHELL_TIMELINE_LIMIT) };
 }

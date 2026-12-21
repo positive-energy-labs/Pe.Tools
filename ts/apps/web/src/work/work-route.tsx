@@ -1,5 +1,5 @@
 import * as Atom from "effect/reactivity/Atom";
-import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 import {
   type JsonValue,
@@ -19,7 +19,6 @@ import {
 } from "@pe/web-kernel/attention";
 import { ElementIndexContext, elementIndex } from "@pe/web-kernel/element-index";
 import { NativeObservationScope, observationOf } from "@pe/web-kernel/revit/observation";
-import { RouteVisibility } from "@pe/web-kernel/shell/activity";
 import { SubjectDoor, type AdmittedSubject } from "@pe/web-kernel/shell/subject";
 import { OutcomeLine, press, useKeys } from "@pe/ui/write";
 import { usePlace } from "#/frame/navigation";
@@ -218,7 +217,6 @@ function Owner<R extends RouteKey, S extends Doc>({
   readonly place: Place<R>;
   readonly recorded?: HistorySnapshot;
 }) {
-  const visible = useContext(RouteVisibility);
   const scope = useRef<HTMLDivElement>(null);
   const [notice, say] = useState<string | null>(null);
   const onWorkOutcome = (outcome: WorkOutcome) => say(outcome.ok ? null : outcome.error);
@@ -297,7 +295,7 @@ function Owner<R extends RouteKey, S extends Doc>({
       { chord: "Mod+Y", label: "redo", run: step("redo") },
     ],
     scope,
-    { enabled: visible && steps },
+    { enabled: steps },
   );
 
   const matchesRecordedWork = (snapshot: HistorySnapshot) =>
@@ -365,22 +363,21 @@ function Owner<R extends RouteKey, S extends Doc>({
       onRestore={recorded && matchesRecordedWork(recorded) ? restore : undefined}
     />
   );
-  const band =
-    visible && steps ? (
-      document ? (
-        <ShellTimelineBand
-          key={document}
-          document={document}
-          owner={timeline.owner}
-          recorded={points}
-        />
-      ) : (
-        <span className="flex items-center gap-1 justify-self-end">
-          <HistoryControls recorded={points} />
-          <TimelineButtons owner={timeline.owner} />
-        </span>
-      )
-    ) : null;
+  const band = steps ? (
+    document ? (
+      <ShellTimelineBand
+        key={document}
+        document={document}
+        owner={timeline.owner}
+        recorded={points}
+      />
+    ) : (
+      <span className="flex items-center gap-1 justify-self-end">
+        <HistoryControls recorded={points} />
+        <TimelineButtons owner={timeline.owner} />
+      </span>
+    )
+  ) : null;
 
   const doc = document ?? `${route}:unbound`;
   const { selected = [], members, references = [] } = view.attention ?? {};

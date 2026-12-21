@@ -48,7 +48,7 @@ import { makeFamiliesHeavyStore } from "../heavy-read-stores.ts";
 import { operationRows } from "../ops-catalog.ts";
 import type { openHostCatalog } from "../host-catalog.ts";
 import { getHostStatus, listBridgeSessions } from "../local-ops.ts";
-import { readThreadWork, type NavigationSources } from "../navigation.ts";
+import { readThreadWork } from "../navigation.ts";
 import type { openShellState } from "../places.ts";
 import { productReads } from "../product-executors.generated.ts";
 import { readSchedule } from "../schedule-actions.ts";
@@ -99,7 +99,7 @@ function resourceDeps(request: z.output<typeof readingRequestSchema>): readonly 
       return [feedDep.inventory];
     case "shell":
     case "world":
-    // A thread's Works move with every shell transfer, its Work domain included (pe-services).
+    // The Work diagnostic follows every shell transfer, including Work.
     case "thread-work":
     case "thread-pointers":
       return [feedDep.shell];
@@ -135,7 +135,7 @@ type ResourceSources = {
   journal: ActionJournal["Service"];
   shell: ReturnType<typeof openShellState>;
   workspace: RouteWorkspace;
-  navigation: NavigationSources;
+  openDocuments: () => Promise<unknown>;
   catalog: Effect.Success<ReturnType<typeof openHostCatalog>>["catalog"];
   pointers: Pick<ReturnType<typeof openThreadPointers>, "snapshot">;
 };
@@ -194,7 +194,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
           ?.acks ?? []
       );
     case "thread-work":
-      return yield* readPromise(() => readThreadWork(workspace, source.navigation));
+      return yield* readPromise(() => readThreadWork(workspace, source.openDocuments));
     case "thread-pointers":
       return source.pointers.snapshot(request.thread);
     case "receipts": {

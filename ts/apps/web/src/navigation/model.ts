@@ -1,20 +1,9 @@
-import {
-  appRouteByPath,
-  routePath as builtinRoutePath,
-  type SurfaceShell,
-} from "@pe/host-contracts/agent";
-import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
-import { TOOLS } from "./catalogue";
+import { appRouteByPath, routeKeys, routePath, type SurfaceShell } from "@pe/host-contracts/agent";
+import { routeDeclarations, routeManifest } from "@pe/host-contracts/agent/route-manifest";
 
-const byKey = new Map<string, (typeof routeManifest)[number]>(
-  routeManifest.map((entry) => [entry.key, entry]),
-);
-const byPath = new Map<string, (typeof routeManifest)[number]>(
-  routeManifest.map((entry) => [entry.path, entry]),
-);
-
-const routePath = (key: string) => byKey.get(key)?.path ?? builtinRoutePath(key);
-const CATALOGUE = TOOLS;
+/** Window subjects use exact addresses, including routes outside the manifest. */
+export const routeAt = (pathname: string) =>
+  routeKeys.find((key) => routeDeclarations[key].path === pathname) ?? null;
 
 /** Home and the shell's route icons. Without the global field, the pressed icon is the location. */
 export function shellButtons(shell: SurfaceShell, pathname: string) {
@@ -26,10 +15,12 @@ export function shellButtons(shell: SurfaceShell, pathname: string) {
 
 export function locationLabel(path: string) {
   if (path === "/") return "Tools";
-  const tool = CATALOGUE.find((entry) => path === entry.to || path.startsWith(`${entry.to}/`));
+  const tool = routeManifest.find(
+    (entry) => entry.listed && (path === entry.path || path.startsWith(`${entry.path}/`)),
+  );
   return tool
-    ? `${tool.title}${path === tool.to ? "" : ` / ${path.slice(tool.to.length + 1)}`}`
-    : (byPath.get(path)?.title ?? appRouteByPath(path)?.title ?? path);
+    ? `${tool.title}${path === tool.path ? "" : ` / ${path.slice(tool.path.length + 1)}`}`
+    : (appRouteByPath(path)?.title ?? path);
 }
 
 /** The URL is an explicit destination, never a carry-forward of another route's thread/target. */
@@ -38,7 +29,7 @@ export function admittedDestination(destination: string, origin: string): string
     const url = new URL(destination, origin);
     return url.origin === new URL(origin).origin &&
       ["http:", "https:"].includes(url.protocol) &&
-      (appRouteByPath(url.pathname) || byPath.has(url.pathname))
+      appRouteByPath(url.pathname)
       ? `${url.pathname}${url.search}${url.hash}`
       : null;
   } catch (error) {

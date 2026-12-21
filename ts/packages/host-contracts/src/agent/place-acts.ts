@@ -6,13 +6,9 @@ import {
   followSubject,
   placeBinding,
   placePolicy,
-  type RegisteredPlace,
 } from "./route-address.ts";
 import { canonicalRouteJson } from "./route-graph.ts";
 import type { PlaceAct, PlaceCommit, ShellActRefusal } from "./shell-state.ts";
-
-/** The live registrations: each route's key, path and field table. */
-export type AdmittedRoutes = () => readonly (RegisteredPlace & { key: string })[];
 
 type Saved = Omit<Extract<PlaceCommit, { kind: "place-saved" }>, "bases">;
 type Closed = Omit<Extract<PlaceCommit, { kind: "place-closed" }>, "bases">;
@@ -60,10 +56,8 @@ export function applyPlaceIntent(
   journal: readonly DocumentLineageEvent[] = [],
   /** The published roster's document keys, one per open. */
   roster: readonly string[] = [],
-  admittedRoutes?: AdmittedRoutes,
   now = () => new Date().toISOString(),
 ): Applied | ShellActRefusal {
-  const registered = (route: string) => admittedRoutes?.().find(({ key }) => key === route);
   const unchanged = (place: Place): Applied => ({ kind: "place-saved", place, places });
   const saved = (place: Place, rows = places.map((row) => (row.id === place.id ? place : row))) =>
     ({ kind: "place-saved", place, places: rows }) satisfies Applied;
@@ -77,7 +71,7 @@ export function applyPlaceIntent(
     place: Pick<Place, "document" | "work" | "fields">,
     preserveDefaults?: ReadonlySet<string>,
   ) => {
-    const checked = canonicalPlace(route, place, registered(route), preserveDefaults);
+    const checked = canonicalPlace(route, place, preserveDefaults);
     return checked.ok
       ? ({ kind: "canonical", fields: checked.fields } as const)
       : ({ kind: "refused", reason: "invalid-place-link", error: checked.error } as const);
@@ -95,11 +89,10 @@ export function applyPlaceIntent(
     const closed = destination.document ? admit(roster, destination.document) : undefined;
     if (closed) return closed;
     const { route, document, work } = destination;
-    const declaration = registered(route);
     const opener = { document, work, fields: destination.fields ?? {} };
-    const binding = placeBinding(route, opener, declaration);
+    const binding = placeBinding(route, opener);
     const found = places.findLast(
-      (row) => row.route === route && placeBinding(route, row, declaration) === binding,
+      (row) => row.route === route && placeBinding(route, row) === binding,
     );
     if (found?.document === document && found.work === work && !Object.keys(opener.fields).length)
       return unchanged(found);
@@ -108,13 +101,13 @@ export function applyPlaceIntent(
         ? found.fields
         : Object.fromEntries(
             Object.entries(found?.fields ?? {}).filter(
-              ([field]) => !documentFields(route, declaration).includes(field),
+              ([field]) => !documentFields(route).includes(field),
             ),
           );
     // Keep explicit defaults through the merge. Canonical storage then removes them, so a round
     // opener clears a rectangular Place's stored shape even though round itself takes no key.
     const merged = { ...retained, ...opener.fields };
-    const followed = followSubject(route, found?.fields ?? {}, merged, opener.fields, declaration);
+    const followed = followSubject(route, found?.fields ?? {}, merged, opener.fields);
     const checked = canonical(
       route,
       { ...opener, fields: followed },
@@ -147,17 +140,11 @@ export function applyPlaceIntent(
     // Already there: the move this act asks for is the row's, whoever made it.
     if (current.document === act.document) return unchanged(current);
     // The fields its old document owned reset: nothing is remembered per document (ruling 5).
-    const owned = new Set(documentFields(current.route, registered(current.route)));
+    const owned = new Set(documentFields(current.route));
     const kept = Object.fromEntries(
       Object.entries(current.fields).filter(([name]) => !owned.has(name)),
     );
-    const fields = followSubject(
-      current.route,
-      current.fields,
-      kept,
-      {},
-      registered(current.route),
-    );
+    const fields = followSubject(current.route, current.fields, kept, {});
     return saved({ ...current, document: act.document, fields, at: act.at });
   }
 
@@ -170,13 +157,7 @@ export function applyPlaceIntent(
   for (const [name, value] of Object.entries(act.patch))
     if (value === null) delete fields[name];
     else fields[name] = value;
-  const followed = followSubject(
-    current.route,
-    current.fields,
-    fields,
-    act.patch,
-    registered(current.route),
-  );
+  const followed = followSubject(current.route, current.fields, fields, act.patch);
   const checked = canonical(current.route, { ...current, fields: followed });
   if (checked.kind === "refused") return checked;
   if (sameFields(checked.fields, current.fields)) return unchanged(current);

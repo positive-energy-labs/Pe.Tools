@@ -148,7 +148,6 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     },
     pageScope: scopedBinding,
     pages: scopedPages,
-    admittedRoutes: () => hostWork.workspace.admittedRoutes(),
   });
   // A Page's own event stream carries its document's catalog changes (pe.followCatalog).
   bindPageCatalog(catalog.observe);

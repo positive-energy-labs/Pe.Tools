@@ -1,4 +1,5 @@
 import * as Agent from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { reveal } from "@pe/host-contracts/credential-read";
 import type { Refusal } from "@pe/host-internal/refused";
 import { resolveOperationIntent } from "./capability-act.ts";
@@ -276,10 +277,7 @@ const pageGlyphs = () => {
       return [kind, "glyph" in icon ? icon.glyph : ""];
     }),
   );
-  const names = new Set([
-    ...Object.values(fallback),
-    ...Agent.ROUTE_DIRECTORY.map((route) => route.iconKey),
-  ]);
+  const names = new Set([...Object.values(fallback), ...routeManifest.map((route) => route.icon)]);
   return JSON.stringify({
     fallback,
     assets: Object.fromEntries([...names].map((name) => [name, lucideSvg(name, 16)])),
@@ -1523,13 +1521,19 @@ export function createPagesHandler(
   function pagePlace(slug: string, url: URL, target: Agent.DocumentKey | null) {
     const query = Object.fromEntries(url.searchParams);
     const { target: _target, ...pageQuery } = query;
-    const address = Agent.routeAddress("page");
+    const carry: Agent.Carry = {};
+    for (const key of Agent.carryKeys) {
+      const value =
+        key === "target" ? Agent.documentKeyCodec.safeParse(query[key]).data : query[key]?.trim();
+      if (value) carry[key] = value;
+    }
+    if (target) carry.target = target;
     return new Response(null, {
       status: 302,
       headers: {
-        location: address.link(
+        location: Agent.routeAddress("page").link(
           { page: Agent.oneName(slug), query: pageQuery },
-          { ...address.read(query).carry, ...(target ? { target } : {}) },
+          carry,
         ),
       },
     });

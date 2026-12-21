@@ -3,10 +3,8 @@ import type { ObligationEvent } from "./obligation.ts";
 import type {
   DocumentLineageEvent,
   ShellAct,
-  ShellActRefusal,
   ShellActResult,
   ShellBasis,
-  ShellDispatchFence,
   ShellTransfer,
 } from "@pe/host-contracts/agent";
 
@@ -52,12 +50,6 @@ type RuntimeTraceInput =
       readonly act: ShellAct;
       readonly before: ShellBasis;
       readonly result: ShellActResult;
-    }
-  | {
-      readonly kind: "shell-dispatch";
-      readonly fence: ShellDispatchFence;
-      readonly bases: ShellBasis;
-      readonly outcome: ShellActRefusal | { readonly kind: "dispatched" };
     }
   /** shell-state.ts applyingLineage: a Save As store move began, then committed or aborted. */
   | { readonly kind: "shell-lineage"; readonly applying: true }

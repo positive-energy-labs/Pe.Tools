@@ -1,7 +1,4 @@
 import {
-  ROUTE_DIRECTORY,
-  agentFields,
-  builtinViewRoute,
   capabilityPrincipals,
   defaultCapabilityIcon,
   isDoToolRoute,
@@ -11,14 +8,12 @@ import {
   routeAddress,
   routeFacingSchema,
   routeViewRoutes,
-  viewRoute,
   type Capability,
   type RouteStateSpec,
-  type ViewRoute,
+  type RouteViewRoute,
 } from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { z } from "zod";
-
-import type { AdmittedListing } from "./capability-rows.ts";
 
 import { isReadEffect, type HostOperationDefinition } from "@pe/host-contracts/contracts";
 import type { CapabilitySources, ScriptRevision } from "./capability-rows.ts";
@@ -33,16 +28,6 @@ const routeNeeds = (spec: Pick<RouteStateSpec<z.ZodType>, "scopeKind">): "docume
 
 const routeOpenKey = (tool: string) => `route:${tool}.open` as const;
 
-/** Every leasing route once: builtin agent addresses, then registered opt-in admissions. */
-const viewRoutes = (admitted: readonly AdmittedListing[]): ViewRoute[] => [
-  ...routeViewRoutes.map(
-    (key) => viewRoute(key, admitted.find((each) => each.key === key) ?? null)!,
-  ),
-  ...admitted.flatMap((each) =>
-    builtinViewRoute(each.key) ? [] : (viewRoute(each.key, each) ?? []),
-  ),
-];
-
 export type OpsCatalogEntry = HostOperationDefinition & {
   principal?: readonly import("@pe/host-contracts/agent").Principal[];
 };
@@ -52,25 +37,16 @@ export function dynamicCapabilityProvider(
   sources: CapabilitySources,
   scriptRevision: ScriptRevision,
 ): Capability[] {
-  const admitted = sources.admittedRoutes?.() ?? [];
   return [
-    // V3: every admitted route's Work is a Pea door, builtin or Pod; a builtin registration already listed is not repeated.
-    ...[
-      ...sources.routes,
-      ...admitted.flatMap((view) =>
-        view.work && !sources.routes.some((spec) => spec.route === view.work!.route)
-          ? [view.work]
-          : [],
-      ),
-    ].flatMap(routeRows),
-    ...viewRoutes(admitted).flatMap(routeViewRows),
-    ...ROUTE_DIRECTORY.filter(isDoToolRoute).map(
+    ...sources.routes.flatMap(routeRows),
+    ...routeViewRoutes.flatMap(routeViewRows),
+    ...routeManifest.filter(isDoToolRoute).map(
       (route): Capability => ({
         key: routeOpenKey(route.key),
         kind: "tool",
-        icon: { glyph: route.iconKey },
+        icon: { glyph: route.icon },
         title: route.title,
-        description: route.description,
+        description: route.blurb,
         needs: "nothing",
         effect: "command",
         mutates: false,
@@ -80,32 +56,10 @@ export function dynamicCapabilityProvider(
         rank: 1,
       }),
     ),
-    ...admitted
-      .filter((route) => !ROUTE_DIRECTORY.some((builtin) => builtin.key === route.key))
+    ...routeManifest
+      .filter(({ key }) => !sources.routes.some((route) => route.route === key))
       .map(
-        (route): Capability => ({
-          key: routeOpenKey(route.key),
-          kind: "tool",
-          icon: defaultCapabilityIcon("tool"),
-          title: route.title,
-          description: `Open ${route.title}.`,
-          needs: "nothing",
-          effect: "command",
-          mutates: false,
-          principal: ["human", "pea", "page"],
-          input: {},
-          source: "route registration",
-          rank: 1,
-        }),
-      ),
-    ...[...new Set([...ROUTE_DIRECTORY.map((row) => row.key), ...admitted.map((row) => row.key)])]
-      .filter(
-        (key) =>
-          !sources.routes.some((route) => route.route === key) &&
-          !admitted.some((row) => row.work?.route === key),
-      )
-      .map(
-        (key): Capability => ({
+        ({ key }): Capability => ({
           key: `route:${key}`,
           kind: "route-doc",
           icon: defaultCapabilityIcon("route-doc"),
@@ -154,29 +108,12 @@ export function opRow(op: OpsCatalogEntry): Capability {
   };
 }
 
-/** A route that leases its view (`viewRoute`) gets one read and one set, both over the person's open page. */
-function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRoute): Capability[] {
-  const spec = builtin && routeAddress(builtin).agent;
-  // An admitted route projects its keys from the admitted graph's agent policy; each settable key
-  // is a value its admitted schema checks where the Place is saved (ADR 0030 rule 10).
-  const settable = admitted && agentFields(admitted, "set").map(([key]) => key);
+/** Every declared lease gets one read and one set over the person's open page. */
+function routeViewRows(route: RouteViewRoute): Capability[] {
   const {
-    policy,
-    words,
-    keys,
-    fields,
-    finds = [],
-  } = settable
-    ? {
-        policy: "Read the view, then patch a key with a value of the kind the view shows.",
-        words: undefined,
-        keys: agentFields(admitted!).map(([key]) => key),
-        fields: z.object(
-          Object.fromEntries(settable.map((key) => [key, spec?.fields.shape[key] ?? z.json()])),
-        ),
-        finds: spec ? spec.finds : [],
-      }
-    : spec!; // `viewRoute` gives a route without admitted fields only for a builtin address.
+    title,
+    agent: { policy, keys, fields },
+  } = routeAddress(route);
   const sets = Object.keys(fields.shape);
   const lower = title.toLowerCase();
   return [
@@ -186,7 +123,7 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
       icon: defaultCapabilityIcon("route-command"),
       title: `${title} visible view`,
       description: `Read the ${title} page associated with this conversation in the person's browser: its keys (${keys.join(", ")}; settable: ${sets.join(", ")}) with their current values, the identity of what is shown, and the facts it derives. ${policy} Needs a window showing it; ${`route:${route}.set`} needs none. If two panes are open, pass an instance from the ambiguity result. No Revit read.`,
-      finds: [lower, "visible", "page", ...finds],
+      finds: [lower, "visible", "page"],
       needs: "nothing",
       effect: "query",
       mutates: false,
@@ -200,8 +137,8 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
       kind: "route-command",
       icon: defaultCapabilityIcon("route-command"),
       title: `Set ${title} visible view`,
-      description: `${policy} Opens or changes this tool's Place on a document in Pe itself; no browser window is needed, and a window showing this conversation draws the result. Omit place to open the tool on documentKey's document with the keys you pass: the newest Place there already holding them, else a new one seeded with them (a Place someone else is using is never changed this way). Pass place (from an earlier answer) to change that Place. With facing (tutorial or settings) a window shows the tool's Tutorial or its settings in front of it; facing alone sets nothing. Pass a nonempty subset of ${sets.join(", ")}${words ? ` or ${Object.keys(words.shape).join(", ")}` : ""}. The answer is Pe's saved Place, or why it was refused.`,
-      finds: [lower, "filter", "visible", "page", ...finds],
+      description: `${policy} Opens or changes this tool's Place on a document in Pe itself; no browser window is needed, and a window showing this conversation draws the result. Omit place to open the tool on documentKey's document with the keys you pass: the newest Place there already holding them, else a new one seeded with them (a Place someone else is using is never changed this way). Pass place (from an earlier answer) to change that Place. With facing (tutorial or settings) a window shows the tool's Tutorial or its settings in front of it; facing alone sets nothing. Pass a nonempty subset of ${sets.join(", ")}. The answer is Pe's saved Place, or why it was refused.`,
+      finds: [lower, "filter", "visible", "page"],
       needs: "nothing",
       effect: "command",
       mutates: true,
@@ -211,7 +148,6 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
           place: z.uuid().optional(),
           facing: routeFacingSchema.optional(),
           ...fields.partial().shape,
-          ...words?.partial().shape,
         }),
         // A field's value schema may refine or transform; Pea writes its input side.
         { io: "input", unrepresentable: "any" },

@@ -71,7 +71,6 @@
       "default": "./src/agent/command-catalog.ts"
     },
     "./agent/diagnostic-redaction": "./src/agent/diagnostic-redaction.ts",
-    "./agent/pea-session": "./src/agent/pea-session.ts",
     "./agent/route": "./src/agent/route.ts",
     "./agent/route-manifest": "./src/agent/route-manifest.ts",
     "./agent/subject-ref": {

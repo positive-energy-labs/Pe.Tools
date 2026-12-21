@@ -52,8 +52,8 @@ export const capabilityKindSchema = z.enum([
 type CapabilityKind = z.infer<typeof capabilityKindSchema>;
 
 /** The Ops console is person-only. Pea invokes catalog operations directly. */
-export const isDoToolRoute = (route: { key: string; directory: boolean }) =>
-  route.directory && route.key !== "ops";
+export const isDoToolRoute = (route: { key: string; listed: boolean }) =>
+  route.listed && route.key !== "ops";
 
 /** Ribbon command IDs are opaque and case-sensitive. Only the prefix belongs to the key codec. */
 export function doCapabilityKindOf(key: string): DoCapabilityKind | null {

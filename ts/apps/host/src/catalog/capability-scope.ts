@@ -30,14 +30,12 @@ export type Entry = {
   parts: Parts;
   readers: Map<object, () => void>;
   uses: number;
-  routeRevision?: string;
   projection?: {
     native: NativeRows | undefined;
     content: CapabilityContent;
     pages: readonly Capability[] | undefined;
     checkingPages: boolean;
     availabilityKnown: boolean;
-    routes: string;
     rows: Capability[];
   };
   timer?: ReturnType<typeof setInterval>;

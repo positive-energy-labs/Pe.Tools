@@ -43,7 +43,6 @@ import {
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { compareBasis } from "@pe/runtime/basis";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
-import { subjectState } from "@pe/web-kernel/shell/subject";
 import { peClient } from "#/host/pe-client";
 import { useShellCut } from "#/navigation/notice-feed";
 import {
@@ -66,14 +65,6 @@ export type Landing =
       message?: string;
     };
 
-export interface ClosedWorkNotice {
-  readonly documentId: string;
-  readonly document: string | null;
-  readonly intent: string;
-  readonly unfinished: number;
-  readonly reason: string | null;
-}
-
 type Source = NavigationReceipt["source"];
 type Destination = OpenPlaceAct["destination"];
 /** What a caller names to open a Place: its document, its Work and its fields as values. */
@@ -84,16 +75,9 @@ interface Opener {
   readonly thread?: string;
 }
 
-const manifestByPath = new Map<string, (typeof routeManifest)[number]>(
-  routeManifest.map((entry) => [entry.path, entry]),
-);
-const manifestByKey = new Map<string, (typeof routeManifest)[number]>(
-  routeManifest.map((entry) => [entry.key, entry]),
-);
-
 function placePath(route: string): string | null {
   const builtin = routeOf(route);
-  return builtin ? routeAddress(builtin).path : (manifestByKey.get(route)?.path ?? null);
+  return builtin ? routeAddress(builtin).path : null;
 }
 
 /** A sendable link to Place `row`: its route and stored fields only. */
@@ -228,7 +212,6 @@ export interface ShellNavigationValue {
   readonly canDuplicate: boolean;
   readonly failure: string | null;
   readonly peaOpens: number;
-  readonly closedWork: ClosedWorkNotice | null;
   /** The shown Place's document and its one opening (`useDocuments`). */
   readonly document: {
     readonly key: DocumentKey | null;
@@ -255,18 +238,6 @@ export interface ShellNavigationValue {
   readonly duplicate: (visit: Visit) => Promise<Landing>;
   /** Show Place `id` once its row arrives; `"pea"` counts it as Pea's open (reveals the pane). */
   readonly showPlace: (visit: Visit, id: string, source?: "pea") => Promise<void>;
-  readonly work: (
-    visit: Visit,
-    thread: string,
-    route: string,
-    resumed?: {
-      readonly url?: string | null;
-      readonly document?: string | null;
-      readonly reason?: string | null;
-    },
-    closed?: Omit<ClosedWorkNotice, "reason">,
-  ) => Promise<void>;
-  readonly workLink: () => string | undefined;
 }
 
 const ShellNavigationContext = createContext<ShellNavigationValue | null>(null);
@@ -309,15 +280,14 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const documents = useDocuments();
   const [failure, setFailure] = useState<string | null>(null);
   const [peaOpens, setPeaOpens] = useState(0);
-  const [closedWork, setClosedWork] = useState<ClosedWorkNotice | null>(null);
   const [echo, setEcho] = useState<Readonly<Record<string, Echo>>>({});
   const [unanswered, setUnanswered] = useState<readonly Unanswered[]>([]);
   const patches = useRef(0);
   /** A `?fixture=` window has no host: it applies the same acts to its own Places (ADR 0063). */
   const [local, setLocal] = useState<readonly Place[]>([]);
 
-  const manifestEntry = manifestByPath.get(location.pathname);
-  const route = manifestEntry ? (routeOf(manifestEntry.key) ?? null) : null;
+  const manifestEntry = routeManifest.find((entry) => entry.path === location.pathname);
+  const route = manifestEntry?.key ?? null;
   const search = useMemo(() => new URLSearchParams(location.searchStr), [location.searchStr]);
   const fixture = fixtureName(Object.fromEntries(search));
   const placeParam = search.get("place");
@@ -491,7 +461,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
           reason: "refused",
           message: `Unknown route: ${nextRoute}`,
         });
-      setClosedWork(null);
       if (source === "pea") setPeaOpens((n) => n + 1);
       return land(visit, acts.open(nextRoute, opener), { thread: opener?.thread });
     },
@@ -603,26 +572,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     void select(want.visit, match);
   }, [tabs, select]);
 
-  const work = useCallback<ShellNavigationValue["work"]>(
-    async (visit, thread, nextRoute, resumed, closed) => {
-      if (!visit.current()) return;
-      setClosedWork(closed ? { ...closed, reason: resumed?.reason ?? null } : null);
-      const url = resumed?.url ? new URL(resumed.url, "http://app.invalid") : null;
-      const resumedRoute = url && manifestByPath.get(url.pathname)?.key;
-      // A resumed link is an opener like any other; the Work's own document wins over the link's.
-      const query = new URLSearchParams(url?.search);
-      if (resumed?.document) query.set("target", resumed.document);
-      await land(visit, acts.follow(resumedRoute ?? nextRoute, query), { thread });
-    },
-    [acts, land],
-  );
-
-  const workLink = useCallback(() => {
-    if (!shown) return undefined;
-    const fields = Object.fromEntries(placeSearch(shown));
-    return subjectState(shown.route, fields).link ?? linkOf(shown) ?? undefined;
-  }, [shown]);
-
   const opening = documents.opening(shown?.document ?? null);
   const value = useMemo<ShellNavigationValue>(
     () => ({
@@ -632,7 +581,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       canDuplicate: !!shown && placePolicy(shown.route) !== "singleton",
       failure,
       peaOpens,
-      closedWork,
       document: {
         key: shown?.document ?? null,
         title: documents.titleOf(shown?.document ?? null),
@@ -649,8 +597,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       write,
       duplicate,
       showPlace,
-      work,
-      workLink,
     }),
     [
       route,
@@ -658,7 +604,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       shown,
       failure,
       peaOpens,
-      closedWork,
       documents,
       opening,
       open,
@@ -669,8 +614,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       write,
       duplicate,
       showPlace,
-      work,
-      workLink,
     ],
   );
 

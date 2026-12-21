@@ -29,7 +29,6 @@ import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/eleme
 import { submitAction } from "@pe/product-catalog/client/actions";
 import { R4Frame } from "#/frame/r4";
 import { T3Absent } from "#/frame/t3-embed";
-import { useRouteActivity } from "@pe/web-kernel/shell/activity";
 import { bindActionFeed } from "#/work/action-feed";
 
 import { startupWatch } from "#/route/startup-watch";
@@ -129,9 +128,7 @@ const renderSurfaceRoute = (body: React.ReactNode) => <SurfaceOutlet>{body}</Sur
 
 function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
   const host = useSurfaceHost();
-  const pathnameNow = useRouterState({ select: (state) => state.location.pathname });
-  const scope = useRouteActivity();
-  const pathname = scope?.pathname ?? pathnameNow;
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   // The route's work registers with the tools `Pane` around it (pane B21); this column only lays out.
   if (surfaceMountsPath(host.surface, pathname))
     return <div className="flex size-full min-h-0 min-w-0 flex-col">{children ?? <Outlet />}</div>;

@@ -2,7 +2,6 @@ import {
   capabilityPrincipals,
   capabilitySchema,
   defaultCapabilityIcon,
-  type AdmittedView,
   type Capability,
   type CapabilityIcon,
   type RouteStateSpec,
@@ -18,9 +17,6 @@ import { linkedCatalog } from "./product-catalog.generated.ts";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "./product-operations.generated.ts";
 import type { SkillSnapshot } from "./skill-snapshot.ts";
 
-/** A live registration as discovery reads it: no Place field table. */
-export type AdmittedListing = Omit<AdmittedView, "place">;
-
 type OpsCatalogEntry = HostOperationDefinition & {
   principal?: readonly import("@pe/host-contracts/agent").Principal[];
 };
@@ -33,9 +29,6 @@ export interface CapabilitySources {
   skills: readonly SkillSnapshot[];
   pages?: readonly Capability[];
   scriptIcons?: ReadonlyMap<string, CapabilityIcon>;
-  /** Agent policy of an admitted route's fields (the host workspace's admission), else null. */
-  /** Live registrations from the workspace's admission owner; withdrawn routes are absent. */
-  admittedRoutes?: () => readonly AdmittedListing[];
 }
 
 /** Pure projection, ordered by compiled operations/routes, packaged content and scratch Pages. */

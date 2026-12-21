@@ -112,4 +112,3 @@ export {
 } from "./receipt-evidence.ts";
 export { machineReadingLegSchema, nativeProducerBodies, receiptLabelSchema } from "./receipts.ts";
 export { settingOwner } from "./setting-owners.ts";
-export { domain } from "./shell-state.ts";

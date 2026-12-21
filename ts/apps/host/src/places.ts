@@ -3,11 +3,8 @@ import {
   documentLineageEventSchema,
   placePolicy,
   placesFileSchema,
-  routeOf,
   sameFields,
-  type AdmittedRoutes,
   type Place,
-  type RegisteredPlace,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
 
@@ -21,13 +18,8 @@ import { createShellState } from "./shell-state.ts";
 export type PlacesFile = z.infer<typeof placesFileSchema>;
 
 /** A saved row must already be canonical under the current declaration. */
-function matchesPlaceDeclaration(place: Place, registered?: RegisteredPlace) {
-  const checked = canonicalPlace(
-    place.route,
-    place,
-    registered,
-    new Set(Object.keys(place.fields)),
-  );
+function matchesPlaceDeclaration(place: Place) {
+  const checked = canonicalPlace(place.route, place, new Set(Object.keys(place.fields)));
   return checked.ok && sameFields(place.fields, checked.fields);
 }
 
@@ -57,30 +49,16 @@ const noticesSchema = z.object({
 type Notices = z.infer<typeof noticesSchema>;
 const incarnationSchema = z.int().nonnegative();
 
-function prunePlaces(
-  places: readonly Place[],
-  admittedRoutes: AdmittedRoutes | undefined,
-  complete: boolean,
-) {
-  const declarations = admittedRoutes?.() ?? [];
-  return places.filter((place, index) => {
-    const declaration = declarations.find(({ key }) => key === place.route);
-    if (!routeOf(place.route) && !declaration) return !complete;
-    if (!matchesPlaceDeclaration(place, declaration)) return false;
-    return (
+function prunePlaces(places: readonly Place[]) {
+  const valid = places.filter(matchesPlaceDeclaration);
+  return valid.filter(
+    (place, index) =>
       placePolicy(place.route) !== "singleton" ||
-      !places
-        .slice(index + 1)
-        .some((later) => later.route === place.route && matchesPlaceDeclaration(later, declaration))
-    );
-  });
+      valid.findLastIndex((row) => row.route === place.route) === index,
+  );
 }
 
-export function openShellState(
-  root: StateRoot,
-  admittedRoutes?: AdmittedRoutes,
-  complete = admittedRoutes === undefined,
-) {
+export function openShellState(root: StateRoot) {
   let incarnation = Date.now();
   try {
     updateKvJson(
@@ -95,7 +73,7 @@ export function openShellState(
   }
 
   const normalized = (stored: z.infer<typeof storedSchema>) => {
-    const places = prunePlaces(stored.places, admittedRoutes, complete);
+    const places = prunePlaces(stored.places);
     return places.length === stored.places.length ? stored : { ...stored, places };
   };
 
@@ -133,7 +111,6 @@ export function openShellState(
   const noticesOf = ({ seen }: Shared): Notices => ({ seen });
   return createShellState({
     incarnation,
-    admittedRoutes,
     initial: unpack(),
     load: () => {
       if (unsaved) save();

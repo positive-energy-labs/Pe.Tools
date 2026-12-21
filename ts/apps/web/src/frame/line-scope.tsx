@@ -5,7 +5,8 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
   placePolicy,
   placeSearch,
-  routeOf,
+  appRouteByKey,
+  type RouteKey,
   shellWorkSchema,
   oneName,
   type DocumentKey,
@@ -25,26 +26,15 @@ import { useDocuments } from "./documents";
 import { chordOf, line, lineMove, LINE_START, type LineChord, type LineEvent } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
 
-const manifestByKey = new Map<string, (typeof routeManifest)[number]>(
-  routeManifest.map((entry) => [entry.key, entry]),
-);
-
 type ToolRow = {
-  readonly route: NonNullable<ReturnType<typeof routeOf>>;
+  readonly route: RouteKey;
   readonly name: string;
   readonly needs: "nothing" | "project" | "document" | "family";
 };
 
-/** Static tool list from `@pe/host-contracts/agent/route-manifest` (never Route-Kernel declarations). */
-const manifestTools: readonly ToolRow[] = routeManifest.flatMap((entry): ToolRow[] => {
-  const route = routeOf(entry.key);
-  return route &&
-    placePolicy(route) !== "none" &&
-    entry.listed !== false &&
-    entry.exposure === "Main"
-    ? [{ route, name: entry.title, needs: entry.needs }]
-    : [];
-});
+const manifestTools: readonly ToolRow[] = routeManifest
+  .filter((entry) => placePolicy(entry.key) !== "none" && entry.listed && entry.exposure === "Main")
+  .map(({ key, title, needs }) => ({ route: key, name: title, needs }));
 
 const LineContext = createContext<ReturnType<typeof useLineValue> | null>(null);
 export function useShellLine() {
@@ -71,7 +61,7 @@ function useLineValue(compact: boolean) {
   useEffect(() => send({ kind: "address" }), [location.href]);
 
   const route = nav?.route ?? null;
-  const manifest = route ? (manifestByKey.get(route) ?? null) : null;
+  const manifest = route ? (appRouteByKey(route) ?? null) : null;
   const needs = manifest?.needs;
   const shown = nav?.active ?? null;
   const subject = route ? subjectPicker(route) : null;
@@ -282,7 +272,7 @@ function useLineValue(compact: boolean) {
     canDuplicate: nav?.canDuplicate,
     /** Open a tool, on a document when it names one; a Page names its slug as the subject. */
     openTool: (
-      route: NonNullable<ReturnType<typeof routeOf>>,
+      route: RouteKey,
       target?: DocumentKey,
       page?: string,
       source: "plus" | "picker" | "find" = "picker",

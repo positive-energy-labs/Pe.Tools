@@ -37,6 +37,7 @@ export function placeQuery(current: URLSearchParams, id: string, point = false):
 /** Root keys a link carries beside any route's fields; no route declares one. */
 export const carryKeys = ["thread", "target", "work", "fixture", "open"] as const;
 export type Carry = Partial<Record<(typeof carryKeys)[number], string>>;
+
 export function serializeRouteQuery(query: URLSearchParams): string {
   const rest = new URLSearchParams(query);
   rest.delete("target");

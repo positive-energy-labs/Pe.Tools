@@ -355,10 +355,6 @@ export class RouteWorkspace {
     );
   }
 
-  admittedRoutes(): import("@pe/host-contracts/agent").AdmittedView[] {
-    return [];
-  }
-
   /** The Work spec registered for a route: a door every route shares (the sheet pair) resolves its owner here. */
   spec(workRoute: string): RouteStateSpec<z.ZodType> | undefined {
     return this.#registry.get(workRoute)?.spec;
@@ -400,8 +396,7 @@ export class RouteWorkspace {
           return [];
         }
         const spec = this.#registry.get(record.route)?.spec;
-        // Work under another schema stamp, or that no longer decodes, is listed `unreadable` (so
-        // the chat it was linked to can say so) and stays as stored until the next save replaces it.
+        // List Work with an old schema or invalid data as unreadable. Keep it until the next save.
         const doc = spec && record.current ? decodeStored(spec, record.doc).doc : undefined;
         return [
           {
