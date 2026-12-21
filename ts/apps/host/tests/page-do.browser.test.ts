@@ -5,7 +5,7 @@ import {
   serviceCredentials,
 } from "@pe/host-contracts/node/service-credentials";
 /**
- * Real-`p3` Chromium falsifier for Trap 2 & Trap 3 (`w1-b1-caller-host-owns-do`):
+ * In-process Host Chromium falsifier for Trap 2 & Trap 3 (`w1-b1-caller-host-owns-do`):
  * - Serves a published HTML Page framed inside a host shell under the real `ADR 0062`
  *   opaque-origin CSP sandbox (`window.origin === "null"`).
  * - Records every real HTTP request arriving at the booted Host server from Chromium.
@@ -19,7 +19,7 @@ import {
  *   4. Raw mutation sent to read-only `pe.call("scripting.execute", ...)` is refused with 403.
  */
 import { NodeHttpServer } from "@effect/platform-node";
-import { openBrowser } from "@pe/browser";
+import { gestures, openBrowser } from "@pe/browser";
 import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -101,7 +101,16 @@ const PAGE_HTML = `<!doctype html>
     <pe-do id="do-doc-query" key="op:revit.context.summary">Summary</pe-do>
     <pe-do id="do-host-query" key="op:host.status">Host Status</pe-do>
     <pe-do id="do-denied" key="op:aps.auth.token">APS Token</pe-do>
+    <form><label for="field">Name</label><input id="field"><button>Submit</button></form>
+    <button id="plain">Plain</button>
+    <span data-pe-keep-focus><button id="keep">Keep</button></span>
+    <button id="move">Edit name</button>
     <script>
+      const field = document.querySelector("#field");
+      let submits = 0, escapes = 0;
+      document.querySelector("#move").onclick = () => field.focus();
+      field.form.onsubmit = e => { e.preventDefault(); submits++; };
+      field.onkeydown = e => { if (e.key === "Escape" && ++escapes === 1) e.preventDefault(); };
       const events = [];
       window.addEventListener("pe-do", (event) => {
         events.push({ id: event.target?.id ?? null, detail: event.detail });
@@ -123,6 +132,18 @@ const PAGE_HTML = `<!doctype html>
         try {
           if (action === "snapshot") {
             payload = snapshot();
+          } else if (action === "point") {
+            const box = document.querySelector(selector).getBoundingClientRect();
+            payload = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+          } else if (action === "focus") {
+            // Queue the reply behind pe.js's click timer and its parent message.
+            await new Promise(resolve => setTimeout(resolve, 0));
+            payload = { active: document.activeElement.id, value: field.value, submits, escapes };
+          } else if (action === "press") {
+            payload = (await document.querySelector("#do-host-query").press().settled).state;
+          } else if (action === "return") {
+            pe.focusReturn();
+            payload = true;
           } else if (action === "click") {
             const el = document.querySelector(selector);
             (el.querySelector("button") ?? el).click();
@@ -162,7 +183,10 @@ const SHELL_HTML = `<!doctype html>
     <script>
       let nextReq = 1;
       const pending = new Map();
+      const returns = [];
       window.addEventListener("message", (event) => {
+        if (event.data?.kind === "pe.focus-return")
+          returns.push({ origin: event.origin, mounted: event.source === document.querySelector("#page-frame").contentWindow });
         const { reqId, payload } = event.data ?? {};
         if (reqId && pending.has(reqId)) {
           const resolve = pending.get(reqId);
@@ -181,7 +205,7 @@ const SHELL_HTML = `<!doctype html>
           }, 1500);
           pending.set(reqId, (val) => {
             clearTimeout(timer);
-            resolve(val);
+            resolve(action === "focus" ? { ...val, returns: returns.splice(0) } : val);
           });
           frame.contentWindow.postMessage({ reqId, action, selector }, "*");
         });
@@ -189,7 +213,7 @@ const SHELL_HTML = `<!doctype html>
   </body>
 </html>`;
 
-test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op queries answer via act, denied ops refuse through act, and pe.call stays read-only", async () => {
+test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 page.call, op queries answer via act, denied ops refuse through act, and pe.call stays read-only", async () => {
   const dispatchedOps: string[] = [];
   const wireRequests: Array<{ method: string; path: string; status?: number }> = [];
   const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-b1-page-do-browser-"));
@@ -602,6 +626,66 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
       expect(countDoor("/act")).toBe(0);
       expect(dispatchedOps.filter((k) => k === "scripting.execute")).toHaveLength(1);
 
+      // Trusted input exercises Page → parent emission. Only WebView2 can prove the native relay.
+      const offset = await page.evaluate(() => {
+        const frame = document.querySelector("iframe")!;
+        const box = frame.getBoundingClientRect();
+        return { x: box.x + frame.clientLeft, y: box.y + frame.clientTop };
+      });
+      const click = async (selector: string) => {
+        const point = await askPage<{ x: number; y: number }>("point", selector);
+        const x = offset.x + point.x,
+          y = offset.y + point.y;
+        for (const type of ["mousePressed", "mouseReleased"] as const)
+          await page.send("Input.dispatchMouseEvent", {
+            type,
+            x,
+            y,
+            button: "left",
+            clickCount: 1,
+          });
+      };
+      const focus = async (count: number, state: Record<string, unknown> = {}) => {
+        expect(await askPage("focus")).toMatchObject({
+          ...state,
+          returns: Array.from({ length: count }, () => ({ origin: "null", mounted: true })),
+        });
+      };
+      const { press } = gestures(page);
+      await click("#plain");
+      await focus(1, { active: "plain" });
+      await click("#keep");
+      await focus(0, { active: "keep" });
+      await click("#move");
+      await focus(0, { active: "field" });
+      await click("#field");
+      await press("a");
+      await focus(0, { active: "field", value: "a" });
+      await press("Escape");
+      await focus(0, { escapes: 1 });
+      await press("Escape");
+      await focus(1, { escapes: 2 });
+      await press("Enter");
+      await focus(1, { active: "field", submits: 1 });
+      expect(await askPage("press")).toBe("succeeded");
+      await focus(0, { active: "field" });
+      await click("#plain");
+      await focus(1, { active: "plain" });
+      expect(await askPage("press")).toBe("succeeded");
+      await focus(1);
+      await click("label");
+      await focus(0, { active: "field" });
+      await askPage("return");
+      await focus(1);
+      await click("#do-host-query button");
+      await expect
+        .poll(async () =>
+          (await askPage<PageSnapshot>("snapshot")).events
+            .filter((e) => e.id === "do-host-query")
+            .map((e) => e.detail.state),
+        )
+        .toEqual(Array(4).fill("succeeded"));
+      await focus(2); // Trusted click and settled action.
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

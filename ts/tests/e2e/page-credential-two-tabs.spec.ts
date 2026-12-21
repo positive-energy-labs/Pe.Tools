@@ -12,8 +12,6 @@ import {
   wait,
 } from "./owned-runtime.ts";
 
-const p3 = process.env.T3CODE_PE_DIR;
-assert.ok(p3, "Set T3CODE_PE_DIR to a built p3 checkout");
 const built = process.argv.includes("--built");
 const root = await mkdtemp(join(tmpdir(), "pe-page-two-tabs-"));
 const home = join(root, "home");
@@ -103,7 +101,29 @@ async function clickFrame(tab: BrowserPage, vertical: number) {
 }
 
 async function write(tab: BrowserPage, origin: string, documentId: string) {
+  // Observe the SPA's actual mounted frame. Native focus restoration requires a Revit pane.
+  await tab.evaluate((pageSlug) => {
+    const frame = document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)!;
+    function observe(event: MessageEvent) {
+      if (event.data?.kind !== "pe.focus-return") return;
+      window.removeEventListener("message", observe);
+      Reflect.set(window, "focusMessage", {
+        mounted: event.source === frame.contentWindow,
+        origin: event.origin,
+        data: event.data,
+      });
+    }
+    window.addEventListener("message", observe);
+    return true;
+  }, slug);
   await clickFrame(tab, 0.25);
+  const message = await wait(
+    async () =>
+      (await tab.evaluate(() => Reflect.get(window, "focusMessage") ?? null)) ?? undefined,
+    "Page note click emitted a focus return",
+    5000,
+  );
+  assert.deepEqual(message, { mounted: true, origin: "null", data: { kind: "pe.focus-return" } });
   await wait(
     async () =>
       (await readState(origin)).events.find(({ event }) => event.documentId === documentId),
@@ -206,5 +226,5 @@ try {
   });
 }
 console.log(
-  "Two p3 Chromium Page tabs committed independent notes, and <pe-do> recorded a successful host.status result.",
+  "Two Chromium Page tabs committed independent notes, and <pe-do> recorded a successful host.status result.",
 );
