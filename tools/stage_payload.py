@@ -100,11 +100,12 @@ def stage(name):
     if name != "t3":
         # CI compiles once before SDK dispatch. Local checkouts can start cold, so give
         # concurrent builds isolated outputs. Runtime builds the final callback's copy.
-        signer = Path(".artifacts/build/Build/Release/Build.dll")
+        artifacts = Path(os.getenv("PeArtifactsRoot") or ".artifacts")
+        signer = artifacts / "build/Build/Release/Build.dll"
         if not prepared:
             options = []
             if name != "runtime":
-                root = Path(".artifacts/signing") / name
+                root = artifacts / "signing" / name
                 options = ["--artifacts-path", root, "-p:PeIsolatedBuild=false"]
                 signer = root / "bin/Build/release/Build.dll"
             run("dotnet", "build", "build/Build.csproj", "-c", "Release", *options)

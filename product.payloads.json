@@ -15,7 +15,7 @@
     }
   },
   "release": {
-    "signMsi": "dotnet .artifacts/build/Build/Release/Build.dll msi",
+    "signMsi": "dotnet run --project build -c Release --no-build -- msi",
     "artifacts": ["RevitBundle", "Msi"],
     "smokePaths": [
       "app/bin/host/Pe.Host.exe",
