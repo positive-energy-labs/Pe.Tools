@@ -160,8 +160,11 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         signing.SignAndVerifyFile(exe);
 
         var files = new Folder(output);
-        foreach (var native in new[] { "liteparse.win32-x64-msvc.node", "pdfium.dll" })
-            files.GetFile(native).Exists.ShouldBeTrue($"{payload.Name} must ship {native} beside its JS bundle.");
+        foreach (var native in new[] {
+            "liteparse.mjs", "liteparse.win32-x64-msvc.node", "pdfium.dll",
+            "Pe.Browser.Guardian.exe", "Pe.Browser.Guardian.exe.config"
+        })
+            files.GetFile(native).Exists.ShouldBe(payload.Name == "host", $"Only the host payload must ship {native}.");
         if (payload.Name == "pea") {
             files.GetFile("main.mjs").Exists.ShouldBeTrue("Pea must ship its JS bundle.");
             return;

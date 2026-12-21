@@ -1,8 +1,5 @@
 import { defineConfig } from "vite-plus";
 import type { PackUserConfig } from "vite-plus/pack";
-import { browserGuardianPlugin } from "@pe/browser/build";
-import { liteParseNativePlugin } from "@pe/mcps/build";
-import { join } from "node:path";
 import { receiptBuildDefines } from "../host/src/build-stamp.ts";
 
 const bundle: PackUserConfig = {
@@ -11,7 +8,7 @@ const bundle: PackUserConfig = {
   platform: "node",
   shims: true,
   outputOptions: { codeSplitting: false },
-  deps: { alwaysBundle: [/./], onlyBundle: false },
+  deps: { alwaysBundle: [/./], neverBundle: ["@llamaindex/liteparse"], onlyBundle: false },
   loader: { ".wasm": "base64", ".scm": "text" },
 };
 
@@ -21,10 +18,6 @@ export default defineConfig({
       ...bundle,
       entry: ["src/main.ts"],
       clean: ["dist-installed"],
-      plugins: [
-        browserGuardianPlugin(join(import.meta.dirname, "dist-installed")),
-        liteParseNativePlugin(join(import.meta.dirname, "dist-installed")),
-      ],
       define: { __PE_SOURCE_COMMIT__: receiptBuildDefines("release").__PE_SOURCE_COMMIT__ },
     },
     {

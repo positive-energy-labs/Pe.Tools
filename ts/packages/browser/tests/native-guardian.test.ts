@@ -20,7 +20,7 @@ import { launchGuarded, type Guardian } from "../src/platform.ts";
 const { runtime } = vi.hoisted(() => ({ runtime: { directory: null as string | null } }));
 vi.mock("@pe/host-contracts/node/service-identity", async (original) => ({
   ...(await original<typeof import("@pe/host-contracts/node/service-identity")>()),
-  installedNodeApp: () => (runtime.directory ? { directory: runtime.directory } : null),
+  installedNodeApp: () => (runtime.directory ? { nativeDirectory: runtime.directory } : null),
 }));
 const roots: string[] = [];
 const guardians: Guardian[] = [];
@@ -123,7 +123,7 @@ test.skipIf(process.platform === "win32").each([true, false])(
 );
 
 test.skipIf(process.platform !== "win32")(
-  "Installed Node refuses incomplete app-local assets without generating or compiling a replacement",
+  "Installed Node refuses incomplete shared assets without generating or compiling a replacement",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "pe-guardian-missing-"));
     roots.push(root);

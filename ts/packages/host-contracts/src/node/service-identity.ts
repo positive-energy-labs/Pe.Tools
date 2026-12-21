@@ -221,7 +221,7 @@ function installedNodeRoot(executablePath = process.execPath): string | null {
   return insideTestRoot(root);
 }
 
-/** Both launchers use one Node image. The entry script selects the app and its adjacent assets. */
+/** The entry script selects the app. Both apps and their workers use the host's native assets. */
 export function installedNodeApp() {
   const root = installedNodeRoot();
   if (!root) return null;
@@ -236,13 +236,13 @@ export function installedNodeApp() {
     normalizeSourceRoot(plugin) === normalizeSourceRoot(path.join(host, "pe-plugin.mjs")) &&
     [t3, path.join(host, "worker-entry.mjs")].some((entry) => script === normalizeSourceRoot(entry))
   )
-    return { root, app: "host" as const, directory: host };
+    return { root, app: "host" as const, nativeDirectory: host };
   if (
     ["main.mjs", "worker-entry.mjs"].some(
       (name) => script === normalizeSourceRoot(path.join(pea, name)),
     )
   )
-    return { root, app: "pea" as const, directory: pea };
+    return { root, app: "pea" as const, nativeDirectory: host };
   throw Error("Installed Node must execute an app from its SDK install.");
 }
 
