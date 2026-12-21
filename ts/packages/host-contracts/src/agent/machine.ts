@@ -182,14 +182,6 @@ export const updateInProgress = (state: UpdateLifecycle): state is UpdateProgres
   state.state === "host-starting" ||
   state.state === "handing-off" ||
   state.state === "host-stopping";
-export function updateAppReady(state: UpdateProgress) {
-  const evidence = state.outcome.evidence;
-  return (
-    evidence?.kind === "attempted" &&
-    evidence.installation === "succeeded" &&
-    evidence.restart === "succeeded"
-  );
-}
 
 export const machineUpdateSchema = z
   .object({

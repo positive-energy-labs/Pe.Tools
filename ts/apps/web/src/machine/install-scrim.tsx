@@ -1,10 +1,10 @@
-import { updateAppReady, updateInProgress, type UpdateResult } from "@pe/host-contracts/agent";
+import { updateInProgress, type UpdateResult } from "@pe/host-contracts/agent";
 import { Dialog, DialogContent, DialogTitle } from "@pe/ui/tactile";
 import { Button, OutcomeLine } from "@pe/ui/write";
 import { useEffect, useRef, useState } from "react";
 import { probeSuccessor, respondToUpdate, type SuccessorProbe } from "#/host/install";
 import { reloadSystemAddress } from "#/route/url";
-import { disconnected, machineOf, updateProgressWords } from "./model";
+import { disconnected, machineOf, updateAppReady, updateProgressWords } from "./model";
 import { UpdateResultLine } from "./update";
 import { useMachine } from "./use-machine";
 
