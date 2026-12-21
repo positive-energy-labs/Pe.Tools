@@ -1,4 +1,5 @@
 using System.IO;
+using Autodesk.Revit.DB.Events;
 using Autodesk.Revit.DB.Mechanical;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -41,7 +42,10 @@ public sealed class RehearsalOwnerProofTests {
 
     // Only the unsaved, inactive document created by ProveIncident may enter this deliberately broken recipe.
     private static Document? _isolated;
-    private static string? _incidentReason;
+    private static RehearsalOutcome? _incident;
+
+    private static void Trace(string phase, object data) =>
+        Console.WriteLine($"[PE_REHEARSAL] {phase} {JsonConvert.SerializeObject(data)}");
     private const string StepFailure = "Recipe interrupted after the level commit.";
     public sealed record IncidentRequest(bool ThrowAfterCommit);
 
@@ -49,19 +53,41 @@ public sealed class RehearsalOwnerProofTests {
         if (_isolated is null || !ReferenceEquals(_isolated, doc))
             throw new InvalidOperationException("The incident proof requires its own disposable document.");
         using var blocker = new Transaction(doc, "Prevent group rollback");
+        var probe = new Probe("incident");
+        long levelId = 0;
+        string? levelUid = null;
+        static object? Identity(Element? e) => e == null ? null : new { id = e.Id.Value(), e.UniqueId, type = e.GetType().Name };
+        void Read(string phase) => Trace(phase, new {
+            throwAfterCommit, levelId, levelUid,
+            dirty = probe.Read("dirty", () => doc.IsModified),
+            modifiable = probe.Read("modifiable", () => doc.IsModifiable),
+            blockerValid = blocker.IsValidObject,
+            blockerStatus = probe.Read("blocker", () => blocker.GetStatus().ToString()),
+            byId = probe.Read("byId", () => levelId == 0 ? null : Identity(doc.GetElement(levelId.ToElementId()))),
+            byUid = probe.Read("byUid", () => levelUid == null ? null : Identity(doc.GetElement(levelUid)))
+        });
+        Read("before-run");
         try {
             var execution = RehearsalRunner.RunInPlace(doc, new("incident", DuctHealer.ComputeRecipeSha(new([])), Scope: scope), ctx => {
-                _ = ctx.CommitStep("incident level", () => Level.Create(doc, 42).UniqueId);
+                (levelId, levelUid) = ctx.CommitStep("incident level", () => {
+                    var level = Level.Create(doc, 42);
+                    return (level.Id.Value(), level.UniqueId);
+                });
                 if (blocker.Start() != TransactionStatus.Started)
                     throw new InvalidOperationException("Could not hold the inner transaction open.");
+                Read("before-group-rollback");
                 if (throwAfterCommit) throw new InvalidOperationException(StepFailure);
                 return new DuctHealResult(true, [], new(0, 0, 0));
             });
-            _incidentReason = execution.Outcome.Reason;
+            _incident = execution.Outcome;
             return execution;
         } finally {
-            if (blocker.IsValidObject && blocker.GetStatus() == TransactionStatus.Started)
-                Assert.That(blocker.RollBack(), Is.EqualTo(TransactionStatus.RolledBack));
+            try { Read("before-blocker-cleanup"); }
+            finally {
+                if (blocker.IsValidObject && blocker.GetStatus() == TransactionStatus.Started)
+                    Assert.That(blocker.RollBack(), Is.EqualTo(TransactionStatus.RolledBack));
+            }
+            Read("after-blocker-cleanup");
         }
     }
 
@@ -95,18 +121,27 @@ public sealed class RehearsalOwnerProofTests {
                 ? Run(doc, "test.rehearsal.preview", new NoRequest())
                 : Run(doc, "test.rehearsal.incident", new IncidentRequest(throwAfterCommit));
             var reply = SdkOperationReply.FromRun(run);
+            Trace("incident-reply", new {
+                preview, throwAfterCommit, error = run.Error?.ToString(), reply.Verdict, reply.Code, reply.Message,
+                reply.TouchedJson, outcome = _incident, reply.ResultJson
+            });
             Assert.That(run.Touched, Is.TypeOf<Touched.Wrote>(), run.Error?.Message);
             var effects = (Touched.Wrote)run.Touched;
             Assert.That(effects.Added, Is.Positive);
             Assert.That(effects.Transactions.Any(n => n.Contains("incident level")), Is.True);
             Assert.That((string?)JObject.Parse(reply.TouchedJson!)["kind"], Is.EqualTo("wrote"));
-            Assert.That(_incidentReason, Is.Not.Null.And.Not.Empty);
+            Assert.That(_incident?.Reason, Is.Not.Null.And.Not.Empty);
             if (preview) {
                 Assert.That(run.Error, Is.TypeOf<BridgeOperationException>());
                 Assert.That(reply.Verdict, Is.EqualTo(BridgeWire.Verdicts.Failed));
                 Assert.That(reply.ResultJson, Is.Null);
                 Assert.That(reply.Code, Is.EqualTo("RehearsalRestorationIncident"));
-                Assert.That(reply.Message, Is.EqualTo(_incidentReason));
+                Assert.That(reply.Message, Is.EqualTo(_incident!.Reason));
+                Assert.That(_incident.State, Is.EqualTo(RehearsalState.Incident));
+                Assert.That(_incident.Restoration.Opened, Is.True);
+                Assert.That(_incident.Restoration.RollbackSucceeded, Is.False, _incident.Reason);
+                Assert.That(_incident.Restoration.Confirmed, Is.False);
+                Assert.That(_incident.Restoration.Residue.Any(r => r.Kind == "rollback-failed"), Is.True);
                 return;
             }
             Assert.That(run.Error, Is.Null);
@@ -123,7 +158,7 @@ public sealed class RehearsalOwnerProofTests {
             Assert.That((string?)wire["state"], Is.EqualTo("incident"));
             Assert.That((bool?)wire["restoration"]!["confirmed"], Is.False);
             Assert.That((bool?)wire["restoration"]!["rollbackSucceeded"], Is.False);
-            Assert.That((string?)wire["reason"], Is.EqualTo(_incidentReason));
+            Assert.That((string?)wire["reason"], Is.EqualTo(_incident!.Reason));
             if (throwAfterCommit) {
                 var rollback = outcome.Restoration.Residue.Single(r => r.Kind == "rollback-failed");
                 Assert.That(outcome.Reason, Does.Contain(StepFailure).And.Contain(rollback.Detail));
@@ -138,7 +173,7 @@ public sealed class RehearsalOwnerProofTests {
             }
         } finally {
             _isolated = null;
-            _incidentReason = null;
+            _incident = null;
             Assert.That(doc.Close(false), Is.True);
         }
     }
@@ -267,6 +302,36 @@ public sealed class RehearsalOwnerProofTests {
         }
     }
 
+    private static void TraceNetwork(PlacementFixture f, long terminal, long expectedSystem, string phase) {
+        var probe = new Probe(phase);
+        object Port(Connector port) => new {
+            owner = port.Owner.Id.Value(), port.Id,
+            system = probe.Read("system", () => port.MEPSystem?.Id.Value()),
+            connected = probe.Read("connected", () => port.IsConnected),
+            peers = probe.Read("peers", () => port.AllRefs.Cast<Connector>()
+                .Where(c => c.Owner.Id != port.Owner.Id && c.ConnectorType is ConnectorType.End or ConnectorType.Curve)
+                .Select(c => new {
+                    owner = c.Owner.Id.Value(), c.Id, system = probe.Read("peerSystem", () => c.MEPSystem?.Id.Value()),
+                    forward = probe.Read("forward", () => port.IsConnectedTo(c)),
+                    reverse = probe.Read("reverse", () => c.IsConnectedTo(port))
+                }).ToArray())
+        };
+        Trace(phase, new {
+            terminal, expectedSystem,
+            terminalPort = probe.Read("terminal", () => Port(f.Port(terminal))),
+            systems = probe.Read("systems", () => new FilteredElementCollector(f.Doc).OfClass(typeof(MechanicalSystem))
+                .Cast<MechanicalSystem>().Select(m => new {
+                    reading = Rehearse.System(probe, m),
+                    members = probe.Read("members", () => m.Elements.Cast<Element>().Select(e => e.Id.Value()).ToArray()),
+                    network = probe.Read("network", () => m.DuctNetwork.Cast<Element>().Select(e => e.Id.Value()).ToArray())
+                }).ToArray()),
+            ducts = probe.Read("ducts", () => f.Real.Select(d => new {
+                id = d.Id.Value(), system = probe.Read("ductSystem", () => d.MEPSystem?.Id.Value()),
+                ports = Rehearse.Hvac(d).Select(Port).ToArray()
+            }).ToArray())
+        });
+    }
+
     [Test]
     public void Placement_conversion_rehearses_reads_merged_system_and_restores(UIApplication ui) {
         var root = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("rehearsal-placement");
@@ -293,14 +358,27 @@ public sealed class RehearsalOwnerProofTests {
             Assert.That(f.Placeholders.Length, Is.GreaterThan(0));
             Assert.That(f.Real.Length, Is.Zero);
 
-            var outcome = RehearseRecipe(
-                f.Doc,
-                new RehearsalRunRequest(
+            void Changed(object? sender, DocumentChangedEventArgs e) {
+                try {
+                    if (f.Doc.Equals(e.GetDocument()))
+                        TraceNetwork(f, terminal, systemId, $"event-{e.Operation}-{string.Join(",", e.GetTransactionNames())}");
+                } catch (Exception ex) { Trace("network-event-error", ex.ToString()); }
+            }
+            TraceNetwork(f, terminal, systemId, "before-placement");
+            RehearsalOutcome outcome;
+            ui.Application.DocumentChanged += Changed;
+            try {
+                outcome = RehearseRecipe(f.Doc, new RehearsalRunRequest(
                     Kind: RehearsalRecipeKind.PlacementCommit,
                     Alternative: new RehearsalAlternativeRef("alt-place", 1),
                     Placement: new PlacementRehearsalRecipe(f.Level.Name, IntentJson: null, ConvertDraft: true),
                     RegionCapture: new(FocusOnly: true, ContextRepresentation: SceneContextRepresentation.None),
                     SystemIds: [systemId]));
+            } finally {
+                ui.Application.DocumentChanged -= Changed;
+            }
+            Trace("placement-result", new { systemId, terminal, outcome.Systems, outcome.PlacementReport, outcome.CreatedElementIds });
+            TraceNetwork(f, terminal, systemId, "after-placement");
 
             Assert.Multiple(() => {
                 Assert.That(outcome.State, Is.EqualTo(RehearsalState.Confirmed), outcome.Reason);
