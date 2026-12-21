@@ -40,8 +40,13 @@ def run_quiet(
     timeout: int = 300,
     cwd: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    # Windows PowerShell must build its own module path even when launched from pwsh.
+    env = None
+    if argv[0].lower() == "powershell.exe":
+        env = {key: value for key, value in os.environ.items() if key.lower() != "psmodulepath"}
     return subprocess.run(
         argv,
+        env=env,
         cwd=cwd,
         capture_output=True,
         text=True,
@@ -195,7 +200,7 @@ def wsb_exec_ps(
     else:
         wrapped = script
     encoded = encode_ps(wrapped)
-    cmd = f"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"
+    cmd = f"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand {encoded}"
     return wsb_exec(sandbox_id, cmd, run_as=run_as, timeout=timeout)
 
 
@@ -557,6 +562,8 @@ def run_gate(
                 "powershell.exe",
                 "-NoProfile",
                 "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
                 "-File",
                 str(SCRIPT_DIR / "Prepare.ps1"),
                 "-Spec",
@@ -584,7 +591,7 @@ def run_gate(
     try:
         guest_res = wsb_exec(
             sandbox_id,
-            r"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -File C:\GateInput\Guest.ps1",
+            r"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\GateInput\Guest.ps1",
             run_as="ExistingLogin",
             timeout=900,
         )
@@ -712,7 +719,7 @@ def main(argv: list[str]) -> int:
         )
         print(json.dumps(out, indent=2))
         state = (out.get("guestResult") or {}).get("state")
-        return 0 if state == "PROVEN" else 1
+        return 0 if state == "PROVEN" and out["guestExec"]["exitCode"] == 0 else 1
     if args.verb == "drive-ui":
         out = drive_ui(args.id, args.out, url=args.url, prompt=args.prompt, wait_ms=args.wait_ms)
         print(json.dumps(out, indent=2))

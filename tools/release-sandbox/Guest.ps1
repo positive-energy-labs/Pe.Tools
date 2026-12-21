@@ -17,13 +17,14 @@ function Check($name,[bool]$passed,$detail) {@{name=$name;passed=$passed;detail=
 function NoRevit {Check 'No Revit' (@(Get-Process Revit -ErrorAction SilentlyContinue).Count -eq 0) ''}
 function Observe($name) {$deadline=[datetime]::UtcNow.AddSeconds(90);do {try {& "$inputRoot\Observe.ps1" -InstallRoot $root -Output "$run\$name.json";return (Get-Content "$run\$name.json" -Raw | ConvertFrom-Json)} catch {$lastError=$_.Exception.Message};Start-Sleep -Seconds 1} while([datetime]::UtcNow -lt $deadline);throw "Observer readiness timeout: $lastError"}
 function Show-InstalledTray($name) {
-    $programs = [Environment]::GetFolderPath('Programs')
-    $links = @(Get-ChildItem -LiteralPath $programs -Recurse -File -Filter 'Pe.Tools Tray.lnk')
-    Check 'One installed Start Menu Tray shortcut' ($links.Count -eq 1) @($links.FullName)
     $shell = New-Object -ComObject WScript.Shell
-    $shortcut = $shell.CreateShortcut($links[0].FullName)
     $target = Join-Path $root 'bin\host\Pe.Host.exe'
-    Check 'Start Menu shortcut targets installed --show-tray' ($shortcut.TargetPath -eq $target -and $shortcut.Arguments -eq '--show-tray') @{path=$links[0].FullName;target=$shortcut.TargetPath;arguments=$shortcut.Arguments}
+    foreach ($folder in 'DesktopDirectory','Programs') {
+        $links = @(Get-ChildItem -LiteralPath ([Environment]::GetFolderPath($folder)) -Recurse -File -Filter 'Pe.Tools Tray.lnk')
+        Check "One installed $folder Tray shortcut" ($links.Count -eq 1) @($links.FullName)
+        $shortcut = $shell.CreateShortcut($links[0].FullName)
+        Check "$folder shortcut targets installed --show-tray" ($shortcut.TargetPath -eq $target -and $shortcut.Arguments -eq '--show-tray') @{path=$links[0].FullName;target=$shortcut.TargetPath;arguments=$shortcut.Arguments}
+    }
     $process = Start-Process $shortcut.TargetPath -ArgumentList $shortcut.Arguments -PassThru -WindowStyle Hidden
     $handle = $process.Handle
     if (!$process.WaitForExit(65000)) { throw 'Installed --show-tray did not exit' }
@@ -40,11 +41,23 @@ function Install($file,$arguments,$name) {
     if(!$process.WaitForExit(600000)){throw "$name timed out; no retry"}
     Check $name ($process.ExitCode -in 0,3010) $process.ExitCode
 }
-function Install-LocalMsi([string]$SourceMsi,[string]$LogName,[string]$CheckName) {
-    # Stage MSI and write verbose MSI logs on local %TEMP% (avoids slow mapped-folder SMB flushes), then copy log to evidence.
+function Read-GateProfile($Stage) {
+    $profile = @{
+        userPath = [Environment]::GetEnvironmentVariable('Path','User')
+        autostart = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run','Pe.Tools',$null)
+        sentinels = @(foreach ($path in $sentinels) { Get-FileHash -LiteralPath $path | Select-Object Path,Hash })
+    }
+    $profile | ConvertTo-Json -Depth 4 | Set-Content "$run\$Stage-profile.json" -Encoding UTF8
+    return $profile
+}
+function Copy-GateMsi($SourceMsi,$Hash) {
     $localMsi=Join-Path $env:TEMP ([IO.Path]::GetFileName($SourceMsi))
-    $localLog=Join-Path $env:TEMP $LogName
     Copy-Item -LiteralPath $SourceMsi -Destination $localMsi -Force
+    Check 'Local MSI digest' ((Get-FileHash -LiteralPath $localMsi).Hash -eq $Hash) $Hash
+    return $localMsi
+}
+function Install-LocalMsi($localMsi,$LogName,$CheckName) {
+    $localLog=Join-Path $env:TEMP $LogName
     try {
         Install msiexec.exe ('/i "'+$localMsi+'" /qn /norestart /l*v "'+$localLog+'"') $CheckName
     } finally {
@@ -53,13 +66,9 @@ function Install-LocalMsi([string]$SourceMsi,[string]$LogName,[string]$CheckName
 }
 try {
     $config=Get-Content "$inputRoot\gate.json" -Raw | ConvertFrom-Json;Copy-Item "$inputRoot\source-spec.json" "$run\source-spec.json";Copy-Item "$inputRoot\gate.json" "$run\gate.json"
-    Check 'Different exact versions' ($config.previousVersion -ne $config.candidateVersion) $config.candidateVersion
+    Check 'Increasing releases' ([version]$config.previousVersion -lt [version]$config.candidateVersion) $config.candidateVersion
     foreach ($script in $config.scripts) {Check ('Script '+$script.name) ((Get-FileHash (Join-Path $inputRoot $script.name)).Hash -eq $script.sha256) $script.sha256}
     foreach ($file in $config.files) {Check ('Input '+$file.name) ((Get-FileHash (Join-Path $inputRoot $file.name)).Hash -eq $file.sha256) $file.sha256}
-    $candidate=@($config.files | Where-Object role -eq 'candidateMsi');$source=@($config.files | Where-Object role -eq 'candidateReceipt')
-    Check 'One final candidate MSI and receipt' ($candidate.Count -eq 1 -and $source.Count -eq 1) ''
-    $receipt=Get-Content (Join-Path $inputRoot $source[0].name) -Raw | ConvertFrom-Json
-    Check 'Original exact final candidate receipt' ($receipt.productKind -eq 'Msi' -and $receipt.releaseVersion -eq $config.candidateVersion -and $receipt.sha256 -eq $candidate[0].sha256 -and $receipt.sourceRevision -eq $config.sourceRevision -and $receipt.sourceRevision -match '^[0-9a-f]{40}$') $receipt
     $root=Join-Path $env:LOCALAPPDATA 'Positive Energy\Pe.Tools';$manifest=Join-Path $root 'product.payloads.json';$cli=Join-Path $root 'shims\pe-revit.exe'
     NoRevit;Add-Type -Path "$inputRoot\Windows.cs";[PeConsoleObserver]::StartEvents();$hookStarted=$true
     $controlPid=[PeConsoleObserver]::PulseControl();Start-Sleep -Milliseconds 500;$control=@([PeConsoleObserver]::DrainEvents());$control | ConvertTo-Json -Depth 20 | Set-Content "$run\observer-control.json"
@@ -73,18 +82,43 @@ try {
         Install-GateVcRuntime $inputRoot $run
     }
     $gateMode=if($config.PSObject.Properties.Name -contains 'mode' -and $config.mode){[string]$config.mode}else{'auto-update'}
+    $addins=Join-Path ((New-Object -ComObject WScript.Shell).SpecialFolders.Item('AppData')) 'Autodesk\Revit\Addins'
+    if ($retainedInputs.Count) {
+        Check 'Retained identity requires an upgrade' ($gateMode -ne 'clean-install') $gateMode
+        $retainedPayload=Get-GatePayload $root $addins
+    }
+    $images=@{}; $local=@{}
+    foreach ($release in 'previous','candidate') {
+        $msi=@($config.files | Where-Object role -eq ($release+'Msi'))
+        $source=@($config.files | Where-Object role -eq ($release+'Receipt'))
+        Check "One final $release MSI and receipt" ($msi.Count -eq 1 -and $source.Count -eq 1) ''
+        $receiptPath=Join-Path $inputRoot $source[0].name
+        Copy-Item -LiteralPath $receiptPath -Destination "$run\$release-installer.json"
+        $receipt=Read-GateReceipt $config $release $msi[0] $receiptPath
+        Check "Original exact final $release receipt" $true $receipt
+        if ($release -eq 'candidate') { $candidate=$msi; $sourceReceipt=$receipt }
+        elseif ($gateMode -eq 'clean-install') { continue }
+        $local[$release]=Copy-GateMsi (Join-Path $inputRoot $msi[0].name) $msi[0].sha256
+        $images[$release]=Expand-GateMsi $release $local[$release] $receipt
+    }
+    if ($retainedInputs.Count) {
+        Compare-GatePayload $retainedPayload (Get-GatePayload $root $addins) "$run\retained-after-extraction.json"
+    } else {
+        Check 'Empty payload roots after administrative extraction' (!(Get-GatePayload $root $addins).Count -and !(Get-Process Pe.Host -ErrorAction SilentlyContinue)) $root
+    }
+    $sentinels=foreach ($dir in 'state','logs','cache') {
+        New-Item -ItemType Directory -Path "$root\$dir" -Force | Out-Null
+        $path=Join-Path "$root\$dir" ('gate-'+[guid]::NewGuid().ToString('N'))
+        [guid]::NewGuid().ToString() | Set-Content -LiteralPath $path
+        $path
+    }
+    $baseline=Read-GateProfile 'before'
     if($gateMode -eq 'clean-install') {
-        Install-LocalMsi (Join-Path $inputRoot $candidate[0].name) 'candidate-install.log' 'Candidate clean install'
-        if(!(Get-Process Pe.Host -ErrorAction SilentlyContinue)) {Start-Process (Join-Path $root 'bin\host\Pe.Host.exe') -ArgumentList '--open' -WindowStyle Hidden|Out-Null}
+        Install-LocalMsi $local.candidate 'candidate-install.log' 'Candidate clean install'
         $mode='clean-install'
     } else {
         if(!$retainedInputs.Count) {
-            foreach($role in 'dotnetRuntime') {
-                $prerequisite=@($config.files|Where-Object role -eq $role)
-                if($prerequisite.Count) {Install (Join-Path $inputRoot $prerequisite[0].name) ('/install /quiet /norestart /log "'+$run+'\'+$role+'.log"') $role}
-            }
-            $oldMsi=@($config.files|Where-Object role -eq 'previousMsi')[0]
-            Install-LocalMsi (Join-Path $inputRoot $oldMsi.name) 'previous-install.log' 'Previous release direct admission'
+            Install-LocalMsi $local.previous 'previous-install.log' 'Previous release direct admission'
         }
         ConvertTo-Json -InputObject @([PeConsoleObserver]::DrainEvents()) -Depth 20|Set-Content "$run\admission-window-events.json"
         Check 'Admission zero dropped events' ([PeConsoleObserver]::DroppedEvents() -eq 0) ''
@@ -92,27 +126,14 @@ try {
         Check 'Authentic previous installed version' ($installed.version -eq $config.previousVersion) $installed.version
         Copy-Item $manifest "$run\previous-manifest.json";Assert-GateInstalledClosure 'previous'
         if(!$retainedInputs.Count -and !(Get-Process Pe.Host -ErrorAction SilentlyContinue)) {Start-Process (Join-Path $root 'bin\host\Pe.Host.exe') -ArgumentList '--open' -WindowStyle Hidden|Out-Null}
+        $before=Observe 'before'
+        Check 'Previous responsive installed identity' ($before.version -eq $config.previousVersion) $before
+        if($retainedInputs.Count) {$retained=Get-Content (Join-Path $inputRoot $retainedInputs[0].name) -Raw|ConvertFrom-Json;Check 'Exact retained previous incarnation' ($before.pid -eq $retained.pid -and $before.processStartUtc -eq $retained.processStartUtc -and $before.instanceId -eq $retained.instanceId) $retained}
         if($gateMode -eq 'direct-upgrade') {
-            $before=Observe 'before'
-            Check 'Previous responsive installed identity' ($before.version -eq $config.previousVersion) $before
-            Install-LocalMsi (Join-Path $inputRoot $candidate[0].name) 'candidate-install.log' 'Candidate direct MSI upgrade'
+            Install-LocalMsi $local.candidate 'candidate-install.log' 'Candidate direct MSI upgrade'
             $mode='direct-upgrade'
         } else {
-            try {$before=Observe 'before'} catch {
-                $_.Exception.ToString()|Set-Content "$run\previous-host-unavailable.txt"
-                $recovery=@($config.files|Where-Object role -eq 'recoveryZip')
-                if(!$recovery.Count){throw 'Previous host unavailable; normal automatic update FALSIFIED; no external recovery input'}
-                Expand-Archive (Join-Path $inputRoot $recovery[0].name) "$run\external-sdk"
-                $cli="$run\external-sdk\Pe.Revit.Cli.exe"
-                $recoveryPlan=Invoke-GateSdk $cli @('update','check','--manifest',$manifest) 'external-recovery-check';AssertCandidate $recoveryPlan.result $config (Get-Item (Join-Path $inputRoot $candidate[0].name)).Length
-                $apply=Invoke-GateSdk $cli @('update','apply',$recoveryPlan.result.planId,'--manifest',$manifest) 'external-recovery-apply'
-                $binding=[pscustomobject]@{requestId=$apply.result.requestId;planId=$recoveryPlan.result.planId};$mode='external-sdk-recovery'
-            }
-            if($before) {
-                Check 'Previous responsive installed identity' ($before.version -eq $config.previousVersion) $before
-                if($retainedInputs.Count) {$retained=Get-Content (Join-Path $inputRoot $retainedInputs[0].name) -Raw|ConvertFrom-Json;Check 'Exact retained previous incarnation' ($before.pid -eq $retained.pid -and $before.processStartUtc -eq $retained.processStartUtc -and $before.instanceId -eq $retained.instanceId) $retained}
-                $sourceReceipt=$receipt;$binding=Wait-GateAutomaticAdmission;$mode='previous-host-automatic-update'
-            }
+            $binding=Wait-GateAutomaticAdmission;$mode='previous-host-automatic-update'
             $requestId=$binding.requestId;$admittedPlanId=$binding.planId
             $terminal=Wait-GateUpdate $requestId $admittedPlanId
             $terminal | ConvertTo-Json -Depth 25 | Set-Content "$run\terminal-receipt.json"
@@ -124,13 +145,18 @@ try {
             $consumed=@(Get-ChildItem "$run\sdk-work" -Recurse -Filter '*.msi');Check 'One exact consumed final candidate MSI' ($consumed.Count -eq 1 -and (Get-FileHash $consumed[0].FullName).Hash -eq $candidate[0].sha256) $candidate[0].sha256
         }
     }
-    $after=Observe 'after';Check 'Responsive successor incarnation' ($after.version -eq $config.candidateVersion -and (!$before -or $after.instanceId -ne $before.instanceId)) $after
     Assert-GateInstalledClosure
+    $profile=Read-GateProfile 'after'
+    Check 'State, logs and cache sentinels preserved' ($profile.sentinels.Count -eq 3 -and !(Compare-Object $baseline.sentinels $profile.sentinels -Property Path,Hash)) $profile.sentinels
+    $paths=@($profile.userPath.Split(';') | Where-Object { $_.Trim().Trim('"').TrimEnd('\') -eq "$root\shims" })
+    Check 'One installed shims entry in user PATH' ($paths.Count -eq 1) $profile.userPath
+    Check 'HKCU Run starts installed host' ($profile.autostart -eq ('"'+$root+'\bin\host\Pe.Host.exe"')) $profile.autostart
+    $after=Observe 'after';Check 'Responsive successor incarnation' ($after.version -eq $config.candidateVersion -and (!$before -or $after.instanceId -ne $before.instanceId)) $after
     & "$inputRoot\ReadInstalledMcp.ps1" -InstallRoot $root -Output "$run\installed-mcp"
     Copy-Item $manifest "$run\candidate-manifest.json"
     # Observe helper already binds the actual claimed port/PID/tray. Read current claim for canonical status.
     $claimAfter=Get-Content "$root\state\service\host.json" -Raw | ConvertFrom-Json
-    $status=Invoke-RestMethod ('http://127.0.0.1:'+$claimAfter.port+'/host/status') -Headers @{'x-pe-runtime-service'='host'} -TimeoutSec 10
+    $status=Invoke-RestMethod ('http://127.0.0.1:'+$claimAfter.port+'/host/status') -Headers @{'x-pe-runtime-service'='host';'X-Pe-Service-Token'=$claimAfter.token} -TimeoutSec 10
     $status | ConvertTo-Json -Depth 20 | Set-Content "$run\successor-status.json"
     Check 'Successor canonical installed owner' ($status.installedRoot -eq $root -and $status.serviceName -eq 'host' -and $status.sourceRoot -eq $null -and $status.processId -eq $after.pid) $status
     $second=Start-Process (Join-Path $root 'bin\host\Pe.Host.exe') -ArgumentList '--open' -WindowStyle Hidden -PassThru
@@ -151,7 +177,7 @@ try {
     Assert-GateConsoleEvents $events $root
     & "$inputRoot\CaptureDesktop.ps1" -Output "$run\desktop-physical.png"
     $provenModes=@('previous-host-automatic-update','direct-upgrade','clean-install')
-    $successResult=@{state=$(if($mode -in $provenModes){'PROVEN'}else{'UNPROVEN'});lane='installed-sandbox';mode=$mode;previous=$config.previousVersion;candidate=$config.candidateVersion;requestId=$requestId;planId=$admittedPlanId;ui='Physical full desktop captured; human image inspection separately required';directAdmission='Separate from automatic update';recovery='Never proves ordinary automatic update'}
+    $successResult=@{state=$(if($mode -in $provenModes){'PROVEN'}else{'UNPROVEN'});lane='installed-sandbox';mode=$mode;previous=$config.previousVersion;candidate=$config.candidateVersion;requestId=$requestId;planId=$admittedPlanId;ui='Physical full desktop captured; human image inspection separately required';directAdmission='Separate from automatic update'}
 } catch {$_.Exception.ToString() | Set-Content "$run\failure.txt";@{state='UNPROVEN';reason=$_.Exception.Message} | ConvertTo-Json | Set-Content "$run\result.json"} finally {
     Complete-GateEvidence $run {
         try {
