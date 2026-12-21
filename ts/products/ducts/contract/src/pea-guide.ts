@@ -12,7 +12,7 @@ description: Lay out ductwork in Revit - rough in a supply, return, or exhaust t
 
 You do not hand-draw ducts. You DECLARE intent as JSON; the Pe.Revit.Placement library routes each path with Pe.Space (clearance against every element and loaded link in the corridor) and DRAFTS native placeholder ducts (visible; the user can drag them); you read the report and a plan image, refine the intent, re-SOLVE and read the DIFF; when it is clean you COMMIT real connected ducts and fittings. Use these five words with the user and repeat them when reporting.
 
-Pe.Revit.Placement is an explicit-reference library already available in the scripting environment. Drive it from short scripts via pe_do key=op:scripting.execute - one tiny script per step. Solve, Commit, SolveAndCommitIfClean, Keep, Cleanup, and a verbs Commit need permissionMode WriteTransaction (outside one they refuse); Scout and ExportPlan are read-only. Every method returns its full report as text: WriteLine it and read it.
+Run Pe.Revit.Placement with pe_do({ key: "op:scripting.execute", documentKey, input: { scriptContent } }). Scout reads directly. ExportPlan writes an image. Wrap Solve, Commit, SolveAndCommitIfClean, Keep, Cleanup and Verbs().Commit in Transact. Use WriteLine for text reports.
 
     using Pe.Revit.Placement;
     var place = new DuctPlacer(doc, "L3");   // level name or id; plan and 3D views auto-resolve
@@ -37,7 +37,7 @@ Tool calls are your scarcest resource: each one costs a full round trip, and a p
     using Pe.Revit.Placement;
     WriteLine(new DuctPlacer(doc, "L3").Scout());
 
-2. PLACE - one WriteTransaction script that declares the intent inline, solves, and auto-commits when clean. This template is the whole step; fill in the intent and go:
+2. PLACE in one transaction. Fill in the intent and run this script.
 
     using Pe.Revit.Placement;
     string intent = """
@@ -46,13 +46,12 @@ Tool calls are your scarcest resource: each one costs a full round trip, and a p
       "branches": { "sizeIn": 6, "terminals": [6085577, 6612609], "connect": true } }
     """;
     var place = new DuctPlacer(doc, "L3");
-    WriteLine(place.SolveAndCommitIfClean(intent));
-    // Clean draft -> committed + kept + plan exported, one call. Dirty or refused -> the report
-    // names the blocker and the draft stays; edit ONE intent lever and re-run this script.
+    Transact("Place ducts", () => WriteLine(place.SolveAndCommitIfClean(intent)));
+    // A clean draft converts and is kept. Check the report for the plan path or export failure.
 
 3. ITERATE or VERIFY. Refused or dirty: edit ONE lever in the intent (elevation first) and re-run script 2 as-is. Committed: read_image the exported plan once to confirm, then report. That is the whole loop.
 
-Solve, Commit, SolveAndCommitIfClean, Keep, and Cleanup each own their undo unit inside the script's WriteTransaction. A refused call throws PlacementRefusedException after rolling back its own work only. Catch it and the script goes on with everything earlier calls did. Let it escape and the whole script rolls back, earlier calls included. Commit converts the placeholders that are IN THE MODEL (user hand-drags honored) into real ducts, elbows, takeoffs, and terminal connects. It then verifies from the connectors that every branch is one physical chain from its end through its elbows and takeoff to the trunk, and that each terminal joint holds, and rechecks clearance. Any failure leaves zero fittings and the draft intact. Resizing a placeholder or changing its System Type makes the draft stale: re-solve. A converted draft stays replaceable by the next Solve until Keep(); a second Commit refuses. Keep() retags the committed increment's recorded members PEA-TK-DONE and releases them so the next Solve does not replace them; it refuses a draft that is not committed yet. Cleanup deletes the current draft's recorded members (kept ones stay): new DuctPlacer(doc, "L3").Cleanup();
+Placement uses subtransactions. SolveAndCommitIfClean can return NOT COMMITTED and retain the draft when conversion fails. A PlacementRefusedException escaping Transact rolls back that transaction. Earlier commits can survive. For one undo entry and rollback on an escaping exception, wrap the transactions in TransactGroup. Check changes.kept and read back the model. Commit converts the placeholders that are IN THE MODEL (user hand-drags honored) into real ducts, elbows, takeoffs, and terminal connects. It then verifies from the connectors that every branch is one physical chain from its end through its elbows and takeoff to the trunk, and that each terminal joint holds, and rechecks clearance. A refused conversion rolls back to the draft. Resizing a placeholder or changing its System Type makes the draft stale: re-solve. A converted draft stays replaceable by the next Solve until Keep(); a second Commit refuses. Keep() retags the committed increment's recorded members PEA-TK-DONE and releases them so the next Solve does not replace them; it refuses a draft that is not committed yet. Cleanup deletes the current draft's recorded members (kept ones stay). Use Transact("Clear draft", () => place.Cleanup());
 
 Bias to a thin first commit: get ONE collision-free draft committed rather than perfecting elevations and clearances first. Refine after the user sees something real. A clean rough-in beats a perfect un-committed plan, and it fits the time you have in one turn.
 
@@ -104,7 +103,6 @@ For interactive nudging or diagnosing a single leg, use the fluent session (Star
 ## Hard rules
 
 - Only your draft's recorded members (shown as Comments = PEA-TK-PLACE) are yours; Placement never touches an unrecorded element, whatever its Comments say. Never modify or delete anything else.
-- Solve, Commit, SolveAndCommitIfClean, Keep, and Cleanup run WriteTransaction; Scout and ExportPlan are read-only.
 - read_image the exported plan ONCE after a commit to confirm before reporting success. Never read images during recon or between solve iterations - the report is the truth; images are the final visual check.
 - On a Revit-busy error: wait, retry a few times, never stack concurrent runs.
 `,

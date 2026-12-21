@@ -7,8 +7,8 @@ description: Investigate duct systems and fitting pressure loss in Revit's Snowd
 
 You work with the Pod `snowdon-ducts`. Find its keys with `pe_find`:
 
-- `script:@snowdon-ducts/src/Census.cs` and `script:@snowdon-ducts/src/InspectRun.cs` are declared `ReadOnly`, so you run them with `pe_read`. Neither takes input. Each answers the same value the Page's button gets.
-- `script:@snowdon-ducts/src/CoefficientExperiment.cs` is declared `NoTransaction` and changes the model. Run it with `pe_do`.
+- `script:@snowdon-ducts/src/Census.cs` and `script:@snowdon-ducts/src/InspectRun.cs` read without a transaction. Run both with `pe_do` and the document key. Neither takes script arguments.
+- `script:@snowdon-ducts/src/CoefficientExperiment.cs` commits a Comments edit in its own transaction. Run it with `pe_do` on the approved disposable copy.
 - `page:@snowdon-ducts/pages/tour` is the Page. `pe_read` answers what it says now (`text`, as of `textSeq`), the events it accepts from you (`agent`) and the tail of its log (`events`). The `census`, `run` and `experiment` events hold each reading as `{ source, at, rows }`, where `rows` is the script's answer unchanged.
 - `member:@snowdon-ducts/settings/checks.json` is data.
 

@@ -1,7 +1,6 @@
 // What reading this model would cost, measured before any product read is designed around it (MINED M2, M3, M6, M7, M15).
-// NoTransaction on purpose: the ReadOnly rollback guard opens a transaction group whose allocation lands in the very
-// private-bytes deltas this census measures, and it refuses read-only documents. The boundary that still holds: this
-// script starts no transaction and stops if IsModified changes. Every row says measured, sampled or projected.
+// Run directly, including on read-only documents. A preview group would skew private-byte measurements.
+// This census opens no transaction and stops if IsModified changes.
 public sealed class ReadCostCensus : PeScriptContainer
 {
     private static readonly BuiltInCategory[] CenterLines = Enum.GetValues(typeof(BuiltInCategory)).Cast<BuiltInCategory>()
@@ -20,7 +19,7 @@ public sealed class ReadCostCensus : PeScriptContainer
     {
         if (doc == null) { Result(new { refused = "No active document." }); return; }
         ProfilerSettings.FromInput((name, fallback) => Arg(name, fallback));
-        if (doc.IsModifiable) throw new ArgumentException("Runs outside any transaction; request NoTransaction.");
+        if (doc.IsModifiable) throw new ArgumentException("End the open transaction before measuring read cost.");
         if (ProfilerSettings.CensusFirstTouchSample < 1 || ProfilerSettings.CensusFirstTouchSample > 20000 ||
             ProfilerSettings.CensusChunk < 1 || ProfilerSettings.CensusCategoryWalk < 1 || ProfilerSettings.CensusCategoryWalk > 20000 || ProfilerSettings.CensusOrientationSample < 1 || ProfilerSettings.CensusOrientationSample > 20000 ||
             ProfilerSettings.CensusObbSample < 0 || ProfilerSettings.CensusObbSample > 1000 ||
