@@ -401,8 +401,7 @@ def witness(run: str, model: str, system: str | None) -> int:
     script = root / "ev" / "j0-witness.cs"
     script.write_text((HERE / "j0-witness.cs.template").read_text(encoding="utf8")
                       .replace("__SYSTEM__", system.replace('"', '""')).replace("__PINNED__", str(int(pinned))), encoding="utf8")
-    out = pea_call(run, ["script", "execute", "--file", str(script), "--permission-mode", "NoTransaction",
-                         "--document-key", key, "--json"])
+    out = pea_call(run, ["script", "execute", "--file", str(script), "--document-key", key, "--json"])
     data = dig(out, "response.data")
     out["witness"] = json.loads(data) if isinstance(data, str) else data
     target = root / "ev" / ("j0-witness.json" if system else "j0-roster.json")
