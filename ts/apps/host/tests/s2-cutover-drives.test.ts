@@ -3,7 +3,6 @@ import {
   bindWork,
   documentKeySchema,
   feedDep,
-  type Caller,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
 import { homes } from "@pe/host-internal/target-homes";
@@ -29,11 +28,11 @@ import { readFeedUntil } from "./feed-test.ts";
  *   Real `parameter-links` & `data-tables` catalog Work routes mounted & writable; real Family Foundry
  *   command (`families.read`) runs `ctx.work.view` + `ctx.work.publish` through the live command
  *   runtime with zero loopback HTTP; `pointers.point` / `pointers.list` / `pointers.dismiss` work.
- * - Parity & mutant witnesses (H3, H6, H7, P-068, P-070, P-072):
- *   `guards` holds synchronize/discard for non-human (H3); `?at=` refuses non-local callers (H6);
- *   `HeavyReadCache` isolates documents (H7); `fleetCurrentDocument` enforces family vs project kind
- *   & `listBridgeSessions` reports real document facts (P-068); single Pe route build & zero import
- *   cycle through `home-apply.ts` (P-070, P-072).
+ * - Parity & mutant witnesses (H6, H7, P-068, P-070, P-072):
+ *   `?at=` refuses non-local callers (H6); `HeavyReadCache` isolates documents (H7);
+ *   `fleetCurrentDocument` enforces family vs project kind & `listBridgeSessions` reports real
+ *   document facts (P-068); single Pe route build & zero import cycle through `home-apply.ts`
+ *   (P-070, P-072).
  */
 import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
@@ -79,7 +78,6 @@ import {
   toDesktopCapabilities,
 } from "../src/desktop-config.ts";
 import { fleetCurrentDocument } from "../src/fleet-helpers.ts";
-import { guardDiscard, guards, guardSave } from "../src/guards.ts";
 import { makeFamiliesHeavyStore } from "../src/heavy-read-stores.ts";
 import { HostFacts } from "../src/host-facts.ts";
 import { listBridgeSessions } from "../src/local-ops.ts";
@@ -1188,26 +1186,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
     }
   });
 
-  test("Mutant & Parity Witnesses (H3, H6, H7, P-068, P-072): guards, ?at= local-only, HeavyReadCache doc isolation, document-kind fence, real session facts, and acyclic home-apply", async () => {
-    // H3: `guards` holds synchronize & discard for Pea/Page/MCP and allows human.
-    const humanCaller: Caller = { kind: "human", via: "local" };
-    const peaCaller: Caller = { kind: "pea", context: "ctx", thread: "t1" };
-    const pageCaller: Caller = { kind: "page", page: "page:@pages/demo" };
-    expect(guards(humanCaller)).toBe(false);
-    expect(guards(peaCaller)).toBe(true);
-    expect(guards(pageCaller)).toBe(true);
-    const projectDoc = {
-      key: DOC_KEY,
-      title: "Hospital.rvt",
-      isFamily: false,
-      stamp: { isModified: true },
-    };
-    expect(() => guardSave(peaCaller, "central", projectDoc)).toThrow();
-    expect(() => guardSave(peaCaller, "self", projectDoc)).toThrow();
-    expect(() => guardDiscard(peaCaller, [projectDoc], "close")).toThrow();
-    expect(() => guardSave(humanCaller, "central", projectDoc)).not.toThrow();
-    expect(() => guardDiscard(humanCaller, [projectDoc], "close")).not.toThrow();
-
+  test("Mutant & Parity Witnesses (H6, H7, P-068, P-072): ?at= local-only, HeavyReadCache doc isolation, document-kind fence, real session facts, and acyclic home-apply", async () => {
     // P-068: `fleetCurrentDocument` enforces family vs project document kind, and `listBridgeSessions`
     // populates real `isFamilyDocument`, `path`, `address`, and `lineage`.
     const sessionRef = makeSessionRef();

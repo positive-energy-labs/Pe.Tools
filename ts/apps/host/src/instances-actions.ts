@@ -28,7 +28,6 @@ import {
   type Envelope,
   type Resolved,
   type SessionDialogsResult,
-  type SessionDocument,
   type SessionListResult,
   type SessionObservation,
   type SessionStartResult,
@@ -78,13 +77,6 @@ import {
 } from "./acquisition.ts";
 import type { CloudVersionDownloader } from "./cloud-version.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import {
-  guardDiscard,
-  guards,
-  guardSave,
-  HeldActionError,
-  type GuardedDocument,
-} from "./guards.ts";
 import {
   SDK_REQUEST_ID as REQUEST_ID,
   sdkEnvelope as sdkEnvelopeEffect,
@@ -403,12 +395,7 @@ const listDocuments = Effect.fn("Instances.listDocuments")(function* (
   selection: SdkSessionSelection,
   process: { pid: number; processStartUtc: string },
 ) {
-  const envelope = yield* sdkRead<
-    DocListResult & {
-      documents: readonly (DocListResult["documents"][number] & Pick<GuardedDocument, "key">)[];
-    },
-    Resolved | null
-  >(config, docListArgv(selection));
+  const envelope = yield* sdkRead<DocListResult, Resolved | null>(config, docListArgv(selection));
   if (
     envelope.exitCode !== 0 ||
     envelope.result.state !== "ok" ||
@@ -495,7 +482,6 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(function* (
   const target = selection ? yield* readTarget(config, selection, expected) : null;
   const footprint: Footprint = [];
   const consumes: Consumed[] = [];
-  let listed: readonly SessionDocument[] | undefined;
   if (target) {
     const census = yield* productIO("lifecycle.ungranted-documents", () =>
       readMachineSession(target.process),
@@ -559,14 +545,14 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(function* (
       });
     }
     if (document && selection) {
-      listed = yield* listDocuments(config, selection, target.process);
+      const listed = yield* listDocuments(config, selection, target.process);
       if (!listed.some((doc) => doc.openId === document.fence.openId))
         return yield* productRefusal(
           "The SDK document lifetime is not open in the original process",
         );
     }
   }
-  return { target, footprint, consumes, listed };
+  return { target, footprint, consumes };
 });
 
 type ControlPrepared<I = unknown> = {
@@ -577,29 +563,15 @@ type ControlPrepared<I = unknown> = {
   readonly artifactOf?: string;
 };
 
-const heldBound = <P>(target: BindContext["target"], err: HeldActionError): Bound<P> => ({
-  prepared: undefined as P,
-  claims: [],
-  consumes: [],
-  footprint: [],
-  target,
-  held: { kind: err.heldKind, message: err.message },
-});
-
-/**
- * `guard` sees the documents the verb closes or saves, before anything is admitted or dispatched:
- * a held act returns `Bound.held` at once (ADR 0038 / ADR 0052).
- */
 const bindControl = <I>(
   config: SdkCliLaunchConfig,
   ctx: BindContext,
   input: I,
   session: Incarnation,
-  document: DocumentActTarget | undefined,
-  guard: (documents: readonly GuardedDocument[]) => void,
+  document?: DocumentActTarget,
 ): Effect.Effect<Bound<ControlPrepared<I>>, Refused> =>
   Effect.gen(function* () {
-    const { target, footprint, consumes, listed } = yield* observeLifecycle(
+    const { target, footprint, consumes } = yield* observeLifecycle(
       config,
       ctx,
       session.selection,
@@ -607,25 +579,6 @@ const bindControl = <I>(
       document,
     );
     if (!target) return yield* productRefusal("The original SDK process is unavailable");
-    if (guards(ctx.by.caller)) {
-      const rawDocs: readonly (GuardedDocument & { readonly openId?: string | null })[] =
-        listed ??
-        (yield* listDocuments(config, session.selection, target.process).pipe(
-          Effect.orElseSucceed((): GuardedDocument[] => [{}]),
-        ));
-      const matched = rawDocs.filter((doc) => !document || doc.openId === document.fence.openId);
-      // Fail closed: if a named document is absent from the census, treat its state as unknown.
-      const docs: GuardedDocument[] = document && matched.length === 0 ? [{}] : matched;
-      try {
-        guard(docs);
-      } catch (error) {
-        if (error instanceof HeldActionError)
-          return heldBound<ControlPrepared<I>>(ctx.target, error);
-        return yield* error instanceof Refused
-          ? error
-          : productRefusal(error instanceof Error ? error.message : String(error));
-      }
-    }
     return {
       prepared: {
         target,
@@ -939,10 +892,7 @@ export function instancesExecutors(
     "instances.restart": defineCommand(
       { key: "instances.restart", input: commands["instances.restart"].input },
       {
-        bind: (input, ctx) =>
-          bindControl(getConfig(), ctx, input, input.session, undefined, (docs) =>
-            guardDiscard(ctx.by.caller, docs, "restart"),
-          ),
+        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session),
         run: (p, step) =>
           controlRun(
             "instances.restart",
@@ -960,10 +910,7 @@ export function instancesExecutors(
     "instances.reset": defineCommand(
       { key: "instances.reset", input: commands["instances.reset"].input },
       {
-        bind: (input, ctx) =>
-          bindControl(getConfig(), ctx, input, input.session, undefined, (docs) =>
-            guardDiscard(ctx.by.caller, docs, "reset"),
-          ),
+        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session),
         run: (p, step) =>
           controlRun(
             "instances.reset",
@@ -1014,9 +961,7 @@ export function instancesExecutors(
                 footprint: [],
               };
             }
-            return yield* bindControl(config, ctx, input, input.session, undefined, (docs) =>
-              guardDiscard(ctx.by.caller, docs, "stop"),
-            );
+            return yield* bindControl(config, ctx, input, input.session);
           }),
         run: (p, step) => {
           if ("gone" in p) {
@@ -1066,10 +1011,7 @@ export function instancesExecutors(
     "instances.close": defineCommand(
       { key: "instances.close", input: commands["instances.close"].input },
       {
-        bind: (input, ctx) =>
-          bindControl(getConfig(), ctx, input, input.session, input.document, (docs) =>
-            guardDiscard(ctx.by.caller, docs, "close"),
-          ),
+        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session, input.document),
         run: (p, step) =>
           controlRun(
             "instances.close",
@@ -1101,9 +1043,8 @@ export function instancesExecutors(
               input,
               input.session,
               input.document,
-              (docs) => guardSave(ctx.by.caller, input.to.kind, docs[0]),
             );
-            if (binding.held || input.to.kind !== "save-as") return binding;
+            if (input.to.kind !== "save-as") return binding;
             const receipts = (yield* ctx.readReceipts({})).toReversed();
             const artifactOf = foldAcquisitions(receipts).find(
               (each) =>
@@ -1169,8 +1110,7 @@ export function instancesExecutors(
     "instances.dialogs": defineCommand(
       { key: "instances.dialogs", input: commands["instances.dialogs"].input },
       {
-        bind: (input, ctx) =>
-          bindControl(getConfig(), ctx, input, input.session, undefined, () => {}),
+        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session),
         run: (p, step) =>
           Effect.gen(function* () {
             const config = getConfig();
@@ -1447,19 +1387,6 @@ export function instancesExecutors(
                 : [];
             const act = acquired.document?.act;
             const held = listed.find((doc) => doc.openId === act?.fence.openId);
-            if (unsaved === "discard" && act && held && target && guards(ctx.by.caller)) {
-              yield* productIO("stale-fence", async () =>
-                assertLifecycleAct(await hostMachineFace.roster(), target.process, act),
-              );
-              try {
-                guardDiscard(ctx.by.caller, [held], "cleanup");
-              } catch (error) {
-                if (error instanceof HeldActionError) return heldBound<any>(ctx.target, error);
-                return yield* error instanceof Refused
-                  ? error
-                  : productRefusal(error instanceof Error ? error.message : String(error));
-              }
-            }
             if (act && target) {
               const roster = yield* productIO("lifecycle.roster", () => hostMachineFace.roster());
               if (

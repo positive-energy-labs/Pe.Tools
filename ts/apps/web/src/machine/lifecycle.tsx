@@ -6,8 +6,8 @@
  * action; the SDK resolves the Revit from the selection (pid for an icon-started Revit, id
  * otherwise). Nothing is edit first (ADR 0016).
  *
- * Stop always passes `--unsaved keep` for a lay user; discard is offered only for a checkout
- * session (host ledger 2026-10-09 ruling 9). hr restarts and discards, so it arms first too.
+ * Stop offers explicit keep (`--unsaved keep`) and discard (`--unsaved discard`) inside the armed
+ * popover for every session. hr restarts and discards, so it arms first too.
  */
 import { useState, type ReactNode } from "react";
 import {
@@ -131,7 +131,6 @@ export function useLifecycle({
   const [outcome, setOutcome] = useState<{ kind: Outcome["kind"]; detail: string } | null>(null);
   const row = session.row;
   const phase = phaseOf(row);
-  const checkout = row.shape.payload === "checkout";
   const blocked = refusal ?? executionRefusal(row);
   const unsaved = unsavedOf(session);
   const owner = useOpenOwner();
@@ -187,14 +186,12 @@ export function useLifecycle({
         }`}
         onCommit={() => run("stop", "keep")}
       >
-        {checkout ? (
-          <Button
-            label="stop, discard edits"
-            hint={`pe-revit session stop ${selector} --unsaved discard; offered only for a checkout session`}
-            {...{ refusal: blocked, busy }}
-            onPress={() => run("stop", "discard")}
-          />
-        ) : null}
+        <Button
+          label="stop, discard edits"
+          hint={`pe-revit session stop ${selector} --unsaved discard`}
+          {...{ refusal: blocked, busy }}
+          onPress={() => run("stop", "discard")}
+        />
       </Arm>
     </>
   );
