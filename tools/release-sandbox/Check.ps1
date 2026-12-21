@@ -1,5 +1,6 @@
+param([switch]$ClosureOnly)
 $ErrorActionPreference = 'Stop'
-$scratch = Join-Path $env:TEMP ('pe-sandbox-check-' + [guid]::NewGuid().ToString('N'))
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ('pe-sandbox-check-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $scratch | Out-Null
 try {
     . "$PSScriptRoot\Boundary.ps1"
@@ -8,6 +9,106 @@ try {
     . "$PSScriptRoot\UpdateReceipt.ps1"
     . "$PSScriptRoot\CompareSdkClosure.ps1"
     . "$PSScriptRoot\VcRuntime.ps1"
+    foreach ($script in Get-ChildItem $PSScriptRoot -Filter '*.ps1') {
+        $tokens = $null; $errors = $null
+        [Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+        if ($errors.Count) { throw ($errors | Out-String) }
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression
+    $packageDirectory=Join-Path $scratch 'sdk-package';$shims=Join-Path $scratch 'sdk-shims'
+    New-Item -ItemType Directory $packageDirectory,$shims|Out-Null
+    '<package><metadata><version>0.1.0-beta.196</version></metadata></package>'|Set-Content "$packageDirectory\Pe.Revit.Cli.nuspec"
+    $names=@('Pe.Revit.Cli.exe','Pe.Revit.Cli.dll','Pe.Revit.Cli.deps.json','Pe.Revit.Cli.runtimeconfig.json','Pe.Revit.Seat.Capture.dll','Pe.Revit.Seat.Automation.dll','Pe.Revit.Loader.dll','Pe.Revit.Seat.Worker.exe','third-party.dll')
+    foreach($name in $names) {
+        $portable=Join-Path $packageDirectory ('tools/net8.0/any/'+$name)
+        $rid=Join-Path $packageDirectory ('tools/net8.0/any/installed/win-x64/'+$name)
+        $installed=Join-Path $shims $(if($name -eq 'Pe.Revit.Cli.exe'){'pe-revit.exe'}else{$name})
+        New-Item -ItemType Directory (Split-Path $portable),(Split-Path $rid),(Split-Path $installed) -Force|Out-Null
+        ('wrong portable bytes '+$name)|Set-Content $portable
+        ('exact RID bytes '+$name)|Set-Content $rid
+        Copy-Item $rid $installed
+    }
+    foreach($name in 'DotnetToolSettings.xml','symbols.pdb'){'not installed'|Set-Content "$packageDirectory\tools\net8.0\any\installed\win-x64\$name"}
+    $package=Join-Path $scratch 'sdk-closure.nupkg';$archive=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach($file in Get-ChildItem $packageDirectory -File -Recurse) {
+            $name=$file.FullName.Substring($packageDirectory.Length+1).Replace('\','/')
+            $entry=$archive.CreateEntry($name);$output=$entry.Open();$input=[IO.File]::OpenRead($file.FullName)
+            try{$input.CopyTo($output)}finally{$input.Dispose();$output.Dispose()}
+        }
+    }finally{$archive.Dispose()}
+    CompareSdkClosure $package $shims '0.1.0-beta.196' "$scratch\sdk-closure.json"
+    foreach($bad in 'version','managed-bytes','deps-bytes','runtimeconfig-bytes','third-party-bytes','required-runtime') {
+        $changed=switch($bad){'managed-bytes'{'Pe.Revit.Cli.dll'} 'deps-bytes'{'Pe.Revit.Cli.deps.json'} 'runtimeconfig-bytes'{'Pe.Revit.Cli.runtimeconfig.json'} 'third-party-bytes'{'third-party.dll'} 'required-runtime'{'Pe.Revit.Seat.Worker.exe'}}
+        if($changed){if($bad -eq 'required-runtime'){Remove-Item (Join-Path $shims $changed)}else{'changed RID bytes'|Set-Content (Join-Path $shims $changed)}}
+        $refused=$false
+        try{CompareSdkClosure $package $shims $(if($bad -eq 'version'){'0.1.0-beta.197'}else{'0.1.0-beta.196'}) "$scratch\sdk-refused-$bad.json"}catch{$refused=$true}
+        if(!$refused){throw "SDK RID byte closure accepted $bad."}
+        if($changed){Copy-Item (Join-Path $packageDirectory ('tools/net8.0/any/installed/win-x64/'+$changed)) (Join-Path $shims $changed)}
+    }
+    . "$PSScriptRoot\InstalledClosure.ps1"
+    $product = Join-Path $scratch 'product'
+    $roaming = Join-Path $scratch 'Addins'
+    $operator = Join-Path $product 'shims/pe-revit.exe'
+    $hostExe = Join-Path $product 'bin/host/Pe.Host.exe'
+    $bridge = Join-Path $roaming '2025/Pe.App/Pe.Revit.Bridge.dll'
+    foreach ($file in $operator,$hostExe,$bridge) {
+        New-Item -ItemType Directory -Path (Split-Path $file) -Force | Out-Null
+        Copy-Item -LiteralPath $PSCommandPath -Destination $file
+    }
+    $expected = Get-GatePayload $product $roaming
+    if ($expected.Count -ne 3) { throw 'Incomplete MSI payload inventory' }
+    $comparison = Join-Path $scratch 'comparison.json'
+    Compare-GatePayload $expected (Get-GatePayload $product $roaming) $comparison
+    New-Item -ItemType Directory -Path "$product/cache" | Out-Null
+    Copy-Item -LiteralPath $operator -Destination "$product/cache/mutable"
+    Copy-Item -LiteralPath $operator -Destination "$product/stale.exe"
+    Remove-Item -LiteralPath $operator
+    'changed' | Set-Content -LiteralPath $hostExe
+    Copy-Item -LiteralPath $bridge -Destination "$roaming/2025/00-Pe.App.addin"
+    'changed' | Set-Content -LiteralPath $bridge
+    $refused = $false
+    try { Compare-GatePayload $expected (Get-GatePayload $product $roaming) $comparison } catch { $refused = $_.Exception.Message -like '5 installed payload differences*' }
+    $rows = Get-Content -LiteralPath $comparison -Raw | ConvertFrom-Json
+    if (!$refused -or @($rows | Where-Object status -eq 'changed').Count -ne 2 -or
+        ($rows | Where-Object status -eq 'missing').path -ne 'shims/pe-revit.exe' -or
+        ($rows | Where-Object status -eq 'extra').path -notcontains 'Addins/2025/00-Pe.App.addin' -or
+        ($rows | Where-Object status -eq 'extra').path -notcontains 'stale.exe') { throw 'Incomplete MSI difference evidence' }
+    'PASS: syntax, operator package and bidirectional MSI file comparison including roaming add-ins and shims.'
+    $files = @()
+    foreach ($release in 'previous', 'candidate') {
+        $role = $release + 'Msi'
+        $path = Join-Path $scratch ($role + '.msi')
+        $role | Set-Content $path
+        $hash = (Get-FileHash $path).Hash
+        $files += @{ role = $role; name = $role + '.msi'; path = $path; sha256 = $hash }
+        $role = $release + 'Receipt'
+        $path = Join-Path $scratch ($role + '.json')
+        @{ packageId = 'Pe.Tools'; releaseVersion = $(if ($release -eq 'previous') { '1.0' } else { '2.0' }); productKind = 'Msi'; sourceRevision = $(if ($release -eq 'previous') { 'a' * 40 } else { 'b' * 40 }); sha256 = $hash } | ConvertTo-Json | Set-Content $path
+        $files += @{ role = $role; name = $role + '.json'; path = $path; sha256 = (Get-FileHash $path).Hash }
+    }
+    $path = Join-Path $scratch 'sdk.nupkg'; 'exact package fixture' | Set-Content $path
+    $files += @{ role = 'sdkPackage'; name = 'sdk.nupkg'; path = $path; sha256 = (Get-FileHash $path).Hash }
+    $spec = Join-Path $scratch 'spec.json'
+    @{ previousVersion = '1.0'; candidateVersion = '2.0'; expectedSdkVersion = '0.1.0-beta.196'; files = $files } | ConvertTo-Json -Depth 10 | Set-Content $spec
+    $config = Get-Content $spec -Raw | ConvertFrom-Json
+    Read-GateReceipt $config previous $files[0] $files[1].path | Out-Null
+    Read-GateReceipt $config candidate $files[2] $files[3].path | Out-Null
+    if ($config.previousSourceRevision -ne 'a'*40 -or $config.sourceRevision -ne 'b'*40) { throw 'Endpoint revisions lost.' }
+    foreach ($release in 'previous','candidate') {
+        $wrong = Get-Content $spec -Raw | ConvertFrom-Json
+        $endpoint = @($wrong.files | Where-Object role -eq ($release+'Msi'))[0]
+        $other = @($wrong.files | Where-Object { $_.role -like '*Msi' -and $_.role -ne $endpoint.role })[0]
+        $endpoint.path = $other.path; $endpoint.sha256 = $other.sha256
+        $wrong | ConvertTo-Json -Depth 10 | Set-Content "$scratch/wrong.json"
+        $refused = $false
+        try { & "$PSScriptRoot\Prepare.ps1" -Spec "$scratch/wrong.json" -RunDirectory "$scratch/wrong" | Out-Null } catch { $refused = $_.Exception.Message -like "SDK installer receipt does not bind $release*" }
+        if (!$refused -or (Test-Path "$scratch/wrong")) { throw "Unbound $release MSI accepted" }
+    }
+    'PASS: both original MSI receipt bindings and refusal before staging.'
+    & "$PSScriptRoot\CheckAutomatic.ps1"
+    if ($ClosureOnly) { return }
     $vcRuntime = Get-GateVcRuntime
     $badVc = Join-Path $scratch 'changed-vc.exe'; 'not the pinned runtime' | Set-Content $badVc
     $refused = $false
@@ -22,7 +123,6 @@ try {
     }
     Install-GateVcRuntime (Split-Path $vcRuntime.path) $scratch
     if (!$script:vcInvoked) { throw 'Mandatory VC++ bootstrap did not invoke installer.' }
-    & "$PSScriptRoot\CheckAutomatic.ps1"
     Add-Type -Path "$PSScriptRoot\Windows.cs"
     $privateStatic = [Reflection.BindingFlags]'NonPublic,Static'
     $activeControl = [PeConsoleObserver].GetField('controlTitle', $privateStatic)
@@ -59,39 +159,6 @@ try {
         $handle = $process.Handle
         if (!$process.WaitForExit(15000) -or $process.ExitCode -ne $exit) { throw 'Short-lived process collector lost exit code.' }
     }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    Add-Type -AssemblyName System.IO.Compression
-    $packageDirectory=Join-Path $scratch 'sdk-package';$shims=Join-Path $scratch 'sdk-shims'
-    New-Item -ItemType Directory $packageDirectory,$shims|Out-Null
-    '<package><metadata><version>0.1.0-beta.196</version></metadata></package>'|Set-Content "$packageDirectory\Pe.Revit.Cli.nuspec"
-    $names=@('Pe.Revit.Cli.exe','Pe.Revit.Cli.dll','Pe.Revit.Cli.deps.json','Pe.Revit.Cli.runtimeconfig.json','loader/net48/Pe.Revit.Loader.dll','loader/net8.0-windows/Pe.Revit.Loader.dll','bridge/net48/Pe.Revit.Bridge.dll','bridge/net8.0-windows/Pe.Revit.Bridge.dll','bootstrap/net48/Pe.Revit.Loader.Bootstrap.dll','bootstrap/net8.0-windows/Pe.Revit.Loader.Bootstrap.dll','third-party.dll')
-    foreach($name in $names) {
-        $portable=Join-Path $packageDirectory ('tools/net8.0/any/'+$name)
-        $rid=Join-Path $packageDirectory ('tools/net8.0/any/installed/win-x64/'+$name)
-        $installed=Join-Path $shims $(if($name -eq 'Pe.Revit.Cli.exe'){'pe-revit.exe'}else{$name})
-        New-Item -ItemType Directory (Split-Path $portable),(Split-Path $rid),(Split-Path $installed) -Force|Out-Null
-        ('wrong portable bytes '+$name)|Set-Content $portable
-        ('exact RID bytes '+$name)|Set-Content $rid
-        Copy-Item $rid $installed
-    }
-    foreach($name in 'DotnetToolSettings.xml','symbols.pdb'){'not installed'|Set-Content "$packageDirectory\tools\net8.0\any\installed\win-x64\$name"}
-    $package=Join-Path $scratch 'sdk-closure.nupkg';$archive=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Create)
-    try {
-        foreach($file in Get-ChildItem $packageDirectory -File -Recurse) {
-            $name=$file.FullName.Substring($packageDirectory.Length+1).Replace('\','/')
-            $entry=$archive.CreateEntry($name);$output=$entry.Open();$input=[IO.File]::OpenRead($file.FullName)
-            try{$input.CopyTo($output)}finally{$input.Dispose();$output.Dispose()}
-        }
-    }finally{$archive.Dispose()}
-    CompareSdkClosure $package $shims '0.1.0-beta.196' "$scratch\sdk-closure.json"
-    foreach($bad in 'version','managed-bytes','deps-bytes','runtimeconfig-bytes','third-party-bytes','required-runtime') {
-        $changed=switch($bad){'managed-bytes'{'Pe.Revit.Cli.dll'} 'deps-bytes'{'Pe.Revit.Cli.deps.json'} 'runtimeconfig-bytes'{'Pe.Revit.Cli.runtimeconfig.json'} 'third-party-bytes'{'third-party.dll'} 'required-runtime'{'bridge/net48/Pe.Revit.Bridge.dll'}}
-        if($changed){if($bad -eq 'required-runtime'){Remove-Item (Join-Path $shims $changed)}else{'changed RID bytes'|Set-Content (Join-Path $shims $changed)}}
-        $refused=$false
-        try{CompareSdkClosure $package $shims $(if($bad -eq 'version'){'0.1.0-beta.197'}else{'0.1.0-beta.196'}) "$scratch\sdk-refused-$bad.json"}catch{$refused=$true}
-        if(!$refused){throw "SDK RID byte closure accepted $bad."}
-        if($changed){Copy-Item (Join-Path $packageDirectory ('tools/net8.0/any/installed/win-x64/'+$changed)) (Join-Path $shims $changed)}
-    }
     $evidence = Join-Path $scratch 'evidence'
     New-Item -ItemType Directory (Join-Path $evidence 'nested') -Force | Out-Null
     $activePath = Join-Path $evidence 'nested\redirect.txt'
@@ -117,34 +184,6 @@ try {
     $fake = Invoke-GateSdk (Join-Path $PSHOME 'powershell.exe') @('-NoProfile', '-File', $fakeSdk, '--installed', 'value with spaces') 'fake-sdk'
     if ($fake.result.state -ne 'ok' -or $fake.result.received[0] -ne '--installed' -or $fake.result.received[1] -ne 'value with spaces' -or $fake.result.received[2] -ne '--json') { throw 'SDK invocation argv or JSON boundary broke.' }
     if (@(Get-Content "$run\commands.jsonl" | ConvertFrom-Json).name -ne 'fake-sdk') { throw 'SDK command record was not appended as one JSON line.' }
-    foreach ($script in Get-ChildItem $PSScriptRoot -Filter '*.ps1') {
-        $tokens = $null; $errors = $null
-        [Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors) | Out-Null
-        if ($errors.Count) { throw ($errors | Out-String) }
-    }
-    $files = @()
-    foreach ($release in 'previous', 'candidate') {
-        $role = $release + 'Msi'
-        $path = Join-Path $scratch ($role + '.msi')
-        $role | Set-Content $path
-        $hash = (Get-FileHash $path).Hash
-        $files += @{ role = $role; name = $role + '.msi'; path = $path; sha256 = $hash }
-        $role = $release + 'Receipt'
-        $path = Join-Path $scratch ($role + '.json')
-        @{ releaseVersion = $(if ($release -eq 'previous') { '1' } else { '2' }); productKind = 'Msi'; sourceRevision = ('a' * 40); sha256 = $hash } | ConvertTo-Json | Set-Content $path
-        $files += @{ role = $role; name = $role + '.json'; path = $path; sha256 = (Get-FileHash $path).Hash }
-    }
-    foreach ($release in 'previous', 'candidate') {
-        $path = Join-Path $scratch ($release + '.zip'); 'archive fixture' | Set-Content $path
-        $hash = (Get-FileHash $path).Hash; $files += @{ role = $release + 'Zip'; name = $release + '.zip'; path = $path; sha256 = $hash }
-        $path = Join-Path $scratch ($release + '-archive-receipt.json')
-        @{ releaseVersion = $(if ($release -eq 'previous') { '1' } else { '2' }); productKind = 'InstallZip'; sourceRevision = ('a' * 40); sha256 = $hash } | ConvertTo-Json | Set-Content $path
-        $files += @{ role = $release + 'ZipReceipt'; name = $release + '-archive-receipt.json'; path = $path; sha256 = (Get-FileHash $path).Hash }
-    }
-    $path = Join-Path $scratch 'sdk.nupkg'; 'exact package fixture' | Set-Content $path
-    $files += @{ role = 'sdkPackage'; name = 'sdk.nupkg'; path = $path; sha256 = (Get-FileHash $path).Hash }
-    $spec = Join-Path $scratch 'spec.json'
-    @{ previousVersion = '1'; candidateVersion = '2'; expectedSdkVersion = '0.1.0-beta.196'; files = $files } | ConvertTo-Json -Depth 10 | Set-Content $spec
     $wsb = & "$PSScriptRoot\Prepare.ps1" -Spec $spec -RunDirectory "$scratch\run"
     $prepared = Get-Content "$scratch\run\input\gate.json" -Raw | ConvertFrom-Json
     $stagedVc = @($prepared.files | Where-Object role -eq 'vcRuntime')
@@ -215,7 +254,7 @@ try {
         } finally { if ($job.State -eq 'Running') { $job | Stop-Job }; $job | Remove-Job -Force }
     }
     $config = Get-Content $spec -Raw | ConvertFrom-Json
-    $plan = [pscustomobject]@{ available = $true; current = '1'; latest = '2'; msi = @{ digest = 'sha256:' + $files[2].sha256.ToLowerInvariant(); size = 20 }; revits = @(); effects = @{ restartYears = @(); reopen = @() }; blockers = @() }
+    $plan = [pscustomobject]@{ available = $true; current = '1.0'; latest = '2.0'; msi = @{ digest = 'sha256:' + $files[2].sha256.ToLowerInvariant(); size = 20 }; revits = @(); effects = @{ restartYears = @(); reopen = @() }; blockers = @() }
     AssertCandidate $plan $config 20
     $plan.latest = '3'
     $refused = $false
@@ -290,7 +329,7 @@ try {
     'PASS: syntax, safe mappings, mandatory pinned VC++ staging/invocation and refusal boundaries; real HTTP MCP init/pe_find/DELETE with owner/session headers, malformed tool/map and cleanup failure handling. No Sandbox or installer executed.'
 } finally {
     $resolved = [IO.Path]::GetFullPath($scratch)
-    $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
+    $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     if (!$resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Cleanup escaped temporary directory.' }
     Remove-Item -LiteralPath $resolved -Recurse -Force
 }
