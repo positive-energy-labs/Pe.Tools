@@ -83,7 +83,10 @@ async function writeResult(response: Response): Promise<RouteStateWriteResult> {
   const wire = await response.json().catch(() => null);
   const result = response.ok ? wire : wire?.error?.details;
   if (typeof result?.ok === "boolean") return result;
-  const error = wire?.error?.message ?? `Work write failed (${response.status})`;
+  const error =
+    typeof wire?.error === "string"
+      ? wire.error
+      : (wire?.error?.message ?? `Work write failed (${response.status})`);
   return { ok: false, kind: "error", error, hint: "Read the Work again before retrying" };
 }
 

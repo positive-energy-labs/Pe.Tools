@@ -363,7 +363,31 @@ test("a failed second group commit resumes after reopen and redo uses accepted r
       revision: 4,
       doc: { rows: {}, units: "mm" },
     });
-    expect(await h.step(reloaded, "redo", (await h.read(reloaded)).redo!)).toMatchObject({
+    const redo = (await h.read(reloaded)).redo!;
+    inspect(dir, (db) =>
+      db.exec(
+        `CREATE TRIGGER pause_redo BEFORE INSERT ON work_edit WHEN NEW.revision=6 BEGIN SELECT RAISE(ABORT,'redo interrupted'); END`,
+      ),
+    );
+    expect(await h.step(reloaded, "redo", redo)).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/work.undo failed/),
+    });
+    expect(await h.view()).toMatchObject({
+      revision: 5,
+      doc: { rows: { a: { left: { edit: { value: 1 } } } } },
+    });
+    await h.close();
+    inspect(dir, (db) => db.exec("DROP TRIGGER pause_redo"));
+    h = await open(dir);
+    const resumed = await h.mint(person);
+    const remainingRedo = (await h.read(resumed)).redo!;
+    expect(remainingRedo).not.toEqual(redo);
+    expect(await h.step(resumed, "redo", redo)).toMatchObject({
+      ok: false,
+      code: "stale_revision",
+    });
+    expect(await h.step(resumed, "redo", remainingRedo)).toMatchObject({
       ok: true,
       revision: 6,
       doc: { rows: { a: { left: { edit: { value: 2 } } } } },
@@ -383,7 +407,9 @@ test("ambiguous flattened Pea and null stamps retain their past without granting
     await h.put(by, [cell("right", 2)]);
     await h.close();
     inspect(dir, (db) =>
-      db.exec("UPDATE work_edit SET by=CASE WHEN revision=1 THEN 'pea:one' ELSE NULL END"),
+      db.exec(
+        "UPDATE work_edit SET by=CASE WHEN revision=1 THEN 'pea:one' ELSE NULL END, record_json=json_remove(record_json, '$.continues')",
+      ),
     );
     h = await open(dir);
     const reloaded = await h.mint(thread("one", "new"));
@@ -395,6 +421,47 @@ test("ambiguous flattened Pea and null stamps retain their past without granting
       (await settle(Effect.result(h.workWrite.undo(key, reloaded, { restoreOf: 2 }))))._tag,
     ).toBe("Failure");
     expect((await h.view()).revision).toBe(2);
+
+    // Reusing a press without a provable author must not transfer a publication
+    // conflict to its neighbour or run undo preflight for an anonymous reader.
+    const me = await h.mint(person);
+    expect(await h.ws.publish(key, key.route, me, [cell("left", 3)], 2)).toMatchObject({
+      ok: true,
+    });
+    await h.put(me, [cell("right", 4)]);
+    const signed = await h.read(reloaded);
+    expect(signed.rows.slice(0, 2)).toMatchObject([{ state: "superseded" }, { state: "applied" }]);
+    expect(await h.ws.timeline([key], null)).toEqual(signed);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a legacy person tuple recovers only its matching author after reopen", async () => {
+  const dir = folder();
+  let h = await open(dir);
+  try {
+    const me = await h.mint(person);
+    await h.put(me, [cell("left", 1)]);
+    await h.put(await h.mint(other), [cell("right", 2)]);
+    const before = (await h.read(me)).undo!;
+    await h.close();
+    // Row two's actor names a different login. Its old by value cannot authorize either person.
+    inspect(dir, (db) => db.prepare("UPDATE work_edit SET by=?").run('human:["local",null,null]'));
+    h = await open(dir);
+    const mine = await h.mint(person);
+    const theirs = await h.mint(other);
+    expect((await h.view()).history!.acks.map((a) => a.author)).toEqual([
+      workAuthor(person)!.key,
+      null,
+    ]);
+    expect((await h.read(mine)).undo).toEqual(before);
+    expect((await h.read(theirs)).undo).toBeNull();
+    expect(await h.step(theirs, "undo", before)).toMatchObject({ ok: false });
+    expect(await h.step(mine, "undo", before)).toMatchObject({ ok: true, revision: 3 });
+    expect(schema.parse((await h.view()).doc).rows.a).toEqual({
+      right: expect.objectContaining({ edit: expect.objectContaining({ value: 2 }) }),
+    });
   } finally {
     await h.close();
   }

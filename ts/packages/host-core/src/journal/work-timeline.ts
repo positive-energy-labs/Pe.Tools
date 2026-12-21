@@ -102,15 +102,17 @@ function fold(key: WorkKey, edits: readonly WorkEdit[], rows: Row[]) {
         gap: !!r.continues,
         first: indexInHistory,
       };
-      if (!last) {
-        displayed.set(group, []);
-        stack.undo.push(group);
+      if (!last) displayed.set(group, []);
+      // Unattributed edits stand alone. Only a verified author can extend a press,
+      // link a restore or contribute a candidate to either stack.
+      if (edit.author !== null) {
+        if (!last) stack.undo.push(group);
+        stack.redo = stack.redo.filter((g) => g.author !== edit.author);
+        groups.set(edit.revision, group);
       }
-      stack.redo = stack.redo.filter((g) => g.author !== edit.author);
       group.members.push(edit);
       group.applied++;
       group.at = r.at;
-      groups.set(edit.revision, group);
       if (!r.label && group.label !== "Edit Work") row.label = group.label;
       displayed.get(group)!.push(row);
       continue;
