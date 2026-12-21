@@ -24,12 +24,15 @@ function projectReceiptTarget(original: RetainedOriginalTarget): ReceiptTarget {
 }
 
 /** Storage owns this decoder. Live identity schema changes cannot discard retained evidence. */
-const persistedActionReceiptSchema = Agent.receiptStates(
-  Agent.retainedAttempt.extend({
-    retirements: Agent.retainedAttempt.shape.retirements.removeDefault(),
-    effects: Agent.retainedFootprintSchema,
-    consumes: z.array(Agent.retainedConsumedSchema),
-  }),
+const persistedActionReceiptSchema = z.preprocess(
+  Agent.normalizePersistedReceipt,
+  Agent.receiptStates(
+    Agent.retainedAttempt.extend({
+      retirements: Agent.retainedAttempt.shape.retirements.removeDefault(),
+      effects: Agent.retainedFootprintSchema,
+      consumes: z.array(Agent.retainedConsumedSchema),
+    }),
+  ),
 );
 export const receiptStampSchema = z
   .strictObject({

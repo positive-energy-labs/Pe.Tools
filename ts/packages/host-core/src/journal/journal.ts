@@ -40,6 +40,7 @@ import type {
 } from "@pe/host-contracts/agent";
 import {
   documentChangeSpanSchema,
+  normalizePersistedReceipt,
   sameOpenFence,
   SPACE_PROPOSALS_ROUTE,
 } from "@pe/host-contracts/agent";
@@ -335,7 +336,7 @@ const blockPending = (draft: Draft, error: string) => {
 /* ── Sync row access (inside one AuthorityDb transaction) ─────────────────────────────────── */
 
 const parseDraft = (json: string): Draft => {
-  const draft = JSON.parse(json) as Draft;
+  const draft = normalizePersistedReceipt(JSON.parse(json) as Draft);
   // Historical receipts can still carry retirement metadata from before token authority.
   if (draft.boundRetirement?.mode !== "tokens") delete draft.boundRetirement;
   return draft;

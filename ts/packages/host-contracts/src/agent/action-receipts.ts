@@ -343,6 +343,30 @@ export const touchedSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type Touched = z.infer<typeof touchedSchema>;
+const legacyUnauthorizedTouchedSchema = z.strictObject({
+  kind: z.literal("unauthorized"),
+  ...changed,
+});
+/**
+ * Normalizes persisted steps carrying the retired exact `touched.unauthorized` payload into
+ * `touched.wrote`, preserving transaction names and all counts on read without weakening live wire
+ * `touchedSchema`. Malformed inputs stay untouched so strict validation still rejects them.
+ */
+export function normalizePersistedReceipt<T>(raw: T): T {
+  if (typeof raw !== "object" || raw === null || !("steps" in raw) || !Array.isArray(raw.steps))
+    return raw;
+  let normalized = false;
+  const steps = raw.steps.map((step: unknown) => {
+    if (typeof step !== "object" || step === null || !("touched" in step)) return step;
+    const legacy = legacyUnauthorizedTouchedSchema.safeParse(
+      (step as { readonly touched: unknown }).touched,
+    );
+    if (!legacy.success) return step;
+    normalized = true;
+    return { ...step, touched: { ...legacy.data, kind: "wrote" as const } };
+  });
+  return normalized ? ({ ...raw, steps } as T) : raw;
+}
 /** The least every evidence record states (C# `IObserved`). A null or absent revision is no
  * source-revision proof: the observed basis is unavailable, never 0 or "current". The domain's own
  * members (Space's sources and manifest) ride beside these two and are kept. */

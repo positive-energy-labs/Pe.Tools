@@ -153,7 +153,12 @@ function nativeTouchedRows(receipt: ActionReceipt): NoticeDraft[] {
           refusal: "No address yet: this receipt has no page",
         },
       ];
-    if (!step.touched || !["restoreFailed", "unknown"].includes(step.touched.kind)) return [];
+    const failedWrite = step.touched?.kind === "wrote" && step.state !== "succeeded";
+    if (
+      !step.touched ||
+      (!failedWrite && !["restoreFailed", "unknown"].includes(step.touched.kind))
+    )
+      return [];
     const touched = step.touched;
     return [
       {
@@ -167,9 +172,11 @@ function nativeTouchedRows(receipt: ActionReceipt): NoticeDraft[] {
         says:
           touched.kind === "restoreFailed"
             ? "Revit could not restore the captured view. Check its view settings."
-            : touched.kind === "unknown" && touched.reason === "process-exit"
-              ? "Revit exited before answering. It may have changed the model; the outcome is unknown."
-              : "The native call's changes are unknown. Check Revit before running it again.",
+            : touched.kind === "wrote"
+              ? "Revit changed the document even though this step did not succeed. Check Revit before running it again."
+              : touched.kind === "unknown" && touched.reason === "process-exit"
+                ? "Revit exited before answering. It may have changed the model; the outcome is unknown."
+                : "The native call's changes are unknown. Check Revit before running it again.",
         detail: JSON.stringify(touched),
         at: receipt.startedAt,
         url: null,
