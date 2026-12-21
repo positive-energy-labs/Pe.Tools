@@ -11,6 +11,7 @@
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { Cause, Context, Clock, Effect, Exit, Layer, Option } from "effect";
 import {
+  callerSchema,
   SETTING_TIERS,
   type Caller,
   type DocumentKey,
@@ -95,6 +96,29 @@ const fromDb = (error: DbError): Refused =>
   refused("home.db", error.code === "busy" ? 503 : 500, `pe.db ${error.label}: ${error.code}.`);
 
 /* ── Rows ─────────────────────────────────────────────────────────────────────────────────── */
+
+const localSettingsAuthor = workAuthor({ kind: "human", via: "local" })!.key;
+
+/** Revit's picker uses the desktop profile's terminal context. Its Undo lives in local Settings.
+ * Only that profile's unqualified toolbar saves cross surfaces, in this direction alone.
+ * Keep the original caller on each row, including when reopening an existing journal. */
+export function isHomeUndoAuthor(
+  { by, at, undoOfSeq }: { by: Caller; at: ContentAddress; undoOfSeq: number | null },
+  author: string | null,
+): boolean {
+  if (!author) return false;
+  if (workAuthor(by)?.key === author) return true;
+  return (
+    author === localSettingsAuthor &&
+    undoOfSeq === null &&
+    by.kind === "human" &&
+    by.via === "cli" &&
+    by.login === undefined &&
+    by.device === undefined &&
+    HOME_SETTINGS_FILE.exec(at.relPath)?.[1] === "toolbar" &&
+    callerSchema.safeParse(by).success
+  );
+}
 
 type Row = typeof homeWrite.$inferSelect;
 const addressOf = (row: Row): ContentAddress => ({
@@ -452,10 +476,11 @@ const makeHomesService = Effect.gen(function* () {
           409,
           `Write ${seq} was already undone by write ${row.undoneBySeq}.`,
         );
-      const author = workAuthor(caller);
-      if (!author || workAuthor(JSON.parse(row.byJson) as Caller)?.key !== author.key)
-        return yield* refused("home.not-author", 403, "Only the save's author can undo it.");
+      const author = workAuthor(caller)?.key ?? null;
       const at = addressOf(row);
+      const saved = { by: JSON.parse(row.byJson) as Caller, at, undoOfSeq: row.undoOfSeq };
+      if (!isHomeUndoAuthor(saved, author))
+        return yield* refused("home.not-author", 403, "Only the save's author can undo it.");
       // Moved since `seq`: a later write of this file that is still in effect. A later write that
       // was undone, or the restore that undid it, leaves the file as `seq` left it.
       const later = yield* read((d) =>

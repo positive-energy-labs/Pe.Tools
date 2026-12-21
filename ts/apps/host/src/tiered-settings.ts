@@ -34,6 +34,7 @@ import { userInfo } from "node:os";
 
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { workAuthor, type Refused, type RequestIdentityValue } from "@pe/host-core";
+import { isHomeUndoAuthor } from "@pe/host-core/homes";
 import type { TimelineSource } from "./reads/work-timeline.ts";
 
 type HomeWriteRow = z.infer<typeof homeWriteRowSchema>;
@@ -155,21 +156,18 @@ export function createHomeWriteTimelineSource(
           of.kind === "setting"
             ? owners.has(of.owner) && homeIds.has(row.at.homeId)
             : podFiles.has(`${of.pod}/${of.member}`);
-        return shown ? [{ row, of }] : [];
+        if (!shown) return [];
+        const ownSave = row.undoOfSeq === null && isHomeUndoAuthor(row, by);
+        return [{ row, of, ownSave }];
       });
-      const saves = log.filter(
-        ({ row }) => row.undoOfSeq === null && workAuthor(row.by)?.key === by,
-      );
+      const saves = log.filter(({ ownSave }) => ownSave);
       const latest = saves.findLast(({ row }) => row.undoneBySeq === null);
       const undone = saves.findLast(({ row }) => row.undoneBySeq !== null);
       const undoneAt = undone && all.find((row) => row.seq === undone.row.undoneBySeq)?.atMs;
       return {
-        rows: log.map(({ row, of }) => ({
+        rows: log.map(({ row, of, ownSave }) => ({
           ...timelineRow(row, of),
-          undoable:
-            workAuthor(row.by)?.key === by &&
-            row.undoOfSeq === null &&
-            undoRefusal(row, of, all) === null,
+          undoable: ownSave && undoRefusal(row, of, all) === null,
         })),
         undo: latest
           ? {
@@ -196,8 +194,7 @@ export function createHomeWriteTimelineSource(
         !row ||
         !of ||
         row.undoOfSeq !== null ||
-        !workAuthor(writer.caller) ||
-        workAuthor(row.by)?.key !== workAuthor(writer.caller)?.key
+        !isHomeUndoAuthor(row, workAuthor(writer.caller)?.key ?? null)
       )
         throw Error("This home write is no longer available to undo. Re-read the Timeline.");
       const managed = ownerUndoRefusal(of);
