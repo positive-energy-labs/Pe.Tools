@@ -40,7 +40,7 @@ test("an opaque browser needs a minted Page load and can act only through its Pa
     "/pages/ductkit--tour/",
   );
   expect(loadOffItsPage(pageCaller, "/actions")).toContain("/pages/ductkit--tour/");
-  expect(() => admitScript(pageCaller, { key: docKey, fence }, "/actions", false)).toThrow(
+  expect(() => admitScript(pageCaller, { key: docKey, fence }, "/actions")).toThrow(
     expect.objectContaining({ problem: "page.use-page-door" }),
   );
 });
@@ -56,7 +56,7 @@ test("overlapping Page doors and terminal contexts have independent credential s
   const otherTerminal = mintContext({ kind: "human", via: "local" });
   try {
     expect(contextCallerOf(raw)).toEqual({ kind: "page", page });
-    expect(admitScript(door.caller, { key: docKey, fence }, "/actions", false)).toEqual([
+    expect(admitScript(door.caller, { key: docKey, fence }, "/actions")).toEqual([
       { kind: "document", key: docKey },
     ]);
     expect(contextCallerOf(terminalRaw)).toEqual({ kind: "human", via: "cli" });

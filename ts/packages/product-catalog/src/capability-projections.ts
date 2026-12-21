@@ -296,8 +296,7 @@ function packageRows(
     .map((entry) => {
       const reference = parseContributionKey(entry.key)!;
       const member = pod.members.find((m) => m.path === entry.sourcePath)!;
-      // A script declared ReadOnly is a read: Revit rolls back whatever it changes, so pe_read runs it.
-      const writes = reference.kind === "script" && entry.mode !== "ReadOnly";
+      const writes = reference.kind === "script";
       return {
         key: entry.key,
         kind: reference.kind,
@@ -306,9 +305,7 @@ function packageRows(
         description:
           entry.description ||
           (reference.kind === "script"
-            ? entry.mode === "ReadOnly"
-              ? "Runs the admitted source ReadOnly through scripting.execute: a read, every change rolls back."
-              : "Runs the admitted source through scripting.execute; ReadOnly rolls back changes."
+            ? "Runs the admitted source through scripting.execute; pass rollback: true to preview target-document changes."
             : reference.kind === "member"
               ? "Read or mention this member. It cannot execute."
               : "Read this Page's shared state or append events through pe_do."),
@@ -317,7 +314,6 @@ function packageRows(
         mutates: writes,
         principal: capabilityPrincipals(reference.kind === "script"),
         input: reference.kind === "script" ? podInputSchema : {},
-        ...(entry.mode ? { mode: entry.mode } : {}),
         package: {
           id: pod.id,
           path: member.path,
@@ -337,6 +333,10 @@ const podInputSchema = z.toJSONSchema(
       .record(z.string(), z.unknown())
       .optional()
       .describe('What the script reads with Arg<T>("name"): one JSON object, at most 256 KiB.'),
+    rollback: z
+      .boolean()
+      .optional()
+      .describe("Preview changes to the target document only and roll them back."),
     timeoutSeconds: z.number().int().min(1).max(3600).optional(),
   }),
 ) as Record<string, unknown>;

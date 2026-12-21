@@ -17,8 +17,6 @@ const capabilityActSurfaceSchema = z.enum([
 const capabilityActBody = z.strictObject({
   input: z.record(z.string(), z.json()).optional(),
   target: executionTargetSchema.optional(),
-  /** Safe is ReadOnly. Full uses the declaration, or WriteTransaction if undeclared. */
-  mode: z.enum(["safe", "full"]).optional(),
   surface: capabilityActSurfaceSchema.optional(),
   /** The caller may supply the existing journal admission ID for its attempt. */
   id: z.uuid().optional(),

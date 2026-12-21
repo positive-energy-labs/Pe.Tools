@@ -22,7 +22,6 @@ import {
   assertPendingDoMatch,
   cliDo,
   doTarget,
-  parseCliPermissionMode,
   readCliStdin,
   readPlaceOpening,
   resolveCliScriptContent,
@@ -254,7 +253,6 @@ export class PeaCliCommands {
           type: "string",
           description: "Path to a JSON request object. Cannot be combined with --request.",
         },
-        mode: { type: "string", description: "Script mode: safe or full." },
       },
       toKebab: true,
       run: async (ctx) => {
@@ -276,7 +274,6 @@ export class PeaCliCommands {
         }
         const doKey = doCapabilityKindOf(key) ? key : `op:${key}`;
         const target = doTarget(scope);
-        const mode = asOptionalString(ctx.values.mode) as "safe" | "full" | undefined;
         const result = await cliDo({
           hostBaseUrl: scope.hostBaseUrl,
           actionId,
@@ -290,7 +287,6 @@ export class PeaCliCommands {
               const rawText = rawInline ?? (rawFile ? readFileMissingOk(rawFile) : undefined);
               return assertPendingDoMatch(actionId, pending, {
                 key: doKey,
-                mode,
                 target,
                 input: rawText !== undefined ? JSON.parse(rawText) : undefined,
                 hasInput: rawText !== undefined,
@@ -305,7 +301,6 @@ export class PeaCliCommands {
             return {
               key: doKey,
               ...(input !== undefined && { input }),
-              ...(mode && { mode }),
               ...(opening && { opening }),
               ...(target && { target }),
             };
@@ -320,7 +315,7 @@ export class PeaCliCommands {
     return define({
       name: "execute",
       description:
-        "Execute a C# Revit script through the host from inline content, stdin, a file, or a declared pod entrypoint. ReadOnly by default: document changes are rolled back and discarded.",
+        "Execute a C# Revit script through the host from inline content, stdin, a file, or a declared pod entrypoint. Scripts own their transactions natively; pass --rollback to preview changes to the target document only.",
       args: {
         ...commonArgs,
         file: { type: "string", description: "Read inline script content from a local file." },
@@ -338,10 +333,9 @@ export class PeaCliCommands {
           type: "string",
           description: "Synthetic source filename used for diagnostics.",
         },
-        permissionMode: {
-          type: "string",
-          description:
-            "Script permission mode: ReadOnly (default), WriteTransaction (document edits), or NoTransaction (for SaveAs-like APIs that reject open transactions).",
+        rollback: {
+          type: "boolean",
+          description: "Preview changes to the target document only and roll them back.",
         },
         timeoutSeconds: {
           type: "number",
@@ -359,14 +353,14 @@ export class PeaCliCommands {
         "pea script execute --file scratch\\Probe.cs",
         "pea script execute --file scratch\\Probe.cs --json",
         "pea script execute --source-path src\\SampleScript.cs",
-        "pea script execute --source-path src\\Fix.cs --permission-mode WriteTransaction --document-key <key>",
+        "pea script execute --source-path src\\Fix.cs --rollback --document-key <key>",
         "Get-Content .\\Probe.cs | pea script execute --stdin --source-name Probe.cs",
       ].join("\n"),
       run: async (ctx) => {
         try {
           const sourcePath = firstNonBlank(ctx.values.sourcePath);
           const sourceName = firstNonBlank(ctx.values.sourceName);
-          const permissionMode = parseCliPermissionMode(ctx.values.permissionMode);
+          const rollback = ctx.values.rollback === true ? true : undefined;
           const timeoutSeconds =
             typeof ctx.values.timeoutSeconds === "number" &&
             Number.isFinite(ctx.values.timeoutSeconds)
@@ -398,7 +392,7 @@ export class PeaCliCommands {
                   sourcePath,
                   workspaceKey: ctx.explicit.workspace ? ctx.values.workspace : undefined,
                   sourceName,
-                  permissionMode,
+                  rollback,
                   timeoutSeconds,
                   scriptContent,
                 };
@@ -421,7 +415,7 @@ export class PeaCliCommands {
                   ...(scriptContent && { scriptContent }),
                   ...(sourcePath && { sourcePath }),
                   ...(sourceName && { sourceName }),
-                  ...(permissionMode && { permissionMode }),
+                  ...(rollback !== undefined && { rollback }),
                   ...(timeoutSeconds !== undefined && { timeoutSeconds }),
                 },
                 ...(target && { target }),

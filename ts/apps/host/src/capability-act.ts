@@ -37,7 +37,6 @@ import { Effect, Option } from "effect";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { SdkReading } from "./pe-services.ts";
-import type { ScriptMode } from "./pod-index.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
 
 import { isReadEffect } from "@pe/host-contracts/contracts";
@@ -56,7 +55,6 @@ import {
 import { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration";
 import { commands, commandTarget, type SemanticActionKey } from "@pe/product-catalog/actions";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
-import { retainedScriptIntent } from "@pe/product-catalog/client/script-intent";
 import { productAdmissionPreflights } from "@pe/product-catalog/guides";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
 import type { RouteWorkspace } from "@pe/runtime";
@@ -98,10 +96,6 @@ const doRequestIntentSha = (request: CapabilityActRequest): Sha256 =>
     canonicalRouteInput({
       do: 1,
       key: request.key,
-      mode:
-        doCapabilityKindOf(request.key) === "script"
-          ? (request.mode ?? "safe")
-          : (request.mode ?? null),
       target: canonicalDoTarget(request.target),
       input: request.input ?? {},
     }),
@@ -197,7 +191,7 @@ const matchesLegacyRow = (
   wantInput: Record<string, unknown>,
   scriptInput: Record<string, unknown>,
 ): boolean => {
-  const { key, target, mode, input = {} } = request;
+  const { key, target, input = {} } = request;
   const b = stored.target.kind === "unavailable-original" ? stored.target.original : stored.target;
   const okT =
     !target || target.kind === "host"
@@ -211,19 +205,27 @@ const matchesLegacyRow = (
   if (kind === "revit")
     return stored.key === "revit.apply.command.execute" && stored.input.commandId === key.slice(6);
   if (kind === "script") {
+    const ref = parseContributionKey(key);
+    const bundle = stored.input.sourceBundle as
+      | { files?: { path: string; bytesBase64: string }[] }
+      | undefined;
+    const manifest = bundle?.files?.find((file) => file.path.toLowerCase() === "pod.json");
+    if (!ref || ref.kind !== "script" || !manifest || stored.input.sourcePath !== ref.path)
+      return false;
     try {
-      const r = retainedScriptIntent(
-        key,
-        { ...scriptInput, ...(mode === "full" ? {} : { permissionMode: "ReadOnly" }) },
-        stored.input,
-      );
+      const id = JSON.parse(
+        Buffer.from(manifest.bytesBase64, "base64")
+          .toString("utf8")
+          .replace(/^\uFEFF/, ""),
+      ).id;
+      if (id !== ref.packageId) return false;
       return (
-        Boolean(r) &&
-        stored.key === r!.key &&
-        canonicalRouteInput(stored.input) === canonicalRouteInput(r!.input) &&
-        !(mode === "full" && stored.input.permissionMode === "ReadOnly") &&
+        stored.key === "scripting.execute" &&
+        canonicalRouteInput(stored.input) ===
+          canonicalRouteInput({ ...stored.input, ...scriptInput }) &&
         (!("input" in stored.input) || input.input !== undefined) &&
-        (!("timeoutSeconds" in stored.input) || input.timeoutSeconds !== undefined)
+        (!("timeoutSeconds" in stored.input) || input.timeoutSeconds !== undefined) &&
+        (!("rollback" in stored.input) || input.rollback !== undefined)
       );
     } catch {
       return false;
@@ -260,7 +262,7 @@ export type CapabilityActPorts = {
     key: string,
     scope: HostSessionScope,
     page?: string,
-  ) => Promise<{ mode?: ScriptMode; sourceBundle: unknown } | { problem: string } | undefined>;
+  ) => Promise<{ sourceBundle: unknown; podDirectory: string } | { problem: string } | undefined>;
   readonly tool: (route: string) => { address: string } | undefined;
   readonly open: (
     destination: {
@@ -400,6 +402,7 @@ export async function actCapability(
     const scriptInput = {
       ...(input.input !== undefined && { input: input.input }),
       ...(input.timeoutSeconds !== undefined && { timeoutSeconds: input.timeoutSeconds }),
+      ...(input.rollback !== undefined && { rollback: input.rollback }),
     };
     const explicitActionId = options?.actionId ?? request.id;
     const intentSha = doRequestIntentSha(request);
@@ -446,7 +449,7 @@ export async function actCapability(
       payload = {
         sourcePath: ref.path,
         sourceBundle: source.sourceBundle,
-        permissionMode: request.mode === "full" ? (source.mode ?? "WriteTransaction") : "ReadOnly",
+        podDirectory: source.podDirectory,
         ...scriptInput,
       };
     }

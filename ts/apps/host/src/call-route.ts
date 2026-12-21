@@ -45,7 +45,6 @@ import {
   RhvacRunner,
   RunRegistry,
   WorkRead,
-  defineCommand,
   documentFreshnessVersion,
   resolveOpenDocument,
   writer,
@@ -94,7 +93,7 @@ import {
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { notifyCaptureChanged } from "./feed.ts";
 import { projectReader } from "./fleet-helpers.ts";
-import { admitAnonymousCall, consentedRead, requireEligibleCaller } from "./gateway-catalog.ts";
+import { admitAnonymousCall, requireEligibleCaller } from "./gateway-catalog.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {
   getBridgeSessionSummary,
@@ -476,75 +475,25 @@ const nativeRead = (
 ) =>
   Effect.gen(function* () {
     const roster = yield* (yield* RevitFleet).roster;
-    const target = yield* nativeTarget(needs, named, roster);
+    const rawTarget = yield* nativeTarget(needs, named, roster);
+    const matchingDocs =
+      rawTarget.kind === "document" && !("fence" in rawTarget && rawTarget.fence)
+        ? roster.documents.filter(
+            (doc) =>
+              doc.act.key === rawTarget.key &&
+              (!rawTarget.session || doc.sessionId === rawTarget.session),
+          )
+        : [];
+    const target: ExecutionTarget =
+      matchingDocs.length === 1
+        ? { kind: "document", ...matchingDocs[0]!.act, session: matchingDocs[0]!.sessionId }
+        : rawTarget;
     // `/call` names no derived command: `via: null`, so Revit refuses an internal key here (D-015).
     const answer = yield* (yield* RevitRead)
       .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
       .pipe(Effect.provide(FeedDepsNoopLayer));
     // A Space answer's private staging receipt becomes a stored observation before it is returned.
     return { value: yield* ingestSpaceStaging(answer.body as unknown), target };
-  });
-
-/**
- * A consented read-only script (`scripting.execute` in ReadOnly mode): Revit rolls its changes back,
- * so it reads, but it is not a declared native Read. It goes through the journal like every other
- * dispatch, as this caller's own action, and the answer is its receipt's result.
- */
-const readOnlyScript = (
-  identity: RequestIdentityValue,
-  key: string,
-  request: unknown,
-  target: ExecutionTarget | undefined,
-) =>
-  Effect.gen(function* () {
-    if (target?.kind !== "document")
-      return yield* refuse(
-        "script.target",
-        409,
-        "A script runs on one exact open document: name it in the document key header.",
-      );
-    const journal = yield* ActionJournal;
-    const by = yield* writer(identity);
-    const body = isRecord(request) ? request : {};
-    const cmd = defineCommand(
-      { key },
-      {
-        bind: (input: Record<string, unknown>) =>
-          Effect.gen(function* () {
-            const sessionId = target.session || (yield* resolveOpenDocument(target)).sessionId;
-            return {
-              prepared: { sessionId, input },
-              claims: [],
-              consumes: [],
-              footprint: [],
-              target: { ...target, session: sessionId },
-            };
-          }),
-        run: (p, step) =>
-          step
-            .native({
-              key,
-              sessionId: p.sessionId,
-              body: p.input,
-              target: "fence" in target ? { key: target.key, fence: target.fence } : null,
-            })
-            .pipe(
-              Effect.map((s) =>
-                s.outcome.kind === "succeeded" ? { result: s.outcome.result ?? null } : {},
-              ),
-            ),
-      },
-    );
-    const settled = yield* journal
-      .execute(cmd, body, by, { id: identity.requestId, target, wait: true })
-      .pipe(Effect.provide(FeedDepsNoopLayer));
-    if (settled.state !== "succeeded")
-      return yield* refuse(
-        "script.failed",
-        409,
-        `Script action '${settled.id}' ended ${settled.state}${"error" in settled && settled.error ? `: ${settled.error}` : ""}.`,
-      );
-    return { value: "result" in settled ? settled.result : null, target };
   });
 
 const originClass = (caller: Caller) =>
@@ -694,14 +643,11 @@ const runReadOperation = (
       ? yield* nativeRead(key, native.needs, request, named).pipe(
           Effect.provideService(RequestIdentity, identity),
         )
-      : entry.script &&
-          consentedRead(caller, key, request, named?.kind === "document" ? named : undefined)
-        ? yield* readOnlyScript(identity, key, request, named)
-        : yield* refuse(
-            "operation.mutation",
-            409,
-            "Submit the original exact admission to /actions; raw mutation dispatch is retired",
-          );
+      : yield* refuse(
+          "operation.mutation",
+          409,
+          "Submit the original exact admission to /actions; raw mutation dispatch is retired",
+        );
     return { value: result.value ?? null, target: result.target };
   });
 

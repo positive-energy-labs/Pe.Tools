@@ -600,7 +600,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
               documentKey: DOC_KEY,
               input: {
                 scriptContent: "return 42;",
-                permissionMode: "WriteTransaction",
               },
             },
           },
@@ -673,7 +672,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
               documentKey: DOC_KEY,
               input: {
                 scriptContent: "return 99;",
-                permissionMode: "WriteTransaction",
               },
             },
           },
@@ -812,7 +810,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           id: cancelActionId,
           key: "scripting.execute",
           target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-          input: { scriptContent: "// STOP_SHOULD_NOT_LAND", permissionMode: "WriteTransaction" },
+          input: { scriptContent: "// STOP_SHOULD_NOT_LAND" },
         }),
       });
       expect(admitRes.status).toBe(202);
@@ -878,7 +876,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
             target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
             input: {
               scriptContent: "// STOP_SHOULD_NOT_LAND #2",
-              permissionMode: "WriteTransaction",
             },
           }),
         }),
@@ -916,7 +913,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           id: writeActionId,
           key: "scripting.execute",
           target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-          input: { scriptContent: "return 'ok';", permissionMode: "WriteTransaction" },
+          input: { scriptContent: "return 'ok';" },
         }),
       });
       expect(writeRes.status).toBe(202);

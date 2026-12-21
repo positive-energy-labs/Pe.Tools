@@ -295,6 +295,7 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
   };
 
   let detailReadCount = 0;
+  let hydronicPipeDiameterMm = 25;
   const transportLayer = Layer.succeed(
     RevitTransport,
     RevitTransport.of({
@@ -330,6 +331,49 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
         }
         if (opKey === "scripting.execute") {
           const isPreview = opBody.rollback === true;
+          if (opBody.sourcePath === "pages/sizing/Heal.cs") {
+            const inputObj = (opBody.input ?? {}) as {
+              edits?: Array<{ uniqueId: string; expected: number; diameter: number }>;
+            };
+            const edits = Array.isArray(inputObj.edits) ? inputObj.edits : [];
+            const prevMm = hydronicPipeDiameterMm;
+            const nextMm = edits[0]?.diameter ?? prevMm;
+            if (!isPreview) hydronicPipeDiameterMm = nextMm;
+            return Effect.succeed(
+              jsonReply({
+                requestId,
+                key: opKey,
+                verdict: "ok",
+                touched: isPreview
+                  ? { kind: "rolledBack" }
+                  : { kind: "wrote", created: [], modified: [101], deleted: [] },
+                result: {
+                  status: "Succeeded",
+                  output: "hydronic-heal-ok",
+                  diagnostics: [],
+                  revitVersion: "2026",
+                  targetFramework: "net8.0-windows",
+                  executionId: requestId,
+                  data: {
+                    rows: edits.map((edit) => ({
+                      uniqueId: edit.uniqueId,
+                      before: prevMm,
+                      after: edit.diameter,
+                    })),
+                  },
+                  changes: {
+                    added: { ids: [], total: 0 },
+                    modified: { ids: [101], total: 1 },
+                    deleted: { ids: [], total: 0 },
+                    transactions: ["Hydronic sizing heal"],
+                    kept: !isPreview,
+                    summary: `Modified Pipe 101 (${prevMm} -> ${nextMm} mm)`,
+                    overlapped: false,
+                  },
+                },
+              }),
+            );
+          }
           return Effect.succeed(
             jsonReply({
               requestId,
@@ -414,7 +458,7 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
                     name: "Pipe",
                     kind: "curve",
                     flowCubicFeetPerSecond: { state: "Value", value: 1 / 28.316846592 },
-                    nominalDiameterFt: { state: "Value", value: 25 / 304.8 },
+                    nominalDiameterFt: { state: "Value", value: hydronicPipeDiameterMm / 304.8 },
                     lengthFt: { state: "Value", value: 10 / 0.3048 },
                     segment: { state: "Value", value: { uniqueId: "seg-1" } },
                     connectors: [{ peers: [] }],
@@ -454,6 +498,10 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
                 documentTitle: "Hospital.rvt",
                 activeViewName: "Level 1",
                 isFamilyDocument: false,
+                document: {
+                  title: "Hospital.rvt",
+                  isFamilyDocument: false,
+                },
               },
             }),
           );
@@ -671,10 +719,11 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
       // 1b. `pe.script` with optional `rollback: true` runs ONCE with no mode/permissionMode and keeps result + changes!
       wireRequests.length = 0;
       const preview = await askPage<{
-        data: { edited: number; rollback: boolean };
-        lastRun: { changes?: { kept?: boolean } };
+        data?: { edited: number; rollback: boolean };
+        lastRun?: { changes?: { kept?: boolean } };
+        error?: string;
       }>("probeScriptRollback");
-      expect(preview.data).toEqual({ edited: 2, rollback: true });
+      expect(preview.data, JSON.stringify(preview)).toEqual({ edited: 2, rollback: true });
       expect(preview.lastRun?.changes?.kept).toBe(false);
       expect(countDoor("/act")).toBe(1);
       const previewScriptCalls = dispatchedOps.filter((d) => d.key === "scripting.execute");
@@ -855,116 +904,221 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
         .toEqual(Array(4).fill("succeeded"));
       await focus(2); // Trusted click and settled action.
 
-      // 6. Load the real shipped Hydronic sizing Page in Chromium: Read system populates PageState,
-      //    choosing 32 mm updates PageState, and a changed document opening refuses Apply before dispatch!
-      const hydronicNav = await page.send("Page.navigate", {
-        url: `${baseUrl}/pages/hydronic--sizing/?target=${encodeURIComponent(DOC_KEY)}`,
-      });
-      expect(hydronicNav.errorText).toBeUndefined();
+      // 6. Load the real shipped Hydronic sizing Page inside a real same-host iframe (opaque origin):
+      //    (a) Read system populates PageState; choosing 32 mm and clicking Apply runs Heal.cs ONCE
+      //        with captured podDirectory + suppressDialogs:true (no permissionMode) and performs
+      //        independent mep.system.members readback updating the table to 32 mm;
+      //    (b) Choosing 25 mm then reopening the document via real SSE refuses Apply before dispatch!
+      await page.evaluate(
+        (src: string) => {
+          const frame = document.createElement("iframe");
+          frame.id = "hydronic-frame";
+          frame.src = src;
+          frame.style.width = "900px";
+          frame.style.height = "700px";
+          document.body.appendChild(frame);
+          return true;
+        },
+        `/pages/hydronic--sizing/?target=${encodeURIComponent(DOC_KEY)}`,
+      );
+      let hydronicTargetId: string | undefined;
       await expect
         .poll(
-          () =>
-            page.evaluate(() =>
-              Array.from(document.querySelectorAll("button")).map((b) => b.textContent?.trim()),
-            ),
+          async () => {
+            const targets = await browser.targets();
+            const found = targets.find((t) => t.url.includes("/pages/hydronic--sizing/"));
+            hydronicTargetId = found?.id;
+            return found?.id ?? null;
+          },
           { timeout: 10_000 },
         )
-        .toContain("Read system");
-      await page.evaluate(() => {
-        const btn = Array.from(document.querySelectorAll("button")).find(
-          (b) => b.textContent?.trim() === "Read system",
-        );
-        (btn as HTMLButtonElement).click();
-      });
-      await expect
-        .poll(
-          () =>
-            page.evaluate(
-              () => document.querySelector('select[aria-label="Diameter for Pipe 101"]') !== null,
-            ),
-          { timeout: 10_000 },
-        )
-        .toBe(true);
-      await page.evaluate(() => {
-        const sel = document.querySelector(
-          'select[aria-label="Diameter for Pipe 101"]',
-        ) as HTMLSelectElement;
-        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-        setter.call(sel, "32");
-        sel.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-      await expect
-        .poll(
-          () =>
-            page.evaluate(
-              () =>
-                (
-                  document.querySelector(
-                    'select[aria-label="Diameter for Pipe 101"]',
-                  ) as HTMLSelectElement | null
-                )?.value ?? null,
-            ),
-          { timeout: 5_000 },
-        )
-        .toBe("32");
+        .not.toBeNull();
+      const hydronicPage = await browser.page({ targetId: hydronicTargetId! });
+      try {
+        await expect
+          .poll(
+            () =>
+              hydronicPage.evaluate(() =>
+                Array.from(document.querySelectorAll("button")).map(
+                  (b) => b.textContent?.trim() ?? "",
+                ),
+              ),
+            { timeout: 10_000 },
+          )
+          .toContain("Read system");
+        expect(await hydronicPage.evaluate(() => window.origin)).toBe("null");
+        await hydronicPage.evaluate(() => {
+          const btn = Array.from(document.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Read system",
+          );
+          (btn as HTMLButtonElement).click();
+          return true;
+        });
+        await expect
+          .poll(
+            () =>
+              hydronicPage.evaluate(
+                () => document.querySelector('select[aria-label="Diameter for Pipe 101"]') !== null,
+              ),
+            { timeout: 10_000 },
+          )
+          .toBe(true);
+        await hydronicPage.evaluate(() => {
+          const sel = document.querySelector(
+            'select[aria-label="Diameter for Pipe 101"]',
+          ) as HTMLSelectElement;
+          const setter = Object.getOwnPropertyDescriptor(
+            HTMLSelectElement.prototype,
+            "value",
+          )!.set!;
+          setter.call(sel, "32");
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        });
+        await expect
+          .poll(
+            () =>
+              hydronicPage.evaluate(() => {
+                const btn = Array.from(document.querySelectorAll("button")).find(
+                  (b) => b.textContent?.trim() === "Apply chosen diameters",
+                ) as HTMLButtonElement | undefined;
+                return !!btn && !btn.disabled && btn.getAttribute("aria-disabled") !== "true";
+              }),
+            { timeout: 5_000 },
+          )
+          .toBe(true);
 
-      // Reopen document with a new openId via real SSE before pressing Apply chosen diameters.
-      await settle(
-        Queue.offer(
-          sseQueue,
-          JSON.stringify({
-            incarnationId: DOC_FENCE.incarnationId,
-            seq: 1,
-            documents: [
-              {
-                openId: "open-page-do-2",
-                key: DOC_KEY,
-                source: DOC_KEY,
-                fence: { ...DOC_FENCE, openId: "open-page-do-2" },
-                title: "Hospital.rvt",
-                path: "/models/Hospital.rvt",
-                isActive: true,
-                isFamilyDocument: false,
-                changeRevision: 2,
-                projectHome: null,
-              },
-            ],
-          }),
-        ),
-      );
-      await expect
-        .poll(async () => (await settle(fleet.roster)).documents[0]?.act.fence.openId ?? null, {
-          timeout: 5_000,
-        })
-        .toBe("open-page-do-2");
-
-      const hydronicActsBefore = wireRequests.filter(
-        (r) => r.method === "POST" && r.path === "/pages/hydronic--sizing/act",
-      ).length;
-      const scriptsBeforeHydronicApply = dispatchedOps.filter(
-        (d) => d.key === "scripting.execute",
-      ).length;
-      await page.evaluate(() => {
-        const btn = Array.from(document.querySelectorAll("button")).find(
-          (b) => b.textContent?.trim() === "Apply chosen diameters",
+        // (a) Apply chosen diameters on the unchanged opening -> 1 Heal.cs run + independent readback!
+        const hydronicMemberReadsBeforeApply = dispatchedOps.filter(
+          (d) => d.key === "mep.system.members",
+        ).length;
+        const scriptsBeforeFirstApply = dispatchedOps.filter(
+          (d) => d.key === "scripting.execute",
+        ).length;
+        await hydronicPage.evaluate(() => {
+          const btn = Array.from(document.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Apply chosen diameters",
+          );
+          (btn as HTMLButtonElement).click();
+          return true;
+        });
+        await expect
+          .poll(() => hydronicPage.evaluate(() => document.body.textContent ?? ""), {
+            timeout: 10_000,
+          })
+          .toContain('"after": 32');
+        await expect
+          .poll(
+            () =>
+              hydronicPage.evaluate(() =>
+                Array.from(document.querySelectorAll("tbody tr td")).map(
+                  (td) => td.textContent?.trim() ?? "",
+                ),
+              ),
+            { timeout: 10_000 },
+          )
+          .toContain("32");
+        const healDispatches = dispatchedOps
+          .filter((d) => d.key === "scripting.execute")
+          .slice(scriptsBeforeFirstApply);
+        expect(healDispatches).toHaveLength(1);
+        expect(healDispatches[0]!.body.sourcePath).toBe("pages/sizing/Heal.cs");
+        expect(healDispatches[0]!.body.podDirectory).toBe(join(userHome, "Pods", "hydronic"));
+        expect(healDispatches[0]!.body.suppressDialogs).toBe(true);
+        expect(healDispatches[0]!.body).not.toHaveProperty("permissionMode");
+        expect(dispatchedOps.filter((d) => d.key === "mep.system.members").length).toBeGreaterThan(
+          hydronicMemberReadsBeforeApply,
         );
-        (btn as HTMLButtonElement).click();
-      });
-      await expect
-        .poll(
-          () =>
-            page.evaluate(
-              () => document.querySelector('[role="status"]')?.textContent?.trim() ?? "",
-            ),
-          { timeout: 5_000 },
-        )
-        .toContain("The document changed");
-      expect(
-        wireRequests.filter((r) => r.method === "POST" && r.path === "/pages/hydronic--sizing/act"),
-      ).toHaveLength(hydronicActsBefore);
-      expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(
-        scriptsBeforeHydronicApply,
-      );
+        expect(hydronicPipeDiameterMm).toBe(32);
+
+        // (b) Choose 25 mm, then reopen document with a new openId via real SSE before Apply.
+        await hydronicPage.evaluate(() => {
+          const sel = document.querySelector(
+            'select[aria-label="Diameter for Pipe 101"]',
+          ) as HTMLSelectElement;
+          const setter = Object.getOwnPropertyDescriptor(
+            HTMLSelectElement.prototype,
+            "value",
+          )!.set!;
+          setter.call(sel, "25");
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        });
+        await expect
+          .poll(
+            () =>
+              hydronicPage.evaluate(() => {
+                const btn = Array.from(document.querySelectorAll("button")).find(
+                  (b) => b.textContent?.trim() === "Apply chosen diameters",
+                ) as HTMLButtonElement | undefined;
+                return !!btn && !btn.disabled && btn.getAttribute("aria-disabled") !== "true";
+              }),
+            { timeout: 5_000 },
+          )
+          .toBe(true);
+        await settle(
+          Queue.offer(
+            sseQueue,
+            JSON.stringify({
+              event: "snapshot",
+              incarnationId: DOC_FENCE.incarnationId,
+              seq: 1,
+              documents: [
+                {
+                  openId: "open-page-do-2",
+                  key: DOC_KEY,
+                  source: DOC_KEY,
+                  fence: { ...DOC_FENCE, openId: "open-page-do-2", keyEpoch: 2 },
+                  title: "Hospital.rvt",
+                  path: "/models/Hospital.rvt",
+                  isActive: true,
+                  isFamilyDocument: false,
+                  changeRevision: 2,
+                  projectHome: null,
+                },
+              ],
+            }),
+          ),
+        );
+        await expect
+          .poll(async () => (await settle(fleet.roster)).documents[0]?.act.fence.openId ?? null, {
+            timeout: 5_000,
+          })
+          .toBe("open-page-do-2");
+
+        const hydronicActsBefore = wireRequests.filter(
+          (r) => r.method === "POST" && r.path === "/pages/hydronic--sizing/act",
+        ).length;
+        const scriptsBeforeHydronicApply = dispatchedOps.filter(
+          (d) => d.key === "scripting.execute",
+        ).length;
+        await hydronicPage.evaluate(() => {
+          const btn = Array.from(document.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Apply chosen diameters",
+          );
+          (btn as HTMLButtonElement).click();
+          return true;
+        });
+        await expect
+          .poll(
+            () =>
+              hydronicPage.evaluate(
+                () => document.querySelector('[role="status"]')?.textContent?.trim() ?? "",
+              ),
+            { timeout: 5_000 },
+          )
+          .toContain("The document changed");
+        expect(
+          wireRequests.filter(
+            (r) => r.method === "POST" && r.path === "/pages/hydronic--sizing/act",
+          ),
+        ).toHaveLength(hydronicActsBefore);
+        expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(
+          scriptsBeforeHydronicApply,
+        );
+      } finally {
+        await hydronicPage.release();
+      }
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

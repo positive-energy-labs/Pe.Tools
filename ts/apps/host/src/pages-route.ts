@@ -4,7 +4,7 @@ import type { Refusal } from "@pe/host-internal/refused";
 import { resolveOperationIntent } from "./capability-act.ts";
 import { isTsOnlyOperationKey } from "@pe/product-catalog/operations";
 import { HISTORY_POINT_HEADER } from "@pe/host-core/selection";
-import { operationDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
+import { nativeDispatchDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
 import { stateScope } from "./desktop-config.ts";
 import { pageSeenCodes } from "./page-publication.ts";
 
@@ -1312,7 +1312,7 @@ export function createPagesHandler(
           caller,
           readOnly: true,
         };
-        const decl = operationDeclaration(bare);
+        const decl = nativeDispatchDeclaration(bare);
         const intent = resolveOperationIntent(bare);
         // A key that names no operation is a Host read (`shell.activity`, `settings.machine`, each
         // product's readings): it runs as Pea's `route:reads.value` does, through the reads door as
@@ -1404,8 +1404,8 @@ export function createPagesHandler(
       }
       const body = actBodySchema.safeParse(raw);
       if (!body.success)
-        return problem(400, "a page act is { key, input?, mode?, id?, expectedDocument? }");
-      const { input, mode, id, opening, expectedDocument: expected } = body.data;
+        return problem(400, "a page act is { key, input?, id?, expectedDocument? }");
+      const { input, id, opening, expectedDocument: expected } = body.data;
       const surface = caller.kind === "page" ? (caller.load?.view?.surface ?? "web") : "web";
       const key = bindDoc(expected);
       if (key instanceof Response) return key;
@@ -1423,7 +1423,6 @@ export function createPagesHandler(
           input,
           surface,
           ...(target !== undefined ? { target } : {}),
-          mode,
           id,
           opening,
         });

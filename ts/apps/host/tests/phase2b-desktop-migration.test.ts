@@ -1732,7 +1732,6 @@ process.exit(1);
                   { path: "script.cs", bytesBase64: scriptFile },
                 ],
               },
-              permissionMode: "ReadOnly",
             },
             by,
             { target: { kind: "document", ...DOC_ACT } },

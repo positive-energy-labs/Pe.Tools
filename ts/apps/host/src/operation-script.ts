@@ -56,7 +56,7 @@ export async function resolvePodActScript(key: string, page?: string, pointer?: 
   }
   await requirePackageEnabled(pod.id, podsRoots, await projectPodIds(pointer));
   const { sourceBundle } = await capturePackage(pod);
-  return { sourceBundle, podDirectory: pod.directory, mode: script.mode };
+  return { sourceBundle, podDirectory: pod.directory };
 }
 
 const sourceBundleSchema = z.object({

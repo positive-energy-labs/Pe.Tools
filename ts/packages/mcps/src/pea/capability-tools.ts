@@ -201,7 +201,6 @@ const runInputSchema = z.object({
     .describe(
       "SDK selection {id} or {pid} for session work. Document requests may instead use flat documentKey and session.",
     ),
-  mode: z.enum(["safe", "full"]).optional(),
   expectedRevision: z
     .number()
     .int()
@@ -291,7 +290,6 @@ export const peDo = createTool({
       const build = async () => ({
         key,
         input: wantInput,
-        mode: parsed.mode,
         target: wantTarget,
         opening: Agent.capabilityOpensPlace(key)
           ? await readPlaceOpening(context.host.baseUrl, id)
@@ -307,7 +305,6 @@ export const peDo = createTool({
                 pending
                   ? assertPendingDoMatch(id, pending, {
                       key,
-                      mode: parsed.mode,
                       target: wantTarget,
                       input: wantInput,
                       hasInput: true,
@@ -552,7 +549,6 @@ async function dispatch(
         key: row.key,
         input: payload,
         target: documentTarget(input.target),
-        mode: "safe",
       });
       if (outcome.kind !== "executed") return { ok: false, target: scopeTarget, result: outcome };
       const { ok, target = scopeTarget, result } = formatDoOutcome(row.key, outcome, true);

@@ -35,6 +35,7 @@ import {
   Refused,
   RevitFleet,
   RevitTransport,
+  RunRegistry,
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
@@ -157,7 +158,6 @@ describe("operation-script contracts and real in-process Host execution", () => 
       expect(resolved && "problem" in resolved).toBe(false);
       if (resolved && !("problem" in resolved)) {
         expect(resolved.podDirectory).toBe(join(pods, "hydronic"));
-        expect(resolved.mode).toBeUndefined();
         expect(resolved.sourceBundle.files.map((f) => f.path).sort()).toEqual([
           "pages/sizing/Heal.cs",
           "pod.json",
@@ -472,6 +472,7 @@ describe("operation-script contracts and real in-process Host execution", () => 
         readRuntime,
         capabilities: { ...toDesktopCapabilities(hostOwnership), revit: true },
         lifecycle: { handle },
+        webRoot: isolatedRoot,
       },
       () => port,
     );
@@ -508,6 +509,8 @@ describe("operation-script contracts and real in-process Host execution", () => 
 
     const fleet = Context.get(serviceContext, RevitFleet);
     const journal = Context.get(serviceContext, ActionJournal);
+    const runs = Context.get(serviceContext, RunRegistry);
+    await settle(runs.open({ thread: "thread-opscript", turn: "turn-1" }, [], false));
     const deadline = Date.now() + 5_000;
     while (Date.now() < deadline) {
       const roster = await settle(fleet.roster);
@@ -581,11 +584,12 @@ describe("operation-script contracts and real in-process Host execution", () => 
       expect(reuseRes.text).toContain("action.id-reused");
       expect(dispatched).toHaveLength(1);
 
-      // 3. Pea caller gets suppressDialogs: true and the same captured podDirectory.
+      // 3. Pea caller gets suppressDialogs: true (even if input tries suppressDialogs: false) and the same captured podDirectory.
       const peaId = randomUUID();
       const peaRes = await postAction(peaCtx, peaId, {
         workspaceKey: "hydronic",
         sourcePath: "pages/sizing/Heal.cs",
+        suppressDialogs: false,
       });
       expect(peaRes.status, peaRes.text).toBe(202);
       const peaReceipt = await settle(journal.wait(peaId));
@@ -603,8 +607,11 @@ describe("operation-script contracts and real in-process Host execution", () => 
       });
       expect(wrongRes.status, wrongRes.text).toBe(202);
       const wrongReceipt = await settle(journal.wait(wrongProbeId));
-      expect(wrongReceipt.state).toBe("failed");
-      expect(JSON.stringify(wrongReceipt)).toContain("this Pod is for Snowdon");
+      expect(wrongReceipt.state).toBe("incomplete");
+      if (wrongReceipt.state === "incomplete") {
+        expect(wrongReceipt.status).toBe(409);
+        expect(wrongReceipt.error).toContain("this Pod is for Snowdon");
+      }
       expect(dispatched.slice(2).map((d) => d.key)).toEqual(["revit.detail.elements"]);
 
       probeMatches = true;
