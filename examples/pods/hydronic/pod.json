@@ -7,8 +7,7 @@
   "entrypoints": [
     {
       "sourcePath": "pages/sizing/Heal.cs",
-      "name": "Apply pipe diameters",
-      "mode": "WriteTransaction"
+      "name": "Apply pipe diameters"
     }
   ]
 }

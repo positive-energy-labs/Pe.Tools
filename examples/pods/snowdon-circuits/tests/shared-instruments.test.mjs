@@ -129,6 +129,48 @@ test("circuit census consumes the script Result value directly", async () => {
   assert.equal(h.state().reading.total, 0);
   assert.equal(h.state().reading.copyOnly, true);
   assert.deepEqual(h.state().reading.rows, []);
+  const census = h.calls.find((c) => c.key === "script:@snowdon-circuits/src/Census.cs");
+  assert.deepEqual(census?.input, { timeoutSeconds: 60 });
+});
+
+test("circuit inspection invokes InspectRun.cs without stale permissionMode", async () => {
+  const route = await module();
+  const row = {
+    id: 91,
+    panel: "LP-1",
+    number: "7",
+    load: "Lights",
+    size: "10",
+    length: 200,
+    amps: 10,
+    voltage: 120,
+    phase: "1",
+    material: "Copper",
+    elementIds: [12],
+  };
+  const initial = route.reducer(
+    route.reducer(route.initial, {
+      v: 1,
+      type: "reading",
+      reading: {
+        document: { key: documentAct.key, title: "Model copy" },
+        act: documentAct,
+        at: 123,
+        copyOnly: true,
+        rows: [row],
+      },
+    }),
+    { v: 1, type: "select", id: 91 },
+  );
+  const h = harness(initial, route.reducer);
+  h.api.do = async (key, input, act) => {
+    h.calls.push({ key, input, act });
+    return key === "revit.context.lens" ? { viewId: 7 } : { ok: true };
+  };
+  await button(route.create(h.api)(), "Inspect selected circuit").props.onPress();
+  const inspect = h.calls.find((c) => c.key === "script:@snowdon-circuits/src/InspectRun.cs");
+  assert.deepEqual(inspect?.input, { timeoutSeconds: 60 });
+  assert.deepEqual(inspect?.act, documentAct);
 });
 
 test("the portable Page authors theme changes through its reducer", async () => {
