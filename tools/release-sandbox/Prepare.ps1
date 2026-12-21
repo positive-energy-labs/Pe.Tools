@@ -41,7 +41,7 @@ New-Item -ItemType Directory -Path "$run\input", "$run\evidence" | Out-Null
 Copy-Item -LiteralPath $specPath -Destination "$run\input\source-spec.json"
 foreach ($file in $files) { Copy-Item -LiteralPath $file.path -Destination "$run\input\$($file.name)" }
 $scripts = @()
-foreach ($name in 'Guest.ps1', 'VcRuntime.ps1', 'Observe.ps1', 'Boundary.ps1', 'Evidence.ps1', 'AutomaticBoundary.ps1', 'Automatic.ps1', 'UpdateReceipt.ps1', 'CompareSdkClosure.ps1', 'InstalledClosure.ps1', 'ReadInstalledMcp.ps1', 'CaptureDesktop.ps1', 'Windows.cs') {
+foreach ($name in 'Guest.ps1', 'VcRuntime.ps1', 'Observe.ps1', 'Boundary.ps1', 'Evidence.ps1', 'AutomaticBoundary.ps1', 'Automatic.ps1', 'UpdateReceipt.ps1', 'StagedUpdate.ps1', 'staged-asset.mjs', 'CompareSdkClosure.ps1', 'InstalledClosure.ps1', 'ReadInstalledMcp.ps1', 'CaptureDesktop.ps1', 'Windows.cs') {
     Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination "$run\input\$name"
     $scripts += @{ name = $name; sha256 = (Get-FileHash -LiteralPath "$run\input\$name").Hash }
 }

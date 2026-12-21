@@ -9,6 +9,7 @@ $run=$Output;New-Item -ItemType Directory $run -Force | Out-Null;Start-Transcrip
 . "$inputRoot\AutomaticBoundary.ps1"
 . "$inputRoot\Automatic.ps1"
 . "$inputRoot\UpdateReceipt.ps1"
+. "$inputRoot\StagedUpdate.ps1"
 . "$inputRoot\CompareSdkClosure.ps1"
 . "$inputRoot\InstalledClosure.ps1"
 . "$inputRoot\VcRuntime.ps1"
@@ -84,6 +85,7 @@ try {
     $gateMode=if($config.PSObject.Properties.Name -contains 'mode' -and $config.mode){[string]$config.mode}else{'auto-update'}
     $addins=Join-Path ((New-Object -ComObject WScript.Shell).SpecialFolders.Item('AppData')) 'Autodesk\Revit\Addins'
     if ($retainedInputs.Count) {
+        Check 'Staged update uses a fresh guest' ($gateMode -ne 'staged-update') $gateMode
         Check 'Retained identity requires an upgrade' ($gateMode -ne 'clean-install') $gateMode
         $retainedPayload=Get-GatePayload $root $addins
     }
@@ -133,9 +135,14 @@ try {
             Install-LocalMsi $local.candidate 'candidate-install.log' 'Candidate direct MSI upgrade'
             $mode='direct-upgrade'
         } else {
-            $binding=Wait-GateAutomaticAdmission;$mode='previous-host-automatic-update'
+            if ($gateMode -eq 'staged-update') {
+                $attempt=Invoke-GateStagedUpdate
+                $binding=$attempt.binding;$terminal=$attempt.terminal;$mode='previous-host-staged-update'
+            } else {
+                $binding=Wait-GateAutomaticAdmission;$mode='previous-host-automatic-update'
+                $terminal=Wait-GateUpdate $binding
+            }
             $requestId=$binding.requestId;$admittedPlanId=$binding.planId
-            $terminal=Wait-GateUpdate $binding
             $work=Join-Path $env:TEMP ('Pe.Revit.Sdk\update\'+$requestId);Copy-Item $work "$run\sdk-work" -Recurse
             if (Test-GateLegacyUpdater $config) {
                 $terminal | ConvertTo-Json -Depth 25 | Set-Content "$run\terminal-receipt.json"
@@ -161,7 +168,7 @@ try {
     $status=Invoke-RestMethod ('http://127.0.0.1:'+$claimAfter.port+'/host/status') -Headers @{'x-pe-runtime-service'='host';'X-Pe-Service-Token'=$claimAfter.token} -TimeoutSec 10
     $status | ConvertTo-Json -Depth 20 | Set-Content "$run\successor-status.json"
     Check 'Successor canonical installed owner' ($status.installedRoot -eq $root -and $status.serviceName -eq 'host' -and $status.sourceRoot -eq $null -and $status.processId -eq $after.pid) $status
-    if ($mode -eq 'previous-host-automatic-update' -and !(Test-GateLegacyUpdater $config)) {
+    if ($mode -in 'previous-host-automatic-update','previous-host-staged-update' -and !(Test-GateLegacyUpdater $config)) {
         $successor=$terminal.timings.successor
         Check 'Authenticated successor matches update attempt' ($successor.pid -eq $status.processId -and $successor.instanceId -ceq $after.instanceId -and
             $claimAfter.pid -eq $after.pid -and $claimAfter.instanceId -ceq $after.instanceId -and
@@ -184,7 +191,7 @@ try {
     Check 'Zero dropped events' ([PeConsoleObserver]::DroppedEvents() -eq 0) ''
     Assert-GateConsoleEvents $events $root
     & "$inputRoot\CaptureDesktop.ps1" -Output "$run\desktop-physical.png"
-    $provenModes=@('previous-host-automatic-update','direct-upgrade','clean-install')
+    $provenModes=@('previous-host-automatic-update','previous-host-staged-update','direct-upgrade','clean-install')
     $successResult=@{state=$(if($mode -in $provenModes){'PROVEN'}else{'UNPROVEN'});lane='installed-sandbox';mode=$mode;previous=$config.previousVersion;candidate=$config.candidateVersion;requestId=$requestId;planId=$admittedPlanId;ui='Physical full desktop captured; human image inspection separately required';directAdmission='Separate from automatic update'}
 } catch {$_.Exception.ToString() | Set-Content "$run\failure.txt";@{state='UNPROVEN';reason=$_.Exception.Message} | ConvertTo-Json | Set-Content "$run\result.json"} finally {
     Complete-GateEvidence $run {
