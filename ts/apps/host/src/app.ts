@@ -491,7 +491,11 @@ export const coreRequestIdentityMiddleware = (
               403,
             );
           }
-          if (cookieToken !== undefined && mintedBrowserTokens.has(cookieToken)) {
+          if (
+            cookieToken !== undefined &&
+            mintedBrowserTokens.has(cookieToken) &&
+            !(verified.kind === "person" && verified.device)
+          ) {
             const browserHuman: RequestIdentityValue = {
               requestId: randomUUID(),
               caller: { kind: "human", via: "local" },

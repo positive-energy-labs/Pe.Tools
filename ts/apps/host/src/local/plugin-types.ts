@@ -14,6 +14,8 @@ export type T3PluginAuthResult =
       readonly kind: "authenticated";
       readonly role: PersonRole;
       readonly sessionKind?: string;
+      /** Opaque issuer identity for one verified DPoP pairing, stable across renewals. */
+      readonly pairingId?: string;
     };
 
 export interface T3RunRef {

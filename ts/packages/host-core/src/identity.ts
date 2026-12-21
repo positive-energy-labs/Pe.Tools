@@ -1,6 +1,7 @@
 import {
   humanViaSchema,
   pageKeySchema,
+  pairingIdSchema,
   type Caller,
   type Author,
   type ShellTimelineActor,
@@ -157,13 +158,19 @@ export const writerFromContext: Effect.Effect<Writer, Refused, RequestIdentity |
     return yield* writer(yield* RequestIdentity);
   });
 
-const pairing = z.uuid();
 /** Durable undo identity only. Stop follows the initiating run, retries follow the original caller. */
 export function workAuthor(caller: ShellTimelineActor): { key: string; by: Author } | null {
   const stamp = (by: Author, identity: unknown) => ({
     by,
     key: `work:${by}:${sha256Hex(JSON.stringify(identity))}`,
   });
+  // Direct requests and MCP sessions of the same pairing share one undo history.
+  if (
+    (caller.kind === "human" || caller.kind === "external-mcp") &&
+    caller.device !== undefined &&
+    pairingIdSchema.safeParse(caller.device).success
+  )
+    return stamp("device", caller.device);
   switch (caller.kind) {
     case "human":
       return stamp("human", [caller.via, caller.login ?? null, caller.device ?? null]);
@@ -171,8 +178,6 @@ export function workAuthor(caller: ShellTimelineActor): { key: string; by: Autho
       return caller.thread ? stamp("pea", caller.thread) : null;
     case "page":
       return pageKeySchema.safeParse(caller.page).success ? stamp("page", caller.page) : null;
-    case "external-mcp":
-      return pairing.safeParse(caller.pairingId).success ? stamp("device", caller.pairingId) : null;
     default:
       return null;
   }
