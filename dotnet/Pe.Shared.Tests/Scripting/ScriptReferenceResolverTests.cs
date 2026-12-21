@@ -92,7 +92,7 @@ public sealed class ScriptReferenceResolverTests {
         using var cache = new TemporaryPackageCache();
         var assembly = typeof(PeScriptContainer).Assembly.Location;
         string Add(string folder) {
-            var path = Path.Combine(cache.RootPath, "bindings", "1.0.0", folder, Path.GetFileName(assembly));
+            var path = Path.GetFullPath(Path.Combine(cache.RootPath, "bindings", "1.0.0", folder, Path.GetFileName(assembly)));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.Copy(assembly, path);
             return path;
