@@ -398,7 +398,8 @@ Release with `-f net48` so Space needs no private runtime. The MSI installs the 
 binding redirects, dependencies and Pe XML documentation together in `bin/space`. Cross-publishing
 verifies the file layout. Replay a scene with the installed executable on Windows to verify execution.
 
-`pe-revit msi` consumes the checked manifest and staged files. Pe.Tools signs the MSI and refreshes its SHA-256 in the SDK installer receipt.
+`pe-revit msi` validates the MSI before Pe.Tools signs and verifies it under the selected package policy.
+The SDK publishes one installer receipt only when the final MSI matches the SHA-256 of the packaged copy.
 
 Installer packaging rejects `--configuration` and requires a publish root for every desktop Revit
 year declared in `product.payloads.json`. Those years must come from the repo matrix in

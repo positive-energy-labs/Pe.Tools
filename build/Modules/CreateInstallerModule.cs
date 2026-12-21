@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -13,6 +12,7 @@ using ModularPipelines.FileSystem;
 using ModularPipelines.Git.Extensions;
 using ModularPipelines.Modules;
 using ModularPipelines.Options;
+using Pe.Shared.Product;
 using Pe.Shared.RevitVersions;
 using Shouldly;
 using File = ModularPipelines.FileSystem.File;
@@ -41,6 +41,8 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         var layout = layoutResult.ValueOrDefault!;
         var signing = signingResult.ValueOrDefault!;
         var rootDirectory = context.Git().RootDirectory;
+        Directory.CreateDirectory(layout.Artifacts.ReceiptsRoot);
+        System.IO.File.Delete(layout.GetInstallerReceiptPath(versioning.Version));
 
         // Presence check only: the payload name/entry now come from the checked-in manifest, but the
         // build still asserts the repo has exactly one RevitAddin project to stage.
@@ -109,30 +111,69 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             "pe-revit",
             "--",
             "msi",
+            "--await-signing",
+            "--json",
             "--manifest",
             sourceManifestPath
         };
         if (versioning.IsPrerelease)
             msiArguments.Add("--allow-prerelease-msi");
 
-        await context.Shell.Command.ExecuteCommandLineTool(
-            new GenericCommandLineToolOptions("dotnet") {
-                Arguments = [.. msiArguments]
-            },
-            new CommandExecutionOptions {
-                WorkingDirectory = rootDirectory.Path
-            },
-            cancellationToken
-        );
+        var start = new ProcessStartInfo("dotnet", msiArguments) {
+            WorkingDirectory = rootDirectory.Path,
+            RedirectStandardInput = true, RedirectStandardError = true, RedirectStandardOutput = true
+        };
+        start.Environment["PeReceiptsRoot"] = layout.Artifacts.ReceiptsRoot;
+        start.Environment.Remove("PE_CODESIGN_PFX_PASSWORD");
+        using var sdk = Process.Start(start) ?? throw new InvalidOperationException("Failed to start the SDK MSI helper.");
+        var packagePath = await SignInstallerAsync(sdk, layout, versioning.Version, signing, cancellationToken);
+        context.Summary.KeyValue("Artifacts", "Installer", new File(packagePath).Path);
+    }
 
+    private static async Task<string> SignInstallerAsync(Process sdk, ProductLayoutAuthority layout, string version,
+        PackageSigningResult signing, CancellationToken cancellationToken) {
+        var receiptPath = layout.GetInstallerReceiptPath(version);
+        var result = sdk.StandardOutput.ReadToEndAsync(cancellationToken);
+        var errors = new System.Text.StringBuilder();
+        string? packagePath = null;
+        try {
+            while (await sdk.StandardError.ReadLineAsync(cancellationToken) is { } line) {
+                if (line != "msi.ready-for-signing" || packagePath is not null) {
+                    errors.AppendLine(line);
+                    continue;
+                }
+
+                packagePath = SignAndCopy(layout, version, signing);
+                // The SDK independently hashes its output. Confirm the distributed copy matches it.
+                using var verified = System.IO.File.OpenRead(packagePath);
+                var digest = await SHA256.HashDataAsync(verified, cancellationToken);
+                await sdk.StandardInput.WriteLineAsync(Convert.ToHexString(digest));
+                sdk.StandardInput.Close();
+            }
+            await sdk.WaitForExitAsync(cancellationToken);
+            var answer = await result;
+            if (sdk.ExitCode != 0 || packagePath is null)
+                throw new InvalidOperationException($"SDK MSI packaging failed ({sdk.ExitCode}): {errors}{answer}");
+            System.IO.File.Exists(receiptPath).ShouldBeTrue($"Missing SDK installer receipt: {receiptPath}");
+            return packagePath;
+        } catch {
+            if (!sdk.HasExited) sdk.Kill(entireProcessTree: true);
+            await sdk.WaitForExitAsync(CancellationToken.None);
+            System.IO.File.Delete(receiptPath);
+            if (packagePath is not null) System.IO.File.Delete(packagePath);
+            throw;
+        }
+    }
+
+    private static string SignAndCopy(ProductLayoutAuthority layout, string version, PackageSigningResult signing) {
+        var sdkInstallerOutputRoot = layout.GetSdkInstallerOutputRoot();
         var outputFile = Directory.GetFiles(sdkInstallerOutputRoot, "*.msi")
             .ShouldHaveSingleItem("SDK MSI helper must produce exactly one installer");
-        Path.GetFileName(outputFile).ShouldEndWith($"-{versioning.Version}.msi");
+        Path.GetFileName(outputFile).ShouldBe($"{ProductIdentity.ProductName}-{version}.msi");
         signing.SignAndVerifyFile(outputFile);
-        RefreshInstallerReceiptHash(layout.GetInstallerReceiptPath(versioning.Version), outputFile);
         var packagePath = Path.Combine(layout.Artifacts.InstallerPackagesRoot, Path.GetFileName(outputFile));
         System.IO.File.Copy(outputFile, packagePath, true);
-        context.Summary.KeyValue("Artifacts", "Installer", new File(packagePath).Path);
+        return packagePath;
     }
 
     private static async Task PublishAppAsync(
@@ -293,16 +334,6 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             new CommandExecutionOptions { WorkingDirectory = rootDirectory.Path },
             cancellationToken
         );
-    }
-
-    private static void RefreshInstallerReceiptHash(string receiptPath, string msiPath) {
-        if (!System.IO.File.Exists(receiptPath))
-            throw new InvalidOperationException($"SDK MSI receipt was not found after packaging: {receiptPath}");
-        var receipt = JsonNode.Parse(System.IO.File.ReadAllText(receiptPath))?.AsObject()
-            ?? throw new InvalidOperationException($"SDK MSI receipt is not a JSON object: {receiptPath}");
-        receipt["sha256"] = Convert.ToHexString(SHA256.HashData(System.IO.File.ReadAllBytes(msiPath)));
-        System.IO.File.WriteAllText(receiptPath,
-            receipt.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
     }
 
 }
