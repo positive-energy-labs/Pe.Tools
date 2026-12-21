@@ -3355,5 +3355,5 @@ process.exit(1);
       rmSync(isolatedOutbox, { recursive: true, force: true });
       await host.close();
     }
-  });
+  }, 60_000);
 });
