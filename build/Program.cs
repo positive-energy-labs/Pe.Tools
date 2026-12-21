@@ -80,6 +80,12 @@ try {
     return 1;
 }
 
+static bool SameDirectory(string path, string expected) =>
+    Path.IsPathFullyQualified(path) && string.Equals(
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)),
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(expected)),
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
 static void VerifyBundle(JsonElement product, PackageSigning signing, string head) {
     var addin = product.GetProperty("payloads").EnumerateArray().Single(row => Text(row, "type") == "VersionedAddin");
     var app = Text(addin, "name");
@@ -92,7 +98,8 @@ static void VerifyBundle(JsonElement product, PackageSigning signing, string hea
         var descriptor = Read(Path.Combine(directory, app + ".runtime.json"));
         if (Text(descriptor, "revitVersion") != year || Text(descriptor, "sourceRevision") != head
             || Text(descriptor, "assembly") != app || Text(descriptor, "product") != Text(product, "product")
-            || !string.Equals(Text(descriptor, "workspace"), Directory.GetCurrentDirectory(), StringComparison.OrdinalIgnoreCase)
+            || !SameDirectory(Text(descriptor, "workspace"), Directory.GetCurrentDirectory())
+            || !SameDirectory(Text(descriptor, "path"), directory)
             || Text(descriptor, "lane") != "Installed" || descriptor.GetProperty("sourceDirty").GetBoolean())
             throw new InvalidDataException($"Stale or foreign Revit {year} payload.");
         foreach (var name in new[] { app + ".dll", "Pe.Revit.Loader.dll", "Pe.Revit.Bridge.dll" }) {
@@ -109,7 +116,7 @@ static void VerifyBundle(JsonElement product, PackageSigning signing, string hea
             if (name == app + ".dll" && assembly.Version.ToString(3) != Text(product, "version").Split('-', '+')[0])
                 throw new InvalidDataException($"Wrong product version for '{path}'.");
             staged.Position = 0;
-            using var archived = bundle.Entries.Single(entry => entry.FullName == $"Contents/{year}/{app}/{name}").Open();
+            using var archived = bundle.Entries.Single(entry => entry.FullName.Replace('\\', '/') == $"Contents/{year}/{app}/{name}").Open();
             if (!SHA256.HashData(staged).SequenceEqual(SHA256.HashData(archived)))
                 throw new InvalidDataException($"Bundle and MSI source disagree for '{path}'.");
         }

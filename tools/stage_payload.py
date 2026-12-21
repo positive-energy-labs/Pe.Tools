@@ -48,6 +48,8 @@ def stage(name):
     payload, = (p for p in product["payloads"] if p["type"] == "VersionedApp" and p["name"] == name)
     output = Path(payload["source"])
     signing_args = ["payload", name]
+    prepared = os.getenv("GITHUB_ACTIONS") == "true"
+    publish = ["dotnet", "publish", *(["--no-restore"] if prepared else [])]
     if name in ("host", "pea"):
         if not Path("ts/node_modules/.bin").is_dir():
             raise SystemExit("Install the TypeScript workspace once with mise run setup before building.")
@@ -57,7 +59,7 @@ def stage(name):
         run(pnpm, "--dir", "ts", "--filter", "@pe/" + name, "build:payload" if name == "host" else "build")
         launcher = "Pe.Host.Launcher" if name == "host" else "Pea.Launcher"
         published = Path(".artifacts/publish/installer/launchers") / name
-        run("dotnet", "publish", f"dotnet/Pe.Host.Launcher/{launcher}.csproj", "-c", "Release", "-r", "win-x64", "-o", published)
+        run(*publish, f"dotnet/Pe.Host.Launcher/{launcher}.csproj", "-c", "Release", "-r", "win-x64", "-o", published)
         shutil.copyfile(published / payload["entry"], output / payload["entry"])
         if name == "host":
             if (output / "src").exists() or any(output.rglob("*.map")):
@@ -83,7 +85,7 @@ def stage(name):
                 shutil.rmtree(output)
             output.mkdir(parents=True)
             if name == "space":
-                run("dotnet", "publish", "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-c", "Release", "-f", "net48", "-o", output)
+                run(*publish, "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-c", "Release", "-f", "net48", "-o", output)
             else:
                 pin = tomllib.loads(Path("mise.toml").read_text(encoding="utf-8"))["tools"]["node"]
                 node = run("node", "-p", "JSON.stringify([process.version, process.platform, process.arch, process.execPath])",
@@ -96,12 +98,17 @@ def stage(name):
         raise SystemExit(f"No staging policy for {name}.")
 
     if name != "t3":
-        # Runtime builds the signer used again for MSI. Give each parallel client its own bin and obj.
-        isolated = [] if name == "runtime" else [
-            "--artifacts-path", f".artifacts/signing/{name}", "-p:PeIsolatedBuild=false"
-        ]
-        subprocess.run(["dotnet", "run", "--project", "build", "-c", "Release", *isolated,
-                        "--", *signing_args], check=True)
+        # CI compiles once before SDK dispatch. Local checkouts can start cold, so give
+        # concurrent builds isolated outputs. Runtime builds the final callback's copy.
+        signer = Path(".artifacts/build/Build/Release/Build.dll")
+        if not prepared:
+            options = []
+            if name != "runtime":
+                root = Path(".artifacts/signing") / name
+                options = ["--artifacts-path", root, "-p:PeIsolatedBuild=false"]
+                signer = root / "bin/Build/release/Build.dll"
+            run("dotnet", "build", "build/Build.csproj", "-c", "Release", *options)
+        subprocess.run(["dotnet", signer, *signing_args], check=True)
     prefix = f"app/bin/{name}/"
     for path in product["release"]["smokePaths"]:
         if path.startswith(prefix) and not (output / path.removeprefix(prefix)).is_file():
