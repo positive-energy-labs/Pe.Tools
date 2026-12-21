@@ -41,6 +41,7 @@ import {
 import { generatedJsonSchema } from "@pe/host-contracts/native-schemas";
 import { trialIdentity } from "@pe/host-core/rehearsal";
 import { tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
+import { converted } from "../../../packages/host-core/tests/j11-fixtures.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { ok, opRunOk, scriptedCli } from "./j9-worker-cli.ts";
 
@@ -97,6 +98,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       roster: () => LINKED,
       reply: (key, body) => {
         if (key.startsWith("revit.detail.space-")) return pendingScene;
+        if (key === "placement.build") return converted(DOC);
         if (key === "scripting.execute") return { status: "Succeeded", output: "" };
         if (key !== "rehearsal.native-run") return null;
         const request = body as {
@@ -427,6 +429,35 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     expect(rehearsalRows(host)).toEqual(rowsBefore);
     await checkBars();
     expect(withoutTimings(await askRehearsed())).toEqual(withoutTimings(rehearsedAnswer));
+
+    // Build admission must resolve the stored origin even after the disposable cache is gone.
+    const build = (observationId: string) =>
+      host.http(
+        "/actions",
+        {
+          id: crypto.randomUUID(),
+          key: "placement.build.apply",
+          target: { kind: "document", key: DOC, fence: FENCE },
+          input: { action: "convert", level: "Level 1", observationId },
+        },
+        human,
+      );
+    const before = host.wire.count();
+    for (const [id, problem] of [
+      ["f".repeat(64), "build.observation-unknown"],
+      [trialId, "rehearsal.not-reality"],
+    ] as const) {
+      const refused = await build(id);
+      expect([refused.status, refused.json?.error?.code], refused.text).toEqual([409, problem]);
+    }
+    expect(host.wire.count()).toBe(before);
+    const accepted = await build(observedId);
+    expect(accepted.status, accepted.text).toBe(202);
+    const settled = await host.get("/actions?id=" + accepted.json.id + "&wait=5000", human);
+    expect(JSON.parse(new TextDecoder().decode(settled.bytes))).toMatchObject([
+      { state: "succeeded", result: { state: "converted", observationId: observedId } },
+    ]);
+    expect(host.wire.keys().slice(before)).toEqual(["placement.build"]);
   } finally {
     await host.close();
     rmSync(stateRoot, { recursive: true, force: true });
