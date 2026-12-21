@@ -12,7 +12,7 @@ import { cellPatches } from "@pe/host-contracts/agent/draft";
 import type { FanIssue } from "../fans/fans-inputs.ts";
 import { criteriaLayer, criteriaMeta } from "../duct-inputs.ts";
 
-import type { Author } from "@pe/host-contracts/agent/draft";
+import { authorSchema, type Author } from "@pe/host-contracts/agent/draft";
 import type { FansDocument } from "../fans/fans.ts";
 
 /** A deadhead has no encounter closer, so neither button nor staging can accept it. */
@@ -40,10 +40,10 @@ export const ductsDesign = (ducts: DuctsRouteDocument | null, fans: FansDocument
 /**
  * One staged cell as the resolver reads it (wave 2 amendment 2): the value, the caller the host
  * stamped (`by`), and the evidence the caller cited, else the cell's own location, which says where
- * the evidence lives and claims nothing more. A cell with no human or Pea stamp is not handed over
+ * the evidence lives and claims nothing more. A cell with no valid host stamp is not handed over
  * at all: the runtime sets such stored Work aside before it is read, and no author is ever invented.
  */
-export type StagedCell<V> = { value: V; by: "human" | "pea"; ref: string } | InvalidStagedCell;
+export type StagedCell<V> = { value: V; by: Author; ref: string } | InvalidStagedCell;
 /** A stored cell the host could not read (`{ invalid: reason }`), at its Work location: handed on so the resolver blocks fallback (P-040). */
 export type InvalidStagedCell = { invalid: string; ref: string };
 type Work = "fans" | "duct-systems";
@@ -59,7 +59,7 @@ export const stagedOf = <V>(work: Work, segment: string, cells: Segment<V>) =>
       if (cell?.invalid)
         return [[key, { invalid: cell.invalid, ref: `work:${work}/${segment}/${key}` }]];
       const edit = cell?.edit;
-      return edit?.value === undefined || (edit.by !== "human" && edit.by !== "pea")
+      return edit?.value === undefined || !edit.by || !authorSchema.safeParse(edit.by).success
         ? []
         : [
             [

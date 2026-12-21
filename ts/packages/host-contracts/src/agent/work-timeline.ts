@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { authorSchema } from "./author.ts";
-import { callerSchema } from "./caller.ts";
 import { workKeySchema } from "./route-state.ts";
 
 /**
@@ -11,8 +10,7 @@ import { workKeySchema } from "./route-state.ts";
 /** The step the host would take now, for this caller. A home save has no Work, so it is its own arm. */
 const stepRefSchema = z.union([
   z.strictObject({
-    work: workKeySchema,
-    revision: z.number().int().nonnegative(),
+    step: z.string().regex(/^[0-9a-f]{64}$/),
     label: z.string(),
   }),
   // A home write is named by its `home_write.seq`, never by path and content hash (ADR 0072 seam 5).
@@ -20,7 +18,7 @@ const stepRefSchema = z.union([
 ]);
 export type StepRef = z.infer<typeof stepRefSchema>;
 
-const by = authorSchema;
+const by = authorSchema.or(z.literal("unknown"));
 
 /** One applied home write (`pe.db` `home_write`), by logical address and `seq`. */
 export const homeWriteRowSchema = z.strictObject({
@@ -36,7 +34,7 @@ export const homeWriteRowSchema = z.strictObject({
   sha256: z.string().nullable(),
   /** null: the file was new. */
   priorSha256: z.string().nullable(),
-  by: callerSchema,
+  by,
   at: z.string(),
   /** The settings owner or pod id the file belongs to. */
   owner: z.string(),
@@ -45,7 +43,7 @@ export const homeWriteRowSchema = z.strictObject({
 });
 
 /** Row identity: `work` plus `revision` for edit and restore, `id` for receipt and point, `seq` for a home write. */
-export const timelineRowSchema = z.union([
+const timelineRowSchema = z.union([
   z.strictObject({
     kind: z.enum(["edit", "restore"]),
     work: workKeySchema,
@@ -113,6 +111,8 @@ export const workStepRequestSchema = z.strictObject({
   document: workTimelineArgsSchema.shape.document,
   expected: stepRefSchema,
 });
+
+export type WorkStepRequest = z.infer<typeof workStepRequestSchema>;
 
 /** The read's key, published through the one value door. */
 export const WORK_TIMELINE_READ = "work.timeline";

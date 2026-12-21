@@ -1,4 +1,5 @@
 import {
+  authorLabel,
   familyCellKey,
   showFamilyCell,
   type FamilyCellAddress,
@@ -154,7 +155,7 @@ export function paramCell(row: TypeRow, col: ParamColumn, edit: FamilyCellEdit):
     stagedBy: staged ? (staged.by ?? "human") : undefined,
     editable: editable && !unitLock(unitOf(row, col)),
     hint: staged
-      ? `${staged.by === "pea" ? "Pea" : "You"} staged this. Nothing has reached Revit.`
+      ? `${authorLabel[staged.by]} staged this. Nothing has reached Revit.`
       : (unitLock(unitOf(row, col)) ?? reason),
     pick: yesNoOf(row, col)
       ? (choose) => <YesNo label={`${col.name} (Yes/No)`} choose={choose} />

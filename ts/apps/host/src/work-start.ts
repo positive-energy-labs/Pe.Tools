@@ -31,7 +31,9 @@ export const workStartExecutor = (
           // A seed is a caller-authored doc: a host-authored Work (findings) starts only through its own command.
           const hostAuthored = hostAuthoredRefusal(workspace.spec(input.key.route));
           if (hostAuthored) return yield* productRefusal(hostAuthored);
-          yield* productTry("work.invalid", () => workspace.validateSeed(input.key, input.seed));
+          yield* productTry("work.invalid", () =>
+            workspace.validateSeed(input.key, input.seed, ctx.by),
+          );
           if (yield* productIO("work.read", () => workspace.read(input.key, input.key.route)))
             return yield* productRefusal("Work already exists");
           return {

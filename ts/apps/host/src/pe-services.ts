@@ -88,7 +88,7 @@ import {
   shellTimelineLogFact,
   timelineDesign,
 } from "./reads/shell-timeline.ts";
-import { registerTimelineSource } from "./reads/work-timeline.ts";
+import { hostTimeline } from "./reads/work-timeline.ts";
 import { ReceiptExport } from "./receipt-export.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
@@ -481,9 +481,14 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     | BlobStore
     | SpaceObservations
   >();
+  const timeline = hostTimeline(
+    hostWork.workspace,
+    navigationSources.documents,
+    createHomeWriteTimelineSource(homesServices),
+  );
   const routes = createPeRoutes({
     shell,
-    journal,
+    timeline,
     runRouteEffect,
     alignBootstrap: (raw, by, identity) =>
       runRouteEffect(
@@ -573,9 +578,8 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       pointers,
     });
   readRuntime.workspace = routes.workspace;
-  readRuntime.journal = journal;
+  readRuntime.timeline = timeline;
   readRuntime.fleet = fleet;
-  readRuntime.openDocuments = navigationSources.documents;
   readRuntime.shellTimeline = async (rawArgs, access) => {
     const { document } = shellTimelineArgsSchema.parse(rawArgs);
     const { entries } = facts.read(0, (entry) => shellTimelineLogFact(entry));
@@ -616,15 +620,10 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     // dep of their own, so the Work fact alone would never reach them.
     canonical(feedDep.shell);
   });
-  // Home writes are a Timeline source of this host, registered here and released with it.
-  const stopHomeWriteTimeline = registerTimelineSource(
-    createHomeWriteTimelineSource(homesServices),
-  );
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       stopFeedSources();
       stopShellFeed();
-      stopHomeWriteTimeline();
     }),
   );
   const plugins = {

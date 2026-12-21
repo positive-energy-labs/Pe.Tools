@@ -296,8 +296,7 @@ const domainData = (domain: Domain): DomainData => {
  * no layer, Work or default served a value for.
  */
 const stateCellSourceSchema = z.enum([
-  "human",
-  "pea",
+  ...authorSchema.options,
   "unknown",
   "none",
   "model",

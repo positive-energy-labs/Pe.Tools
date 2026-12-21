@@ -48,7 +48,7 @@ const invocationOutcomeSchema = z.strictObject({
   receiptId: z.string().optional(),
   snapshots: z.array(z.string()).optional(),
 });
-export type InvocationOutcome = z.infer<typeof invocationOutcomeSchema>;
+type InvocationOutcome = z.infer<typeof invocationOutcomeSchema>;
 
 const stepIntent = z.object({
   id: z.string(),

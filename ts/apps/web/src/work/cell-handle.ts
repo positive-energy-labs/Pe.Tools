@@ -1,4 +1,9 @@
-import { cellPatches, type JsonValue, type RouteStatePatch } from "@pe/host-contracts/agent";
+import {
+  type Author,
+  cellPatches,
+  type JsonValue,
+  type RouteStatePatch,
+} from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import type { Outcome } from "@pe/ui/write";
 import type { WorkDoor, WorkOutcome } from "./use-work";
@@ -8,7 +13,7 @@ export type { WorkDoor } from "./use-work";
 /** A cell's read/write handle over `useWork()`; `cellProps` draws it with write's `Cell`. */
 export interface PlainCellHandle {
   readonly value: {
-    readonly edit?: { readonly value?: unknown; readonly by?: "human" | "pea" };
+    readonly edit?: { readonly value?: unknown; readonly by?: Author };
     readonly baseline?: { readonly value?: unknown };
   };
   readonly refusal: string | null;

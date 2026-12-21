@@ -1,3 +1,4 @@
+import type { TimelinePart } from "./journal/work-timeline.ts";
 import type { z } from "zod";
 import type { Safety } from "@pe/host-contracts/agent";
 import type { CatalogReadKey, ReadHandle } from "@pe/host-contracts/agent/handle";
@@ -500,6 +501,12 @@ export class WorkRead extends Context.Service<
     ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused, FeedDeps>;
     /** The Work's retained edits, oldest first (the Timeline's acks derive from these). */
     readonly history: (key: WorkKey) => Effect.Effect<ReadonlyArray<WorkEdit>, Refused, FeedDeps>;
+    /** Derived under one database read, with the same receipt barriers as restore. */
+    readonly timeline: (
+      keys: readonly WorkKey[],
+      author: string | null,
+      home?: TimelinePart,
+    ) => Effect.Effect<TimelinePart, Refused>;
     /** Every stored Work, unvalidated: the census. `current` is false for another schema stamp. */
     readonly list: Effect.Effect<WorkCensus, Refused>;
     /** Save As lineage events whose move landed but whose shell install has not settled. */
@@ -581,7 +588,11 @@ export class WorkWrite extends Context.Service<
     readonly undo: (
       key: WorkKey,
       by: Writer,
-      options?: { readonly expectedRevision?: number; readonly restoreOf?: number },
+      options?: {
+        readonly expectedRevision?: number;
+        readonly restoreOf?: number;
+        readonly inverse?: readonly RouteStatePatch[];
+      },
     ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused>;
     /** One Save As: every route's Work rekeys with its lineage events, or none does. */
     readonly move: (input: {
@@ -603,9 +614,14 @@ export class WorkRoutes extends Context.Service<
   {
     readonly check: (route: string, doc: unknown) => Refused | null;
     readonly schemaVersion: (route: string) => number;
+    readonly defaults: (route: string) => unknown;
     readonly register: (
       route: string,
-      rules: { readonly check: (doc: unknown) => string | null; readonly schemaVersion: number },
+      rules: {
+        readonly check: (doc: unknown) => string | null;
+        readonly schemaVersion: number;
+        readonly defaults?: () => unknown;
+      },
     ) => () => void;
   }
 >()("pe/WorkRoutes") {}

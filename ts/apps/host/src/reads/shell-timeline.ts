@@ -384,11 +384,7 @@ export function projectShellTimeline(
   /** Runs a receipt on this document names. Joined by id, never by time. */
   const receiptRuns = new Set<string>();
   for (const ack of writes) {
-    if (
-      ack.kind === "publish" ||
-      ack.key.binding !== "document" ||
-      ack.eventScope?.document !== document
-    )
+    if (ack.kind === "publish" || ack.key.binding !== "document" || ack.key.target !== document)
       continue;
     const path = ack.patches[0]?.path.join(".");
     const restore = ack.kind === "restore";
@@ -398,7 +394,7 @@ export function projectShellTimeline(
       scope,
       source: {
         owner: "work",
-        id: workKey({ ...ack.key, target: document }),
+        id: workKey(ack.key),
         revision: ack.revision,
       },
       at: ack.at,

@@ -52,11 +52,10 @@ import { readThreadWork, type NavigationSources } from "../navigation.ts";
 import type { openShellState } from "../places.ts";
 import { productReads } from "../product-executors.generated.ts";
 import { readSchedule } from "../schedule-actions.ts";
-import type { DocumentRow } from "../session-inventory.ts";
 import type { openThreadPointers } from "../thread-pointers.ts";
 import { shellActivityRead, type activityReader } from "./shell-activity.ts";
 import { shellTimelineRead } from "./shell-timeline.ts";
-import { workTimelineRead } from "./work-timeline.ts";
+import { workTimelineRead, type hostTimeline } from "./work-timeline.ts";
 
 type ResourceRequest = z.output<typeof readingRequestSchema>;
 export type Resource = (request: ResourceRequest) => Effect.Effect<unknown, Refused, ReadR>;
@@ -66,9 +65,8 @@ export interface DesktopReadRuntime {
   resourceTimeoutMs?: number;
   productFile?: typeof ProductFileRead.Service;
   workspace?: RouteWorkspace;
-  journal?: ActionJournal["Service"];
+  timeline?: ReturnType<typeof hostTimeline>;
   fleet?: RevitFleet["Service"];
-  openDocuments?: () => Promise<readonly DocumentRow[]>;
   /**
    * The Timeline, and every document key it consulted (the asked one and those it moved to). Local
    * History's design events (points, alternatives, pins) only for a caller who keeps local History.

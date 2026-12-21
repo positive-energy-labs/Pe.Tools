@@ -4,13 +4,15 @@
  * Every function runs inside the caller's sync `AuthorityDb` transaction; a domain refusal is a
  * returned `Refused`, never a throw.
  */
-import { and, asc, eq, inArray, isNull, lt, max, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, desc, ne, sql } from "drizzle-orm";
 import {
   shellTimelineActor,
+  isRecord,
+  type ActionReceipt,
   workEditRecordSchema,
   type Caller,
   type DocumentKey,
-  type ShellTimelineActor,
+  type RouteStatePatch,
   type WorkEdit,
   type WorkEditRecord,
   type WorkKey,
@@ -19,21 +21,14 @@ import {
 // The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
 import { documentLineage } from "../../../host-internal/src/sqlite/schema-revit.ts";
 import { subject, workEdit } from "../../../host-internal/src/sqlite/schema-work.ts";
+import { workAuthor } from "../identity.ts";
+import { projectWorks, restored, RETAINED_EDITS } from "./work-timeline.ts";
 import type { CoreDb } from "../ports.ts";
 import { Refused, type WorkPut, type WorkRetirement, type WorkRoutes } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
-import {
-  canonicalJson,
-  changedPaths,
-  overlaps,
-  sameJson,
-  setAt,
-  valueAt,
-  workAddress,
-} from "./json.ts";
+import { canonicalJson, overlaps, sameJson, setAt, valueAt, workAddress } from "./json.ts";
 
 /** Retained edits per Work; older edits fall off (their revisions then retire nothing). */
-const RETAINED_EDITS = 256;
 /**
  * A key that held Work and now holds none (its Work moved by Save As, or its route retired). The
  * row stays so the key's revisions never repeat: a retirement bound to an earlier Work at this key
@@ -41,10 +36,10 @@ const RETAINED_EDITS = 256;
  */
 const VACANT = "null";
 
-type Routes = Pick<WorkRoutes["Service"], "check" | "schemaVersion">;
+type Routes = Pick<WorkRoutes["Service"], "check" | "schemaVersion" | "defaults">;
 type Change = WorkEditRecord["changes"][number];
 /** A stored edit with its row id and its author (`work_edit.by`, for own-step undo). */
-type Row = WorkEdit & { readonly id: number; readonly author: string | null };
+type Row = WorkEdit & { readonly id: number };
 export interface Stored {
   readonly id: number | null;
   readonly doc: unknown;
@@ -56,11 +51,10 @@ export interface Stored {
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, message, status });
 
-/** The person or Pea a caller writes for: a Page writes for its initiator. */
+/** Action retry and alternative ownership follow the initiator. Work undo uses workAuthor. */
 const actingFor = (caller: Caller): Caller =>
   caller.kind === "page" && caller.initiator ? caller.initiator : caller;
 
-/** Who wrote an edit, for "undo your own step": a Pea thread, a person, or the caller itself. */
 export const authorOf = (caller: Caller): string => {
   const actor = actingFor(caller);
   return actor.kind === "pea"
@@ -70,8 +64,14 @@ export const authorOf = (caller: Caller): string => {
       : `${actor.kind}:${canonicalJson(actor)}`;
 };
 
-/** The actor a Work edit records (P-088): a Pea-authored write is Pea's. */
-const workActor = (caller: Caller): ShellTimelineActor => shellTimelineActor(actingFor(caller));
+// Earlier Page writes could be flattened to Pea. Only an exact person tuple is recoverable.
+function storedAuthor(stamp: string | null, record: WorkEditRecord) {
+  const actor = record.actor;
+  const author = workAuthor(actor);
+  if (!author) return null;
+  if (actor.kind === "human" && stamp === authorOf(actor)) return author.key;
+  return stamp === author.key ? stamp : null;
+}
 
 const where = (key: WorkKey) =>
   and(eq(subject.kind, key.route), eq(subject.scopeKey, workAddress(key)));
@@ -114,20 +114,14 @@ const rows = (db: CoreDb, subjectId: number): Row[] =>
     .where(eq(workEdit.subjectId, subjectId))
     .orderBy(workEdit.ord)
     .all()
-    .map(({ id, revision, base, author, json }) => ({
-      id,
-      revision,
-      base,
-      author,
-      record: workEditRecordSchema.parse(JSON.parse(json)),
-    }));
+    .map(({ id, revision, base, author, json }) => {
+      const record = workEditRecordSchema.parse(JSON.parse(json));
+      return { id, revision, base, author: storedAuthor(author, record), record };
+    });
 
 /** The Work's retained edits, oldest first; none when the Work reads as absent. */
-export function workHistory(db: CoreDb, key: WorkKey, routes: Routes): WorkEdit[] {
-  const stored = readWork(db, key, routes);
-  return stored.id === null
-    ? []
-    : rows(db, stored.id).map(({ revision, base, record }) => ({ revision, base, record }));
+export function workHistory(db: CoreDb, stored: Stored): WorkEdit[] {
+  return stored.id === null ? [] : rows(db, stored.id).map(({ id: _, ...edit }) => edit);
 }
 
 /** Writes the next revision of a Work and appends its edit, in the caller's transaction. */
@@ -137,7 +131,7 @@ function commit(
   stored: Stored,
   doc: unknown,
   record: WorkEditRecord,
-  author: string,
+  author: string | null,
   routes: Routes,
 ): Stored {
   const docJson = JSON.stringify(doc);
@@ -160,10 +154,17 @@ function commit(
   if (stored.id === null)
     db.delete(workEdit).where(eq(workEdit.subjectId, id)).returning({ id: workEdit.id }).all();
   const last = db
-    .select({ ord: max(workEdit.ord) })
+    .select({ ord: workEdit.ord, by: workEdit.by, json: workEdit.recordJson })
     .from(workEdit)
     .where(eq(workEdit.subjectId, id))
+    .orderBy(desc(workEdit.ord))
+    .limit(1)
     .get();
+  if (record.kind === "apply" && record.press && last?.by === author) {
+    const previous = JSON.parse(last.json) as WorkEditRecord;
+    if (previous.kind === "apply" && previous.changes.length && previous.press === record.press)
+      record.continues = true;
+  }
   const ord = (last?.ord ?? -1) + 1;
   db.insert(workEdit)
     .values({
@@ -191,12 +192,41 @@ const fence = (stored: Stored, expected: number | undefined) =>
         `Work is at revision ${stored.revision}, not ${expected}; re-read it first`,
       );
 
-const changesBetween = (before: unknown, after: unknown): Change[] =>
-  changedPaths(before, after).map((path) => ({
-    path: [...path],
-    before: valueAt(before, path),
-    after: valueAt(after, path),
-  }));
+/** New maps are containers, never a claim on all future siblings. A stamped edit,
+ * finding or exclusion is indivisible, as are arrays and explicit nulls. */
+function changesBetween(
+  before: unknown,
+  after: unknown,
+  path: WorkPath = [],
+  created?: number,
+): Change[] {
+  const atomic =
+    path.at(-1) === "edit" ||
+    (path.length === 2 && (path[0] === "excluded" || path[0] === "findings"));
+  if (
+    !atomic &&
+    (isRecord(before) || before === undefined) &&
+    (isRecord(after) || after === undefined)
+  ) {
+    const left = before ?? {},
+      right = after ?? {};
+    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+    if (keys.size)
+      return [...keys]
+        .sort()
+        .flatMap((k) =>
+          changesBetween(
+            valueAt(left, [k]),
+            valueAt(right, [k]),
+            [...path, k],
+            created ?? (before === undefined ? path.length : undefined),
+          ),
+        );
+  }
+  return sameJson(before, after)
+    ? []
+    : [{ path: [...path], before, after, ...(created && { created }) }];
+}
 
 /**
  * Every put, or none: each is fenced, applied and checked before the first row is written, so one
@@ -209,6 +239,8 @@ export function putWorks(
   routes: Routes,
   now: number,
 ): Stored[] | Refused {
+  const author = workAuthor(caller);
+  if (!author) return refuse("work.author", "Work needs an identified writer", 403);
   if (new Set(puts.map(({ key }) => workAddress(key))).size !== puts.length)
     return refuse("work.invalid", "One publication names each Work once", 422);
   // A validated next revision of each Work, not yet written; no record when nothing changed.
@@ -218,19 +250,17 @@ export function putWorks(
     const stored = readWork(db, key, routes);
     const stale = fence(stored, update.expectedRevision);
     if (stale) return stale;
+    const prior = stored.id === null ? routes.defaults(key.route) : stored.doc;
     const doc =
       update.patches !== undefined
-        ? update.patches.reduce<unknown>(
-            (at, patch) => setAt(at, patch.path, patch.value),
-            stored.doc,
-          )
+        ? update.patches.reduce<unknown>((at, patch) => setAt(at, patch.path, patch.value), prior)
         : update.doc;
     // `null` is a vacant key's mark, never a Work document.
     if (doc === undefined || doc === null)
       return refuse("work.invalid", "A Work document must be a JSON value other than null", 422);
     const invalid = routes.check(key.route, doc);
     if (invalid) return invalid;
-    const changes = changesBetween(stored.doc, doc);
+    const changes = changesBetween(prior, doc);
     const unchanged = !changes.length && stored.id !== null;
     prepared.push({
       key,
@@ -240,7 +270,7 @@ export function putWorks(
         ? null
         : {
             kind: update.kind ?? "apply",
-            actor: workActor(caller),
+            actor: shellTimelineActor(caller),
             at: now,
             changes,
             ...(update.press !== undefined && { press: update.press }),
@@ -251,7 +281,7 @@ export function putWorks(
     });
   }
   return prepared.map(({ key, stored, doc, record }) =>
-    record ? commit(db, key, stored, doc, record, authorOf(caller), routes) : stored,
+    record ? commit(db, key, stored, doc, record, author.key, routes) : stored,
   );
 }
 
@@ -272,47 +302,44 @@ const rewrite = (db: CoreDb, edit: Row, record: WorkEditRecord) =>
 export function restoreWork(
   db: CoreDb,
   key: WorkKey,
-  options: { readonly expectedRevision?: number; readonly restoreOf?: number },
+  options: {
+    readonly expectedRevision?: number;
+    readonly restoreOf?: number;
+    readonly inverse?: readonly RouteStatePatch[];
+  },
   caller: Caller,
   routes: Routes,
   now: number,
+  receipts: readonly ActionReceipt[],
 ): Stored | Refused {
   const stored = readWork(db, key, routes);
   if (stored.id === null) return refuse("work.none", "There is no Work to undo", 404);
   const stale = fence(stored, options.expectedRevision);
   if (stale) return stale;
-  const author = authorOf(caller);
+  const author = workAuthor(caller);
+  if (!author) return refuse("work.author", "Work needs an identified writer", 403);
   const history = rows(db, stored.id);
-  const step =
-    options.restoreOf !== undefined
-      ? history.find((edit) => edit.revision === options.restoreOf)
-      : history.findLast(
-          (edit) => edit.record.kind === "apply" && !edit.record.undone && edit.author === author,
-        );
-  if (!step) return refuse("work.undo-none", "You have no step to undo in this Work");
-  if (step.record.consumedBy)
+  const part = projectWorks([{ key, ...stored, edits: history }], receipts, author.key);
+  const revision = options.restoreOf ?? part.undo?.plan?.revisions[0];
+  const step = history.find((e) => e.revision === revision && e.author === author.key);
+  if (step?.record.consumedBy)
     return refuse(
       "work.undo-consumed",
-      `Revit already applied this step (action ${step.record.consumedBy}); it cannot be undone here`,
+      `Revit already applied this step (action ${step.record.consumedBy})`,
     );
-  const published = history.some(
-    (edit) =>
-      edit.revision > step.revision &&
-      (edit.record.kind === "publish" || edit.record.kind === "retire") &&
-      edit.record.changes.some((c) => step.record.changes.some((s) => overlaps(c.path, s.path))),
-  );
+  const candidate = [part.undo, part.redo].find((c) => c?.plan?.revisions[0] === revision);
+  if (!step || !candidate) return refuse("work.undo-none", "This is not your next Timeline step");
+  if (candidate.refusal) return refuse("work.undo-moved", candidate.refusal);
   if (
-    published ||
-    step.record.changes.some((change) => !sameJson(valueAt(stored.doc, change.path), change.after))
+    options.inverse &&
+    !sameJson(
+      options.inverse,
+      step.record.changes.map(({ path, before }) => ({ path, value: before })),
+    )
   )
-    return refuse(
-      "work.undo-moved",
-      "Someone changed these values after your step; re-read and edit instead",
-    );
-  const doc = step.record.changes.reduce<unknown>(
-    (at, change) => setAt(at, change.path, change.before),
-    stored.doc,
-  );
+    return refuse("work.undo-moved", "This inverse does not match the recorded change");
+  const doc = restored(stored.doc, step);
+  if (doc == null) return refuse("work.undo-moved", "Work changed since this step");
   const invalid = routes.check(key.route, doc);
   if (invalid) return invalid;
   rewrite(db, step, { ...step.record, undone: true });
@@ -323,16 +350,12 @@ export function restoreWork(
     doc,
     {
       kind: "restore",
-      actor: workActor(caller),
+      actor: shellTimelineActor(caller),
       at: now,
       restores: step.revision,
-      changes: step.record.changes.map(({ path, before, after }) => ({
-        path,
-        before: after,
-        after: before,
-      })),
+      changes: changesBetween(stored.doc, doc),
     },
-    author,
+    author.key,
     routes,
   );
 }
@@ -385,12 +408,12 @@ export function retireWork(
     doc,
     {
       kind: "retire",
-      actor: workActor(caller),
+      actor: shellTimelineActor(caller),
       at: now,
       receipt: retirement.receiptId,
       changes: retired.map((path) => ({ path, before: valueAt(stored.doc, path) })),
     },
-    authorOf(caller),
+    workAuthor(caller)?.key ?? null,
     routes,
   );
   return { revision: next.revision, retired, fulfilled };

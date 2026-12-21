@@ -97,10 +97,7 @@ export const sourcedValueSchema = <T extends z.ZodType>(value: T) =>
     ])
     .refine(
       (v) =>
-        v.status !== "valid" ||
-        (v.source !== "Work" && v.source !== "run") ||
-        v.author === "human" ||
-        v.author === "pea",
+        v.status !== "valid" || (v.source !== "Work" && v.source !== "run") || v.author !== null,
       "valid Work/run values require a known caller",
     );
 export const authoredValueSchema = <T extends z.ZodType>(value: T) =>
@@ -134,7 +131,7 @@ export function resolveValue<T>(
       throw new Error("A stated value layer must cite a nonempty evidence ref");
     const accepted =
       valid(cell.value) &&
-      ((source !== "Work" && source !== "run") || cell.author === "human" || cell.author === "pea");
+      ((source !== "Work" && source !== "run") || authorSchema.safeParse(cell.author).success);
     const evidence = {
       units,
       source,

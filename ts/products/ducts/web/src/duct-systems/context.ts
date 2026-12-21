@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type {
+  Author,
   ExecutionTarget,
   Many,
   PicturePage,
@@ -36,7 +37,7 @@ export type DuctsWorkDoc = z.output<typeof product.work.schema>;
 
 /** A Work cell as `work.at` hands it (the app's `workCellAt`): what this screen reads of it. */
 export type CellHandle = {
-  readonly value: { readonly edit?: { readonly value?: unknown; readonly by?: "human" | "pea" } };
+  readonly value: { readonly edit?: { readonly value?: unknown; readonly by?: Author } };
   readonly refusal: string | null;
   stage(value: unknown, history?: { label?: string }): Promise<{ message: string } | null>;
   clear(history?: { label?: string }): Promise<{ message: string } | null>;

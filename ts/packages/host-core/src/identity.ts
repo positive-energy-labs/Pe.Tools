@@ -1,4 +1,11 @@
-import { humanViaSchema, type Caller } from "@pe/host-contracts/agent";
+import {
+  humanViaSchema,
+  pageKeySchema,
+  type Caller,
+  type Author,
+  type ShellTimelineActor,
+} from "@pe/host-contracts/agent";
+import { sha256Hex } from "./sha256.ts";
 import { z } from "zod";
 /**
  * Request identity projection and branded `Writer` minting (ADR 0072, P-021).
@@ -137,6 +144,8 @@ export const writer: (id: RequestIdentityValue) => Effect.Effect<Writer, Refused
   Effect.fn("identity.writer")(function* (id: RequestIdentityValue) {
     if (id.readOnly !== false)
       return yield* refused("auth.read-only", 403, "This session is read-only.");
+    if (id.caller.kind === "external-mcp" && !workAuthor(id.caller))
+      return yield* refused("device.unpaired", 403, "This session has no verified pairing.");
     yield* (yield* RunRegistry).assertRunAdmission(id.caller);
     // The brand's one mint: a frozen copy, so the checked fields cannot change after the check.
     return Object.freeze({ requestId: id.requestId, caller: id.caller, readOnly: false }) as Writer;
@@ -147,3 +156,24 @@ export const writerFromContext: Effect.Effect<Writer, Refused, RequestIdentity |
   Effect.gen(function* () {
     return yield* writer(yield* RequestIdentity);
   });
+
+const pairing = z.uuid();
+/** Durable undo identity only. Stop follows the initiating run, retries follow the original caller. */
+export function workAuthor(caller: ShellTimelineActor): { key: string; by: Author } | null {
+  const stamp = (by: Author, identity: unknown) => ({
+    by,
+    key: `work:${by}:${sha256Hex(JSON.stringify(identity))}`,
+  });
+  switch (caller.kind) {
+    case "human":
+      return stamp("human", [caller.via, caller.login ?? null, caller.device ?? null]);
+    case "pea":
+      return caller.thread ? stamp("pea", caller.thread) : null;
+    case "page":
+      return pageKeySchema.safeParse(caller.page).success ? stamp("page", caller.page) : null;
+    case "external-mcp":
+      return pairing.safeParse(caller.pairingId).success ? stamp("device", caller.pairingId) : null;
+    default:
+      return null;
+  }
+}
