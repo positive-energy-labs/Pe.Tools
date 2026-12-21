@@ -582,10 +582,10 @@ internal static class Rehearse {
     internal static T First<T>(Document doc, Func<T, bool>? where = null) where T : Element =>
         new FilteredElementCollector(doc).OfClass(typeof(T)).Cast<T>().First(where ?? (_ => true));
 
-    /// <summary>A one-port family (mechanical equipment or air terminal) whose round connector sits on the top face of a
+    /// <summary>A one-port family (mechanical equipment or air terminal) whose round connector sits on a horizontal face of a
     /// 1 ft box, with a preset flow. Returns the placed instance at <paramref name="at" /> (connector origin).</summary>
     internal static FamilyInstance FlowPort(UIApplication ui, Document doc, BuiltInCategory category, string name,
-        DuctSystemType system, FlowDirectionType direction, double cfm, XYZ at, double diameterIn = 8) {
+        DuctSystemType system, FlowDirectionType direction, double cfm, XYZ at, double diameterIn = 8, bool faceDown = false) {
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, category, name);
         Family loaded;
         try {
@@ -600,7 +600,7 @@ internal static class Rehearse {
                 var box = family.FamilyCreate.NewExtrusion(true, loops, plane, 1);
                 family.Regenerate();
                 var face = box.get_Geometry(new Options { ComputeReferences = true }).OfType<Solid>()
-                    .SelectMany(s => s.Faces.OfType<PlanarFace>()).Single(f => f.FaceNormal.Z > 0.99);
+                    .SelectMany(s => s.Faces.OfType<PlanarFace>()).Single(f => faceDown ? f.FaceNormal.Z < -0.99 : f.FaceNormal.Z > 0.99);
                 var port = ConnectorElement.CreateDuctConnector(family, system, ConnectorProfileType.Round, face.Reference);
                 Assert.That(port.get_Parameter(BuiltInParameter.CONNECTOR_DIAMETER).Set(diameterIn / 12), Is.True);
                 Assert.That(port.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_DIRECTION_PARAM).Set((int)direction), Is.True);

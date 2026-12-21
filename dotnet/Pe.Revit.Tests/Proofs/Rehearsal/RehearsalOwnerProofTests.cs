@@ -166,6 +166,91 @@ public sealed class RehearsalOwnerProofTests {
         }
     }
 
+    // A real, pending second edit tests a different proposition from a merely modifiable
+    // document. Only a failed group AND a surviving first commit can satisfy this test.
+    [Op("test.rehearsal.survivor", OpSubject.None, OpTouches.Geometry, Does = "Hold a pending edit after a disposable project commit.",
+        Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
+    private static RehearsalOutcome PendingEdit(NoRequest _, ProjectDocument project, TransactRead scope) {
+        var doc = project.Value;
+        if (_isolated is null || !ReferenceEquals(_isolated, doc))
+            throw new InvalidOperationException("The survivor proof requires its own disposable document.");
+        using var pending = new Transaction(doc, "Pending second level");
+        long committedId = 0;
+        string committedUid = "", pendingUid = "";
+        RehearsalOutcome outcome;
+        try {
+            outcome = RehearsalRunner.RunInPlace<bool>(doc, new("survivor", DuctHealer.ComputeRecipeSha(new([])), Scope: scope), ctx => {
+                (committedId, committedUid) = ctx.CommitStep("survivor level", () => {
+                    var level = Level.Create(doc, 42);
+                    return (level.Id.Value(), level.UniqueId);
+                });
+                if (pending.Start() != TransactionStatus.Started)
+                    throw new InvalidOperationException("Could not start the pending edit.");
+                pendingUid = Level.Create(doc, 84).UniqueId;
+                throw new InvalidOperationException(StepFailure);
+            }).Outcome;
+        } finally {
+            if (pending.IsValidObject && pending.GetStatus() == TransactionStatus.Started)
+                Assert.That(pending.RollBack(), Is.EqualTo(TransactionStatus.RolledBack));
+        }
+        Assert.That(pendingUid, Is.Not.Empty);
+        Assert.That(doc.GetElement(pendingUid), Is.Null);
+        Assert.That(doc.IsModifiable, Is.False);
+        Assert.That(outcome.CreatedElementIds, Is.EqualTo(new[] { committedId }));
+        Assert.That(outcome.CreatedUniqueIds, Is.EqualTo(new[] { committedUid }));
+        return outcome;
+    }
+
+    [Test]
+    public void Failed_group_rollback_with_pending_edit_reports_surviving_level_and_recipe_error(UIApplication ui) {
+        var doc = DuctWriteGuardProofTests.Project(ui.Application);
+        try {
+            Assert.That(ui.ActiveUIDocument?.Document.Equals(doc), Is.Not.True);
+            Assert.That(doc.PathName, Is.Empty);
+            Assert.That(doc.IsModified, Is.False);
+            _isolated = doc;
+            var run = Run(doc, "test.rehearsal.survivor", new NoRequest());
+            Assert.That(run.Error, Is.Null, run.Error?.ToString());
+            var reply = SdkOperationReply.FromRun(run);
+            var outcome = (RehearsalOutcome)run.Response!;
+            var id = outcome.CreatedElementIds.Single();
+            var uid = outcome.CreatedUniqueIds.Single();
+            var byId = doc.GetElement(id.ToElementId()) as Level;
+            var byUid = doc.GetElement(uid) as Level;
+            Assert.Multiple(() => {
+                Assert.That(outcome.State, Is.EqualTo(RehearsalState.Incident));
+                Assert.That(outcome.Restoration.Opened, Is.True);
+                Assert.That(outcome.Restoration.RollbackSucceeded, Is.False, outcome.Reason);
+                Assert.That(outcome.Restoration.Confirmed, Is.False);
+                Assert.That(outcome.Restoration.Residue.Select(r => r.Kind), Does.Contain("rollback-failed"));
+                Assert.That(outcome.Restoration.Residue.Any(r =>
+                    r.Kind == "still-present" && r.ElementId == id && r.UniqueId == uid), Is.True);
+                Assert.That(byId?.UniqueId, Is.EqualTo(uid));
+                Assert.That(byUid?.Id.Value(), Is.EqualTo(id));
+                Assert.That(doc.IsModified, Is.True);
+            });
+            var rollback = outcome.Restoration.Residue.Single(r => r.Kind == "rollback-failed");
+            Assert.That(outcome.Reason, Does.Contain(StepFailure).And.Contain(rollback.Detail));
+            Assert.That(run.Touched, Is.TypeOf<Touched.Wrote>());
+            Assert.That(((Touched.Wrote)run.Touched).Transactions.Single(), Does.EndWith("survivor level"));
+            Assert.That((string?)JObject.Parse(reply.TouchedJson!)["kind"], Is.EqualTo("wrote"));
+            Assert.That(reply.Verdict, Is.EqualTo(BridgeWire.Verdicts.Ok));
+            var wire = JObject.Parse(reply.ResultJson!);
+            Assert.That((string?)wire["state"], Is.EqualTo("incident"));
+            Assert.That((string?)wire["reason"], Is.EqualTo(outcome.Reason));
+            Assert.That((bool?)wire["restoration"]!["rollbackSucceeded"], Is.False);
+            Assert.That((bool?)wire["restoration"]!["confirmed"], Is.False);
+            Assert.That(wire["createdElementIds"]!.Values<long>(), Does.Contain(id));
+            Assert.That(wire["createdUniqueIds"]!.Values<string>(), Does.Contain(uid));
+            Assert.That(wire["restoration"]!["residue"]!.Any(r =>
+                (string?)r["kind"] == "still-present" && (long?)r["elementId"] == id &&
+                (string?)r["uniqueId"] == uid), Is.True);
+        } finally {
+            _isolated = null;
+            Assert.That(doc.Close(false), Is.True);
+        }
+    }
+
     private static RehearsalOutcome RehearseRecipe(Document doc, RehearsalRunRequest request) {
         var call = Run(doc, "rehearsal.native-run", request, "rehearsal.run");
         Assert.That(call.Error, Is.Null);
@@ -209,6 +294,85 @@ public sealed class RehearsalOwnerProofTests {
         } finally {
             SpaceStaging.RootOverride = previous;
             _ = doc.Close(false);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Test]
+    public void Flowing_supply_rehearsal_reads_native_sections_at_fan_commit_and_restores(UIApplication ui) {
+        const double cfm = 444;
+        var root = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("rehearsal-sections");
+        var previous = SpaceStaging.RootOverride;
+        SpaceStaging.RootOverride = root;
+        try {
+            using var f = new PlacementFixture(ui, root);
+            var doc = f.Doc;
+            Assert.That(ui.ActiveUIDocument?.Document.Equals(doc), Is.Not.True);
+            var (unit, duct) = DuctWriteGuardProofTests.Build(ui, doc);
+            var end = Rehearse.Hvac(duct).Single(c => !c.IsConnected);
+            var terminal = Rehearse.FlowPort(ui, doc, BuiltInCategory.OST_DuctTerminal, "FlowingSupply",
+                DuctSystemType.SupplyAir, FlowDirectionType.In, cfm, end.Origin, end.Radius * 24, faceDown: true);
+            f.Edit(() => {
+                Rehearse.Hvac(duct).Single(c => !c.IsConnected).ConnectTo(Rehearse.Hvac(terminal).Single());
+                doc.Regenerate();
+                var type = (MechanicalSystemType)doc.GetElement(duct.MEPSystem!.GetTypeId());
+                type.CalculationLevel = SystemCalculationLevel.All;
+            });
+            doc.SaveAs(Path.Combine(root, "supply.rvt"));
+            var id = duct.MEPSystem!.Id;
+            var ductId = duct.Id.Value();
+            var unitId = unit.Id.Value();
+            MechanicalSystem Supply() => (MechanicalSystem)doc.GetElement(id);
+            void CheckSupply() {
+                Assert.That(Supply().BaseEquipment, Is.Null);
+                var inlet = Rehearse.Hvac(terminal).Single();
+                Assert.That(inlet.MEPSystem?.Id, Is.EqualTo(id));
+                Assert.That(Peers(inlet).Single().Owner.Id.Value(), Is.EqualTo(ductId));
+                Assert.That(doc.IsModified, Is.False);
+            }
+            CheckSupply();
+
+            // Index enumeration is independent of the recipe's sparse section-number lookup.
+            var commits = new List<DuctSection[]>();
+            Exception? readError = null;
+            void Changed(object? sender, DocumentChangedEventArgs e) {
+                try {
+                    if (e.Operation != UndoOperation.TransactionCommitted || !doc.Equals(e.GetDocument())) return;
+                    var system = Supply();
+                    if (system.BaseEquipment?.Id.Value() != unitId) return;
+                    commits.Add(Enumerable.Range(0, system.SectionsCount).Select(i => {
+                        var section = system.GetSectionByIndex(i);
+                        return new DuctSection(section.Number,
+                            UnitUtils.ConvertFromInternalUnits(section.Flow, UnitTypeId.CubicFeetPerMinute),
+                            null, section.GetElementIds().Select(element => element.Value()).ToArray());
+                    }).ToArray());
+                } catch (Exception ex) { readError = ex; }
+            }
+            RehearsalOutcome outcome;
+            ui.Application.DocumentChanged += Changed;
+            try {
+                outcome = RehearseRecipe(doc, new(RehearsalRecipeKind.DuctAssignFan,
+                    DuctAssignFan: new(id.Value(), unitId),
+                    RegionCapture: new(ElementIds: [ductId], FocusOnly: true, ContextRepresentation: SceneContextRepresentation.None)));
+            } finally {
+                ui.Application.DocumentChanged -= Changed;
+            }
+            CheckSupply();
+            Assert.That(readError, Is.Null);
+            Assert.That(outcome.DuctAssignFan?.Outcome, Is.EqualTo("planned"), outcome.DuctAssignFan?.Reason);
+            var reading = outcome.Systems.Single(s => s.Id == id.Value());
+            Assert.That(reading.BaseEquipmentId, Is.EqualTo(unitId));
+            var native = commits.Single();
+            Assert.That(native, Is.Not.Empty, "No native section at the supply fan commit.");
+            Assert.That(native.Single(s => s.ElementIds.Contains(ductId)).FlowCfm, Is.EqualTo(cfm).Within(0.1));
+            Assert.That(reading.Sections.Select(s => s.Number), Is.EquivalentTo(native.Select(s => s.Number)));
+            foreach (var section in native) {
+                var captured = reading.Sections.Single(s => s.Number == section.Number);
+                Assert.That(captured.ElementIds, Is.EquivalentTo(section.ElementIds));
+                Assert.That(captured.FlowCfm, Is.EqualTo(section.FlowCfm).Within(0.051));
+            }
+        } finally {
+            SpaceStaging.RootOverride = previous;
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
