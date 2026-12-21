@@ -1,31 +1,23 @@
 # build
 
-## Scope
-
-Owns the repo-level pack and publish automation.
-
-## Purpose
-
-`./build` is the CI-aligned packaging and release surface for this repo. Use plain terminal `dotnet build` for ordinary compile verification; use `./build` for `pack` and `publish`. Do not turn `./build` into a replacement for normal `dotnet build`.
+Use `dotnet build` for compile verification. This package owns `pack`, which produces
+the Revit bundle and one per-user MSI.
 
 ## Critical Entry Points
 
-- `Program.cs` - command/option registration for pack and publish flows.
+- `Program.cs` - command/option registration for `pack`.
 - `Modules/ResolveBuildMatrixModule.cs` - packaging configuration resolution from SDK-facing repo props.
 - `Modules/ResolveBuildLayoutModule.cs` - resolves the build-side `ProductLayoutAuthority`.
 - `BuildArtifactLayout.cs` - repo-local `.artifacts` topology: build, publish, staging, package, installer, and tools roots.
 - `ProductLayoutAuthority.cs` - repo/artifact path authority: repo root, artifact layout, and SDK installer payload/receipt paths. Installed-layout facts come from `product.payloads.json`, read directly where needed.
 - `Modules/CreateBundleModule.cs` - publishes the Revit matrix once for both desktop and installer packaging.
-- `Modules/CreateInstallerModule.cs` - remaining package outputs.
+- `Modules/CreateInstallerModule.cs` - stages product payloads and delegates MSI composition to the SDK.
 - `Modules/ValidateSolutionParityModule.cs` - `.slnx` parity validation without treating `.slnx` as build truth.
 
 ## Validation
 
-See `../BUILD.md` for the complete build/runtime decision table. This executable is for packaging and release, not ordinary compile proof and not dev-session runtime freshness.
-
-- Build packages: `dotnet run -c Release -- pack`
-- Publish release artifacts from existing packages: `dotnet run -c Release -- publish`
-- Run the full release path in one shot: `dotnet run -c Release -- pack publish`
+From the repo root, `dotnet run --project build -c Release -- pack` builds both artifacts.
+See [build guidance](../docs/BUILD.md) for runtime verification.
 
 ## Living Memory
 
@@ -36,9 +28,8 @@ See `../BUILD.md` for the complete build/runtime decision table. This executable
 - `product.payloads.json` owns the installed layout; `Pe.Shared.Product` owns product identity and product-owned local/user paths; `ProductLayoutAuthority` owns repo/artifact topology.
 - `BuildArtifactLayout` owns `.artifacts/...` path math. Do not recreate `.artifacts`, `packages`, `publish`, `staging`, or installer output roots in modules.
 - `CreateBundleModule` builds the product-specific Revit source once; `CreateInstallerModule` builds
-  Host and Pea, then consumes that Revit output. The checked
-  `product.payloads.json` goes unchanged to SDK `pe-revit install package` and `pe-revit msi`; do not
-  restore product-owned manifest rewriting or zip composition.
+  Host and Pea, then consumes that Revit output. Pass the checked `product.payloads.json`
+  unchanged to `pe-revit msi`. Bind the installer receipt to the final MSI bytes after signing.
 - `./build` owns the isolated build mode and writes to `.artifacts/...` through `ProductLayoutAuthority` / `BuildArtifactLayout`.
 - The default Revit target remains `Debug.R25`.
 - `--configuration <BuildType>` narrows ordinary desktop packaging to one selected

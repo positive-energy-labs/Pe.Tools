@@ -21,7 +21,7 @@ namespace Build.Modules;
 
 /// <summary>
 ///     Build the product-specific Host and Pea sources, consume the Revit payload from
-///     CreateBundleModule, then delegate both installer transports to the SDK.
+///     CreateBundleModule, then delegate MSI composition to the SDK.
 /// </summary>
 [DependsOn<ResolveVersioningModule>]
 [DependsOn<ResolveBuildMatrixModule>]
@@ -98,18 +98,6 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
                 System.IO.File.Delete(existingInstallerPath);
         }
 
-        var installPackagePath = layout.GetInstallPackagePath(versioning.Version);
-        var installPackageTask = context.Shell.Command.ExecuteCommandLineTool(
-            new GenericCommandLineToolOptions("dotnet") {
-                Arguments = [
-                    "tool", "run", "pe-revit", "--", "install", "package",
-                    "--manifest", sourceManifestPath, "--output", installPackagePath
-                ]
-            },
-            new CommandExecutionOptions { WorkingDirectory = rootDirectory.Path },
-            cancellationToken
-        );
-
         context.Logger.LogInformation(
             "Running SDK MSI helper. Manifest={Manifest}; output={Output}",
             sourceManifestPath,
@@ -127,7 +115,7 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         if (versioning.IsPrerelease)
             msiArguments.Add("--allow-prerelease-msi");
 
-        var msiTask = context.Shell.Command.ExecuteCommandLineTool(
+        await context.Shell.Command.ExecuteCommandLineTool(
             new GenericCommandLineToolOptions("dotnet") {
                 Arguments = [.. msiArguments]
             },
@@ -136,22 +124,15 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             },
             cancellationToken
         );
-        await Task.WhenAll(installPackageTask, msiTask);
-        context.Summary.KeyValue("Artifacts", "Install package", installPackagePath);
 
-        context.Logger.LogInformation("SDK MSI helper finished. Scanning output directory.");
-        var outputFiles = Directory.EnumerateFiles(sdkInstallerOutputRoot, "*.msi", SearchOption.TopDirectoryOnly)
-            .Where(path => Path.GetFileName(path).Contains(versioning.Version, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-        outputFiles.ShouldNotBeEmpty("SDK MSI helper did not create an installer");
-
-        foreach (var outputFile in outputFiles) {
-            signing.SignAndVerifyFile(outputFile);
-            RefreshInstallerReceiptHash(layout.GetInstallerReceiptPath(versioning.Version), outputFile);
-            var packagePath = Path.Combine(layout.Artifacts.InstallerPackagesRoot, Path.GetFileName(outputFile));
-            System.IO.File.Copy(outputFile, packagePath, true);
-            context.Summary.KeyValue("Artifacts", "Installer", new File(packagePath).Path);
-        }
+        var outputFile = Directory.GetFiles(sdkInstallerOutputRoot, "*.msi")
+            .ShouldHaveSingleItem("SDK MSI helper must produce exactly one installer");
+        Path.GetFileName(outputFile).ShouldEndWith($"-{versioning.Version}.msi");
+        signing.SignAndVerifyFile(outputFile);
+        RefreshInstallerReceiptHash(layout.GetInstallerReceiptPath(versioning.Version), outputFile);
+        var packagePath = Path.Combine(layout.Artifacts.InstallerPackagesRoot, Path.GetFileName(outputFile));
+        System.IO.File.Copy(outputFile, packagePath, true);
+        context.Summary.KeyValue("Artifacts", "Installer", new File(packagePath).Path);
     }
 
     private static async Task PublishAppAsync(
