@@ -6,8 +6,8 @@
  * action; the SDK resolves the Revit from the selection (pid for an icon-started Revit, id
  * otherwise). Nothing is edit first (ADR 0016).
  *
- * Stop always passes `--unsaved keep` for a lay user; discard is offered only for a checkout
- * session (host ledger 2026-10-09 ruling 9). hr restarts and discards, so it arms first too.
+ * Stop and hr both arm first and offer explicit keep (`--unsaved keep`) and discard
+ * (`--unsaved discard`) inside their popovers, with no implicit discard.
  */
 import { useState, type ReactNode } from "react";
 import {
@@ -102,7 +102,7 @@ function Arm(p: {
 type Command = "restart" | "stop";
 
 /** Validate the exact incarnation and policy before binding a kernel lifecycle verb. */
-function lifecycleRequest(command: Command, session: MachineSession, unsaved?: "keep" | "discard") {
+function lifecycleRequest(command: Command, session: MachineSession, unsaved: "keep" | "discard") {
   const refusal = executionRefusal(session.row);
   if (refusal) throw Error(refusal);
   const key = `instances.${command}` as const;
@@ -110,7 +110,8 @@ function lifecycleRequest(command: Command, session: MachineSession, unsaved?: "
   if (!process) throw Error("This Revit has no process yet; wait until it is launched.");
   const input = instancesActions[key].input.parse({
     session: { selection: selectionOf(session.row), process: nativeProcessSchema.parse(process) },
-    ...(command === "stop" ? { force: phaseOf(session.row) === "unresponsive", unsaved } : {}),
+    unsaved,
+    ...(command === "stop" ? { force: phaseOf(session.row) === "unresponsive" } : {}),
   });
   return { key, input };
 }
@@ -131,12 +132,11 @@ export function useLifecycle({
   const [outcome, setOutcome] = useState<{ kind: Outcome["kind"]; detail: string } | null>(null);
   const row = session.row;
   const phase = phaseOf(row);
-  const checkout = row.shape.payload === "checkout";
   const blocked = refusal ?? executionRefusal(row);
   const unsaved = unsavedOf(session);
   const owner = useOpenOwner();
   const busy = owner.busy() !== null;
-  const run = async (command: Command, policy?: "keep" | "discard") => {
+  const run = async (command: Command, policy: "keep" | "discard") => {
     try {
       const { input } = lifecycleRequest(command, session, policy);
       const result = outcomeOf(
@@ -166,15 +166,18 @@ export function useLifecycle({
         <Arm
           open={hrOpen}
           onOpenChange={setHrOpen}
-          {...{ label: "hr", refusal: blocked, busy, target, commit: "restart" }}
-          hint="Restart this Revit window and reopen its documents. Unsaved edits are discarded."
-          says={
-            <span data-tone="caution">
-              {said} hr restarts this Revit and reopens its documents; unsaved edits are discarded.
-            </span>
-          }
-          onCommit={() => run("restart")}
-        />
+          {...{ label: "hr", refusal: blocked, busy, target, commit: "restart, save first" }}
+          hint={`pe-revit session hr ${selector} --restart`}
+          says={`${said} Restart reopens saved documents. Save first saves before restarting and refuses unsaveable documents; discard drops unsaved edits.`}
+          onCommit={() => run("restart", "keep")}
+        >
+          <Button
+            label="restart, discard edits"
+            hint={`pe-revit session hr ${selector} --restart --unsaved discard`}
+            {...{ refusal: blocked, busy }}
+            onPress={() => run("restart", "discard")}
+          />
+        </Arm>
       ) : null}
       <Arm
         open={stopOpen}
@@ -187,14 +190,12 @@ export function useLifecycle({
         }`}
         onCommit={() => run("stop", "keep")}
       >
-        {checkout ? (
-          <Button
-            label="stop, discard edits"
-            hint={`pe-revit session stop ${selector} --unsaved discard; offered only for a checkout session`}
-            {...{ refusal: blocked, busy }}
-            onPress={() => run("stop", "discard")}
-          />
-        ) : null}
+        <Button
+          label="stop, discard edits"
+          hint={`pe-revit session stop ${selector} --unsaved discard`}
+          {...{ refusal: blocked, busy }}
+          onPress={() => run("stop", "discard")}
+        />
       </Arm>
     </>
   );

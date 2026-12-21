@@ -24,8 +24,9 @@ import {
  *    --action-id` even after document reopen (new opening fence), refuses cross-caller recovery,
  *    and enforces detached/unacknowledged resend semantics (`ADMISSION_RESEND_HEADER`).
  * 6. Trap 7: Documentless calls never auto-pick active document, SDK session selector resolves,
- *    and held project-document acts (`synchronize` + `discard`) refuse `action.held` before any
- *    SQLite `command` / `op_attempt` row allocation or native dispatch.
+ *    and admitted Pea lifecycle acts (`instances.save` central/self, `instances.close`,
+ *    `instances.stop`, `instances.reset`, `instances.restart`) reach SDK dispatch with exact
+ *    target/arguments, persisted SQLite rows, and zero extra guard-only `doc list` spawns.
  */
 import { NodeHttpServer } from "@effect/platform-node";
 import {
@@ -1121,11 +1122,13 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     }
   });
 
-  test("Trap 7 & B1-06: no active-document fallback, SDK session selector resolves, and real production instances.save + instances.close refuse action.held before SQLite row allocation or SDK/native dispatch", async () => {
+  test("Trap 7 & B1-06: no active-document fallback, SDK session selector resolves, and real production Pea instances.save/close/stop/reset/restart dispatch to SDK with exact target/args and no extra doc list", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const processStartUtc = new Date(1_700_000_000_000).toISOString();
     const peaBearer = "b1-06-pea-held-token";
     let sdkMutationLog = "";
+    let docListLog = "";
+    let receiptPath = "";
     const host = await bootHost({
       exchange: defaultScriptExchange(dispatched),
       mcpSessions: new Map<string, T3McpSession>([
@@ -1145,14 +1148,20 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         mkdirSync(fakeBin, { recursive: true });
         sdkMutationLog = join(isolatedRoot, "sdk-mutations.log");
         writeFileSync(sdkMutationLog, "");
+        docListLog = join(isolatedRoot, "sdk-doc-list.log");
+        writeFileSync(docListLog, "");
+        receiptPath = join(isolatedRoot, "receipt.json");
         const fakeDotnet = join(fakeBin, "dotnet");
         writeFileSync(
           fakeDotnet,
           `#!${process.execPath}
 const fs = require("node:fs");
-const args = process.argv.slice(2).join(" ");
+const argv = process.argv.slice(2);
+const args = argv.join(" ");
 const pid = ${process.pid};
 const startUtc = ${JSON.stringify(processStartUtc)};
+const reqIdx = argv.indexOf("--request-id");
+const requestId = reqIdx >= 0 ? argv[reqIdx + 1] : null;
 const env = (result) => ({
   binary: { assembly: null, hostExecutable: null, informationalVersion: "0.1.0-beta.242", origin: "checkout", sha256: null },
   command: { commandManifest: null, commandRoot: process.cwd(), commandRule: "checkout", cwd: process.cwd() },
@@ -1204,6 +1213,7 @@ const docInfo = {
   window: null
 };
 if (args.includes("doc list")) {
+  fs.appendFileSync(${JSON.stringify(docListLog)}, JSON.stringify(argv) + "\\n");
   process.stdout.write(JSON.stringify(env({
     state: "ok",
     documents: [docInfo]
@@ -1243,7 +1253,7 @@ if (args.includes("session list")) {
         generationId: "gen-1",
         generationRoot: process.cwd(),
         overridePath: null,
-        receiptPath: ${JSON.stringify(join(isolatedRoot, "receipt.json"))}
+        receiptPath: ${JSON.stringify(receiptPath)}
       }
     }],
     processReadErrors: [],
@@ -1251,7 +1261,17 @@ if (args.includes("session list")) {
   })));
   process.exit(0);
 }
-fs.appendFileSync(${JSON.stringify(sdkMutationLog)}, args + "\\n");
+if (
+  args.includes("doc save") ||
+  args.includes("doc close") ||
+  args.includes("session stop") ||
+  args.includes("session reset") ||
+  args.includes("session hr")
+) {
+  fs.appendFileSync(${JSON.stringify(sdkMutationLog)}, JSON.stringify(argv) + "\\n");
+  process.stdout.write(JSON.stringify(env({ state: "ok", requestId })));
+  process.exit(0);
+}
 process.exit(1);
 `,
         );
@@ -1306,16 +1326,29 @@ process.exit(1);
       expect(sdkRes.status, sdkRes.text).toBe(200);
       expect((JSON.parse(sdkRes.text) as CapabilityActOutcome).kind).toBe("executed");
 
-      // 3. Real production instances.save (central synchronize + self overwrite) and
-      //    instances.close (dirty discard) via POST /pe/mcp pe_do -> POST /pe/do ->
-      //    command-registry -> instances-actions -> ActionJournal refuse `action.held`
-      //    before SQLite command/op_attempt row allocation and with 0 SDK/native dispatches!
+      // 3. Real production Pea lifecycle acts via POST /pe/mcp pe_do -> POST /pe/do ->
+      //    command-registry -> instances-actions -> ActionJournal now reach SDK dispatch
+      //    with exact target/arguments, persisted SQLite rows, and zero extra doc list spawns!
       const dbRead = new DatabaseSync(host.dbPath, { readOnly: true });
       const countRows = () => ({
         cmds: (dbRead.prepare("SELECT COUNT(*) AS n FROM command").get() as { n: number }).n,
         attempts: (dbRead.prepare("SELECT COUNT(*) AS n FROM op_attempt").get() as { n: number }).n,
       });
       const beforeCounts = countRows();
+      writeFileSync(docListLog, "");
+      const readSdkCalls = () =>
+        readFileSync(sdkMutationLog, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as string[]);
+      const readSelectionDocListCalls = () =>
+        readFileSync(docListLog, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as string[])
+          .filter((argv) => argv.includes("--id") && argv.includes(SDK_SESSION_ID)).length;
       try {
         const mcp = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearer}` });
         const sessionPayload = {
@@ -1324,36 +1357,200 @@ process.exit(1);
         };
         const docPayload = { key: DOC_KEY, fence: host.currentFence() };
 
-        const cases = [
+        // Reject missing or invalid `unsaved` on `instances.restart` BEFORE SQLite allocation or SDK dispatch!
+        for (const bad of [
+          { label: "instances.restart missing unsaved", input: { session: sessionPayload } },
+          {
+            label: "instances.restart invalid unsaved",
+            input: { session: sessionPayload, unsaved: "drop" },
+          },
+        ]) {
+          const badRes = await mcp.callTool("pe_do", {
+            key: "op:instances.restart",
+            target: { id: SDK_SESSION_ID },
+            input: bad.input,
+          });
+          expect(badRes.isError, `${bad.label}: ${badRes.text}`).toBe(true);
+        }
+        expect(countRows()).toEqual(beforeCounts);
+        expect(readSdkCalls()).toHaveLength(0);
+        expect(readSelectionDocListCalls()).toBe(0);
+
+        const cases: ReadonlyArray<{
+          label: string;
+          args: Record<string, unknown>;
+          expectArgv: readonly string[];
+          expectUnsaved?: "keep" | "discard";
+          forbidArgv?: readonly string[];
+          expectedDocListTotal: number;
+        }> = [
           {
             label: "instances.save central (synchronize)",
-            key: "op:instances.save",
-            input: { session: sessionPayload, document: docPayload, to: { kind: "central" } },
+            args: {
+              key: "op:instances.save",
+              documentKey: DOC_KEY,
+              input: {
+                session: sessionPayload,
+                document: docPayload,
+                to: { kind: "central", comment: "pea sync" },
+              },
+            },
+            expectArgv: [
+              "doc",
+              "save",
+              "--id",
+              SDK_SESSION_ID,
+              "--doc",
+              "open-b1-1",
+              "--central",
+              "--comment",
+              "pea sync",
+              "--expect-session",
+              receiptPath,
+            ],
+            expectedDocListTotal: 1,
           },
           {
-            label: "instances.save self (overwrite/discard)",
-            key: "op:instances.save",
-            input: { session: sessionPayload, document: docPayload, to: { kind: "self" } },
+            label: "instances.save self (overwrite)",
+            args: {
+              key: "op:instances.save",
+              documentKey: DOC_KEY,
+              input: { session: sessionPayload, document: docPayload, to: { kind: "self" } },
+            },
+            expectArgv: [
+              "doc",
+              "save",
+              "--id",
+              SDK_SESSION_ID,
+              "--doc",
+              "open-b1-1",
+              "--expect-session",
+              receiptPath,
+            ],
+            forbidArgv: ["--central", "--out"],
+            expectedDocListTotal: 2,
           },
           {
             label: "instances.close unsaved discard",
-            key: "op:instances.close",
-            input: { session: sessionPayload, document: docPayload, unsaved: "discard" },
+            args: {
+              key: "op:instances.close",
+              documentKey: DOC_KEY,
+              input: { session: sessionPayload, document: docPayload, unsaved: "discard" },
+            },
+            expectArgv: [
+              "doc",
+              "close",
+              "--id",
+              SDK_SESSION_ID,
+              "--doc",
+              "open-b1-1",
+              "--expect-session",
+              receiptPath,
+            ],
+            expectUnsaved: "discard",
+            expectedDocListTotal: 3,
           },
-        ] as const;
+          {
+            label: "instances.stop unsaved discard",
+            args: {
+              key: "op:instances.stop",
+              target: { id: SDK_SESSION_ID },
+              input: { session: sessionPayload, unsaved: "discard", force: false },
+            },
+            expectArgv: [
+              "session",
+              "stop",
+              "--id",
+              SDK_SESSION_ID,
+              "--expect-session",
+              receiptPath,
+            ],
+            expectUnsaved: "discard",
+            expectedDocListTotal: 3,
+          },
+          {
+            label: "instances.reset unsaved discard",
+            args: {
+              key: "op:instances.reset",
+              target: { id: SDK_SESSION_ID },
+              input: { session: sessionPayload, unsaved: "discard", restart: false },
+            },
+            expectArgv: [
+              "session",
+              "reset",
+              "--id",
+              SDK_SESSION_ID,
+              "--expect-session",
+              receiptPath,
+            ],
+            expectUnsaved: "discard",
+            expectedDocListTotal: 3,
+          },
+          {
+            label: "instances.restart unsaved keep",
+            args: {
+              key: "op:instances.restart",
+              target: { id: SDK_SESSION_ID },
+              input: { session: sessionPayload, unsaved: "keep" },
+            },
+            expectArgv: [
+              "session",
+              "hr",
+              "--id",
+              SDK_SESSION_ID,
+              "--restart",
+              "--expect-session",
+              receiptPath,
+            ],
+            expectUnsaved: "keep",
+            expectedDocListTotal: 3,
+          },
+          {
+            label: "instances.restart unsaved discard",
+            args: {
+              key: "op:instances.restart",
+              target: { id: SDK_SESSION_ID },
+              input: { session: sessionPayload, unsaved: "discard" },
+            },
+            expectArgv: [
+              "session",
+              "hr",
+              "--id",
+              SDK_SESSION_ID,
+              "--restart",
+              "--expect-session",
+              receiptPath,
+            ],
+            expectUnsaved: "discard",
+            expectedDocListTotal: 3,
+          },
+        ];
 
-        for (const c of cases) {
-          const res = await mcp.callTool("pe_do", {
-            key: c.key,
-            documentKey: DOC_KEY,
-            input: c.input,
-          });
-          expect(res.isError, `${c.label}: ${res.text}`).toBe(true);
-          const refusal = (res.parsed as { refusal?: { code?: string; reason?: string } }).refusal;
-          expect(refusal?.code, `${c.label}: ${res.text}`).toBe("action.held");
+        for (const [idx, c] of cases.entries()) {
+          const res = await mcp.callTool("pe_do", c.args);
+          expect(res.isError, `${c.label}: ${res.text}`).toBeFalsy();
+          expect(
+            (res.parsed as { refusal?: unknown }).refusal,
+            `${c.label}: ${res.text}`,
+          ).toBeUndefined();
+          const calls = readSdkCalls();
+          expect(calls, c.label).toHaveLength(idx + 1);
+          expect(calls[idx], c.label).toEqual(expect.arrayContaining([...c.expectArgv]));
+          if (c.expectUnsaved) {
+            const flagPositions = calls[idx]!.flatMap((token, i) =>
+              token === "--unsaved" ? [i] : [],
+            );
+            expect(flagPositions, c.label).toHaveLength(1);
+            expect(calls[idx]![flagPositions[0]! + 1], c.label).toBe(c.expectUnsaved);
+          }
+          for (const forbidden of c.forbidArgv ?? []) {
+            expect(calls[idx], c.label).not.toContain(forbidden);
+          }
+          expect(readSelectionDocListCalls(), c.label).toBe(c.expectedDocListTotal);
         }
-        expect(countRows()).toEqual(beforeCounts);
-        expect(readFileSync(sdkMutationLog, "utf8")).toBe("");
+        const afterCounts = countRows();
+        expect(afterCounts.cmds).toBe(beforeCounts.cmds + cases.length);
+        expect(afterCounts.attempts).toBe(beforeCounts.attempts + cases.length);
         expect(dispatched.filter((d) => d.key !== "project.home.get")).toHaveLength(0);
       } finally {
         dbRead.close();

@@ -1095,7 +1095,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     }
   });
 
-  test("W2-2B-INSTANCES-DISCARD-CENSUS: bindControl calls listDocuments once per close and fails closed when the named opening is absent", async () => {
+  test("W2-2B-INSTANCES-DISCARD-CENSUS: admitted lifecycle verbs dispatch to SDK with exact target/args, zero extra doc list spawns, and fail closed when the named opening is absent", async () => {
     const dir = makeIsolatedTempDir(join(tmpdir(), "pe-inst-census-2b-"));
     cleanup.push(dir);
     const scope = Scope.makeUnsafe();
@@ -1103,6 +1103,8 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     mkdirSync(fakeBin, { recursive: true });
     const countLog = join(dir, "doc-list-calls.log");
     writeFileSync(countLog, "");
+    const dispatchLog = join(dir, "sdk-dispatch.log");
+    writeFileSync(dispatchLog, "");
     const modeFile = join(dir, "mode.txt");
     writeFileSync(modeFile, "present");
     const procStart = "2026-12-13T10:00:00.000Z";
@@ -1112,10 +1114,13 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       fakeDotnet,
       `#!/usr/bin/env node
 const fs = require("node:fs");
-const args = process.argv.slice(2).join(" ");
+const argv = process.argv.slice(2);
+const args = argv.join(" ");
 const mode = fs.readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
 const pid = ${process.pid};
 const startUtc = ${JSON.stringify(procStart)};
+const reqIdx = argv.indexOf("--request-id");
+const requestId = reqIdx >= 0 ? argv[reqIdx + 1] : null;
 const env = (result) => ({
   binary: { assembly: null, hostExecutable: null, informationalVersion: "0.1.0-beta.242", origin: "checkout", sha256: null },
   command: { commandManifest: null, commandRoot: process.cwd(), commandRule: "checkout", cwd: process.cwd() },
@@ -1159,6 +1164,16 @@ if (args.includes("session list")) {
 if (args.includes("doc list")) {
   fs.appendFileSync(${JSON.stringify(countLog)}, "call\\n");
   process.stdout.write(JSON.stringify(env({ state: "ok", documents: mode === "present" ? [docInfo] : [] })));
+  process.exit(0);
+}
+if (
+  args.includes("doc close") ||
+  args.includes("session stop") ||
+  args.includes("session reset") ||
+  args.includes("session hr")
+) {
+  fs.appendFileSync(${JSON.stringify(dispatchLog)}, JSON.stringify(argv) + "\\n");
+  process.stdout.write(JSON.stringify(env({ state: "ok", requestId })));
   process.exit(0);
 }
 process.exit(1);
@@ -1281,31 +1296,161 @@ process.exit(1);
         writer(peaIdentity).pipe(Effect.provideService(RunRegistry, runRegistry)),
       );
       const inst = instancesExecutors({ config });
+      const sessionPayload = {
+        selection: { id: "sdk-census" },
+        process: { pid: process.pid, processStartUtc: procStart, executable: "Revit.exe" },
+      };
       const closeInput = {
-        session: {
-          selection: { id: "sdk-census" },
-          process: { pid: process.pid, processStartUtc: procStart, executable: "Revit.exe" },
-        },
+        session: sessionPayload,
         document: DOC_ACT,
         unsaved: "discard",
       };
+      const readDocListCount = () =>
+        readFileSync(countLog, "utf8").trim().split("\n").filter(Boolean).length;
+      const readDispatches = () =>
+        readFileSync(dispatchLog, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as string[]);
+      const assertSingleUnsaved = (argv: readonly string[], expected: "keep" | "discard") => {
+        const flagPositions = argv.flatMap((token, i) => (token === "--unsaved" ? [i] : []));
+        expect(flagPositions).toHaveLength(1);
+        expect(argv[flagPositions[0]! + 1]).toBe(expected);
+      };
 
-      // (a) Present dirty document -> held (`action.held`) with EXACTLY 1 `doc list` call (no double call!).
-      const heldExit = await settle(
-        Effect.result(
-          journal
-            .execute(inst["instances.close"]!, closeInput, by)
-            .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
-        ),
+      // (a) Present dirty document -> admitted & dispatched to SDK `doc close` with EXACTLY 1 `doc list` call.
+      const closeRow = await settle(
+        journal
+          .execute(inst["instances.close"]!, closeInput, by)
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
       );
-      expect(heldExit._tag).toBe("Failure");
-      if (heldExit._tag === "Failure") {
-        expect(heldExit.failure.problem).toBe("action.held");
-      }
-      const callsPresent = readFileSync(countLog, "utf8").trim().split("\n").filter(Boolean);
-      expect(callsPresent).toHaveLength(1);
+      expect(closeRow.state).toBe("succeeded");
+      expect(readDocListCount()).toBe(1);
+      expect(readDispatches()).toHaveLength(1);
+      expect(readDispatches()[0]).toEqual(
+        expect.arrayContaining([
+          "doc",
+          "close",
+          "--id",
+          "sdk-census",
+          "--doc",
+          "open-2b",
+          "--expect-session",
+          receiptPath,
+        ]),
+      );
+      assertSingleUnsaved(readDispatches()[0]!, "discard");
 
-      // (b) Missing opening in `doc list` -> fails closed (NEVER admits discarding an unread document!).
+      // (b) Missing or invalid `unsaved` on `instances.restart` is rejected BEFORE dispatch (0 dispatches, 0 extra doc list).
+      for (const badInput of [
+        { session: sessionPayload },
+        { session: sessionPayload, unsaved: "drop" },
+      ]) {
+        const badExit = await settle(
+          Effect.result(
+            journal
+              .execute(inst["instances.restart"]!, badInput as never, by)
+              .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+          ),
+        );
+        expect(badExit._tag).toBe("Failure");
+        if (badExit._tag === "Failure") {
+          expect(badExit.failure).toBeInstanceOf(Refused);
+        }
+      }
+      expect(readDocListCount()).toBe(1);
+      expect(readDispatches()).toHaveLength(1);
+
+      // (c) Session-level verbs (`instances.stop`, `instances.reset`, `instances.restart` keep & discard)
+      //     for Pea dispatch directly to SDK with exact `--unsaved` flag and ZERO extra `doc list` calls.
+      const stopRow = await settle(
+        journal
+          .execute(
+            inst["instances.stop"]!,
+            { session: sessionPayload, unsaved: "discard", force: false },
+            by,
+          )
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      );
+      expect(stopRow.state).toBe("succeeded");
+
+      const resetRow = await settle(
+        journal
+          .execute(
+            inst["instances.reset"]!,
+            { session: sessionPayload, unsaved: "discard", restart: false },
+            by,
+          )
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      );
+      expect(resetRow.state).toBe("succeeded");
+
+      const restartKeepRow = await settle(
+        journal
+          .execute(inst["instances.restart"]!, { session: sessionPayload, unsaved: "keep" }, by)
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      );
+      expect(restartKeepRow.state).toBe("succeeded");
+
+      const restartDiscardRow = await settle(
+        journal
+          .execute(inst["instances.restart"]!, { session: sessionPayload, unsaved: "discard" }, by)
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      );
+      expect(restartDiscardRow.state).toBe("succeeded");
+
+      expect(readDocListCount()).toBe(1);
+      const dispatchesAfterSessionVerbs = readDispatches();
+      expect(dispatchesAfterSessionVerbs).toHaveLength(5);
+      expect(dispatchesAfterSessionVerbs[1]).toEqual(
+        expect.arrayContaining([
+          "session",
+          "stop",
+          "--id",
+          "sdk-census",
+          "--expect-session",
+          receiptPath,
+        ]),
+      );
+      assertSingleUnsaved(dispatchesAfterSessionVerbs[1]!, "discard");
+      expect(dispatchesAfterSessionVerbs[2]).toEqual(
+        expect.arrayContaining([
+          "session",
+          "reset",
+          "--id",
+          "sdk-census",
+          "--expect-session",
+          receiptPath,
+        ]),
+      );
+      assertSingleUnsaved(dispatchesAfterSessionVerbs[2]!, "discard");
+      expect(dispatchesAfterSessionVerbs[3]).toEqual(
+        expect.arrayContaining([
+          "session",
+          "hr",
+          "--id",
+          "sdk-census",
+          "--restart",
+          "--expect-session",
+          receiptPath,
+        ]),
+      );
+      assertSingleUnsaved(dispatchesAfterSessionVerbs[3]!, "keep");
+      expect(dispatchesAfterSessionVerbs[4]).toEqual(
+        expect.arrayContaining([
+          "session",
+          "hr",
+          "--id",
+          "sdk-census",
+          "--restart",
+          "--expect-session",
+          receiptPath,
+        ]),
+      );
+      assertSingleUnsaved(dispatchesAfterSessionVerbs[4]!, "discard");
+
+      // (d) Missing opening in `doc list` -> fails closed (NEVER admits discarding an unread document!).
       writeFileSync(modeFile, "missing");
       const missingExit = await settle(
         Effect.result(
@@ -1319,6 +1464,7 @@ process.exit(1);
         expect(missingExit.failure).toBeInstanceOf(Refused);
         expect(missingExit.failure.message).toMatch(/not open in the original process/);
       }
+      expect(readDispatches()).toHaveLength(5);
     } finally {
       await settle(Scope.close(scope, Exit.void));
     }
@@ -1535,6 +1681,7 @@ process.exit(1);
                 selection: { id: "sdk-uncontrolled" },
                 process: { pid: process.pid, processStartUtc: procStart, executable: "Revit.exe" },
               },
+              unsaved: "keep",
             },
             by,
           )
