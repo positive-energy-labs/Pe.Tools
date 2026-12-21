@@ -33,8 +33,8 @@ import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig, toDesktopCapabilities } from "../src/desktop-config.ts";
-import { classifyRevitCliReply, makeRevitLaunchStep } from "../src/local/contributions.ts";
-import { SDK_REQUEST_ID } from "../src/local/sdk-cli-step.ts";
+import { makeRevitLaunchStep } from "../src/local/contributions.ts";
+import { classifyRevitCliReply, SDK_REQUEST_ID } from "../src/local/sdk-cli-step.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";

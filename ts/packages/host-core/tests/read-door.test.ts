@@ -89,7 +89,6 @@ function makeTestReadHost(options: {
     RevitRead,
     RevitRead.of({
       native: echo,
-      owned: echo,
       documents: Effect.gen(function* () {
         const deps = yield* FeedDeps;
         yield* deps.record(feedDep.inventory);

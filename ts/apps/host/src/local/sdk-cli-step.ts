@@ -1,6 +1,6 @@
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { NodeServices } from "@effect/platform-node";
-import type { DocumentActTarget } from "@pe/host-contracts/agent";
+import type { AttemptOutcome } from "@pe/host-core";
 import { productIdentity } from "@pe/host-contracts/contracts";
 import {
   parsePeRevitEnvelope,
@@ -28,68 +28,13 @@ export type SdkCliLaunchConfig = Pick<DesktopHostConfigValue, "lane" | "sourceRo
 /** SDK supervisor requests and Revit requests share one UUID, but have different refusal evidence. */
 export const SDK_REQUEST_ID = "<request-id>";
 
-export interface SdkStepInput {
-  readonly expectSession?: string;
-  readonly argv: readonly string[];
-  readonly document?: DocumentActTarget;
-}
-
-export interface SdkEnvelopeShape<T = unknown> {
+interface SdkEnvelopeShape<T = unknown> {
   readonly exitCode: number;
   readonly diagnostics: ReadonlyArray<{ readonly code: string; readonly detail: string }>;
   readonly result: T;
 }
 
 export type SdkOpRead = OpReceiptResponseResult | OpReceiptResult | OpStateResult;
-
-/**
- * The worker's Revit API thread is blocked by an op it can no longer cancel: an op settled
- * `abandoned` while still running, or a later op refused `op.queue-unresponsive`. The worker cannot
- * be reused; only a forced stop recycles it (J1 arm 5).
- */
-interface SdkWorkerWedged {
-  readonly kind: "wedged";
-  readonly message: string;
-}
-
-export type SdkClassifiedEnvelope =
-  | { readonly kind: "ok"; readonly value: unknown }
-  | SdkWorkerWedged
-  | {
-      readonly kind: "terminal-error";
-      readonly outcome: "failed" | "cancelled";
-      readonly status: number;
-      readonly message: string;
-      readonly payload: unknown;
-    }
-  | {
-      readonly kind: "refused";
-      readonly status: number;
-      readonly message: string;
-      readonly payload: unknown;
-    }
-  | {
-      readonly kind: "unknown";
-      readonly status: number;
-      readonly message: string;
-      readonly payload: unknown;
-      readonly dispatched: boolean;
-    };
-
-export type SdkClassifiedOpState =
-  | { readonly kind: "succeeded"; readonly result: unknown }
-  | {
-      readonly kind: "failed";
-      readonly status: number;
-      readonly message: string;
-      readonly payload?: unknown;
-    }
-  | { readonly kind: "refused"; readonly message: string }
-  | { readonly kind: "cancelled" }
-  | SdkWorkerWedged
-  /** The Revit running the op died (`abandoned` + `op.process-dead`): its session is gone too. */
-  | { readonly kind: "gone"; readonly message: string }
-  | { readonly kind: "unknown"; readonly dispatched: boolean; readonly message: string };
 
 const NOT_DISPATCHED = new Set([
   "op.stale-expectation",
@@ -277,13 +222,13 @@ export function bootstrapEvidence(args: readonly string[], value: unknown) {
  * Pure SDK reply classifier for every verb (bootstrap, doc, session).
  * Single canonical owner shared across desktop CLI step dispatch and conformance tests.
  */
-export function classifySdkEnvelope(
-  input: SdkStepInput,
+export function classifyRevitCliReply(
+  rawArgv: readonly string[],
   args: readonly string[],
   requestId: string,
   envelope: SdkEnvelopeShape,
-  keepEnvelope = false,
-): SdkClassifiedEnvelope {
+  options?: { readonly expectSession?: string; readonly keepEnvelope?: boolean },
+): AttemptOutcome {
   const result = (
     envelope.result && typeof envelope.result === "object" ? envelope.result : null
   ) as {
@@ -293,7 +238,7 @@ export function classifySdkEnvelope(
     verb?: string;
   } | null;
   const state = result?.state;
-  const expectsRequestId = input.argv.includes(SDK_REQUEST_ID);
+  const expectsRequestId = rawArgv.includes(SDK_REQUEST_ID);
   const reportedId =
     typeof result?.requestId === "string" && result.requestId.length > 0 ? result.requestId : null;
   const isBootstrap = args[0] === "bootstrap";
@@ -309,150 +254,67 @@ export function classifySdkEnvelope(
     envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
     `pe-revit ${state ?? "answered no state"}`;
   const said =
-    input.expectSession === "absent" &&
+    options?.expectSession === "absent" &&
     envelope.diagnostics.some((d) => d.code === "op.stale-expectation")
       ? `Revit${args.includes("--year") ? ` ${args[args.indexOf("--year") + 1]}` : ""} already has a session, so nothing was started. Use that session or stop it first. (${sdkSaid})`
       : sdkSaid;
 
   if (isBootstrap) {
-    if (!identityMatches) {
+    if (!identityMatches)
       return {
         kind: "unknown",
-        status: 504,
         message: "Bootstrap SDK reply did not match the invoked verb",
-        payload: envelope,
         dispatched: true,
       };
-    }
     const evidence = bootstrapEvidence(args, envelope);
     if (evidence?.kind === "rejected" && ["refused", "bad-invocation"].includes(evidence.state))
-      return { kind: "refused", status: 409, message: said, payload: envelope };
-    if (evidence?.kind !== "ok") {
+      return { kind: "refused", message: said };
+    if (evidence?.kind !== "ok")
       return {
-        kind: "terminal-error",
-        outcome: "failed",
+        kind: "failed",
         status: 502,
         message: "Bootstrap operation failed; inspect the SDK envelope.",
         payload: envelope,
       };
-    }
-    return { kind: "ok", value: envelope };
+    return { kind: "succeeded", result: envelope };
   }
 
-  // The SDK refused admission because the API thread is still blocked: nothing ran, nothing will.
+  // An unresponsive queue admitted nothing. An abandoned op may still finish.
   if (envelope.diagnostics.some((d) => d.code === "op.queue-unresponsive"))
-    return { kind: "wedged", message: said };
-
-  if (envelope.diagnostics.some((d) => d.code === "doc.missing-links")) {
-    if (!identityMatches) {
-      return {
-        kind: "unknown",
-        status: 504,
-        message: said,
-        payload: envelope,
-        dispatched: true,
-      };
-    }
-    return {
-      kind: "terminal-error",
-      outcome: "failed",
-      status: 409,
-      message: said,
-      payload: envelope,
-    };
-  }
-
-  if (!state && (envelope.exitCode === 2 || envelope.exitCode === 3)) {
-    if (expectsRequestId && reportedId !== null && reportedId !== requestId) {
-      return { kind: "unknown", status: 504, message: said, payload: result, dispatched: false };
-    }
-    return { kind: "refused", status: 409, message: said, payload: result };
-  }
+    return { kind: "unknown", dispatched: false, message: said };
+  if (envelope.diagnostics.some((d) => d.code === "doc.missing-links"))
+    return identityMatches
+      ? { kind: "failed", status: 409, message: said, payload: envelope }
+      : { kind: "unknown", dispatched: true, message: said };
 
   const hasLegs = Boolean(result?.legs?.length);
   const preDispatchRefusal =
-    (state === "refused" || state === "bad-invocation") &&
-    !hasLegs &&
-    (args[0] === "doc" || envelope.diagnostics.some((d) => NOT_DISPATCHED.has(d.code)));
+    (!state && (envelope.exitCode === 2 || envelope.exitCode === 3)) ||
+    ((state === "refused" || state === "bad-invocation") &&
+      !hasLegs &&
+      (args[0] === "doc" || envelope.diagnostics.some((d) => NOT_DISPATCHED.has(d.code))));
+  if (preDispatchRefusal)
+    return expectsRequestId && reportedId !== null && reportedId !== requestId
+      ? { kind: "unknown", dispatched: false, message: said }
+      : { kind: "refused", message: said };
 
-  if (preDispatchRefusal) {
-    if (expectsRequestId && reportedId !== null && reportedId !== requestId) {
-      return {
-        kind: "unknown",
-        status: 504,
-        message: said,
-        payload: result,
-        dispatched: false,
-      };
-    }
-    return {
-      kind: "refused",
-      status: 409,
-      message: said,
-      payload: args[1] === "dialogs" ? envelope : result,
-    };
-  }
-
-  const isTerminalState =
-    state === "ok" ||
-    state === "failed" ||
-    state === "cancelled" ||
-    (state === "refused" && hasLegs);
-
-  if (!identityMatches) {
+  if (!identityMatches)
     return {
       kind: "unknown",
-      status: 504,
       message: said,
-      payload: result,
-      dispatched: isTerminalState || hasLegs,
+      dispatched: hasLegs || state === "ok" || state === "failed" || state === "cancelled",
     };
-  }
-
-  if (state === "ok") {
+  if (state === "ok")
+    return { kind: "succeeded", result: options?.keepEnvelope ? envelope : envelope.result };
+  if (state === "cancelled") return { kind: "cancelled" };
+  if (state === "failed" || (state === "refused" && hasLegs))
     return {
-      kind: "ok",
-      value: keepEnvelope ? envelope : envelope.result,
-    };
-  }
-
-  if (state === "failed") {
-    return {
-      kind: "terminal-error",
-      outcome: "failed",
-      status: 502,
+      kind: "failed",
+      status: state === "failed" ? 502 : 409,
       message: said,
       payload: result,
     };
-  }
-
-  if (state === "cancelled") {
-    return {
-      kind: "terminal-error",
-      outcome: "cancelled",
-      status: 499,
-      message: said,
-      payload: result,
-    };
-  }
-
-  if (state === "refused" && hasLegs) {
-    return {
-      kind: "terminal-error",
-      outcome: "failed",
-      status: 409,
-      message: said,
-      payload: result,
-    };
-  }
-
-  return {
-    kind: "unknown",
-    status: 504,
-    message: said,
-    payload: result,
-    dispatched: hasLegs,
-  };
+  return { kind: "unknown", dispatched: hasLegs, message: said };
 }
 
 /**
@@ -460,10 +322,10 @@ export function classifySdkEnvelope(
  * Enforces terminal `failed`/`refused` invariants: requires `response != null`
  * (or `op.unknown-request` for pre-dispatch refusal, or `abandoned` + `op.process-dead` for doc ops).
  */
-export function classifySdkOpState(
+export function classifyRevitCliOpState(
   requestId: string,
   envelope: SdkEnvelopeShape<SdkOpRead>,
-): SdkClassifiedOpState {
+): AttemptOutcome {
   const result = envelope.result;
   if (!result || result.requestId !== requestId) {
     return {
@@ -495,7 +357,8 @@ export function classifySdkOpState(
       };
     }
     return {
-      kind: "gone",
+      kind: "failed",
+      status: 410,
       message: "The Revit running it is gone; what it did in that Revit ended with it.",
     };
   }
@@ -503,7 +366,8 @@ export function classifySdkOpState(
   // Abandoned with its Revit alive: the op is still running on the API thread (`AbandonedStillRunning`).
   if (result.state === "abandoned" && !isSupervisor)
     return {
-      kind: "wedged",
+      kind: "unknown",
+      dispatched: true,
       message: "The op was abandoned while still running; its Revit cannot take another.",
     };
 

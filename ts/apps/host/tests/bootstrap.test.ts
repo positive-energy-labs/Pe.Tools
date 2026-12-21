@@ -17,8 +17,12 @@ import {
 } from "@pe/host-contracts/pe-revit-contract";
 import { beforeAll, expect } from "vite-plus/test";
 import { Context, Effect, Layer } from "effect";
-import { makeRevitLaunchStep, classifyRevitCliReply } from "../src/local/contributions.ts";
-import { bootstrapEvidence, sdkEnvelope } from "../src/local/sdk-cli-step.ts";
+import { makeRevitLaunchStep } from "../src/local/contributions.ts";
+import {
+  bootstrapEvidence,
+  classifyRevitCliReply,
+  sdkEnvelope,
+} from "../src/local/sdk-cli-step.ts";
 import { effectTest } from "./effect-test.ts";
 
 // --root redirects Addins, but Windows still uses a machine-wide Revit census and

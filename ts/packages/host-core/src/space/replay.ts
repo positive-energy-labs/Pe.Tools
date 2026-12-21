@@ -42,7 +42,6 @@ import {
   type SpaceObservationManifest,
   type VerifiedSpaceObservation,
 } from "./observations.ts";
-import { rehearsedAnswer } from "../rehearsal/trial.ts";
 import { materializePicture, missingPicture, spaceSceneCacheKey, withRecipe } from "./recipes.ts";
 import { evidenceOf, SPACE_SNAPSHOT_INPUT_SCHEMA, stagingReceiptSchema } from "./staging.ts";
 
@@ -249,18 +248,14 @@ export const querySpace = Effect.fn("Space.query")(function* (
       resolution.gap,
     );
   if (label.origin === "rehearsed") {
-    // Rule (ADR 0075): no rehearsal answer hands out a created element under its bare Revit id.
-    // Not here: a picture's PSC1/PESG bytes embed those ids, and the host keeps no second codec
-    // beside Pe.Space to re-spell them. Native writing trial ids at encode time lifts this refusal;
-    // until then every other rehearsed answer re-spells them below.
+    // Rehearsals keep queried regions only. No picture is published.
     if (kind === "scene")
       return yield* refused(
         "rehearsal.scene-unavailable",
         409,
         "Pictures of a rehearsal are not available yet; ask for sections.",
       );
-    const result = yield* replaySet(input.question, resolution.records, label, null);
-    return yield* rehearsedAnswer(label.alternative.run, result);
+    return yield* replaySet(input.question, resolution.records, label, null);
   }
   const allowScope =
     scopeScene || (input.observationId === undefined && input.observationIds === undefined);

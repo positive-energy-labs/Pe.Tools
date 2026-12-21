@@ -8,7 +8,6 @@ import {
   type Principal,
 } from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { isHostOwnedNative } from "@pe/host-contracts/operation-types";
 import { Effect, Schema } from "effect";
 import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
 
@@ -44,7 +43,6 @@ const boundOperationsSchema = Schema.Struct({
  * A Revit session's `host.ops.catalog` answer joined to the generated catalog, which owns every
  * row's schemas and metadata (HostProtocol 58). A key the generated catalog does not know, or another
  * contract version, means the host and the Revit add-in come from different builds: refused, named.
- * Revit binds the host-owned natives too: they are in `keys`, never in the public `operations`.
  */
 export function boundOperations(value: unknown): {
   readonly keys: readonly string[];
@@ -57,7 +55,7 @@ export function boundOperations(value: unknown): {
       409,
       `Revit speaks host contract ${answer.hostContractVersion} and this host speaks ${HOST_CONTRACT_VERSION}; rebuild the one that is behind.`,
     );
-  const unknown = answer.keys.filter((key) => !generatedByKey.has(key) && !isHostOwnedNative(key));
+  const unknown = answer.keys.filter((key) => !generatedByKey.has(key));
   if (unknown.length)
     throw refuse(
       "operation.contract",

@@ -121,9 +121,9 @@ public sealed class DuctWriteGuardProofTests {
     }
 
     /// <summary>A unit with a supply duct up from it.</summary>
-    private sealed record Fans(FamilyInstance One, Duct Duct);
+    internal sealed record Fans(FamilyInstance One, Duct Duct);
 
-    private static Fans Build(UIApplication ui, Document doc) {
+    internal static Fans Build(UIApplication ui, Document doc) {
         var symbol = UnitType(ui, doc, "GuardProofUnit",
             (p => p.FaceNormal.Z > 0.99, DuctSystemType.SupplyAir, FlowDirectionType.Out),
             (p => p.FaceNormal.X > 0.99, DuctSystemType.ReturnAir, FlowDirectionType.In));
@@ -183,7 +183,7 @@ public sealed class DuctWriteGuardProofTests {
     private static Level Level(Document doc) =>
         new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => l.Elevation).First();
 
-    private static Document Project(Autodesk.Revit.ApplicationServices.Application app) {
+    internal static Document Project(Autodesk.Revit.ApplicationServices.Application app) {
         RevitTestFailureGuard.EnsureInstalled(app);
         return app.NewProjectDocument(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),

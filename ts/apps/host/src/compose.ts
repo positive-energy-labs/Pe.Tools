@@ -43,12 +43,6 @@ import {
 } from "./local/contributions.ts";
 import { desktopSpaceStagingLayer } from "./local/space-staging.ts";
 import {
-  RehearsalWorker,
-  rehearsalWorkerCliLayer,
-  rehearsalWorkerLayer,
-  type RehearsalWorkerCli,
-} from "./local/rehearsal-worker.ts";
-import {
   desktopPrincipalVerifierLayer,
   type DesktopPrincipalVerifierOptions,
 } from "./local/principal-verifier.ts";
@@ -68,8 +62,7 @@ type DesktopOnlyServices =
   | DesktopHostConfig
   | RhvacRunner
   | SpaceRunner
-  | SpaceStagingInbox
-  | RehearsalWorker;
+  | SpaceStagingInbox;
 
 /** Every bottom-layer service provided by `localPortsLayer`. */
 export type DesktopPorts = CorePorts | DesktopOnlyServices;
@@ -92,8 +85,6 @@ export interface LocalPortsOptions {
   readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
   readonly spaceRunner?: Layer.Layer<SpaceRunner>;
   readonly spaceStaging?: Layer.Layer<SpaceStagingInbox>;
-  /** The `pe-revit` CLI the detached rehearsal worker drives. */
-  readonly rehearsalWorkerCli?: Layer.Layer<RehearsalWorkerCli>;
 }
 
 export interface DesktopHostOptions {
@@ -152,9 +143,6 @@ export function localPortsLayer(
     // Revit writes here through `ProductRuntimeLayout.Cache` ("space-staging"); see space-staging.ts.
     options.spaceStaging ??
       desktopSpaceStagingLayer(join(config.rootPath, "cache", "space-staging")),
-    rehearsalWorkerLayer.pipe(
-      Layer.provide(options.rehearsalWorkerCli ?? rehearsalWorkerCliLayer(config)),
-    ),
   );
 }
 
