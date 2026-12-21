@@ -1,0 +1,25 @@
+# 0077. Shared capabilities after admission
+
+Accepted by the owner on 2026-12-21. Implementation and behavioral proof are pending.
+
+## Context
+
+A Page needed separate credentials and routes because it could otherwise release a person's hold. A script aimed at one document had its deliberate commits in another rolled back. Neither mechanism contains arbitrary local code. Both make the same operation behave differently depending on how someone starts it.
+
+## Decision
+
+This decision supersedes the caller, grant, consent, hold, undo and script confinement policies in [0017](0017-caller-identity-and-the-head-grant.md), [0024](0024-root-run-consent-and-shared-work.md), [0027](0027-one-route-one-subject-one-consent.md), [0036](0036-harness-tools-are-ungated.md), [0038](0038-consent-is-a-notice-three-guards-on-project-documents.md), [0044](0044-a-script-run-is-fenced-to-its-target-document.md) and [0052](0052-no-guard-on-sending-outward.md). Unrelated decisions stand, including route subjects and selection, shared Work, causal run identity, journal ownership, ungated harness tools and outward-send notices. Native shell effects remain outside host receipts and Stop.
+
+- **Admit once.** Keep local machine trust, authenticated remote owners, read-only remote non-owners, guest refusal (403), revocable external MCP pairing, writer checks, Host and same-origin checks, and local-only administration. Service tokens work only for `/admin/shutdown` and `/admin/window`. Preserve checkout versus installed runtime identity (`x-pe-runtime-service`) and SDK session custody.
+- **Share capabilities.** Within that admission, people, Pea threads, Pages and paired devices share discovery, conversations, receipts, plans and actions. Installing or opening a Pod suffices. Identity determines attribution, targeting and per-author Work undo. A person's undo no longer includes Pea's edits. Conflicting edits still block undo.
+- **Remove holds.** Pea, Pages and paired devices may synchronize, save over or discard project state. Guide Pea's judgment in the prompt. Keep explicit `keep` or `discard`, Stop and cancellation even from immutable History. Synchronize stays separate from Apply, without the human-only restriction proposed in [0075](0075-design-alternatives-and-rehearsals.md).
+- **Revert [0062](0062-a-page-is-a-tool-its-document-is-in-its-address.md) rule 7**, including dependent load and proxy requirements in rules 2–3. A same-origin iframe carries `?target=<docKey>`. `pe.js` uses built-in host endpoints. `x-pe-page` names the slug for attribution. Refusing `aps.auth.token` with that header catches mistakes only. Preserve document fences, Page needs, logs, explicit selection and Revit's active-document behavior under [0068](0068-post-foundation-refinements.md). Check focus return against the window origin and pass strip or pane `surface` and `session` directly.
+- **Let scripts own native transactions** across documents, without permission modes, static policy or sibling rollback. Allow offline authoring, transaction-free reads and optional `Transact` previews with `rollback: true`. Observe actual outcomes. Keep `duct-heal`, `duct-assign-fan` and `placement-commit` on `TransactRead` for documents satisfying `!IsWorkshared && !IsReadOnly && !IsModifiable`. Replace automatic acquisition and rehearsal workers with explicit `instances.open` using `copy: true` in a second Revit.
+
+## Consequences
+
+Same-origin Pages can access app storage. Rollback cannot promise to release borrowed elements. Preserve distinct rehearsal evidence and report uncertain restoration. Keep unattended dialog suppression, native failure handling, central reachability and physical model checks. Preserve SQLite WAL, revision and file hash compare-and-swap, fresh `DocumentMark` and `openFence` evidence, chained review, single-use plans, action ID reuse detection and crash recovery. Diagnostics must include useful logs and exclude credentials.
+
+Keep `pe.state()` and `PageState` intact until Pod parity Track B migrates all four examples to `pe.work()` and `pe.settings()` and removes the old state path atomically.
+
+Verify admission, Page actions, Stop and undo across restart with the built host, Chromium and SQLite. Prove native effects, rollback, rehearsal refusal, WebView targeting and support archive contents on Windows with controlled Revit and disposable models.
