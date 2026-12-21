@@ -3056,24 +3056,22 @@ process.exit(1);
     try {
       // 1. Real `pea` CLI (`ts/apps/pea/src/main.ts`) refuses unsupported preview/mode flags (space and = forms)
       //    and boolean =value with exact parser error messages and 0 dispatches!
+      const callArgs = [
+        "host",
+        "call",
+        "--host",
+        host.baseUrl,
+        "--key",
+        "op:scripting.execute",
+        "--document-key",
+        DOC_KEY,
+        "--request",
+        JSON.stringify({ scriptContent: 'WriteLine("cli-call-ok");' }),
+      ];
       const badCases: Array<[string[], RegExp]> = [
-        [
-          [
-            "host",
-            "call",
-            "--host",
-            host.baseUrl,
-            "--key",
-            "op:scripting.execute",
-            "--document-key",
-            DOC_KEY,
-            "--request",
-            JSON.stringify({ scriptContent: 'WriteLine("no");' }),
-            "--mode",
-            "safe",
-          ],
-          /Unknown option '--mode' for 'host call'/,
-        ],
+        [[...callArgs, "--json=false"], /Boolean option '--json' does not accept an inline value/],
+        [[...callArgs, "--json", "--typo"], /Unknown option '--typo' for 'host call'/],
+        [[...callArgs, "--mode", "safe", "--json"], /Unknown option '--mode' for 'host call'/],
         [
           [
             "host",
@@ -3111,6 +3109,7 @@ process.exit(1);
             DOC_KEY,
             "--script-content",
             'WriteLine("no");',
+            "--json",
             "--permission-mode",
             "ReadOnly",
           ],
@@ -3178,24 +3177,9 @@ process.exit(1);
       expect(scriptCallsAfterPreview).toHaveLength(1);
       expect((scriptCallsAfterPreview[0]!.body as Record<string, unknown>).rollback).toBe(true);
 
-      const callCli = await runRealPeaCli([
-        "host",
-        "call",
-        "--host",
-        host.baseUrl,
-        "--key",
-        "op:scripting.execute",
-        "--document-key",
-        DOC_KEY,
-        "--request",
-        JSON.stringify({ scriptContent: 'WriteLine("cli-call-ok");' }),
-      ]);
+      const callCli = await runRealPeaCli([...callArgs, "--json"]);
       expect(callCli.code, callCli.stderr).toBe(0);
-      const callJsonStart = callCli.stdout.indexOf("{");
-      expect(callJsonStart, callCli.stdout).toBeGreaterThanOrEqual(0);
-      expect(
-        (JSON.parse(callCli.stdout.slice(callJsonStart).trim()) as CapabilityActOutcome).kind,
-      ).toBe("executed");
+      expect(JSON.parse(callCli.stdout)).toMatchObject({ kind: "executed" });
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
 
       // 3. MCP pe_find hint + pe_read refusal (R3) + pe_do strict named-script input validation + rollback preview!
