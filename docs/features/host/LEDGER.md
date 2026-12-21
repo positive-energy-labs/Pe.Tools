@@ -6,6 +6,8 @@ design-system ledger, not restated here.
 
 ## Decided
 
+- 2026-12-21, retire pre-0.7 cleanup and the installed host’s startup scan of old add-in manifests together. The installer no longer needs a list of historical add-in names, and the host no longer reports their counts or years.
+- 2026-12-21, the December 16 T3 runtime design supersedes the December 7 proposal to adopt SDK `ArchiveApp`. Keep T3 as a `VersionedApp` and extract the pinned `runtime.tar.gz` on first use so MSI never expands the dependency tree.
 - 2026-12-14, `ts-final-collapse-20261214` (Final TypeScript Collapse — Option C) closed and landed onto `main` at exact proven code SHA `01ae1a5a22cdeceaf59c31e92c8cca217160011a` (3 execution waves: 1A, 1B, 2; 5 code slices + 2 driver journey fixes). The temporary effort map was deleted at close; git history keeps it (`git log -- docs/features/host/MAP.md`).
   - **Wave 1A (`441f5131b`, `−740L`):**
     - `w1-home-id-and-dead-services` (`154125fb6`, **`−643L`**): Fixed nested project-home identity collisions (`dirA/proj` vs `dirB/proj` + decoy `proj`) via one desktop-owned 6-field `desktopProject()` value (`pointer`, `root`, `identity`, `publicId`, `storageId`, `label`), ambiguous-document refusal (`homes/index.ts:620-621`), and pre-release `pe.db` DDL column `home_write.public_home_id` with Gate 4 CHECK constraint (`home_write_public_id`) verified in `journal.ts:676` (fixing a real latent desktop project-home write confirmation failure). Deleted `apps/host/src/local/credentials.ts` + unused `Credentials` port/compose wiring, duplicate 10-tool MCP registration in `local/contributions.ts:105-194`, `host-core/src/fleet/contributed-steps.ts`, and `host-core/src/fleet/revit-ops.ts`.
@@ -506,7 +508,6 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 - `FFP-2` — Settle any unrecognized `refused` frame for the matching request ID and add a loop deadline in `followSdkOp`.
 - `J-E1-APS` — Verify interactive Autodesk OAuth browser sign-in through `Pe.Aps` and `Pe.Host.Tray` with a human login.
 
-- 2026-12-07, move `t3` (3,731 files) from `VersionedApp` to the SDK `ArchiveApp`; deferred past 0.7.42. First fix `data/payload-archive.ps1` in `Pe.Revit.Sdk`, which runs `Get-FileHash` as a PowerShell loop per file, and `PayloadArchive.cs`, which compresses at `CompressionLevel.Optimal` over an already compressed archive. Then prove installed fresh install, upgrade, rollback and uninstall.
 - 2026-12-01, SDK beta.227 needs an exclusive recent-files source shared by `doc list --recent` and `DocSelector.ResolveDocSelector`, which bypass redirected `APPDATA` on Windows. Isolated homes use `Revit/recents.json` until the SDK exposes that source.
 - 2026-12-01, prove an upgrade between two installed builds with Machine update state watched from a browser tab, installed app window, tray and Revit pane. Race requests, hold the old address permanently, deliver a result after the dialog bound, exercise real installer failure and cancellation, preserve Revit documents with unsaved edits, and check keyboard and screen-reader behavior in the real shells.
 - 2026-12-01, determine whether the per-user MSI ever shows a Windows consent prompt.
