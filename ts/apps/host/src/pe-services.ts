@@ -134,8 +134,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const readDoor = yield* ReadDoor;
   const history = yield* CheckpointHistory;
   const selections = yield* DesignSelectionResolver;
-  const homeRead = yield* HomeRead;
-  const workRead = yield* WorkRead;
+  const bootstrapReads = yield* Effect.context<HomeRead | RevitRead | WorkRead>();
   const runs = yield* RunRegistry;
   const update = yield* UpdateReader;
   const telemetry = yield* ReceiptExport;
@@ -477,14 +476,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     shell,
     timeline,
     runRouteEffect,
-    alignBootstrap: (raw, by, identity) =>
+    alignBootstrap: (input, by) =>
       runRouteEffect(
-        alignBootstrap(raw, by, journal).pipe(
+        alignBootstrap(input, by, journal, config).pipe(
           Effect.provide(FeedDepsNoopLayer),
-          Effect.provideService(HomeRead, homeRead),
-          Effect.provideService(RevitRead, revitRead),
-          Effect.provideService(WorkRead, workRead),
-          Effect.provideService(RequestIdentity, identity),
+          Effect.provideContext(bootstrapReads),
         ),
       ),
     workspace: hostWork.workspace,

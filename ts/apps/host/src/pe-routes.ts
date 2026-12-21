@@ -166,7 +166,10 @@ interface PeRoutesOptions {
   /** Runs a scoped route Effect for the verified writer. */
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
   /** Aligns machine bootstrap through the core journal + read services. */
-  alignBootstrap: (raw: unknown, by: Writer, identity: RequestIdentityValue) => Promise<unknown>;
+  alignBootstrap: (
+    input: DeclaredBody<"machine.bootstrap">,
+    by: Writer,
+  ) => Promise<Agent.ActionReceipt>;
   runSpace: <A>(work: Effect.Effect<A, Refused, SpaceServices>) => Promise<A>;
   /** The one Work door, over the core Work owner. */
   workspace: RouteWorkspace;
@@ -470,12 +473,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "features.get": () => Response.json(hostDescriptor(resolveHostVersion())),
 
-    "machine.bootstrap": async ({ request, invocation }) => {
+    "machine.bootstrap": async ({ body, invocation }) => {
       const minted = await invocation.mintWriter();
       if (!minted.ok) return minted.response;
-      return json(
-        await options.alignBootstrap(await request.json(), minted.writer, invocation.identity),
-      );
+      return json(await options.alignBootstrap(body, minted.writer));
     },
 
     "family.spec": async ({ request, url }) => {
