@@ -88,7 +88,7 @@ jobs:
           dotnet restore dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj -p:Configuration=Release
 
       # CI runs the same verbs a human runs: plain isolated builds per matrix slice
-      # (net8 Debug, net48 Debug, Release). The build/ pipeline is pack-only.
+      # (net8 Debug, net48 Debug, Release). The build/ signer runs during packaging.
       - name: Compile Debug.R25
         run: dotnet build Pe.Tools.slnx -c Debug.R25 --no-restore -v:q -nologo
 

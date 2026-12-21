@@ -307,7 +307,7 @@ function findExamplesPath(): string | null {
   }
   // Installed layout is fixed: the index ships beside the Host bundle. The add-in no longer lives
   // under the product root, so nothing here reaches into a Revit payload. The index is staged into
-  // dist-installed/ beside Pe.Host.exe by CreateInstallerModule.StageUsageIndex at pack time.
+  // dist-installed/ beside Pe.Host.exe by tools/stage_payload.py during host staging.
   const candidate = join(runtimeRoot(), "bin", "host", "examples.json");
   return existsSync(candidate) ? candidate : null;
 }

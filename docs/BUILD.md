@@ -99,7 +99,7 @@ This separation exists because Revit, hot reload, package-local outputs, isolate
 | Lane              | Decision                                                                    | Why it exists                                                                                                                | What it proves                                                                                            |
 | ----------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | **compile**       | Ordinary terminal `dotnet build` is the safe default.                       | Most source work should not touch Revit, installed files, or a session's hot-reload baseline.                                | The selected package compiles into isolated `.artifacts/...` outputs.                                     |
-| **artifact**      | `./build` owns bundle, appbundle, MSI, payload, and release artifact shape. | Packaging needs consistent repo-local topology and generated manifests, not ad hoc project builds.                           | Durable artifacts were staged under `.artifacts/packages/...`.                                            |
+| **artifact**      | The SDK owns bundle, appbundle, MSI and release artifact shape. | Packaging needs consistent repo-local topology and generated manifests, not ad hoc project builds.                           | Durable artifacts were staged under `.artifacts/out/...`.                                            |
 | **deterministic** | `pe-revit test --project <P>` on a year-neutral project.                    | Most suites need no Revit, and the rung comes from the project — so it is the same on a build agent with no Revit installed. | Behavior with no Revit, no year lease, no process to own.                                                 |
 | **fresh**         | `pe-revit test --project <P>` on a Revit-backed project.                    | The user's session is expensive, slow to recover, likely stale, and usually not the thing under test.                        | Behavior in one ephemeral controlled Revit on the installed payload.                                      |
 | **attached**      | `pe-revit test --project <P> --attach [--id N]`.                            | Only a running session can prove session, document, and loaded-assembly state; MSBuild success cannot be read as that.       | Behavior inside one named controlled session, converged first.                                            |
@@ -135,7 +135,7 @@ That does not make `BUILD.md` a tool manual. The durable decision is: **when the
 
 | Mode                              | Selected by                                    | Output owner                       | Decision                                                                                         |
 | --------------------------------- | ---------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------ |
-| **Isolated**                      | Plain terminal `dotnet build`, `./build`, CI   | `.artifacts/...`                   | Default for safe source/package proof.                                                           |
+| **Isolated**                      | Plain terminal `dotnet build`, SDK release, CI   | `.artifacts/...`                   | Default for safe source/package proof.                                                           |
 | **Interactive/package-local**     | An IDE build or explicit non-isolated override | Package-local `bin/obj`            | The byte source a dev-lane session copies from and the emitter baselines against.                |
 | **Terminal interactive override** | `/p:PeIsolatedBuild=false`                     | Package-local `bin/obj` from shell | Escape hatch; rewrites the fixed path a live dev-lane session was copied from. Use deliberately. |
 
@@ -143,7 +143,7 @@ Verified mechanics:
 
 - Isolated builds redirect outputs into `.artifacts/build/...`.
 - Non-isolated builds keep package-local `obj/$(Configuration)` intermediates.
-- Full `pack` publishes Pe.App once into `.artifacts/publish/installer/revit/<year>`.
+- SDK release publishes Pe.App once into `.artifacts/publish/installer/revit/<year>`.
 - Repo guards disable `DeployAddin` and `LaunchRevit` during isolated terminal builds.
 - `.Tests` configurations force off `DeployAddin` and `LaunchRevit`.
 - Non-release interactive builds pin `AssemblyInformationalVersion` to stable `dev` to reduce hot-reload baseline churn from generated metadata.
@@ -297,26 +297,28 @@ HR applies only to checkout HR sessions. A cold restart discards unsaved edits b
 
 ## Packaging and release decisions
 
-### `./build` is packaging authority, not compile authority
+### SDK release and product payloads
 
-Use `./build` for package and release orchestration. Do not grow it into a replacement for normal `dotnet build`.
+This branch is a local integration proof. The pinned beta.250 CLI cannot call
+`release.signMsi`. Payload commands refuse that CLI before staging. Keep the
+candidate workflow disabled until the matching SDK is reviewed and adopted.
+
+The Windows candidate workflow restores the pinned tools, installs the TypeScript
+workspace once and runs the following command on Blacksmith without publishing.
+The SDK starts the manifest's app commands in parallel, builds the Revit bundle,
+validates the MSI and calls the product signer before writing its installer receipt.
 
 ```powershell
-dotnet run --project .\build\Build.csproj -c Release -- pack
-dotnet run --project .\build\Build.csproj -c Release -- pack --configuration Release.R25
+dotnet tool run pe-revit -- release --build --skip-github --skip-nuget
 ```
 
-Pack targets:
+For a single-year desktop bundle, use the SDK target directly in a prepared checkout.
 
 ```powershell
-dotnet run --project .\build\Build.csproj -c Release -- pack desktop --configuration Release.R25
-dotnet run --project .\build\Build.csproj -c Release -- pack installer
-dotnet run --project .\build\Build.csproj -c Release -- pack all
+dotnet build dotnet/Pe.App/Pe.App.csproj -c Release.R25 -t:PeCreateBundle -p:PeDesktopBundleYears=2025
 ```
 
-`pack` with no explicit target is equivalent to `pack all`; `desktop`, `installer` and `all` are the only targets.
-
-`pack installer` packages the single-server `Pe.Host.exe` (`t3-pe`) together with the bundled
+The MSI packages the single-server `Pe.Host.exe` (`t3-pe`) together with the bundled
 `@pe/host` server plugin (`pe-plugin.mjs`, built via `pnpm --dir ts --filter @pe/host build:plugin`).
 T3 loads `pe-plugin.mjs` in-process over the frozen `T3PluginHost` contract: Pe registers explicit
 HTTP prefixes and `WS /pe/bridge`, delegates remote authentication to `authenticateRequest` (owner
@@ -358,8 +360,8 @@ service claim succeeds. The dev watcher restarts the same launcher when host sou
 
 Package outputs:
 
-- Desktop bundle: `.artifacts/packages/bundles/Pe.App.bundle.zip`
-- Installer: `.artifacts/packages/installers/*.msi`
+- Desktop bundle: `.artifacts/out/revit-bundles/Pe.App.bundle.zip`
+- Installer: `.artifacts/out/installers/*.msi`
 
 **Testing the installer:** Use the unified host runner `python tools/release-sandbox/sandbox.py` (`start`, `exec`, `run --mode clean-install|direct-upgrade|auto-update`, `drive-ui`, `stop`, `status`). SDK `--msi-authoring` only proves the MSI builds and passes ICE.
 
@@ -388,40 +390,39 @@ Tray child presence does not prove the tray icon or app-window interaction; thos
 An unpublished candidate cannot pass the GitHub-only predecessor check. Publishing and Sandbox launch are separate authorized steps.
 No Revit or Autodesk login is permitted in this Sandbox lane.
 
-`CreateBundleModule` stages the Pe.App years once for the desktop bundle and the MSI.
-`CreateInstallerModule` packs the Host plugin and Pea CLI as JavaScript bundles and publishes their .NET Framework launchers. `Pe.Host.exe` uses the Windows GUI subsystem. It starts the shared Node without a console and sends the desktop bootstrap envelope over stdin. The Desktop and Start Menu shortcut passes `--show-tray` to show Tray. On a cold start that same launcher owns the service until shutdown because manual updaters check its PID. Subsequent shortcuts relay the request and exit. `pea.exe` forwards arguments, standard streams, and exit status to `bin/pea/main.mjs`.
+The SDK’s `PeCreateBundle` target stages the Pe.App years once for the desktop bundle and the MSI.
+`tools/stage_payload.py` packs the Host plugin and Pea CLI as JavaScript bundles and publishes their .NET Framework launchers. `Pe.Host.exe` uses the Windows GUI subsystem. It starts the shared Node without a console and sends the desktop bootstrap envelope over stdin. The Desktop and Start Menu shortcut passes `--show-tray` to show Tray. On a cold start that same launcher owns the service until shutdown because manual updaters check its PID. Subsequent shortcuts relay the request and exit. `pea.exe` forwards arguments, standard streams, and exit status to `bin/pea/main.mjs`.
 
-`pack` needs a T3 runtime archive with `dist/`, `node_modules/`, and `resource-monitor/` at its root. Pin the default HTTPS URL and SHA-256 on the `t3` payload in `product.payloads.json`. Use `T3CODE_PE_ARCHIVE` and `T3CODE_PE_ARCHIVE_SHA256` together for an explicit override. For a local build, set `T3CODE_PE_DIR` to the Windows x64 fork checkout after `vp run --filter t3 build` and `vp run build:resource-monitor`. Staging verifies the archive digest, extracts a disposable copy to check the runtime files, and ships the archive intact.
+The T3 payload needs a T3 runtime archive with `dist/`, `node_modules/`, and `resource-monitor/` at its root. Pin the default HTTPS URL and SHA-256 on the `t3` payload in `product.payloads.json`. Use `T3CODE_PE_ARCHIVE` and `T3CODE_PE_ARCHIVE_SHA256` together for an explicit override. For a local build, set `T3CODE_PE_DIR` to the Windows x64 fork checkout after `vp run --filter t3 build` and `vp run build:resource-monitor`. Staging verifies the archive digest, extracts a disposable copy to check the runtime files, and ships the archive intact.
 
-The Windows Space runner uses the machine's .NET Framework 4.8. `CreateInstallerModule` publishes
+The Windows Space runner uses the machine's .NET Framework 4.8. The Space payload command publishes
 Release with `-f net48` so Space needs no private runtime. The MSI installs the x64 executable,
 binding redirects, dependencies and Pe XML documentation together in `bin/space`. Cross-publishing
 verifies the file layout. Replay a scene with the installed executable on Windows to verify execution.
 
-`pe-revit msi` validates the MSI before Pe.Tools signs and verifies it under the selected package policy.
-The SDK publishes one installer receipt only when the final MSI matches the SHA-256 of the packaged copy.
-
-Installer packaging rejects `--configuration` and requires a publish root for every desktop Revit
-year declared in `product.payloads.json`. Those years must come from the repo matrix in
-`Directory.Build.props`. The SDK clears the shared Revit staging root once before parallel year
-builds so stale payloads cannot survive while concurrent outputs remain isolated by year. Other pack
-targets may still use `--configuration` for a narrow artifact.
+The installer requires the full desktop matrix in `Directory.Build.props` and
+`product.payloads.json`. The SDK clears the shared Revit staging root once before
+parallel year builds. Narrowing the desktop bundle belongs to the standalone target.
 
 ### Signing and release
 
-The build pipeline packs; it does not publish. A production identity comes from `PeCodeSignThumbprint` or `PeCodeSignPfx`; PFX use also requires `PE_CODESIGN_PFX_PASSWORD`. With one configured, RFC 3161 timestamping is mandatory (`PeSignTimestamp=false` is rejected); `PeSignTimestampUrl` may override the default timestamp service.
+Distribution children receive `PeDistributionBuild=true` and `PeDevSignDisabled=true`.
+The SDK sets `PE_RELEASE_SIGN_MSI=1` for payload commands when it recognizes the signer.
+Only the final callback receives the absolute `PE_RELEASE_MSI_PATH`. The signer checks
+the staged binaries, source revision, runtime families and bundle bytes, then verifies
+the final MSI and returns its SHA-256. The SDK checks that digest and revision before
+writing the sole installer receipt.
 
-Without an explicitly configured signing identity, local `pack` initializes the SDK development
-certificate and signs its PE/MSI outputs without a timestamp. Those artifacts are acceptance-only:
-they validate the complete signing and packaging mechanics on a developer machine that trusts the
-certificate, but must not be distributed.
+A production identity comes from `PeCodeSignThumbprint` or `PeCodeSignPfx`. PFX use
+also requires `PE_CODESIGN_PFX_PASSWORD`. Production requires RFC 3161 timestamping.
+`PeSignTimestamp=false` and the SDK development certificate are refused.
+`PeSignTimestampUrl` can override the default timestamp service. Without a production
+identity, product binaries and the MSI must be unsigned. The shared Node executable
+always needs a valid timestamped vendor signature.
 
-The SDK-owned `pe-revit release --build` path invokes this repo's existing `pack` command through
-the manifest's `release.build` entry. SDK distribution mode bypasses the local development
-certificate and verifies that reconstructed PE payloads are unsigned when no production identity
-is configured. With `PeCodeSignThumbprint` or `PeCodeSignPfx`, the same path signs and verifies the
-payloads with mandatory timestamping. The SDK also refuses any staged binary carrying its
-development certificate, so the invalid local-certificate state cannot ship.
+Use `dotnet run --project build -c Release -- dev <disposable-file>` on Windows
+to initialize SDK development signing and sign a local copy. It exercises one
+file only. Full local development-certificate packaging remains unserved.
 
 ## Runtime and install layout decisions
 
@@ -639,9 +640,9 @@ adapter; a future Pea/host workflow can replace it when product use proves the r
 - `Directory.Build.props` owns the repo Revit-year list, default year, short solution configurations, isolated defaults, and product knobs.
 - `Pe.Revit.Sdk` owns project taxonomy, target-framework projection, Revit package policy, deploy, and guardrails.
 - `Pe.Revit.Versioning` owns non-MSBuild Revit suffixes and Design Automation support facts.
-- `build/BuildArtifactLayout.cs` owns `.artifacts/...` package topology.
-- `build/ProductLayoutAuthority.cs` composes repo/build/install layout and SDK installer payload paths.
-- `CreateInstallerModule` stages the payloads declared in `product.payloads.json` and delegates MSI composition to `pe-revit msi`.
+- The SDK owns output directories, package identities and receipts.
+- `product.payloads.json` declares each application's staging command and the signing callback.
+- `build/` owns product signing and verification.
 
 ## Compact command index
 
@@ -656,10 +657,8 @@ adapter; a future Pea/host workflow can replace it when product use proves the r
 | What Revit is running             | `dotnet tool run pe-revit -- session list --json`                                                                                                                                                            |
 | Durable installed-lane session    | `& "$env:LOCALAPPDATA\Positive Energy\Pe.Tools\shims\pe-revit.exe" --installed session start --year 25 --json`                                                                                               |
 | Product host/log/script check     | `pea host ...`, `pea script ...`                                                                                                                                                                             |
-| Package artifacts/MSI             | `dotnet run --project .\build\Build.csproj -c Release -- pack`                                                                                                                                               |
-| Package one year                  | `dotnet run --project .\build\Build.csproj -c Release -- pack --configuration Release.R25`                                                                                                                   |
-| Package desktop bundle only       | `dotnet run --project .\build\Build.csproj -c Release -- pack desktop --configuration Release.R25`                                                                                                           |
-| Package installer only            | `dotnet run --project .\build\Build.csproj -c Release -- pack installer`                                                                                                                                     |
+| Candidate MSI on Blacksmith       | `dotnet tool run pe-revit -- release --build --skip-github --skip-nuget`                                                                                                                                     |
+| Package one desktop year          | `dotnet build dotnet/Pe.App/Pe.App.csproj -c Release.R25 -t:PeCreateBundle -p:PeDesktopBundleYears=2025`                                                                                                     |
 | Put installed shims on PATH         | `dotnet tool run pe-revit -- path ensure` (once); run checkout CLI via `dotnet tool run pe-revit -- ...` or `pnpm --dir ts --filter @pe/pea pea`                                                             |
 | Run source web dev explicitly     | `pnpm --dir ts dev`                                                                                                                                                                                          |
 | Validate installed `pea` lane     | `pea --installed ...`                                                                                                                                                                                        |

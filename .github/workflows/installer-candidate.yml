@@ -70,7 +70,7 @@ jobs:
           # Stage the committed source in the host payload.
           git update-index --assume-unchanged nuget.config
           dotnet tool restore
-          dotnet restore build/Build.csproj
+          dotnet restore build/Build.csproj -p:Configuration=Release
           dotnet restore dotnet/Pe.Host.Tray/Pe.Host.Tray.csproj -p:Configuration=Release -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true
           $years = (Select-Xml -Path Directory.Build.props -XPath '/Project/PropertyGroup/PeRevitYears').Node.InnerText
           foreach ($year in $years.Split(';')) {
@@ -84,7 +84,7 @@ jobs:
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
 
-      # The payload builds run this too; its own step names the failure. A no-op inside pack after.
+      # The payload builds run this too; its own step names the failure. Subsequent checks reuse its output.
       - name: Build the native op catalog
         run: node ts/packages/host-contracts/scripts/ops-catalog-hash.ts
 
@@ -96,7 +96,7 @@ jobs:
           T3CODE_PE_ARCHIVE_SHA256: ${{ vars.T3CODE_PE_ARCHIVE_SHA256 }}
         run: |
           $env:Path = "$(Join-Path $PWD 'ts/node_modules/.bin');$env:Path"
-          dotnet run --project build --no-restore -- pack
+          dotnet tool run pe-revit -- release --build --skip-github --skip-nuget
 
       - name: Check package identities and collect original receipts
         run: |

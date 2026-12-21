@@ -1,5 +1,5 @@
 // Stages the built web SPA and the single-server plugin into the host payload (contract with the
-// C# installer: static root = <dir of Pe.Host.exe>/web/client, plugin beside the executable). Run via `pnpm --filter @pe/host build:payload`.
+// installer: static root = <dir of Pe.Host.exe>/web/client, plugin beside the executable). Run via `pnpm --filter @pe/host build:payload`.
 import { webClient as src } from "../../../scripts/web-paths.ts";
 import {
   cpSync,

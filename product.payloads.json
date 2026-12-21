@@ -15,7 +15,7 @@
     }
   },
   "release": {
-    "build": "dotnet run --project build -- pack",
+    "signMsi": "dotnet run --project build -c Release --no-build -- msi",
     "artifacts": ["RevitBundle", "Msi"],
     "smokePaths": [
       "app/bin/host/Pe.Host.exe",
@@ -72,7 +72,7 @@
         "description": "Show the tray for the running Pe.Tools host"
       },
       "dev": "vp run @pe/host#attach",
-      "build": "pnpm --dir ts --filter @pe/host build:payload",
+      "build": "python tools/stage_payload.py host",
       "service": {
         "preferredPort": 5180,
         "health": "/host/status",
@@ -88,12 +88,14 @@
     {
       "type": "VersionedApp",
       "name": "runtime",
+      "build": "python tools/stage_payload.py runtime",
       "source": ".artifacts/publish/installer/runtime",
       "entry": "node.exe"
     },
     {
       "type": "VersionedApp",
       "name": "t3",
+      "build": "python tools/stage_payload.py t3",
       "source": ".artifacts/publish/installer/t3",
       "entry": "dist/bin.mjs",
       "archive": "https://github.com/positive-energy-labs/Pe.Tools/releases/download/t3-runtime-5b2977eb99/t3-win-x64-5b2977eb9933788809ea772d1b5a6f70d2850958.tar.gz",
@@ -102,6 +104,7 @@
     {
       "type": "VersionedApp",
       "name": "space",
+      "build": "python tools/stage_payload.py space",
       "source": ".artifacts/publish/installer/space",
       "entry": "Pe.Space.Runner.exe"
     },
@@ -110,7 +113,7 @@
       "name": "pea",
       "source": "ts/apps/pea/dist-installed",
       "entry": "pea.exe",
-      "build": "pnpm --dir ts --filter @pe/pea build"
+      "build": "python tools/stage_payload.py pea"
     },
     {
       "type": "PathShim",

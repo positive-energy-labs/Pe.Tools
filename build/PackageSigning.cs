@@ -1,89 +1,10 @@
 using System.Diagnostics;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography.Pkcs;
-using OpenMcdf;
 using System.Security.Cryptography.X509Certificates;
-using System.Text.Json;
-using Microsoft.Extensions.Logging;
-using ModularPipelines.Context;
-using ModularPipelines.Git.Extensions;
-using ModularPipelines.Modules;
+using OpenMcdf;
 
-namespace Build.Modules;
-
-/// <summary>
-///     Resolves signing inputs for locally packaged Revit payloads. Certificate creation and trust
-///     remain SDK responsibilities; this module only invokes the pinned SDK CLI and forwards its
-///     result to the SDK build targets.
-/// </summary>
-public sealed class ResolvePackageSigningModule : Module<PackageSigningResult> {
-    protected override async Task<PackageSigningResult?> ExecuteAsync(
-        IModuleContext context,
-        CancellationToken cancellationToken
-    ) {
-        var configuredThumbprint = Environment.GetEnvironmentVariable("PeCodeSignThumbprint");
-        var configuredPfx = Environment.GetEnvironmentVariable("PeCodeSignPfx");
-        if (!string.IsNullOrWhiteSpace(configuredThumbprint) || !string.IsNullOrWhiteSpace(configuredPfx)) {
-            context.Logger.LogInformation("Using explicitly configured package signing identity.");
-            return PackageSigningResult.Configured(configuredThumbprint, configuredPfx);
-        }
-        if (string.Equals(Environment.GetEnvironmentVariable("PeDistributionBuild"), "true", StringComparison.OrdinalIgnoreCase)) {
-            context.Logger.LogInformation("No production signing identity configured; distribution payloads will be unsigned.");
-            return PackageSigningResult.Unsigned();
-        }
-
-        var rootDirectory = context.Git().RootDirectory.Path;
-        await RunDotNetAsync(rootDirectory, ["tool", "restore"], cancellationToken);
-        var output = await RunDotNetAsync(
-            rootDirectory,
-            ["tool", "run", "pe-revit", "--", "dev-sign", "init", "--json"],
-            cancellationToken
-        );
-
-        using var json = JsonDocument.Parse(output);
-        var result = json.RootElement.GetProperty("result");
-        var thumbprint = result.GetProperty("thumbprint").GetString();
-        var signToolPath = result.GetProperty("signToolPath").GetString();
-        if (string.IsNullOrWhiteSpace(thumbprint) || string.IsNullOrWhiteSpace(signToolPath))
-            throw new InvalidOperationException("The SDK dev-sign command did not return a thumbprint and signtool path.");
-
-        context.Logger.LogInformation("Using SDK development signing identity {Thumbprint} for local package output.", thumbprint);
-        context.Summary.KeyValue("Build", "Package signing", $"SDK dev certificate {thumbprint}");
-        return PackageSigningResult.Development(thumbprint, signToolPath);
-    }
-
-    private static async Task<string> RunDotNetAsync(
-        string workingDirectory,
-        IReadOnlyCollection<string> arguments,
-        CancellationToken cancellationToken
-    ) {
-        var startInfo = new ProcessStartInfo("dotnet") {
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        foreach (var argument in arguments)
-            startInfo.ArgumentList.Add(argument);
-
-        using var process = new Process { StartInfo = startInfo };
-        if (!process.Start())
-            throw new InvalidOperationException("Failed to start the pinned SDK CLI.");
-
-        var standardOutput = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var standardError = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
-        var output = await standardOutput;
-        var error = await standardError;
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException($"dotnet {string.Join(' ', arguments)} failed ({process.ExitCode}): {error.Trim()}");
-
-        return output;
-    }
-}
-
-public sealed class PackageSigningResult {
+internal sealed class PackageSigning {
     private const string DevelopmentSigningSubject = "Pe.Revit.Sdk Dev Code Signing";
     private const string MsiSignature = "\u0005DigitalSignature";
     private readonly string? _thumbprint;
@@ -91,29 +12,22 @@ public sealed class PackageSigningResult {
     private readonly string? _signTool;
     private readonly bool _development;
 
-    public IReadOnlyCollection<(string Name, string? Value)> BuildProperties { get; }
-
-    private PackageSigningResult(string? thumbprint, string? pfx, string? signTool, bool development) {
+    private PackageSigning(string? thumbprint, string? pfx, string? signTool, bool development) {
         _thumbprint = thumbprint;
         _pfx = pfx;
         _signTool = signTool;
         _development = development;
-        // Never import a second identity from the machine. Local dev signing is explicit too.
-        BuildProperties = [
-            ("PeDevSignDisabled", "true"),
-            ("PeCodeSignThumbprint", pfx is null ? thumbprint : null),
-            ("PeCodeSignPfx", pfx),
-            ("PeSignToolPath", signTool),
-            ("PeSignTimestamp", development ? "false" : "true")
-        ];
     }
 
-    public static PackageSigningResult Development(string thumbprint, string signToolPath) =>
+    public static PackageSigning Development(string thumbprint, string signToolPath) =>
         new(thumbprint, null, signToolPath, true);
 
-    public static PackageSigningResult Unsigned() => new(null, null, ResolveSignToolPath(), false);
+    public static PackageSigning Distribution() {
+        var thumbprint = Environment.GetEnvironmentVariable("PeCodeSignThumbprint");
+        var pfx = Environment.GetEnvironmentVariable("PeCodeSignPfx");
+        if (string.IsNullOrWhiteSpace(thumbprint) && string.IsNullOrWhiteSpace(pfx))
+            return new(null, null, ResolveSignToolPath(), false);
 
-    public static PackageSigningResult Configured(string? thumbprint, string? pfx) {
         var timestamp = Environment.GetEnvironmentVariable("PeSignTimestamp");
         if (!string.IsNullOrEmpty(timestamp) && !string.Equals(timestamp, "true", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Distribution signing requires RFC3161 timestamping. PeSignTimestamp=false is development-only.");
@@ -149,34 +63,13 @@ public sealed class PackageSigningResult {
         if (!string.IsNullOrWhiteSpace(configured))
             return Path.GetFullPath(configured);
 
-        var kitsRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-            "Windows Kits",
-            "10",
-            "bin"
-        );
-        if (Directory.Exists(kitsRoot)) {
-            var discovered = Directory.EnumerateDirectories(kitsRoot)
-                .OrderByDescending(path => path, StringComparer.OrdinalIgnoreCase)
-                .SelectMany(path => new[] {
-                    Path.Combine(path, "x64", "signtool.exe"),
-                    Path.Combine(path, "x86", "signtool.exe")
-                })
-                .FirstOrDefault(File.Exists);
-            if (discovered != null)
-                return discovered;
-        }
-
-        var pathDirectories = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return pathDirectories
-            .Select(directory => Path.Combine(directory, "signtool.exe"))
-            .FirstOrDefault(File.Exists);
-    }
-
-    public void VerifyPublishedAddin(string publishDirectory) {
-        foreach (var name in new[] { "Pe.App.dll", "Pe.Revit.Loader.dll", "Pe.Revit.Bridge.dll" })
-            VerifyProductFile(Path.Combine(publishDirectory, "Pe.App", name));
+        var kits = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Windows Kits", "10", "bin");
+        var installed = Directory.Exists(kits) ? Directory.EnumerateDirectories(kits)
+            .OrderDescending(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(path => new[] { Path.Combine(path, "x64"), Path.Combine(path, "x86") }) : [];
+        var search = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator,
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return installed.Concat(search).Select(dir => Path.Combine(dir, "signtool.exe")).FirstOrDefault(File.Exists);
     }
 
     public void SignAndVerifyFile(string path) {
@@ -193,7 +86,7 @@ public sealed class PackageSigningResult {
         VerifyProductFile(path);
     }
 
-    private void VerifyProductFile(string path) {
+    public void VerifyProductFile(string path) {
         if (_thumbprint is not null) {
             VerifySignedFile(path, _thumbprint);
             return;
