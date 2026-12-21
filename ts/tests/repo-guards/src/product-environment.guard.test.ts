@@ -135,6 +135,18 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "SDK-owned update receipts.",
     },
   ],
+  "tools/release-sandbox/StagedUpdate.ps1": [
+    {
+      line: "$scratch = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('PeStaged-' + [guid]::NewGuid()))",
+      reason:
+        "Disposable Sandbox asset server runs from OS temp so Windows Installer can replace the installed Node binary.",
+    },
+    {
+      line: "$planDirectory = Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\\sessions\\updates'",
+      reason:
+        "Sandbox fixture stages its plan in the installed SDK's registry, outside Pe.Tools-owned storage.",
+    },
+  ],
   "tools/release-sandbox/Guest.ps1": [
     {
       line: "$localMsi=Join-Path $env:TEMP ([IO.Path]::GetFileName($SourceMsi))",
