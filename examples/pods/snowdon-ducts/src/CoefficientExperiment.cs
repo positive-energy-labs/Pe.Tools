@@ -1,8 +1,7 @@
 // MUTATES THE MODEL. Refuses unless the document title carries a sandbox marker (checks.json: sandboxTitleMarkers).
 // The key keeps its historical name; the experiment is a copy-only annotation. For each duct it writes the computed
 // velocity (fpm) and calculated size into the built-in Comments parameter, then looks every duct up again and reports
-// how many Comments now hold the written text. Comments is writable on every duct, so this works on any sample.
-// The script owns its transaction (the Page requests NoTransaction).
+// how many Comments now hold the written text. The transaction commits before readback, skipping unwritable fields.
 
 public sealed class CoefficientExperiment : PeScriptContainer
 {
