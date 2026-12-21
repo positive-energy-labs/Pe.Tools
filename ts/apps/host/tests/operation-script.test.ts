@@ -384,6 +384,9 @@ describe("operation-script contracts and real in-process Host execution", () => 
     };
 
     let probeMatches = false;
+    let mutateProbePodOnProbe = false;
+    let dropProbeResponse = false;
+    const settledProbes = new Map<string, Record<string, unknown>>();
     const dispatched: Array<{ key: string; requestId: string; body: Record<string, unknown> }> = [];
 
     const transportLayer = Layer.succeed(
@@ -394,6 +397,27 @@ describe("operation-script contracts and real in-process Host execution", () => 
         ),
         events: () => Stream.fromQueue(sseQueue),
         exchange: (_sessionId: string, request: WireRequest) => {
+          if (request.method === "GET" && request.path.startsWith("/op/")) {
+            if (dropProbeResponse) {
+              return Effect.succeed({ status: 503, body: new Uint8Array() });
+            }
+            const id = request.path.slice("/op/".length);
+            const settled = settledProbes.get(id);
+            return Effect.succeed(
+              settled
+                ? jsonReply(settled)
+                : jsonReply(
+                    {
+                      requestId: id,
+                      key: "revit.detail.elements",
+                      verdict: "refused",
+                      code: "UnknownRequest",
+                      message: "Unknown request",
+                    },
+                    404,
+                  ),
+            );
+          }
           const raw = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
           const opKey = String(raw.key ?? raw.operationKey ?? "");
           const requestId = String(raw.requestId ?? randomUUID());
@@ -415,22 +439,35 @@ describe("operation-script contracts and real in-process Host execution", () => 
             );
           }
           if (opKey === "revit.detail.elements") {
-            return Effect.succeed(
-              jsonReply({
-                requestId,
-                key: opKey,
-                verdict: "ok",
-                result: {
-                  documentTitle: probeMatches ? "Snowdon.rvt" : "WrongModel.rvt",
-                  entries: [
-                    {
-                      elementId: 42,
-                      elementUniqueId: probeMatches ? "uid-42" : "uid-wrong",
-                    },
-                  ],
-                },
-              }),
-            );
+            const replyPayload = {
+              requestId,
+              key: opKey,
+              verdict: "ok",
+              result: {
+                documentTitle: probeMatches ? "Snowdon.rvt" : "WrongModel.rvt",
+                entries: [
+                  {
+                    elementId: 42,
+                    elementUniqueId: probeMatches ? "uid-42" : "uid-wrong",
+                  },
+                ],
+              },
+            };
+            settledProbes.set(requestId, replyPayload);
+            if (dropProbeResponse) {
+              return Effect.succeed({ status: 503, body: new Uint8Array() });
+            }
+            if (mutateProbePodOnProbe) {
+              mutateProbePodOnProbe = false;
+              return Effect.promise(async () => {
+                await writeFile(
+                  join(podsRoot, "probe-pod", "src", "Run.cs"),
+                  'WriteLine("mutated-after-bind");\n',
+                );
+                return jsonReply(replyPayload);
+              });
+            }
+            return Effect.succeed(jsonReply(replyPayload));
           }
           if (opKey === "scripting.execute") {
             return Effect.succeed(
@@ -615,6 +652,7 @@ describe("operation-script contracts and real in-process Host execution", () => 
       expect(dispatched.slice(2).map((d) => d.key)).toEqual(["revit.detail.elements"]);
 
       probeMatches = true;
+      mutateProbePodOnProbe = true;
       const rightProbeId = randomUUID();
       const rightRes = await postAction(humanCtx, rightProbeId, {
         workspaceKey: "probe-pod",
@@ -627,6 +665,53 @@ describe("operation-script contracts and real in-process Host execution", () => 
       expect(probePair.map((d) => d.key)).toEqual(["revit.detail.elements", "scripting.execute"]);
       expect(probePair[0]!.requestId).not.toBe(probePair[1]!.requestId);
       expect(probePair[1]!.body.podDirectory).toBe(join(podsRoot, "probe-pod"));
+      // Cut 3 proof: mutating src/Run.cs on disk between bind and execution STILL dispatches the original sealed bytes!
+      const dispatchedFiles = (
+        probePair[1]!.body.sourceBundle as { files: Array<{ path: string; bytesBase64: string }> }
+      ).files;
+      const dispatchedRunCs = dispatchedFiles.find((f) => f.path === "src/Run.cs");
+      expect(Buffer.from(dispatchedRunCs!.bytesBase64, "base64").toString("utf8")).toBe(
+        "public sealed class Run : PeScriptContainer { public override void Execute() => Result(new { ok = true }); }\n",
+      );
+
+      // 4b. Cut 3 proof: inline rollback (no sourcePath / no sourceBundle) dispatches rollback: true cleanly.
+      const beforeInlineRollback = dispatched.length;
+      const inlineRollbackId = randomUUID();
+      const inlineRes = await postAction(humanCtx, inlineRollbackId, {
+        scriptContent: 'WriteLine("inline-preview");',
+        rollback: true,
+      });
+      expect(inlineRes.status, inlineRes.text).toBe(202);
+      const inlineReceipt = await settle(journal.wait(inlineRollbackId));
+      expect(inlineReceipt.state).toBe("succeeded");
+      expect(dispatched.slice(beforeInlineRollback)).toHaveLength(1);
+      expect(dispatched[beforeInlineRollback]!.key).toBe("scripting.execute");
+      expect(dispatched[beforeInlineRollback]!.body.rollback).toBe(true);
+      expect(dispatched[beforeInlineRollback]!.body).not.toHaveProperty("sourceBundle");
+
+      // 4c. Cut 3 proof: lost probe response settles via recovery without blind scripting.execute rerun!
+      dropProbeResponse = true;
+      const beforeLostProbe = dispatched.length;
+      const lostProbeId = randomUUID();
+      const lostRes = await postAction(humanCtx, lostProbeId, {
+        workspaceKey: "probe-pod",
+        sourcePath: "src/Run.cs",
+      });
+      expect(lostRes.status, lostRes.text).toBe(202);
+      const unknownReceipt = await settle(journal.wait(lostProbeId));
+      expect(unknownReceipt.state, JSON.stringify(unknownReceipt)).toBe("unknown");
+      expect(dispatched.slice(beforeLostProbe).map((d) => d.key)).toEqual([
+        "revit.detail.elements",
+      ]);
+      dropProbeResponse = false;
+      await settle(journal.reconcile(SESSION_ID));
+      const recoveredLost = await settle(journal.wait(lostProbeId));
+      expect(recoveredLost.state).toBe("incomplete");
+      expect(recoveredLost.steps).toHaveLength(1);
+      expect(recoveredLost.steps[0]?.state).toBe("succeeded");
+      expect(dispatched.slice(beforeLostProbe).map((d) => d.key)).toEqual([
+        "revit.detail.elements",
+      ]);
 
       // 5. Changed opening fence (stale openId) refuses before any RevitTransport dispatch.
       const beforeStale = dispatched.length;
