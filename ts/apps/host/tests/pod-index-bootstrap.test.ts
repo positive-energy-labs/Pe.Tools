@@ -33,8 +33,7 @@ import {
 import { homesServiceLayer } from "@pe/host-core/homes";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeAllSharedPeDbs, peDbSchema, sharedPeDb } from "@pe/host-internal/sqlite";
-import { mkdtemp, stateFixture, stateMachine } from "../../../tests/isolated-home/storage.ts";
-import { PictureCaptures } from "../src/captures-route.ts";
+import { mkdtemp, stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { homeWriteLog, undoHome, type HomesServices } from "../src/home-apply.ts";
 import { importShippedPods } from "../src/installed-pods.ts";
@@ -711,8 +710,8 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(existsSync(join(podsRoot, "demo", "pod.json"))).toBe(false);
   });
 
-  test("PUR-018: full PictureCaptures store refuses before writing Pod files, recovers when capacity returns, and updates cleanly to F2", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pe-pod-cap-full-"));
+  test("PUR-018: failed picture publication leaves the Pod uninstalled and retryable through the next update", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pe-pod-picture-"));
     cleanup.push(root);
     const home = join(root, "home");
     const podsRoot = join(home, "Pods");
@@ -740,14 +739,15 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     const ledger = ledgerFixture(ledgerPath);
     const capturesDir = join(stateDir, "captures");
 
-    // 1. Real PictureCaptures at capacity (4 bytes < 12-byte PNG) -> refuses BEFORE writing any Pod files or manifest!
-    const fullCaptures = new PictureCaptures(stateFixture(capturesDir), 4, Date.now);
+    const captures = pictureCaptures(capturesDir);
+    const blocked = join(capturesDir, "blobs", `${pngSha}.png`);
+    await mkdir(blocked, { recursive: true });
     const boot1 = await importShippedPods({
       shippedRoot: shippedV1,
       podsRoot,
       machine,
       ledger,
-      captures: fullCaptures,
+      captures,
       homesServices: services,
     });
     expect(boot1.outcomes.find((o) => o.archive === "cap-pod")?.outcome).toBe("refused");
@@ -759,22 +759,21 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(Object.keys(ledgerAfterRefusal.offered)).toEqual([]);
     expect(ledgerAfterRefusal.installed?.["cap-pod"]).toBeUndefined();
 
-    // 2. Restore capacity -> retry succeeds cleanly (`imported`) with capture available and single ledger state stamped!
-    const roomyCaptures = new PictureCaptures(stateFixture(capturesDir), 1024 * 1024, Date.now);
+    await rmdir(blocked);
     const boot2 = await importShippedPods({
       shippedRoot: shippedV1,
       podsRoot,
       machine,
       ledger,
-      captures: roomyCaptures,
+      captures,
       homesServices: services,
     });
     expect(boot2.outcomes.find((o) => o.archive === "cap-pod")?.outcome).toBe("imported");
     expect(existsSync(join(podsRoot, "cap-pod", "pod.json"))).toBe(true);
     expect(await readFile(join(podsRoot, "cap-pod", "README.md"), "utf8")).toBe("cap v1\n");
-    expect(await roomyCaptures.blob(pngSha)).not.toBeNull();
+    expect(await captures.blob(pngSha)).toEqual(pngBytes);
+    expect(await captures.list()).toEqual([]);
 
-    // 3. Subsequent pristine F2 update succeeds cleanly (`updated`) using the single ledger state!
     await cp(shippedV1, shippedV2, { recursive: true });
     await writeFile(join(shippedV2, "cap-pod", "README.md"), "cap v2\n");
     const boot3 = await importShippedPods({
@@ -782,7 +781,7 @@ describe("pod-index and HomesService bootstrap/promote", () => {
       podsRoot,
       machine,
       ledger,
-      captures: roomyCaptures,
+      captures,
       homesServices: services,
     });
     expect(boot3.outcomes.find((o) => o.archive === "cap-pod")?.outcome).toBe("updated");

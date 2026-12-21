@@ -4,11 +4,11 @@
  * back to `<state>/pe.db` for standalone synthetic `StateRoot` fixtures.
  */
 import { isAbsolute, relative } from "node:path";
-import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt } from "drizzle-orm";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { StateDirectory, StateRoot } from "@pe/host-contracts/storage-types";
 import type { CoreDb } from "@pe/host-core/ports";
-import { decodeSafeInteger, peDbSchema } from "@pe/host-internal/sqlite";
+import { peDbSchema } from "@pe/host-internal/sqlite";
 import type { z } from "zod";
 import { authorityForState } from "./local/authority-db.ts";
 
@@ -188,22 +188,4 @@ export function appendKvLog<T>(
     upsertRow(tx, ns, logKey(prefix, seq), JSON.stringify(valid));
     return valid;
   });
-}
-
-export function kvLogBytes(root: StateRoot | StateDirectory, ns: string, scope: string): number {
-  const { prefix, upper } = logRange(scope);
-  return read(
-    root,
-    0,
-    (db) =>
-      db
-        .select({
-          bytes: sql`coalesce(sum(length(cast(${kv.value} as blob)) + 1), 0)`.mapWith(
-            decodeSafeInteger,
-          ),
-        })
-        .from(kv)
-        .where(and(eq(kv.ns, ns), gte(kv.key, prefix), lt(kv.key, upper)))
-        .get()?.bytes ?? 0,
-  );
 }
