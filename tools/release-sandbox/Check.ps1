@@ -61,6 +61,40 @@ try {
     if ($expected.Count -ne 3) { throw 'Incomplete MSI payload inventory' }
     $comparison = Join-Path $scratch 'comparison.json'
     Compare-GatePayload $expected (Get-GatePayload $product $roaming) $comparison
+    $runtimeOutput = Join-Path $scratch 'runtime-extras.json'
+    $stamp = 'tray-cache-version-installed.json'
+    $profile = 'tray-webview/EBWebView/Preferences'
+    $installed = $expected.Clone()
+    $installed[$stamp] = $installed[$profile] = $expected['shims/pe-revit.exe']
+    $refused = $false
+    try { Compare-GatePayload $expected $installed $comparison }
+    catch { $refused = $_.Exception.Message -like '2 installed payload differences*' }
+    if (!$refused) { throw 'Strict MSI comparison accepted runtime extras' }
+    Compare-GatePayload $expected $installed $comparison $runtimeOutput
+    $runtime = Get-Content -LiteralPath $runtimeOutput -Raw | ConvertFrom-Json
+    if ($runtime.Count -ne 2 -or $runtime.path -notcontains $stamp -or $runtime.path -notcontains $profile) {
+        throw 'Incomplete installed tray runtime inventory'
+    }
+    $declared = $expected.Clone()
+    $declared[$stamp] = 'different MSI bytes'
+    $refused = $false
+    try { Compare-GatePayload $declared $installed $comparison $runtimeOutput }
+    catch { $refused = $_.Exception.Message -like '1 installed payload differences*' }
+    $rows = Get-Content -LiteralPath $comparison -Raw | ConvertFrom-Json
+    if (!$refused -or ($rows | Where-Object status -eq 'changed').path -ne $stamp) {
+        throw 'Declared MSI file was mistaken for runtime data'
+    }
+    foreach ($unexpected in 'tray-webview-stale/a', 'tray-cache-version-dev.json', 'tray-webview/dev-a1b2c3d4e5f6/a') {
+        $installed[$unexpected] = $installed[$stamp]
+        $refused = $false
+        try { Compare-GatePayload $expected $installed $comparison $runtimeOutput }
+        catch { $refused = $_.Exception.Message -like '1 installed payload differences*' }
+        $rows = Get-Content -LiteralPath $comparison -Raw | ConvertFrom-Json
+        if (!$refused -or ($rows | Where-Object status -eq 'extra').path -ne $unexpected) {
+            throw "Unexpected extra passed installed closure: $unexpected"
+        }
+        $installed.Remove($unexpected)
+    }
     New-Item -ItemType Directory -Path "$product/cache" | Out-Null
     Copy-Item -LiteralPath $operator -Destination "$product/cache/mutable"
     Copy-Item -LiteralPath $operator -Destination "$product/stale.exe"
@@ -69,13 +103,13 @@ try {
     Copy-Item -LiteralPath $bridge -Destination "$roaming/2025/00-Pe.App.addin"
     'changed' | Set-Content -LiteralPath $bridge
     $refused = $false
-    try { Compare-GatePayload $expected (Get-GatePayload $product $roaming) $comparison } catch { $refused = $_.Exception.Message -like '5 installed payload differences*' }
+    try { Compare-GatePayload $expected (Get-GatePayload $product $roaming) $comparison $runtimeOutput } catch { $refused = $_.Exception.Message -like '5 installed payload differences*' }
     $rows = Get-Content -LiteralPath $comparison -Raw | ConvertFrom-Json
     if (!$refused -or @($rows | Where-Object status -eq 'changed').Count -ne 2 -or
         ($rows | Where-Object status -eq 'missing').path -ne 'shims/pe-revit.exe' -or
         ($rows | Where-Object status -eq 'extra').path -notcontains 'Addins/2025/00-Pe.App.addin' -or
         ($rows | Where-Object status -eq 'extra').path -notcontains 'stale.exe') { throw 'Incomplete MSI difference evidence' }
-    'PASS: syntax, operator package and bidirectional MSI file comparison including roaming add-ins and shims.'
+    'PASS: syntax, operator package, strict MSI file comparison, and installed tray-runtime inventory.'
     $files = @()
     foreach ($release in 'previous', 'candidate') {
         $role = $release + 'Msi'

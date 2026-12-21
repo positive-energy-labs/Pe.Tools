@@ -84,13 +84,23 @@ function Assert-GateLayout($Image, $Product, $Version) {
     foreach ($path in $required) { if (!$Image[$path]) { throw "Incomplete MSI image: $path" } }
 }
 
-function Compare-GatePayload($Expected, $Installed, $Output) {
+function Compare-GatePayload($Expected, $Installed, $Output, $RuntimeOutput) {
     if (!$Expected.Count) { throw 'Empty administrative image' }
     $paths = $Expected.Clone()
     foreach ($path in $Installed.Keys) { $paths[$path] = $true }
     $rows = foreach ($path in ($paths.Keys | Sort-Object)) {
         $status = if (!$Expected[$path]) {'extra'} elseif (!$Installed[$path]) {'missing'} elseif ($Expected[$path] -ne $Installed[$path]) {'changed'} else {'match'}
         [pscustomobject]@{path=$path;sha256=$Expected[$path];installedSha256=$Installed[$path];status=$status}
+    }
+    if ($RuntimeOutput) {
+        # TrayContext uses this WebView profile and cache stamp in the installed lane.
+        # Only unexpected files in those locations are runtime data; declared files always compare.
+        $runtime = @($rows | Where-Object {
+            $_.status -eq 'extra' -and ($_.path -eq 'tray-cache-version-installed.json' -or
+                ($_.path -like 'tray-webview/*' -and $_.path -notmatch '^tray-webview/dev-[0-9a-f]{12}/'))
+        })
+        ConvertTo-Json -InputObject $runtime | Set-Content -LiteralPath $RuntimeOutput -Encoding UTF8
+        $rows = @($rows | Where-Object { $_ -notin $runtime })
     }
     $rows | ConvertTo-Json | Set-Content -LiteralPath $Output -Encoding UTF8
     $different = @($rows | Where-Object status -ne 'match')
@@ -99,14 +109,14 @@ function Compare-GatePayload($Expected, $Installed, $Output) {
 
 function Assert-GateInstalledClosure([string]$Release = 'candidate') {
     $installed = Get-GatePayload $root $addins
-    Compare-GatePayload $images[$Release] $installed "$run\$Release-payload-hashes.json"
+    Compare-GatePayload $images[$Release] $installed "$run\$Release-payload-hashes.json" "$run\$Release-runtime-extras.json"
     foreach ($year in Get-ChildItem -LiteralPath $addins -Directory -Force) {
         if (!$installed["Addins/$($year.Name)/Pe.App.addin"]) { throw "Unexpected Revit year directory: $year" }
         foreach ($folder in Get-ChildItem -LiteralPath $year.FullName -Directory -Force) {
             if ($folder.Name -ne 'Pe.App') { throw "Unexpected Revit add-in directory: $folder" }
         }
     }
-    Check "$Release installed MSI file set and hashes" $true $installed.Count
+    Check "$Release installed MSI file set and hashes" $true $images[$Release].Count
     if ($Release -eq 'previous') {return}
     $sdkDll=Join-Path $root 'shims\Pe.Revit.Cli.dll';$sdkVersion=[Diagnostics.FileVersionInfo]::GetVersionInfo($sdkDll).ProductVersion
     Check 'Expected adopted SDK version' ($sdkVersion -eq $config.expectedSdkVersion -or $sdkVersion.StartsWith($config.expectedSdkVersion+'+')) $sdkVersion
