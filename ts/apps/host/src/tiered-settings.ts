@@ -33,7 +33,7 @@ import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
 
 import { productPathNames } from "@pe/host-contracts/contracts";
-import type { Refused, RequestIdentityValue } from "@pe/host-core";
+import { workAuthor, type Refused, type RequestIdentityValue } from "@pe/host-core";
 import type { TimelineSource } from "./reads/work-timeline.ts";
 
 type HomeWriteRow = z.infer<typeof homeWriteRowSchema>;
@@ -95,7 +95,7 @@ const timelineRow = (row: HomeWriteRecord, of: HomeWriteOf): HomeWriteRow => ({
   relPath: row.at.relPath,
   sha256: row.sha256,
   priorSha256: row.priorSha256,
-  by: row.by,
+  by: workAuthor(row.by)?.by ?? "unknown",
   at: new Date(row.atMs).toISOString(),
   owner: of.kind === "setting" ? of.owner : of.pod,
   undoneBySeq: row.undoneBySeq,
@@ -157,14 +157,19 @@ export function createHomeWriteTimelineSource(
             : podFiles.has(`${of.pod}/${of.member}`);
         return shown ? [{ row, of }] : [];
       });
-      const saves = log.filter(({ row }) => row.undoOfSeq === null && row.by.kind === by);
+      const saves = log.filter(
+        ({ row }) => row.undoOfSeq === null && workAuthor(row.by)?.key === by,
+      );
       const latest = saves.findLast(({ row }) => row.undoneBySeq === null);
       const undone = saves.findLast(({ row }) => row.undoneBySeq !== null);
       const undoneAt = undone && all.find((row) => row.seq === undone.row.undoneBySeq)?.atMs;
       return {
         rows: log.map(({ row, of }) => ({
           ...timelineRow(row, of),
-          undoable: row.undoOfSeq === null && undoRefusal(row, of, all) === null,
+          undoable:
+            workAuthor(row.by)?.key === by &&
+            row.undoOfSeq === null &&
+            undoRefusal(row, of, all) === null,
         })),
         undo: latest
           ? {
@@ -182,29 +187,30 @@ export function createHomeWriteTimelineSource(
           : null,
       };
     },
-    async step(direction, ref, caller) {
+    async step(direction, ref, writer) {
       if (direction !== "undo" || !("homeWrite" in ref))
         throw Error("Home writes support undo only.");
       const row = (await homeWriteLog(services)).find((write) => write.seq === ref.homeWrite);
       const of = row && homeWriteOf(row);
-      if (!row || !of)
+      if (
+        !row ||
+        !of ||
+        row.undoOfSeq !== null ||
+        !workAuthor(writer.caller) ||
+        workAuthor(row.by)?.key !== workAuthor(writer.caller)?.key
+      )
         throw Error("This home write is no longer available to undo. Re-read the Timeline.");
       const managed = ownerUndoRefusal(of);
       if (managed) throw Error(managed);
-      const identity: RequestIdentityValue = {
-        requestId: randomUUID(),
-        caller,
-        readOnly: caller.kind !== "human" && caller.kind !== "pea",
-      };
       if (of.kind === "setting") {
-        const undone = await undoHome(services, row.seq, identity);
+        const undone = await undoHome(services, row.seq, writer);
         if (!undone.ok) throw refusedError(undone.refused);
         return undone.value;
       }
       // A Pod member's undo passes the Pod write door, as its save did.
       // effect-edge: island, phase 5
       const undone = await Effect.runPromise(
-        throughPodUndoDoor(of.pod, of.member, row.at, () => undoHome(services, row.seq, identity), {
+        throughPodUndoDoor(of.pod, of.member, row.at, () => undoHome(services, row.seq, writer), {
           homesServices: services,
         }).pipe(Effect.provide(NodeServices.layer)),
       );

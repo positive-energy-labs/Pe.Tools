@@ -99,7 +99,7 @@ export { native } from "./catalog-work.ts";
 export { type Routes } from "./command-catalog.ts";
 
 export { maskLiterals, orderedSecrets, pair, redactTokens } from "./diagnostic-redaction.ts";
-export { CALLER_META, ONE_WRITE, deletableRung, oneWrite, valueRung } from "./draft.ts";
+export { CALLER_META, ONE_WRITE, deletableRung, oneWrite } from "./draft.ts";
 export { type Safety } from "./handle.ts";
 export { updateEvidence } from "./machine.ts";
 export { inventoryKnown, type MentionMachine } from "./mention.ts";
@@ -111,7 +111,5 @@ export {
   retainedRefusalSchema,
 } from "./receipt-evidence.ts";
 export { machineReadingLegSchema, nativeProducerBodies, receiptLabelSchema } from "./receipts.ts";
-export { type RouteRefusal } from "./route-doc.ts";
 export { settingOwner } from "./setting-owners.ts";
 export { domain } from "./shell-state.ts";
-export { stampSchema } from "./slots/findings.ts";

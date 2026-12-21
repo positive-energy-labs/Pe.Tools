@@ -10,8 +10,8 @@
 \* Part C, a Work command. It consumes a staged cell, dispatches one Revit write, and retires the
 \* cell conditionally (action-journal.ts retireDeclared). The retirement is a pure function of
 \* the native answer, so recovery applies it from the row and never runs the executor body.
-\* Other writers keep editing Work while Revit runs; the Timeline barrier (work-journal.ts
-\* receiptBarrier) only refuses undoing the step the command consumed.
+\* Other writers keep editing Work while Revit runs; the Timeline barrier (work-timeline.ts
+\* projectWorks) only refuses undoing the step the command consumed.
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Mutant, MaxCrashes, MaxGen

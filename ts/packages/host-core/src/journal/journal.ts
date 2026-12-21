@@ -92,6 +92,7 @@ import { FactClock } from "../reads/fact-clock.ts";
 import { workInput } from "../selection/inputs.ts";
 import { sha256Hex } from "../sha256.ts";
 import { canonicalJson, sameJson, workAddress } from "./json.ts";
+import { projectWorks } from "./work-timeline.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
 import {
   authorOf,
@@ -880,10 +881,7 @@ function strand(
 
 /** The route registry's Work rules, as each route's owner registers them (latest wins). */
 export function makeWorkRoutes(): WorkRoutes["Service"] {
-  const rules = new Map<
-    string,
-    { readonly check: (doc: unknown) => string | null; readonly schemaVersion: number }
-  >();
+  const rules = new Map<string, Parameters<WorkRoutes["Service"]["register"]>[1]>();
   return WorkRoutes.of({
     check: (route, doc) => {
       if (route === SPACE_PROPOSALS_ROUTE)
@@ -898,6 +896,7 @@ export function makeWorkRoutes(): WorkRoutes["Service"] {
         : null;
     },
     schemaVersion: (route) => rules.get(route)?.schemaVersion ?? 1,
+    defaults: (route) => rules.get(route)?.defaults?.() ?? {},
     register: (route, entry) => {
       rules.set(route, entry);
       return () => {
@@ -2050,7 +2049,31 @@ export const makeJournal = () =>
         }),
     });
 
+    // Selection and commit consult every consuming receipt, including other writers and older
+    // running actions outside the 500-row activity window. Only Timeline facts leave core.
+    const consuming = (tx: CoreDb) =>
+      tx
+        .select({ json: command.receiptJson })
+        .from(command)
+        .where(sql`json_array_length(${command.receiptJson}, '$.consumes') > 0`)
+        .orderBy(command.firstSeq)
+        .all()
+        .map(({ json }) => asReceipt(parseDraft(json)));
     const workRead = WorkRead.of({
+      timeline: (keys, author, home) =>
+        db
+          .read((tx) =>
+            projectWorks(
+              keys.map((key) => {
+                const stored = readWork(tx, key, workRoutes);
+                return { key, ...stored, edits: workHistory(tx, stored) };
+              }),
+              keys.length ? consuming(tx) : [],
+              author,
+              home,
+            ),
+          )
+          .pipe(Effect.mapError(storage)),
       get: (key) =>
         Effect.gen(function* () {
           // The dep is recorded before the read, so a write racing it moves the reader's seq.
@@ -2066,7 +2089,7 @@ export const makeJournal = () =>
         Effect.gen(function* () {
           yield* (yield* FeedDeps).record(`work:${workAddress(key)}` as FeedDep);
           return yield* db
-            .read((tx) => workHistory(tx, key, workRoutes))
+            .read((tx) => workHistory(tx, readWork(tx, key, workRoutes)))
             .pipe(Effect.mapError(storage));
         }),
       list: db.read((tx) => listWorks(tx, workRoutes)).pipe(Effect.mapError(storage)),
@@ -2157,7 +2180,7 @@ export const makeJournal = () =>
       putAll: (puts, by, adoption) => publish("work.put-all", puts, by, adoption),
       undo: (key, by, options) =>
         guarded("work.undo", by, (tx, caller, at) => {
-          const stored = restoreWork(tx, key, options ?? {}, caller, workRoutes, at);
+          const stored = restoreWork(tx, key, options ?? {}, caller, workRoutes, at, consuming(tx));
           if (stored instanceof Refused) return stored;
           published(tx, key, stored.revision, at);
           return { doc: stored.doc, revision: stored.revision };

@@ -2,6 +2,7 @@
  * Gate 3 for `@pe/host-core/journal`: two isolated hosts in one process, each on real `:memory:`
  * SQLite (the desktop pe.db DDL and triggers) and the in-memory Revit wire (`journal-harness.ts`).
  */
+import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { Clock, Context, Deferred, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
@@ -80,7 +81,16 @@ const familiesApplyCmd = (stepId: string) =>
           return {
             prepared: { tokens },
             claims: [],
-            consumes: [],
+            consumes: [
+              {
+                kind: "work",
+                probe: {
+                  handle: { key: familiesWork, revision },
+                  paths: input.families.map((name) => ["cells", name]),
+                },
+                expected: z.json().parse(doc),
+              },
+            ],
             footprint: [],
             target: docTarget,
           };
@@ -407,6 +417,33 @@ describe("journal + Stop on two in-process hosts", () => {
           yield* refusal(me((by) => work.put(familiesWork, { doc: {}, expectedRevision: 1 }, by))),
         ).toBe("work.stale");
       }),
+  );
+
+  effectTest("an unknown cross-author write still blocks Work at the durable restore door", () =>
+    Effect.gen(function* () {
+      const host = yield* bootHost("unknown-undo");
+      const journal = Context.get(host.ctx, ActionJournal);
+      const work = Context.get(host.ctx, WorkWrite);
+      const me = asWrite(host, human);
+      yield* me((by) =>
+        work.put(familiesWork, { doc: { cells: { A: { edit: 1 } } }, expectedRevision: 0 }, by),
+      );
+      host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
+      yield* asWrite(host, { kind: "human", via: "local", login: "other" })((by) =>
+        journal.execute(familiesApplyCmd("lost-cell"), { families: ["A"] }, by, {
+          id: "lost",
+          target: docTarget,
+          wait: false,
+        }),
+      );
+      expect((yield* journal.wait("lost")).state).toBe("unknown");
+      expect(yield* refusal(me((by) => work.undo(familiesWork, by, { restoreOf: 1 })))).toBe(
+        "work.undo-moved",
+      );
+      expect(
+        (yield* as(host, human)(Context.get(host.ctx, WorkRead).get(familiesWork))).revision,
+      ).toBe(1);
+    }),
   );
 
   effectTest(

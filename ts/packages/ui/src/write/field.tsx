@@ -44,7 +44,7 @@ export interface CellProps {
   /** Revit's value now. If it moves while an edit is open or staged, the cell shows drift (the one alarm, L664). */
   model?: unknown;
   /** Unsaved (bold); Pea's stage wears the pea tone. */
-  staged?: "human" | "pea";
+  staged?: "human" | "pea" | "page" | "device";
   unit?: string;
   placeholder?: string;
   /** Read-only with this reason as its hint. */
@@ -86,7 +86,12 @@ export function Cell(p: CellProps) {
     <span className="inline-flex min-w-0 items-center gap-1">
       <Field unit={p.unit} damage={drift}>
         <input
-          {...{ ref, placeholder: p.placeholder, "aria-label": p.label, "data-tone": p.staged }}
+          {...{
+            ref,
+            placeholder: p.placeholder,
+            "aria-label": p.label,
+            "data-tone": p.staged === "pea" ? "pea" : undefined,
+          }}
           {...{ "data-staged": p.staged, "aria-busy": !!s.busy || undefined }}
           {...(hint && { "data-hint": hint, "aria-description": hint })}
           aria-disabled={!!p.locked || undefined}

@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import {
   WORK_TIMELINE_READ,
-  workQuery,
   workTimelineSchema,
   type DocumentKey,
   type WorkKey,
@@ -10,7 +9,7 @@ import {
 import { peClient } from "#/host/pe-client";
 import type { FeedClient } from "./feed";
 import { useRead } from "./use-read";
-import type { WorkDoor } from "./use-work";
+import { submitStep, type WorkDoor } from "./use-work";
 import type { TimelineOwner } from "./situation-band";
 
 /**
@@ -72,15 +71,6 @@ export function useWorkTimeline(options: {
         setStepProblem({ direction, message });
         return { message };
       }
-      if (options.work && options.works.length === 1 && !documentScope) {
-        const outcome = await (direction === "undo" ? options.work.undo() : options.work.redo());
-        refresh();
-        if (!outcome.ok) {
-          setStepProblem({ direction, message: outcome.error });
-          return { message: outcome.error };
-        }
-        return null;
-      }
       const expected = value?.[direction];
       if (!expected) {
         const message = value?.refusal[direction] ?? error ?? `Nothing to ${direction}`;
@@ -93,23 +83,12 @@ export function useWorkTimeline(options: {
         setStepProblem({ direction, message });
         return { message };
       }
-      const response = await client.response("work.history", {
-        params: { route: key.route },
-        query: workQuery(key),
-        body: {
-          direction,
-          works: options.works,
-          expected,
-          ...(documentScope ? { document: documentScope } : {}),
-        },
-      });
-      const wire = await response.json().catch(() => null);
+      const body = { direction, works: options.works, expected, document: documentScope };
+      const message = options.work
+        ? await options.work.step(body)
+        : (await submitStep(client, key, body)).result;
       refresh();
-      if (!response.ok || wire?.ok === false) {
-        const message =
-          typeof wire?.error === "string"
-            ? wire.error
-            : (wire?.error?.message ?? `Timeline step refused (${response.status})`);
+      if (message) {
         setStepProblem({ direction, message });
         return { message };
       }

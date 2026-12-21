@@ -18,6 +18,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
 import { feedDep } from "@pe/host-contracts/agent/feed";
+import { workAuthor } from "../identity.ts";
 import { FactClock } from "../reads/fact-clock.ts";
 import { insertReadingFacts } from "../reads/reading-facts.ts";
 import {
@@ -124,11 +125,6 @@ const underAddress = (under: ContentAddress) =>
       ? sql`1`
       : sql`(${homeWrite.relPath} = ${under.relPath} OR substr(${homeWrite.relPath}, 1, ${under.relPath.length + 1}) = ${`${under.relPath}/`})`,
   );
-const byKind = (row: Row): string => {
-  const by = JSON.parse(row.byJson) as { readonly kind?: unknown };
-  return typeof by.kind === "string" ? by.kind : "";
-};
-
 /* ── HomesService ─────────────────────────────────────────────────────────────────────────── */
 
 /** What `applyOne` lands, and why. `undoOf` names the write a restore undoes. */
@@ -456,7 +452,8 @@ const makeHomesService = Effect.gen(function* () {
           409,
           `Write ${seq} was already undone by write ${row.undoneBySeq}.`,
         );
-      if (byKind(row) !== caller.kind)
+      const author = workAuthor(caller);
+      if (!author || workAuthor(JSON.parse(row.byJson) as Caller)?.key !== author.key)
         return yield* refused("home.not-author", 403, "Only the save's author can undo it.");
       const at = addressOf(row);
       // Moved since `seq`: a later write of this file that is still in effect. A later write that

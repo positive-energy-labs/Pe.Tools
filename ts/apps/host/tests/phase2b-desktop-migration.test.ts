@@ -5,6 +5,8 @@ import {
   type Caller,
   type DocumentActTarget,
 } from "@pe/host-contracts/agent";
+import { workAuthor } from "@pe/host-core/identity";
+import { hostTimeline } from "../src/reads/work-timeline.ts";
 import type { CloudVersion } from "../src/cloud-version.ts";
 /**
  * Wave 2 Phase 2b zero-mock desktop migration witnesses:
@@ -486,6 +488,17 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       if (afterRetract.state === "succeeded") {
         expect((afterRetract.result as { findings: unknown[] }).findings).toEqual([]);
       }
+      const timeline = hostTimeline(workspace, async () => []);
+      const works = [bindWork("fans", DOC_KEY)];
+      const current = await timeline.read(timeline.members({ works }), workAuthor(by.caller)!.key);
+      expect(current.undo).not.toBeNull();
+      expect(
+        await timeline.step({ works, direction: "undo", expected: current.undo! }, by),
+      ).toMatchObject({ ok: true });
+      expect(await exec("findings.list", {})).toMatchObject({
+        state: "succeeded",
+        result: { findings: [{ id: "det-id-1" }] },
+      });
     } finally {
       await settle(Scope.close(scope, Exit.void));
     }

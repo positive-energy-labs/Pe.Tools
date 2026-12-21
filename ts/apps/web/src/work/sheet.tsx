@@ -1,3 +1,4 @@
+import { authorLabel } from "@pe/host-contracts/agent";
 import { useMemo, useState } from "react";
 import {
   schemaOf,
@@ -197,7 +198,7 @@ export function Sheet({
       value: cellText(row, cell.value),
       stagedBy: by,
       editable: !lock,
-      hint: lock ?? (by && `Staged by ${by === "pea" ? "Pea" : "you"}`),
+      hint: lock ?? (by && `Staged by ${authorLabel[by]}`),
       // The one alarm: the model moved beneath what Pe last wrote. A stage that merely differs
       // from the model, or a read with no receipt, is told in the source words and never alarms.
       drift:

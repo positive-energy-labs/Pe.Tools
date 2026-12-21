@@ -1,4 +1,3 @@
-import { stampSchema } from "@pe/host-contracts/agent";
 import {
   admitsVerdict,
   FINDING_KINDS,
@@ -17,7 +16,6 @@ import {
   bindWork,
   refusalText,
   workHandle,
-  type Caller,
   type RouteStatePatch,
   type WorkHandle,
   type WorkKey,
@@ -25,17 +23,16 @@ import {
 import { commands } from "@pe/product-catalog/actions";
 
 import {
+  workAuthor,
   defineCommand,
   type Command as CoreCommand,
   type RevitFleet,
   type Writer,
 } from "@pe/host-core";
-import { productIO, productRefusal, productTry } from "@pe/host-internal/product-command";
+import { productIO, productRefusal } from "@pe/host-internal/product-command";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 import { fleetCurrentDocumentEffect } from "../fleet-helpers.ts";
-
-type Stamp = z.output<typeof stampSchema>;
 
 /*
  * The host side of findings (ADR 0035 rule 9, ADR 0042 rule 5): four catalog doors over one Work per
@@ -56,26 +53,6 @@ export class FindingsRuntime extends Context.Reference<FindingsRuntimeValue>("pe
     ids: { mint: () => randomUUID() },
   }),
 }) {}
-
-/** Only a person or Pea writes a finding. Exhaustive: a new caller kind must be ruled on here. */
-function author(caller: Caller): Stamp["by"] {
-  switch (caller.kind) {
-    case "pea":
-      return "pea";
-    case "human":
-      return "human";
-    case "external-mcp":
-    case "page":
-    case "service":
-    case "anonymous":
-      throw productRefusal(
-        `Only a person or Pea writes a finding, not a ${caller.kind} caller`,
-        "findings.caller",
-      );
-    default:
-      return caller satisfies never;
-  }
-}
 
 const heldFindings = (workspace: RouteWorkspace, key: WorkKey) =>
   productIO(
@@ -129,9 +106,10 @@ export const findingsExecutors = (
   ) =>
     Effect.gen(function* () {
       if (!workspace) return yield* productRefusal("Work storage is unavailable");
-      const byAuthor = write
-        ? yield* productTry("findings.caller", () => author(ctx.by.caller))
-        : null;
+      const byAuthor = workAuthor(ctx.by.caller)?.by;
+      // This command is also reachable through /actions, outside the Work route permission.
+      if (write && byAuthor !== "human" && byAuthor !== "pea")
+        return yield* productRefusal("Only a person or Pea can write findings", "findings.caller");
       const target = ctx.target;
       if (target?.kind !== "document")
         return yield* productRefusal("Findings are written on one open document");

@@ -42,6 +42,7 @@ import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credenti
  */
 import { NodeHttpServer } from "@effect/platform-node";
 import {
+  workTimelineSchema,
   actionReceiptSchema,
   bindWork,
   capabilityCatalogSchema,
@@ -51,6 +52,7 @@ import {
   type ActionReceipt,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
+import { workAuthor } from "@pe/host-core/identity";
 import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
@@ -2426,6 +2428,64 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const by = await localWriter(host.runs);
       expect((await ws.start(bindWork("fans", DOC_KEY), {}, by, randomUUID())).ok).toBe(true);
       expect((await ws.start(ductsKey, {}, by, randomUUID())).ok).toBe(true);
+
+      // Both requests send the same forged author. The door partitions the read by the
+      // authenticated caller and the step must still be the one that caller actually saw.
+      const timeline = async (caller: typeof human | typeof pea) => {
+        const res = await send(caller, `${host.baseUrl}/pe/reads/value`, {
+          method: "POST",
+          body: JSON.stringify({
+            read: "work.timeline",
+            args: { works: [ductsKey], by: workAuthor(human)!.key },
+          }),
+        });
+        expect(res.status, res.text).toBe(200);
+        return workTimelineSchema.parse(JSON.parse(res.text).value);
+      };
+      const undoDisplayed = async (expected: unknown) => {
+        const res = await send(human, applyUrl.replace("/apply?", "/history?"), {
+          method: "POST",
+          body: JSON.stringify({ works: [ductsKey], direction: "undo", expected }),
+        });
+        expect(res.status, res.text).toBe(200);
+        return JSON.parse(res.text) as unknown;
+      };
+      await stage(human, "first", [{ path: A, value: { value: { table: "CD3-21" } } }]);
+      const displayed = (await timeline(human)).undo;
+      expect(displayed).toMatchObject({ label: "first" });
+      expect((await timeline(pea)).undo).toBeNull();
+      const moved = await stage(human, "second", [
+        { path: B, value: { value: { table: "CD3-9" } } },
+      ]);
+      expect(await undoDisplayed(displayed)).toMatchObject({ ok: false, code: "stale_revision" });
+      expect((await current()).revision).toBe(moved);
+      expect(await undoDisplayed((await timeline(human)).undo)).toMatchObject({ ok: true });
+      expect(await undoDisplayed(displayed)).toMatchObject({ ok: true });
+
+      // A verified Page at the core seam can stage a duct rule the Sheet can read.
+      // Its initiating thread cannot claim the step.
+      const page = await settle(
+        writer({
+          requestId: randomUUID(),
+          readOnly: false,
+          caller: { kind: "page", page: "page:@tools/pages/ducts", initiator: pea },
+        }).pipe(Effect.provideService(RunRegistry, host.runs)),
+      );
+      const pageEdit = await ws.write(ductsKey, ductsKey.route, page, {
+        kind: "apply",
+        press: "page",
+        expectedRevision: (await current()).revision,
+        patches: [{ path: A, value: { value: { table: "CD3-21" } } }],
+      });
+      expect(pageEdit).toMatchObject({
+        ok: true,
+        doc: { rules: { "elbow-round-smooth": { edit: { by: "page" } } } },
+      });
+      const pagePlan = await sheetAction("sheet.plan", (await current()).revision);
+      expect((await settle(host.journal.wait(pagePlan))).state).toBe("succeeded");
+      expect((await timeline(pea)).undo).toBeNull();
+      const offered = await ws.timeline([ductsKey], workAuthor(page.caller)!.key);
+      expect(await ws.step([ductsKey], page, "undo", offered.undo!)).toMatchObject({ ok: true });
 
       // 1. The person stages two rule tables in one edit, and the Sheet plans them.
       const staged = await stage(human, "press-w5-stage", [

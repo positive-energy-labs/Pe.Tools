@@ -236,18 +236,13 @@ export const workWriteSchema = z.object({
 export type WorkWriteAck = {
   key: WorkKey;
   kind: "apply" | "restore" | "publish";
-  by: import("./route-doc.ts").WorkAuthor;
-  actor: ShellTimelineActor;
-  /** Document at commit, independent of the Work address after relocation. */
-  eventScope: { document: DocumentKey } | null;
+  by: Author | "unknown";
+  author: string | null;
+  actor: ShellTimelineActor | null;
   press: string | null;
-  /** Host-issued step identity and exact transition restored, never inferred from patch equality. */
-  step?: string;
   label?: string;
   /** Route presentation; never inverse, authorship, or authority. */
   meta?: JsonValue;
-  /** Host verdict at load: stored `meta` no longer decodes under the admitted schema. */
-  detail?: "unavailable";
   restoreOf?: number;
   /** Receipt whose confirmed outcome retired these cells. */
   receiptId?: string;
@@ -256,12 +251,8 @@ export type WorkWriteAck = {
   /** The accepted delta, including stamps, parent creation and reconciliation. */
   patches: RouteStatePatch[];
   inverse: RouteStatePatch[];
-  undoable: boolean;
   /** When the host accepted it (ms); a reloaded tab's History reads this, not its own clock. */
   at: number;
-  /** Sent from the host's retained window when a reader subscribed: history it inherits, not a live edit. */
-  replay?: true;
-  /** Recovery keeps the unparsed envelope at this host-owned location. */
 };
 
 /**
@@ -276,6 +267,8 @@ export const workEditRecordSchema = z.object({
   changes: z.array(
     z.object({
       path: z.array(z.union([z.string(), z.number()])),
+      /** First missing ancestor before this change. Remove only containers still empty on undo. */
+      created: z.number().int().positive().optional(),
       before: z.unknown().optional(),
       after: z.unknown().optional(),
     }),
@@ -285,6 +278,8 @@ export const workEditRecordSchema = z.object({
   meta: historyMetaSchema.optional(),
   /** The receipt whose confirmed Revit write this `retire` records. */
   receipt: z.string().min(1).optional(),
+  /** The previous revision belongs to this press, even if it has since aged out. */
+  continues: z.literal(true).optional(),
   /** The revision a `restore` stepped back (or forward) over. */
   restores: z.number().int().positive().optional(),
   /** Set on an edit a later restore stepped over. */
@@ -295,6 +290,7 @@ export const workEditRecordSchema = z.object({
 export type WorkEditRecord = z.infer<typeof workEditRecordSchema>;
 /** One retained edit with the revision it produced and the revision it was written over. */
 export interface WorkEdit {
+  readonly author: string | null;
   readonly revision: number;
   readonly base: number;
   readonly record: WorkEditRecord;
@@ -312,14 +308,7 @@ export type RouteStateWriteResult =
       result?: unknown;
       write: WorkWriteAck;
     }
-  | {
-      ok: false;
-      kind: RouteWriteKind;
-      error: string;
-      hint: string;
-      code?: import("./route-doc.ts").RouteRefusalCode;
-      revision?: number;
-    }
+  | import("./route-doc.ts").RouteRefusal
   | {
       ok: false;
       kind: "refused";

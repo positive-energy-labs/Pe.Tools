@@ -50,6 +50,8 @@ export const callerSchema = z.discriminatedUnion("kind", [
     kind: z.literal("external-mcp"),
     context: z.string(),
     label: z.string(),
+    /** Verified by the pairing issuer, independent of this MCP session. */
+    pairingId: z.uuid().optional(),
     device: z.string().optional(),
   }),
   z.strictObject({
@@ -159,5 +161,6 @@ export function shellTimelineActor(caller: z.infer<typeof callerSchema>): ShellT
     const { context: _, ...actor } = caller;
     return actor;
   }
+  if (caller.kind === "page") return { kind: "page", page: caller.page };
   return caller;
 }

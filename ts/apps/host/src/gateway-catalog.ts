@@ -1,5 +1,4 @@
 import {
-  shellTimelineActor,
   type Caller,
   type DocumentActTarget,
   type DocumentKey,
@@ -183,17 +182,6 @@ export function admitAnonymousCall(caller: Caller, key: string): void {
       `Refused at /call: an anonymous caller may only read Pods, not '${key}'.`,
     );
 }
-
-/** Only authenticated human and Pea invocations author shared Work. */
-export const workActorOf = (caller: Caller) => {
-  const actor = shellTimelineActor(caller);
-  if (actor.kind === "human" || actor.kind === "pea") return actor;
-  throw refuse(
-    caller.kind === "page" ? "page.use-page-door" : "context.missing",
-    403,
-    "Shared Work edits require a human or Pea invocation; trust-adapter callers cannot author as Pea",
-  );
-};
 
 /** A human-only door: anonymous is `context.missing`, any other caller `human.only`. */
 export function requireHuman(caller: Caller, door: string, what: string) {

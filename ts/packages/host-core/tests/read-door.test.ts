@@ -67,10 +67,9 @@ function makeTestReadHost(options: {
   readonly definitions: ReadonlyArray<RegisteredRead<any, any>>;
   readonly maxRetries?: number;
   readonly onRevitRead?: () => Effect.Effect<void>;
-  readonly initialWork?: ReadonlyMap<string, { readonly doc: unknown; readonly revision: number }>;
+  readonly initialWork?: { readonly marker: string };
 }) {
   const mem = createInMemoryTestLayer();
-  const workMap = new Map(options.initialWork ?? []);
 
   /** Echoes the key and records the dep a real read would: its document, else the machine. */
   const echo = (key: string, args: unknown) =>
@@ -97,21 +96,23 @@ function makeTestReadHost(options: {
     }),
   );
 
-  const workReadLayer = Layer.succeed(
+  // Use the journal on the test host's SQLite database. Seed before attaching the read clock.
+  const workReadLayer = Layer.effect(
     WorkRead,
-    WorkRead.of({
-      get: (key) =>
-        Effect.gen(function* () {
-          const deps = yield* FeedDeps;
-          const id = workKey(key);
-          yield* deps.record(feedDep.work(id));
-          return workMap.get(id) ?? { doc: {}, revision: 0 };
-        }),
-      history: () => Effect.succeed([]),
-      list: Effect.succeed({ records: [], truncated: false }),
-      landedMoves: Effect.succeed([]),
+    Effect.gen(function* () {
+      if (options.initialWork) {
+        const by = yield* writer({
+          requestId: "initial",
+          caller: HUMAN_LOCAL,
+          readOnly: false,
+        }).pipe(Effect.orDie);
+        yield* (yield* WorkWrite)
+          .put(WORK_A, { doc: options.initialWork, expectedRevision: 0 }, by)
+          .pipe(Effect.orDie);
+      }
+      return yield* WorkRead;
     }),
-  );
+  ).pipe(Layer.provide(hostCoreLayer()));
 
   const homeReadLayer = Layer.effect(
     HomeRead,
@@ -604,11 +605,11 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
 
         const hostA = makeTestReadHost({
           definitions: [defA],
-          initialWork: new Map([[workKey(WORK_A), { doc: { marker: "alpha" }, revision: 1 }]]),
+          initialWork: { marker: "alpha" },
         });
         const hostB = makeTestReadHost({
           definitions: [defB],
-          initialWork: new Map([[workKey(WORK_A), { doc: { marker: "beta" }, revision: 9 }]]),
+          initialWork: { marker: "beta" },
         });
 
         const scopeA = yield* Scope.make();

@@ -18,7 +18,6 @@ import { httpRoutes as peRoutes } from "@pe/host-contracts/agent/pe-api";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
-  ActionJournal,
   DesignSelectionResolver,
   Refused,
   RequestIdentity,
@@ -33,11 +32,7 @@ import {
 
 import { matchPeRoute } from "@pe/product-catalog/catalog";
 import type { CapabilityCatalogSource } from "./catalog/capabilities.ts";
-import {
-  type RouteWorkspace,
-  type RouteWorkspaceRegistration,
-  type TimelineReceipts,
-} from "@pe/runtime";
+import { type RouteWorkspace, type RouteWorkspaceRegistration } from "@pe/runtime";
 import { Context, Effect } from "effect";
 import {
   HttpEffect,
@@ -46,7 +41,6 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
 import { resolvedTargetHeaders } from "./call-route.ts";
@@ -54,7 +48,6 @@ import { actCapability, actRefusal, type CapabilityActPorts } from "./capability
 import { requireHostMount, requirePeMount } from "./command-registry.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
 import { familySpecAsset } from "./family-spec.ts";
-import { workActorOf } from "./gateway-catalog.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
 import {
@@ -68,7 +61,7 @@ import { readThreadWork, type NavigationSources } from "./navigation.ts";
 import { PackageDiscoveryExceeded, podIconResponse, type AdmittedPackage } from "./pod-index.ts";
 import { historyHeaders, historyReadOnly, pointSelection } from "@pe/host-core/selection";
 import { localHistory } from "./reads/history-routes.ts";
-import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
+import type { hostTimeline } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { documentRowSchema, readSessionScope } from "./session-inventory.ts";
 import type { ShellState } from "./shell-state.ts";
@@ -187,9 +180,8 @@ export interface HostWork {
 
 interface PeRoutesOptions {
   shell: ShellState;
-  /** The core ActionJournal owner (for timeline receipts and bootstrap alignment). */
-  journal: ActionJournal["Service"];
-  /** Runs a scoped route Effect (used for journal reads). */
+  timeline: ReturnType<typeof hostTimeline>;
+  /** Runs a scoped route Effect for the verified writer. */
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
   /** Aligns machine bootstrap through the core journal + read services. */
   alignBootstrap: (raw: unknown, by: Writer, identity: RequestIdentityValue) => Promise<unknown>;
@@ -326,16 +318,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       : { ok: false as const, status: 409, ...placeRefusal(result) };
   }
 
-  const receiptsNow: TimelineReceipts = () =>
-    options.runRouteEffect(
-      timelineReceipts(options.journal).pipe(
-        Effect.provideService(RequestIdentity, {
-          requestId: randomUUID(),
-          caller: { kind: "human", via: "local" },
-          readOnly: true,
-        }),
-      ),
-    );
   /** The open models, which resolve a `project:<id>` file home and a document's project root. */
   const openDocuments = async () =>
     z.array(documentRowSchema).parse(await options.navigation.documents());
@@ -349,30 +331,21 @@ export function createPeRoutes(options: PeRoutesOptions) {
         input: {
           scope: Agent.WorkKey;
           route: string;
-          by: "pea" | "human";
-          caller: Agent.Caller;
           writer: Writer;
         },
         write: T,
       ) => Promise<unknown>,
     ): RouteHandler<T> =>
-    async ({ params, url, request, caller, body, invocation }) => {
+    async ({ params, url, request, body, invocation }) => {
       const route = params.route;
       if (!route) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
-      let by: "pea" | "human";
-      try {
-        by = workActorOf(caller).kind;
-      } catch (error) {
-        if (error instanceof Refused) return Response.json(...refusalJson("work", error));
-        throw error;
-      }
       // A read-only identity, or a stopped or ended Pea run, writes no Work: no Writer, no write.
       const minted = await invocation.mintWriter();
       if (!minted.ok) return minted.response;
       const scope = await workKey(url, route, "write", homes);
       if (scope instanceof Response) return scope;
       try {
-        return json(await run({ scope, route, by, caller, writer: minted.writer }, body));
+        return json(await run({ scope, route, writer: minted.writer }, body));
       } catch (error) {
         return json(
           {
@@ -918,18 +891,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
     "work.apply": runWorkWrite(({ scope, route, writer }, write) => {
       const hostAuthored = hostAuthoredRefusal(work.spec(route));
       if (hostAuthored) throw Error(hostAuthored);
-      return work.write(
-        scope,
-        route,
-        writer,
-        write,
-        write.kind === "restore" ? receiptsNow : undefined,
-      );
+      return work.write(scope, route, writer, write);
     }),
 
-    "work.history": runWorkWrite(({ by, caller, writer }, write) =>
-      hostTimeline(work, receiptsNow, openDocuments).step(write, caller, by, writer),
-    ),
+    "work.history": runWorkWrite(({ writer }, write) => options.timeline.step(write, writer)),
   };
 
   async function icon(request: Request): Promise<Response> {
