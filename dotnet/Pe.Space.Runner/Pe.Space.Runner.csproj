@@ -2,6 +2,7 @@
 
     <PropertyGroup>
         <OutputType>Exe</OutputType>
+        <IsPackable>false</IsPackable>
         <TargetFrameworks>net48;net8.0</TargetFrameworks>
         <PlatformTarget Condition="'$(TargetFramework)' == 'net48'">x64</PlatformTarget>
         <LangVersion>latest</LangVersion>
