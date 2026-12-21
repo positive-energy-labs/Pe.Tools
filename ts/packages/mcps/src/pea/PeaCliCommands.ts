@@ -8,7 +8,7 @@ import {
 import { HostLogTarget, type HostOpResponse } from "@pe/host-contracts/operation-types";
 import { createPeClient, isPeRouteId } from "@pe/product-catalog/catalog";
 import { contextFetch } from "@pe/runtime/context";
-import { cli, define } from "gunshi";
+import { define } from "gunshi";
 import { readFileSync } from "node:fs";
 import { mentionOf } from "./mention.ts";
 
@@ -124,18 +124,6 @@ export class PeaCliCommands {
       host: this.hostCommand(),
       script: this.scriptCommand(),
     };
-  }
-
-  /** Parse and execute argv through gunshi with the same strict option guard used by `pea`. */
-  async runArgv(args: readonly string[]): Promise<void> {
-    await cli([...args], define({ name: "pea", toKebab: true, run: () => {} }), {
-      name: "pea",
-      version: "0.1.0",
-      subCommands: this.commands(),
-      fallbackToEntry: true,
-      onBeforeCommand: assertKnownCliOptions,
-      renderHeader: null,
-    });
   }
 
   hostCommand() {
@@ -336,7 +324,6 @@ export class PeaCliCommands {
       },
       toKebab: true,
       run: async (ctx) => {
-        assertKnownCliOptions(ctx);
         const key = firstNonBlank(ctx.values.key);
         if (!key) throw new Error("Provide --key <operation.key>.");
         const scope = this.documentScope(ctx.values);
@@ -445,7 +432,6 @@ export class PeaCliCommands {
         "Get-Content .\\Probe.cs | pea script execute --stdin --source-name Probe.cs",
       ].join("\n"),
       run: async (ctx) => {
-        assertKnownCliOptions(ctx);
         try {
           const sourcePath = firstNonBlank(ctx.values.sourcePath);
           const sourceName = firstNonBlank(ctx.values.sourceName);

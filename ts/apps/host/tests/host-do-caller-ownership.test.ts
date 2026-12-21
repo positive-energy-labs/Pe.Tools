@@ -36,6 +36,7 @@ import {
   type CapabilityActOutcome,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
+import { execFile as execFileCb } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
@@ -55,8 +56,9 @@ import {
   type ServerResponse,
 } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
 
 import { reveal } from "@pe/host-contracts/credential-read";
 
@@ -3030,101 +3032,135 @@ process.exit(1);
     process.env.PE_HOST_RUNTIME_ROOT = isolatedOutbox;
     const outboxDir = join(stateTree(isolatedOutbox).state, host.serviceName, "do-outbox");
     const countOutbox = () => (existsSync(outboxDir) ? readdirSync(outboxDir).length : 0);
-    const cliRunner = new PeaCliCommands({ hostBaseUrl: host.baseUrl });
-    const origLog = console.log;
-    const origStdoutWrite = process.stdout.write.bind(process.stdout);
-    const logs: string[] = [];
+    const tsRoot = resolve(import.meta.dirname, "../../..");
+    const jitiCliPath = join(tsRoot, "node_modules", "jiti", "lib", "jiti-cli.mjs");
+    const peaMainPath = join(tsRoot, "apps", "pea", "src", "main.ts");
+    const execFileAsync = promisify(execFileCb);
+    const runRealPeaCli = async (argv: string[]) => {
+      try {
+        const { stdout, stderr } = await execFileAsync(
+          process.execPath,
+          [jitiCliPath, peaMainPath, ...argv],
+          { env: process.env, timeout: 20_000 },
+        );
+        return { code: 0, stdout, stderr };
+      } catch (err) {
+        const e = err as { code?: number; stdout?: string; stderr?: string };
+        return {
+          code: typeof e.code === "number" ? e.code : 1,
+          stdout: e.stdout ?? "",
+          stderr: e.stderr ?? "",
+        };
+      }
+    };
     try {
-      // 1. Real gunshi CLI parser refuses unsupported preview/mode flags (space and = forms) and boolean =value with 0 dispatches!
-      const badArgvs: string[][] = [
+      // 1. Real `pea` CLI (`ts/apps/pea/src/main.ts`) refuses unsupported preview/mode flags (space and = forms)
+      //    and boolean =value with exact parser error messages and 0 dispatches!
+      const badCases: Array<[string[], RegExp]> = [
         [
-          "host",
-          "call",
-          "--host",
-          host.baseUrl,
-          "--key",
-          "op:scripting.execute",
-          "--document-key",
-          DOC_KEY,
-          "--request",
-          JSON.stringify({ scriptContent: 'WriteLine("no");' }),
-          "--mode",
-          "safe",
+          [
+            "host",
+            "call",
+            "--host",
+            host.baseUrl,
+            "--key",
+            "op:scripting.execute",
+            "--document-key",
+            DOC_KEY,
+            "--request",
+            JSON.stringify({ scriptContent: 'WriteLine("no");' }),
+            "--mode",
+            "safe",
+          ],
+          /Unknown option '--mode' for 'host call'/,
         ],
         [
-          "host",
-          "call",
-          `--host=${host.baseUrl}`,
-          "--key=op:scripting.execute",
-          `--document-key=${DOC_KEY}`,
-          `--request=${JSON.stringify({ scriptContent: 'WriteLine("no");' })}`,
-          "--mode=safe",
+          [
+            "host",
+            "call",
+            `--host=${host.baseUrl}`,
+            "--key=op:scripting.execute",
+            `--document-key=${DOC_KEY}`,
+            `--request=${JSON.stringify({ scriptContent: 'WriteLine("no");' })}`,
+            "--mode=safe",
+          ],
+          /Unknown option '--mode' for 'host call'/,
         ],
         [
-          "host",
-          "call",
-          "--host",
-          host.baseUrl,
-          "--key",
-          "script:@intent-pod/src/Run.cs",
-          "--document-key",
-          DOC_KEY,
-          "--request",
-          JSON.stringify({ mode: "safe" }),
+          [
+            "host",
+            "call",
+            "--host",
+            host.baseUrl,
+            "--key",
+            "script:@intent-pod/src/Run.cs",
+            "--document-key",
+            DOC_KEY,
+            "--request",
+            JSON.stringify({ mode: "safe" }),
+          ],
+          /unrecognized_keys[\s\S]*"mode"/,
         ],
         [
-          "script",
-          "execute",
-          "--host",
-          host.baseUrl,
-          "--document-key",
-          DOC_KEY,
-          "--script-content",
-          'WriteLine("no");',
-          "--permission-mode",
-          "ReadOnly",
+          [
+            "script",
+            "execute",
+            "--host",
+            host.baseUrl,
+            "--document-key",
+            DOC_KEY,
+            "--script-content",
+            'WriteLine("no");',
+            "--permission-mode",
+            "ReadOnly",
+          ],
+          /Unknown option '--permission-mode' for 'script execute'/,
         ],
         [
-          "script",
-          "execute",
-          `--host=${host.baseUrl}`,
-          `--document-key=${DOC_KEY}`,
-          '--script-content=WriteLine("no");',
-          "--permission-mode=ReadOnly",
+          [
+            "script",
+            "execute",
+            `--host=${host.baseUrl}`,
+            `--document-key=${DOC_KEY}`,
+            '--script-content=WriteLine("no");',
+            "--permission-mode=ReadOnly",
+          ],
+          /Unknown option '--permission-mode' for 'script execute'/,
         ],
         [
-          "script",
-          "execute",
-          "--host",
-          host.baseUrl,
-          "--document-key",
-          DOC_KEY,
-          "--script-content",
-          'WriteLine("no");',
-          "--rollback=false",
+          [
+            "script",
+            "execute",
+            "--host",
+            host.baseUrl,
+            "--document-key",
+            DOC_KEY,
+            "--script-content",
+            'WriteLine("no");',
+            "--rollback=false",
+          ],
+          /Boolean option '--rollback' does not accept an inline value \('=false'\)/,
         ],
       ];
-      for (const argv of badArgvs) {
-        await expect(
-          cliRunner.runArgv(argv),
-          `expected reject: ${argv.join(" ")}`,
-        ).rejects.toThrow();
+      for (const [argv, pattern] of badCases) {
+        const res = await runRealPeaCli(argv);
+        expect(res.code, `expected non-zero for ${argv.join(" ")}: ${res.stderr}`).not.toBe(0);
+        expect(res.stderr, `stderr for ${argv.join(" ")}`).toMatch(pattern);
       }
+      // `--` terminator stops option checking so trailing tokens do not trigger Unknown option.
+      const termRes = await runRealPeaCli(["host", "call", "--", "--mode", "safe"]);
+      expect(termRes.code).not.toBe(0);
+      expect(termRes.stderr).toMatch(/Provide --key <operation\.key>\./);
+      expect(termRes.stderr).not.toMatch(/Unknown option/);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
       expect(countOutbox()).toBe(0);
 
       // 2. Legitimate CLI parsing: --help works, --rollback --json dispatches rollback:true, and host call succeeds!
-      console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
-      await cliRunner.runArgv(["host", "call", "--help"]);
-      await cliRunner.runArgv(["script", "execute", "--help"]);
+      expect((await runRealPeaCli(["host", "call", "--help"])).code).toBe(0);
+      expect((await runRealPeaCli(["script", "execute", "--help"])).code).toBe(0);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
 
-      const stdoutChunks: string[] = [];
-      process.stdout.write = ((chunk: string | Uint8Array) => {
-        stdoutChunks.push(String(chunk));
-        return true;
-      }) as typeof process.stdout.write;
-      await cliRunner.runArgv([
+      const previewCli = await runRealPeaCli([
         "script",
         "execute",
         "--host",
@@ -3136,13 +3172,13 @@ process.exit(1);
         "--rollback",
         "--json",
       ]);
-      process.stdout.write = origStdoutWrite;
-      expect(JSON.parse(stdoutChunks.join("").trim())).toMatchObject({ status: "Succeeded" });
+      expect(previewCli.code, previewCli.stderr).toBe(0);
+      expect(JSON.parse(previewCli.stdout.trim())).toMatchObject({ status: "Succeeded" });
       const scriptCallsAfterPreview = dispatched.filter((d) => d.key === "scripting.execute");
       expect(scriptCallsAfterPreview).toHaveLength(1);
       expect((scriptCallsAfterPreview[0]!.body as Record<string, unknown>).rollback).toBe(true);
 
-      await cliRunner.runArgv([
+      const callCli = await runRealPeaCli([
         "host",
         "call",
         "--host",
@@ -3154,8 +3190,12 @@ process.exit(1);
         "--request",
         JSON.stringify({ scriptContent: 'WriteLine("cli-call-ok");' }),
       ]);
-      console.log = origLog;
-      expect((JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome).kind).toBe("executed");
+      expect(callCli.code, callCli.stderr).toBe(0);
+      const callJsonStart = callCli.stdout.indexOf("{");
+      expect(callJsonStart, callCli.stdout).toBeGreaterThanOrEqual(0);
+      expect(
+        (JSON.parse(callCli.stdout.slice(callJsonStart).trim()) as CapabilityActOutcome).kind,
+      ).toBe("executed");
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
 
       // 3. MCP pe_find hint + pe_read refusal (R3) + pe_do strict named-script input validation + rollback preview!
@@ -3307,8 +3347,6 @@ process.exit(1);
         dispatchesBeforeRaw + 1,
       );
     } finally {
-      console.log = origLog;
-      process.stdout.write = origStdoutWrite;
       if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
       else process.env[HOST_CONTEXT_VARIABLE] = prevHostCtx;
       if (prevRuntimeRoot === undefined) delete process.env.PE_HOST_RUNTIME_ROOT;
