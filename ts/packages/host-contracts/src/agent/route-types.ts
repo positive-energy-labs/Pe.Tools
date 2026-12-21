@@ -52,3 +52,5 @@ export interface HostWorkRegistration {
 }
 
 export const workFingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+export type { WorkPath } from "./command.ts";

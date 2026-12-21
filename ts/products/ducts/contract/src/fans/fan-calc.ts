@@ -10,7 +10,7 @@ export const CALC_DETAIL_READ = "fans.calc-detail";
 export const CALC_BREAKDOWN_READ = "fans.calc-breakdown";
 
 import type { Encounter, FanEspValues, FanIssue, LegEvidence } from "./fans-inputs.ts";
-import type { FanBlockerKind } from "@pe/host-contracts/generated";
+import type { FanBlockerKind } from "../vocabulary.neutral.ts";
 
 /** A roster entry's identity. Reached ends decide the physical discharge/inlet in the sheet. */
 export interface FanPortRef {

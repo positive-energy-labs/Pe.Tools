@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { authorSchema, type Author } from "./author.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
-import { type RouteStatePatch } from "./route-state.ts";
+import type { RouteStatePatch } from "./route-state.ts";
 
 /*
  * One staged value per Work cell (ADR 0030 rule 8). The person and Pea write the same `edit`; the

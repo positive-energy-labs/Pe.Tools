@@ -7,24 +7,23 @@ import {
 } from "@pe/ducts-contract/duct-inputs";
 import {
   resolveValue,
-  type Immutable,
   type ValueCell,
   type ValueLayers,
   type ValueSource,
-} from "@pe/host-contracts/agent";
+} from "@pe/host-contracts/agent/work-value";
 /** Duct-specific acquisition feeds the shared Work resolver; observed parameters and catalogs belong to the model layer. */
-import type { FanWriteCell } from "@pe/ducts-contract/product/fans";
-import type { DuctUnitKind } from "@pe/host-contracts/generated";
+import type { FanWriteCell } from "@pe/ducts-contract/work-cells.neutral";
+import type { Immutable } from "@pe/host-contracts/agent/route-types";
 import type {
   DuctsCriteriaLayer,
   DuctsFirm,
   DuctsInputs,
   Resolved,
 } from "@pe/ducts-contract/duct-inputs";
-import type { Author } from "@pe/host-contracts/agent";
-import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
+import type { Author } from "@pe/host-contracts/agent/author";
+import { DUCT_UNIT_KINDS, type DuctUnitKind } from "@pe/ducts-contract/vocabulary.neutral";
 import { catalogLinkKey, catalogLoss, type Catalogs } from "../catalog.ts";
-import type { SourcedValue } from "@pe/host-contracts/agent";
+import type { SourcedValue } from "@pe/host-contracts/agent/work-value";
 import { ENCOUNTER_KEY, type EncounterRuling } from "../encounter-ruling.ts";
 import { REVIT_FLOW_SLOT, slotFlowOf } from "../kernel/terminal-flow.ts";
 import { suggestKind, suggestRole } from "../roster.ts";

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    ".": "./src/standalone.ts",
     "./air-types": "./src/air-types.ts",
     "./airflow": "./src/airflow.ts",
     "./bins": "./src/bins.ts",

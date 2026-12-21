@@ -3,7 +3,8 @@ import { DUCTS_CRITERIA_CELLS } from "../duct-inputs.ts";
 import { slotLayer } from "../system-work.ts";
 import { ductsSettings, ENGINE_DEFAULT_NO_SHARED_ROOT } from "../product.ts";
 import { sheetCells } from "@pe/host-contracts/agent/product";
-import { decode, subjectCode, uniqueIdSchema, type Immutable } from "@pe/host-contracts/agent";
+import { decode, subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
+import type { Immutable } from "@pe/host-contracts/agent/route-types";
 import {
   cellSource,
   type BindingDraw,

@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": [],
+    "lib": ["es2023", "webworker"],
+    "tsBuildInfoFile": "node_modules/.cache/standalone.tsbuildinfo"
+  },
+  "include": ["src/standalone.ts"]
+}

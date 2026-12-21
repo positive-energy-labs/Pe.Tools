@@ -25,7 +25,7 @@ export const INBOX_LABELS: Record<InboxGroup, string> = {
   diagnostics: "Diagnostics",
 };
 
-import { fanWriteSegments } from "@pe/ducts-contract/product/fans";
+import { fanWriteSegments } from "@pe/ducts-contract/work-cells.neutral";
 import type { CellRef, CellSegment } from "../stage-issue.ts";
 export type { CellRef, CellSegment } from "../stage-issue.ts";
 

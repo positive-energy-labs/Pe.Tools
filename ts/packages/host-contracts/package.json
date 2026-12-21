@@ -72,6 +72,10 @@
     },
     "./agent/diagnostic-redaction": "./src/agent/diagnostic-redaction.ts",
     "./agent/pea-session": "./src/agent/pea-session.ts",
+    "./agent/author": "./src/agent/author.ts",
+    "./agent/route-doc": "./src/agent/route-doc.ts",
+    "./agent/route-types": "./src/agent/route-types.ts",
+    "./agent/work-schema": "./src/agent/work-schema.ts",
     "./agent/route": "./src/agent/route.ts",
     "./agent/route-manifest": "./src/agent/route-manifest.ts",
     "./agent/subject-ref": {

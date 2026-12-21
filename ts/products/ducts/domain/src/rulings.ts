@@ -2,14 +2,14 @@
 import {
   ductsDesign,
   stagedValues,
-  type DuctsApplyInput,
   type DuctsDesign,
-} from "@pe/ducts-contract/duct-systems/ducts";
-import { type DuctAssumption } from "@pe/ducts-contract/system-work";
-import { ductSystemWriteSegments } from "@pe/ducts-contract/product/duct-systems";
+  type DuctAssumption,
+} from "@pe/ducts-contract/system-work";
+import type { DuctsApplyInput } from "@pe/ducts-contract/duct-systems/ducts";
+import { ductSystemWriteSegments } from "@pe/ducts-contract/work-cells.neutral";
 import { neutralFansWork } from "@pe/ducts-contract/fans/fans";
 
-import { decode } from "@pe/host-contracts/agent";
+import { decode } from "@pe/host-contracts/agent/subject-ref";
 
 import { elementSubject, workElementId } from "./work-subject.ts";
 import type { DuctSnapshot } from "./types.ts";

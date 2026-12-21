@@ -4,11 +4,11 @@
  * bridge's 16 MiB frame on cloud Chadds (2026-10-29). An `ids` read is raw (no groups, flows or
  * issues), so every element joins one `sheet` group: the picture and namer draw by group.
  */
-import type { Immutable } from "@pe/host-contracts/agent";
+import type { Immutable } from "@pe/host-contracts/agent/route-types";
 import type { DuctSnapshot } from "../types.ts";
-import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
+import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/ducts-contract/vocabulary.neutral";
 
-/** The native fan vocabulary as a snapshot carries it; a snapshot built in TS states the generated lists. */
+/** The native fan vocabulary as a snapshot carries it; a snapshot built in TS states the same checked lists. */
 export const VOCABULARY: DuctSnapshot["vocabulary"] = {
   unitKinds: [...DUCT_UNIT_KINDS],
   blockerKinds: [...FAN_BLOCKER_KINDS],

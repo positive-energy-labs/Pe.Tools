@@ -4,8 +4,7 @@
  * it is read live as observed `model`, beside its receipt. Then the `user`, `project` and `firm` homes, and `default` (ADR 0037 rule 8). Null/undefined mean absent;
  * invalid wins and blocks fallback, so a bad stored ruling never demotes under the raw model or firm.
  */
-import type { Author } from "./draft.ts";
-import { authorSchema } from "./draft.ts";
+import { authorSchema, type Author } from "./author.ts";
 import { z } from "zod";
 export const VALUE_SOURCES = [
   "run",

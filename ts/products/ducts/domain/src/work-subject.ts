@@ -1,4 +1,4 @@
-import { decode, subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent";
+import { decode, subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import type { DuctSnapshot } from "./types.ts";
 
 type Elements = Pick<DuctSnapshot, "nodes" | "segments">;
