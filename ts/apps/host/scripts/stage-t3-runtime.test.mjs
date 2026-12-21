@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, fork } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { stageT3Runtime } from "./stage-t3-runtime.mjs";
 
 // The installed payload is runtime.tar.gz plus its bootstrapper; return the runtime it carries.
@@ -215,13 +219,8 @@ with tarfile.open(archive, "w:gz") as tf:
   }
 });
 
-test("the installed bootstrapper extracts once under <root>/cache and enters the unmodified p3 bin.mjs", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "pe-stage-t3-boot-"));
-  t.after(() => rmSync(root, { force: true, recursive: true }));
+async function stageEntry(root, name, bin) {
   const runtime = join(root, "runtime");
-  // Same entry gate p3 ships: the CLI runs only when bin.mjs is the process entry.
-  const bin = `import { sibling } from "./sibling.mjs";
-if (import.meta.main) console.log(JSON.stringify([sibling, ...process.argv.slice(1)]));`;
   for (const [rel, content] of [
     ["dist/bin.mjs", bin],
     ["dist/sibling.mjs", 'export const sibling = "lazy";'],
@@ -233,14 +232,31 @@ if (import.meta.main) console.log(JSON.stringify([sibling, ...process.argv.slice
     mkdirSync(dirname(join(runtime, rel)), { recursive: true });
     writeFileSync(join(runtime, rel), content);
   }
-  const archive = join(root, "p3.tar.gz");
-  execFileSync("tar", ["-czf", "../p3.tar.gz", "dist", "node_modules", "resource-monitor"], {
-    cwd: runtime,
-  });
+  const archive = join(root, name + ".tar.gz");
+  execFileSync(
+    "tar",
+    ["-czf", "../" + name + ".tar.gz", "dist", "node_modules", "resource-monitor"],
+    {
+      cwd: runtime,
+    },
+  );
   const sha256 = createHash("sha256").update(readFileSync(archive)).digest("hex");
   const install = join(root, "install");
-  await stageT3Runtime(join(install, "bin", "t3"), { archive, sha256 });
+  const payload = join(install, "bin", name);
+  await stageT3Runtime(payload, { archive, sha256 });
   writeFileSync(join(install, "package.json"), JSON.stringify({ type: "commonjs" }));
+  const cache = join(install, "cache", "t3-runtime");
+  const tree = join(cache, "managed", sha256);
+  return { entry: join(payload, "dist", "bin.mjs"), install, sha256, tree, cache, archive };
+}
+
+test("the installed bootstrapper extracts once under <root>/cache and enters the unmodified p3 bin.mjs", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "pe-stage-t3-boot-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  // Same entry gate p3 ships: the CLI runs only when bin.mjs is the process entry.
+  const bin = `import { sibling } from "./sibling.mjs";
+if (import.meta.main) console.log(JSON.stringify([sibling, ...process.argv.slice(1)]));`;
+  const { install, tree, sha256 } = await stageEntry(root, "t3", bin);
   const launch = () =>
     execFileSync(
       process.execPath,
@@ -256,12 +272,12 @@ if (import.meta.main) console.log(JSON.stringify([sibling, ...process.argv.slice
     "--port",
     "1",
   ]);
-  const tree = join(install, "cache", "t3-runtime", sha256);
   assert.equal(readFileSync(join(tree, "dist", "bin.mjs"), "utf8"), bin);
   rmSync(join(tree, "dist", "client", "index.html"));
   launch();
   assert.equal(readFileSync(join(tree, "dist", "client", "index.html"), "utf8"), "client");
-  assert.deepEqual(readdirSync(join(install, "cache", "t3-runtime")), [sha256]);
+  assert.deepEqual(readdirSync(dirname(tree)).sort(), [sha256, sha256 + ".lock"]);
+  rmSync(join(install, "bin", "t3", "runtime.tar.gz"));
   assert.deepEqual(JSON.parse(launch()), [
     "lazy",
     join(install, "bin", "t3", "dist", "bin.mjs"),
@@ -270,3 +286,106 @@ if (import.meta.main) console.log(JSON.stringify([sibling, ...process.argv.slice
     "1",
   ]);
 });
+
+test(
+  "installed and checkout readers keep their tree through a concurrent upgrade and lazy import",
+  { timeout: 30000 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "pe-stage-t3-race-"));
+    const children = new Set();
+    t.after(async () => {
+      for (const child of children) {
+        const exit = once(child, "exit");
+        child.kill();
+        await exit;
+      }
+      rmSync(root, { force: true, recursive: true });
+    });
+    const old = await stageEntry(
+      root,
+      "old",
+      `
+    import { once } from "node:events";
+    process.send(import.meta.dirname);
+    await once(process, "message");
+    process.send((await import("./sibling.mjs")).sibling);
+    process.disconnect();
+  `,
+    );
+    const next = await stageEntry(root, "t3", "console.log(import.meta.dirname)");
+    const hold = (entry, args = [], execArgv = []) => {
+      const child = fork(entry, args, { execArgv, windowsHide: true });
+      children.add(child);
+      const exit = once(child, "exit").then(([code]) => {
+        children.delete(child);
+        return code;
+      });
+      const message = () => Promise.race([once(child, "message").then(([value]) => value), exit]);
+      return { child, message, exit };
+    };
+    const checkout = join(root, "checkout.mjs");
+    writeFileSync(
+      checkout,
+      `
+    import { useT3Runtime } from "${import.meta.resolve("../../../packages/mcps/src/shared/archive-cache.ts")}";
+    import { copyFile } from "node:fs/promises";
+    import { once } from "node:events";
+    import { join } from "node:path";
+    import { pathToFileURL } from "node:url";
+    const [cache, pin, archive] = process.argv.slice(2);
+    const tree = await useT3Runtime(cache, pin, ["dist/bin.mjs"], async (path) => {
+      await copyFile(archive, path);
+      process.send("downloading");
+      await once(process, "message");
+    });
+    await import(pathToFileURL(join(tree, "dist/bin.mjs")));
+  `,
+    );
+    const dev = hold(checkout, [old.cache, old.sha256.toUpperCase(), old.archive]);
+    assert.equal(await dev.message(), "downloading");
+    const installed = hold(old.entry);
+    const readers = [dev.message(), installed.message()];
+    const publish = () =>
+      promisify(execFile)(process.execPath, [next.entry], { windowsHide: true });
+    await publish();
+    assert.ok(readdirSync(dirname(old.tree)).some((name) => name.startsWith(".x-")));
+    dev.child.send("publish");
+    assert.deepEqual(await Promise.all(readers), Array(2).fill(join(old.tree, "dist")));
+    const original = statSync(old.tree).ino;
+    const legacy = join(old.cache, old.sha256);
+    cpSync(old.tree, legacy, { recursive: true });
+    const outsiders = [".x-active", ".d-active", "my-data", "b".repeat(64), "c".repeat(64)];
+    for (const name of outsiders) {
+      const path = join(dirname(old.tree), name);
+      cpSync(old.tree, path, { recursive: true });
+      writeFileSync(path + ".lock", "");
+      if (name.startsWith("c")) {
+        writeFileSync(join(path, "dist", ".pe-runtime"), name);
+        rmSync(join(path, "dist", "client", "index.html"));
+      }
+    }
+    for (const reader of [dev, installed]) {
+      await Promise.all([publish(), publish()]);
+      assert.equal(statSync(old.tree).ino, original);
+      const lazy = reader.message();
+      reader.child.send("import");
+      assert.equal(await lazy, "lazy");
+      assert.equal(await reader.exit, 0);
+    }
+    // The supervisor is gone. Drive the actual --import hook in the serving child.
+    const preload = new URL("./stage-t3-runtime.mjs", import.meta.url);
+    preload.search = new URLSearchParams({ cache: old.cache, sha256: old.sha256 });
+    const orphan = hold(join(old.tree, "dist", "bin.mjs"), [], ["--import", preload.href]);
+    assert.equal(await orphan.message(), join(old.tree, "dist"));
+    await publish();
+    assert.equal(statSync(old.tree).ino, original);
+    orphan.child.kill("SIGKILL");
+    await orphan.exit;
+    await Promise.all([publish(), publish()]);
+    assert.equal(existsSync(old.tree), false);
+    assert.ok(existsSync(join(next.tree, "dist", "bin.mjs")));
+    assert.ok(existsSync(join(legacy, "dist", "bin.mjs")));
+    for (const name of outsiders)
+      assert.ok(existsSync(join(dirname(old.tree), name, "dist", "bin.mjs")));
+  },
+);
