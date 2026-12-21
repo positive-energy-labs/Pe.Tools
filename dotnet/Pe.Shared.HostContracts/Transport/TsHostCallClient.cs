@@ -8,7 +8,7 @@ using System.Text;
 namespace Pe.Shared.HostContracts.Transport;
 
 public static class TsHostCallClient {
-    private static readonly HttpClient HttpClient = new() {
+    private static readonly HttpClient HttpClient = new(new HttpClientHandler { AllowAutoRedirect = false }) {
         Timeout = System.Threading.Timeout.InfiniteTimeSpan
     };
 
@@ -20,23 +20,14 @@ public static class TsHostCallClient {
 
     public static TResponse Call<TResponse>(string key, object request, TimeSpan timeout)
         where TResponse : class {
-        var url = $"{HostEndpoint.ResolveHostBaseUrl().TrimEnd('/')}/call";
+        using var httpRequest = NativeHostRequest.Create(HttpMethod.Post, new Uri("/call", UriKind.Relative));
         var body = new JObject {
             ["key"] = key,
             ["request"] = JObject.FromObject(request, JsonSerializer.Create(WireJsonSettings))
         };
         using var cancellation = new CancellationTokenSource(timeout);
-        using var content = new StringContent(
-            body.ToString(Formatting.None),
-            Encoding.UTF8,
-            "application/json"
-        );
-        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
-        httpRequest.Headers.Add(HostEndpoint.RuntimeServiceHeader, HostEndpoint.RuntimeServiceName);
-        using var response = HttpClient
-            .SendAsync(httpRequest, cancellation.Token)
-            .GetAwaiter()
-            .GetResult();
+        httpRequest.Content = new StringContent(body.ToString(Formatting.None), Encoding.UTF8, "application/json");
+        using var response = HttpClient.SendAsync(httpRequest, cancellation.Token).GetAwaiter().GetResult();
         var responseText = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
         if (!response.IsSuccessStatusCode)
             throw TsHostCallException.FromProblemJson(key, (int) response.StatusCode, responseText);
