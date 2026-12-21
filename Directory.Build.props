@@ -6,6 +6,8 @@
         <PeDefaultRevitYear>2025</PeDefaultRevitYear>
         <PeProductVendorName>Positive Energy</PeProductVendorName>
         <PeProductName>Pe.Tools</PeProductName>
+        <!-- English only: Roslyn's 13 translated resource folders were 6 MB per Revit year. -->
+        <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 
         <!-- Short-year configuration names preserved for Rider muscle memory and existing
              solution-config selection. The SDK parses .R25 and .R2025 alike; declaring the list
