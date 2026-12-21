@@ -64,61 +64,14 @@ public sealed class ScriptAssemblyLoadService {
     ) {
         var runtimeDirectory = ResolveDirectory(runtimeAssemblyPath);
         var alreadyLoadedAssemblyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var runtimeResolutionState = this.BuildRuntimeResolutionState(
-            runtimeReferencePaths,
-            runtimeAssemblyPath,
-            diagnostics,
-            alreadyLoadedAssemblyNames
-        );
-        return new RuntimeReferenceScope(
-            this.BuildMetadataReferences(
-                compileReferencePaths,
-                runtimeReferencePaths,
-                runtimeAssemblyPath,
-                diagnostics,
-                alreadyLoadedAssemblyNames
-            ),
-            new ResolverSubscription(
-                this,
-                runtimeResolutionState.AssemblyMap,
-                runtimeResolutionState.ProbeDirectories,
-                runtimeDirectory
-            )
-        );
-    }
-
-    private RuntimeResolutionState BuildRuntimeResolutionState(
-        IReadOnlyList<string> assemblyPaths,
-        string runtimeAssemblyPath,
-        List<ScriptDiagnostic> diagnostics,
-        ISet<string> alreadyLoadedAssemblyNames
-    ) {
-        var assemblyMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var probeDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var assemblyPath in assemblyPaths) {
-            if (!File.Exists(assemblyPath)) {
-                diagnostics.Add(ScriptDiagnosticFactory.Error(
-                    "resolve",
-                    $"Assembly path does not exist: {assemblyPath}"
-                ));
-                continue;
-            }
-
-            this.AddAssemblyPath(assemblyMap, assemblyPath, diagnostics, alreadyLoadedAssemblyNames);
-            TryAddProbeDirectory(probeDirectories, assemblyPath);
+        var runtimeMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in runtimeReferencePaths) {
+            if (File.Exists(path)) this.AddAssemblyPath(runtimeMap, path, diagnostics, alreadyLoadedAssemblyNames);
+            else diagnostics.Add(ScriptDiagnosticFactory.Error("resolve", $"Assembly path does not exist: {path}"));
         }
+        var directories = runtimeReferencePaths.Append(runtimeAssemblyPath).Select(ResolveDirectory)
+            .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
-        TryAddProbeDirectory(probeDirectories, runtimeAssemblyPath);
-        return new RuntimeResolutionState(assemblyMap, probeDirectories.ToList());
-    }
-
-    private IReadOnlyList<MetadataReference> BuildMetadataReferences(
-        IReadOnlyList<string> compileReferencePaths,
-        IReadOnlyList<string> runtimeReferencePaths,
-        string runtimeAssemblyPath,
-        List<ScriptDiagnostic> diagnostics,
-        ISet<string> alreadyLoadedAssemblyNames
-    ) {
         var referencePaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             TryAddFrameworkAssembly(referencePaths, assembly);
@@ -128,8 +81,8 @@ public sealed class ScriptAssemblyLoadService {
         foreach (var assemblyPath in compileReferencePaths)
             this.AddAssemblyPath(referencePaths, assemblyPath, diagnostics, alreadyLoadedAssemblyNames);
 
-        foreach (var assemblyPath in runtimeReferencePaths)
-            this.AddAssemblyPath(referencePaths, assemblyPath, diagnostics, alreadyLoadedAssemblyNames);
+        // Use the very same binding decision for compilation and execution.
+        foreach (var pair in runtimeMap) referencePaths[pair.Key] = pair.Value;
 
         // CreateFromFile memory-maps and holds the file handle until GC; byte-images keep freshly
         // built dev dlls rebuildable. Host-loaded files are locked by the host anyway.
@@ -157,7 +110,7 @@ public sealed class ScriptAssemblyLoadService {
             }
         }
 
-        return metadataReferences;
+        return new RuntimeReferenceScope(metadataReferences, new ResolverSubscription(this, runtimeMap, directories, runtimeDirectory));
     }
 
     private static void TryAddFrameworkAssembly(
@@ -297,15 +250,6 @@ public sealed class ScriptAssemblyLoadService {
         return !string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory)
             ? Path.GetFullPath(directory)
             : null;
-    }
-
-    private static void TryAddProbeDirectory(
-        ISet<string> probeDirectories,
-        string assemblyPath
-    ) {
-        var directory = Path.GetDirectoryName(assemblyPath);
-        if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
-            _ = probeDirectories.Add(directory);
     }
 
     // Types from these assemblies cross the script<->host boundary: the host hands the script a
@@ -533,9 +477,4 @@ public sealed class ScriptAssemblyLoadService {
             return null;
         }
     }
-
-    private sealed record RuntimeResolutionState(
-        IReadOnlyDictionary<string, string> AssemblyMap,
-        IReadOnlyList<string> ProbeDirectories
-    );
 }

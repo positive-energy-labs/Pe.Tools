@@ -91,14 +91,16 @@ internal sealed class PlacementFixture : IDisposable {
 
     internal void Edit(Action action) => Write(() => { action(); return ""; });
 
-    /// <summary>Runs a Pea script the way Pea does (WriteTransaction), with `placer` bound to this fixture's level.</summary>
+    /// <summary>Runs a Pea script in an explicit transaction, with `placer` bound to this fixture's level.</summary>
     internal ExecuteRevitScriptData Script(string action) {
         var script = $$"""
             using Pe.Revit.Placement;
-            var placer = new DuctPlacer(doc!, "{{Level.Id.Value()}}");
-            {{action}}
+            Transact("Placement proof", () => {
+                var placer = new DuctPlacer(doc!, "{{Level.Id.Value()}}");
+                {{action}}
+            });
             """;
-        var request = new ExecuteRevitScriptRequest(script, PermissionMode: ScriptPermissionMode.WriteTransaction);
+        var request = new ExecuteRevitScriptRequest(script);
         var result = RevitScriptExecutionService.CreateDefault(() => _ui).Execute(Doc, request, Guid.NewGuid().ToString("N"));
         Console.WriteLine($"[script] {result.Status} {result.Output}\n" +
             string.Join("\n", result.Diagnostics.Select(d => d.Message)) +
@@ -116,7 +118,7 @@ internal sealed class PlacementFixture : IDisposable {
         Assert.That((result.Failures ?? []).Where(f => f.Severity == "Error"), Is.Empty);
     }
 
-    /// <summary>An escaped refusal: the script fails and the host rolls the whole run back, so nothing is kept.</summary>
+    /// <summary>An escaped refusal unwinds the script's transaction.</summary>
     internal static void EscapedRolledBack(ExecuteRevitScriptData result) {
         Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
         Assert.That(result.Changes, Is.Not.Null);

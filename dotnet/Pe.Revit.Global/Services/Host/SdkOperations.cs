@@ -34,9 +34,8 @@ public static class SdkOperations {
     /// <summary>
     ///     Binds every product operation into the SDK catalog under one shared
     ///     <see cref="RequestService" />, <see cref="ThrottleGate" />, and scripting handler.
-    ///     The payload owns the returned scripting handler's lifetime.
     /// </summary>
-    public static IDisposable Bind(PeOperationCatalog catalog, RevitTaskQueue queue) {
+    public static void Bind(PeOperationCatalog catalog, RevitTaskQueue queue) {
         var modules = HostRuntime.RequireModuleRegistry();
         OperationMonitor.Attach(RevitUiSession.CurrentUIApplication.Application);
         _ = OpRegistry.RegisterFromLoadedPeAssemblies();
@@ -44,18 +43,12 @@ public static class SdkOperations {
             () => RevitUiSession.CurrentUIApplication,
             message => Log.Information("Revit scripting notification: {Message}", message)
         );
-        try {
-            _ = OpRegistry.Bind(new RequestService(queue, modules, new ThrottleGate()), new RevitDataRequestService(), scripting);
-            var operations = OpRegistry.All.Where(op => op.Key != "op.cancel").ToArray();
-            foreach (var op in operations)
-                catalog.BindAsyncWithEvidence(op.Key, (uiApp, requestId, body, target, via, lateSettle, ct) =>
-                    ProductOpDispatcher.RunSdkAsync(op, uiApp, requestId, body, target, via, lateSettle, ct, queue, scripting));
-            Log.Information("SDK op catalog bound {Count} product operations.", operations.Length);
-            return scripting;
-        } catch {
-            scripting.Dispose();
-            throw;
-        }
+        _ = OpRegistry.Bind(new RequestService(queue, modules, new ThrottleGate()), new RevitDataRequestService(), scripting);
+        var operations = OpRegistry.All.Where(op => op.Key != "op.cancel").ToArray();
+        foreach (var op in operations)
+            catalog.BindAsyncWithEvidence(op.Key, (uiApp, requestId, body, target, via, lateSettle, ct) =>
+                ProductOpDispatcher.RunSdkAsync(op, uiApp, requestId, body, target, via, lateSettle, ct, queue));
+        Log.Information("SDK op catalog bound {Count} product operations.", operations.Length);
     }
 
     // Public Host catalog declaration for cancellation; Pe.Host routes op.cancel to SDK POST /op/{id}/cancel.

@@ -4,7 +4,6 @@ using Pe.Revit.Scripting.Context;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Scripting.Analysis;
 using Pe.Shared.Scripting.Execution;
-using Pe.Shared.Scripting.Policy;
 using Pe.Shared.Scripting.Pods;
 using System.Reflection;
 using System.Text;
@@ -15,6 +14,7 @@ namespace Pe.Revit.Tests;
 public sealed class ShippedPodCompilationTests {
     [TestCase("src/Census.cs", 21)]
     [TestCase("src/Check.cs", 22)]
+    [TestCase("src/Nested.cs", 23)]
     [TestCase("pages/check/Run.csx", 42)]
     public void The_selected_container_runs_with_its_helpers_and_other_containers_present(string path, int expected) {
         static ScriptPodSourceFile Member(string name, string content) =>
@@ -31,12 +31,20 @@ public sealed class ShippedPodCompilationTests {
                     public override void Execute() => Tally.Value = Tally.Seed;
                 }
                 """),
+            Member("src/Nested.cs", """
+                namespace Reports;
+                public class Outer {
+                    public class Census : PeScriptContainer {
+                        public override void Execute() => Tally.Value = Tally.Seed + 2;
+                    }
+                }
+                """),
             Member("src/Check.cs", "Tally.Value = Tally.Seed + 1;"),
             Member("pages/check/Run.csx", "using Count = Counts.Counter; Tally.Value = 2 * Count.Seed;"),
             Member("pages/check/Broken.csx", "class Broken { void Invalid( }"),
             Member("src/Unselected.cs", "MissingMethod();")
         ]);
-        var sources = ScriptPodSourceNormalizer.Normalize(bundle, "counts", path).SourceSet;
+        var sources = ScriptPodSourceNormalizer.Normalize(bundle, path).SourceSet;
         var compiled = new ScriptCompilationService(ScriptFileTemplates.DefaultUsings).Compile(sources, MetadataReferences(), []);
         Assert.That(compiled.Success, Is.True, Diagnostics(compiled.Diagnostics));
 
@@ -50,43 +58,22 @@ public sealed class ShippedPodCompilationTests {
     }
 
     [Test]
-    public void Every_first_boot_shipped_pod_entrypoint_compiles_under_its_shipped_policy() {
+    public void Every_first_boot_shipped_pod_entrypoint_compiles() {
         var root = FindRepositoryRoot();
         var examples = Path.Combine(root, "examples", "pods");
         var references = MetadataReferences();
         var projectUsings = Array.Empty<string>();
         var compiler = new ScriptCompilationService(ScriptFileTemplates.DefaultUsings);
-        var policy = ScriptPolicyAnalyzer.CreateDefault();
 
         foreach (var folder in Directory.EnumerateDirectories(examples).OrderBy(path => path, StringComparer.Ordinal)) {
             var bundle = Capture(folder);
             var manifest = PodManifestValidator.ValidateJson(File.ReadAllText(Path.Combine(folder, "pod.json"))).Manifest
                 ?? throw new AssertionException($"Shipped Pod '{folder}' has an invalid manifest.");
             foreach (var entrypoint in manifest.Entrypoints) {
-                // pod.json declares each shipped entrypoint's mode (contract C1); a shipped one never leaves it to the caller.
-                Assert.That(entrypoint.Mode, Is.Not.Null,
-                    $"Shipped Pod '{manifest.Id}' entrypoint '{entrypoint.SourcePath}' declares no mode in pod.json.");
-                var mode = entrypoint.Mode!.Value;
-
-                var normalized = ScriptPodSourceNormalizer.Normalize(bundle, manifest.Id, entrypoint.SourcePath);
-                var selected = ScriptSourceClosure.Select(
-                    normalized.SourceSet,
-                    references,
-                    ScriptFileTemplates.DefaultUsings.Concat(projectUsings).ToList()
-                );
-                var policyDiagnostics = policy.Analyze(selected, mode, references, ScriptFileTemplates.DefaultUsings.Concat(projectUsings).ToList());
-                Assert.That(policyDiagnostics.Where(diagnostic => diagnostic.Severity == ScriptDiagnosticSeverity.Error), Is.Empty,
-                    $"Shipped Pod '{manifest.Id}' entrypoint '{entrypoint.SourcePath}' policy {mode} failed: {Diagnostics(policyDiagnostics)}");
-
-                // The same captured writing entrypoint must fail without its explicit transaction permission.
-                if (manifest.Id == "snowdon-ducts" && entrypoint.SourcePath == "src/CoefficientExperiment.cs") {
-                    foreach (var denied in new[] { ScriptPermissionMode.ReadOnly, ScriptPermissionMode.WriteTransaction })
-                        Assert.That(policy.Analyze(selected, denied, references, ScriptFileTemplates.DefaultUsings)
-                            .Any(diagnostic => diagnostic.Severity == ScriptDiagnosticSeverity.Error), Is.True,
-                            $"Shipped writing entrypoint was admitted under {denied}.");
-                }
-
-                var result = compiler.Compile(selected, references, projectUsings);
+                var normalized = ScriptPodSourceNormalizer.Normalize(bundle, entrypoint.SourcePath);
+                var result = compiler.Compile(normalized.SourceSet, references, projectUsings);
+                Assert.That(new ScriptEntryPointResolver(nameof(PeScriptContainer))
+                    .ResolveEntryPointContainerTypeNames(normalized.SourceSet), Has.Count.EqualTo(1), entrypoint.SourcePath);
                 Assert.That(result.Success, Is.True,
                     $"Shipped Pod '{manifest.Id}' entrypoint '{entrypoint.SourcePath}' compile failed: {Diagnostics(result.Diagnostics)}");
             }

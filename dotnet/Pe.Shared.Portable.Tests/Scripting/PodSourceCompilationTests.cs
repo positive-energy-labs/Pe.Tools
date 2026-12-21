@@ -80,6 +80,6 @@ public sealed class PodSourceCompilationTests {
             Member("pod.json", """{"schemaVersion":2,"id":"counts","name":"Counts","version":"1.0.0"}"""),
             .. scripts.Select(script => Member(script.Path, script.Content))
         ]);
-        return ScriptPodSourceNormalizer.Normalize(bundle, "counts", path).SourceSet;
+        return ScriptPodSourceNormalizer.Normalize(bundle, path).SourceSet;
     }
 }

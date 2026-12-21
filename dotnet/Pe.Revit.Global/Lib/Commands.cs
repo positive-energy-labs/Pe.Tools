@@ -45,28 +45,12 @@ public readonly record struct CommandRef {
 /// <summary> Service for executing PostableCommand items in Revit </summary>
 public class Commands {
     // Only Autodesk's postable IDs enter the host catalog. This also excludes Pe and other add-ins.
-    private static readonly Lazy<Dictionary<string, bool>> BuiltInIds = new(() =>
-        ((PostableCommand[])Enum.GetValues(typeof(PostableCommand)))
-            .Select(command => (Command: command, Id: RevitCommandId.LookupPostableCommandId(command)?.Name))
-            .Where(item => !string.IsNullOrEmpty(item.Id))
-            .GroupBy(item => item.Id!, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.Any(item => IsHeldRibbonCommand(item.Command)),
-                StringComparer.Ordinal));
+    private static readonly Lazy<HashSet<string>> BuiltInIds = new(() =>
+        new HashSet<string>(((PostableCommand[])Enum.GetValues(typeof(PostableCommand)))
+            .Select(command => RevitCommandId.LookupPostableCommandId(command)?.Name)
+            .OfType<string>(), StringComparer.Ordinal));
 
-    // File replacement, discard, and worksharing commands stay in the person's Revit UI (ADRs 0038 and 0052).
-    private static bool IsHeldRibbonCommand(PostableCommand command) => command is
-        PostableCommand.SynchronizeNow or PostableCommand.SynchronizeAndModifySettings or
-        PostableCommand.Close or PostableCommand.ExitRevit or
-        PostableCommand.Save or PostableCommand.SaveAsCloudModel or PostableCommand.SaveAsProject or
-        PostableCommand.SaveAsFamily or PostableCommand.SaveAsTemplate or
-        PostableCommand.SaveAsLibraryFamily or PostableCommand.SaveAsLibraryGroup or
-        PostableCommand.SaveAsLibraryView or
-        PostableCommand.RestoreBackup or PostableCommand.RepairCentralModel or PostableCommand.ReloadLatest or
-        PostableCommand.RelinquishAllMine or PostableCommand.CollaborateInCloud or
-        PostableCommand.LoadFamilyIntoProjectAndClose or PostableCommand.LoadRebarShapeIntoProjectAndClose;
-
-    internal static bool TryGetBuiltinRibbonCommand(string id, out bool held) =>
-        BuiltInIds.Value.TryGetValue(id, out held);
+    internal static bool IsBuiltinRibbonCommand(string id) => BuiltInIds.Value.Contains(id);
 
     internal static bool CanPost(UIApplication uiApp, RevitCommandId id) {
         try {

@@ -2,6 +2,7 @@ using Autodesk.Revit.DB.Events;
 using Newtonsoft.Json;
 using Pe.Revit.DocumentData.AgentContext;
 using Pe.Revit.Global.Services.Host;
+using Pe.Revit.Loader;
 using Pe.Revit.Operations;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Operations;
@@ -9,10 +10,7 @@ using Pe.Shared.HostContracts.Operations;
 namespace Pe.Revit.Tests;
 
 /// <summary>
-///     Effect is the scope (ADR 0042, routes map slice 3), on real Revit. Three falsifiers:
-///     a handler with no scope that commits fails with <c>touched: unauthorized</c>; each synchronous TransactRead op
-///     run once leaves no change the runner calls unauthorized; and when "PE restore crop" fails the answer names the
-///     view left cropped. Every call goes through <see cref="OpRunner" />, the one the bridge uses.
+///     Check observed commits, rollback and crop restoration through the bridge's own runner.
 /// </summary>
 [TestFixture]
 public sealed class OpScopeProofTests {
@@ -45,6 +43,106 @@ public sealed class OpScopeProofTests {
     [Op("test.scope.control-write", OpSubject.None, OpTouches.Metadata, Does = "Commit a level under a ModelWrite scope.", Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
     private static Committed ControlWrite(NoRequest _, ProjectDocument document, ModelWrite scope) => CommitLevel(document.Value);
 
+    [Op("test.scope.failed-discard", OpSubject.None, OpTouches.Metadata, Does = "Leave a committed level after failed discard.", IsPublic = false, Thread = OpThread.Revit)]
+    private static Committed FailedDiscard(NoRequest _, ProjectDocument document, TransactRead scope) {
+        var result = scope.DiscardingInternal(document.Value, () => CommitLevel(document.Value));
+        scope.MarkRollbackFailed();
+        return result;
+    }
+
+    [Op("test.scope.throw-after-write", OpSubject.None, OpTouches.Metadata, Does = "Throw after a commit.", IsPublic = false, Thread = OpThread.Revit)]
+    private static Committed ThrowAfterWrite(NoRequest request, ProjectDocument document, TransactRead scope) {
+        FailedDiscard(request, document, scope);
+        throw BridgeOperationExceptions.Unexpected("TestDiscard", new InvalidOperationException("after the level"), "Inspect the document.");
+    }
+
+    public sealed record DiscardReport(bool Undiscarded);
+
+    [Op("test.scope.empty-discard", OpSubject.None, OpTouches.Metadata, Does = "Report an unconfirmed discard without commits.", IsPublic = false, Thread = OpThread.Revit)]
+    private static DiscardReport EmptyDiscard(NoRequest request, ProjectDocument document, TransactRead scope) {
+        scope.MarkRollbackFailed();
+        return new(scope.Facts().Undiscarded);
+    }
+
+    [Test]
+    public void Failed_discard_without_commits_and_overlapping_writes_never_claim_a_clean_read() {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
+        try {
+            var empty = SdkOperationReply.FromRun(Run("test.scope.empty-discard", new NoRequest(), doc));
+            Assert.That(empty.Verdict, Is.EqualTo(BridgeWire.Verdicts.Ok));
+            Assert.That(JsonConvert.DeserializeObject<DiscardReport>(empty.ResultJson!, SdkOperations.Json)?.Undiscarded, Is.True);
+            Assert.That(JsonConvert.DeserializeObject<Touched>(empty.TouchedJson!, SdkOperations.Json),
+                Is.EqualTo(new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect)));
+            using var observer = OperationMonitor.Watch();
+            var overlap = Run("test.scope.failed-discard", new NoRequest(), doc);
+            Assert.That(observer.Changes.Sum(change => change.Added), Is.Positive);
+            Assert.That(overlap.Response, Is.InstanceOf<Committed>());
+            Assert.That(overlap.Touched, Is.EqualTo(new Touched.Unknown(TouchedUnknownReason.Overlapped)));
+        } finally { doc.Close(false); }
+    }
+
+    [Test]
+    public void Refused_group_start_never_runs_the_body_or_claims_confirmed_recovery() {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
+        try {
+            var scope = new TransactRead(doc);
+            using var transaction = new Transaction(doc, "Prevent group start");
+            Assert.That(transaction.Start(), Is.EqualTo(TransactionStatus.Started));
+            var opened = false;
+            Assert.Catch(() => scope.Run("Blocked", () => opened = true));
+            Assert.That(opened, Is.False);
+            Assert.That(scope.Facts().Undiscarded, Is.True);
+            Assert.That(OpRunner.Touch(OpEffect.TransactRead, scope.Facts(), [], false), Is.InstanceOf<Touched.Unknown>());
+            Assert.That(transaction.RollBack(), Is.EqualTo(TransactionStatus.RolledBack));
+        } finally { _ = doc.Close(false); }
+    }
+
+    [Test]
+    public void A_body_exception_survives_TransactRead_and_its_commit_is_reversed() {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
+        try {
+            int Levels() => new FilteredElementCollector(doc).OfClass(typeof(Level)).GetElementCount();
+            var before = Levels();
+            var scope = new TransactRead(doc);
+            using var watch = OperationMonitor.Watch(scope, doc);
+            var failure = Assert.Throws<InvalidOperationException>(() => scope.Run<int>("Throw after commit", () => {
+                CommitLevel(doc);
+                throw new InvalidOperationException("body failed");
+            }));
+            Assert.That(failure?.Message, Is.EqualTo("body failed"));
+            Assert.That(scope.Facts().Undiscarded, Is.False);
+            Assert.That(Levels(), Is.EqualTo(before));
+            Assert.That(watch.Changes.Any(change => change.RolledBack && change.Added > 0), Is.True);
+            scope.MarkRollbackFailed();
+            Assert.That(OpRunner.Touch(OpEffect.TransactRead, scope.Facts(), watch.Changes, watch.Overlapped),
+                Is.InstanceOf<Touched.Wrote>(), "A later failed restoration check must retain observed commits.");
+        } finally { doc.Close(false); }
+    }
+
+    [Test]
+    public void Failed_discard_preserves_the_typed_answer_and_commit_through_the_SDK() {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
+        try {
+            var ran = Run("test.scope.failed-discard", new NoRequest(), doc);
+            var reply = SdkOperationReply.FromRun(ran);
+            Assert.That(ran.Error, Is.Null);
+            Assert.That(reply.Verdict, Is.EqualTo(BridgeWire.Verdicts.Ok));
+            var committed = JsonConvert.DeserializeObject<Committed>(reply.ResultJson!, SdkOperations.Json)!;
+            Assert.That(doc.GetElement(committed.LevelId.ToElementId()), Is.InstanceOf<Level>());
+            var write = JsonConvert.DeserializeObject<Touched>(reply.TouchedJson!, SdkOperations.Json) as Touched.Wrote;
+            Assert.That(write?.Added, Is.Positive);
+            Assert.That(write?.Transactions, Does.Contain("Mutant commits a level"));
+
+            var thrown = Run("test.scope.throw-after-write", new NoRequest(), doc);
+            var error = SdkOperationReply.FromRun(thrown);
+            Assert.That(error.Verdict, Is.EqualTo(BridgeWire.Verdicts.Failed));
+            Assert.That(error.Code, Is.EqualTo("TestDiscard"));
+            Assert.That(error.ResultJson, Is.Null);
+            Assert.That(error.Message, Does.Contain("after the level"));
+            Assert.That(thrown.Touched, Is.InstanceOf<Touched.Wrote>());
+        } finally { doc.Close(false); }
+    }
+
     private static OpRun Run(string key, object request, Document document) {
         Assert.That(OpRegistry.TryGet(key, out var op), Is.True, $"{key} is registered");
         var ran = OpRunner.RunAsync(op, JsonConvert.SerializeObject(request, SdkOperations.Json),
@@ -54,16 +152,16 @@ public sealed class OpScopeProofTests {
     }
 
     [Test]
-    public void A_handler_with_no_scope_that_commits_fails_unauthorized_and_the_same_commit_under_a_scope_is_a_write() {
+    public void An_observed_commit_is_reported_with_or_without_a_write_scope() {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
         try {
             var mutant = Run("test.scope.mutant-read", new NoRequest(), doc);
             Assert.Multiple(() => {
-                Assert.That(mutant.Touched, Is.InstanceOf<Touched.Unauthorized>());
-                Assert.That(mutant.Error, Is.InstanceOf<BridgeOperationException>(), "the call fails");
-                Assert.That(mutant.Response, Is.Null, "a failed call returns no payload");
-                Assert.That((mutant.Touched as Touched.Unauthorized)?.Transactions, Does.Contain("Mutant commits a level"));
-                Assert.That((mutant.Touched as Touched.Unauthorized)?.Added, Is.GreaterThan(0));
+                Assert.That(mutant.Touched, Is.InstanceOf<Touched.Wrote>());
+                Assert.That(mutant.Error, Is.Null);
+                Assert.That(mutant.Response, Is.InstanceOf<Committed>());
+                Assert.That((mutant.Touched as Touched.Wrote)?.Transactions, Does.Contain("Mutant commits a level"));
+                Assert.That((mutant.Touched as Touched.Wrote)?.Added, Is.GreaterThan(0));
             });
 
             var control = Run("test.scope.control-write", new NoRequest(), doc);
@@ -78,10 +176,10 @@ public sealed class OpScopeProofTests {
     /// <summary>
     ///     The synchronous TransactRead ops. <c>family.plan</c> and <c>families.plan</c> hop through an
     ///     external event and cannot be awaited from this thread; they are driver rows through the bridge.
-    ///     A refusal is a fine outcome here: the claim is only that nothing the runner calls unauthorized was committed.
+    ///     Even on refusal the runner must report no surviving writes.
     /// </summary>
     [Test, Timeout(600000)]
-    public void Each_synchronous_transact_read_op_leaves_nothing_unauthorized() {
+    public void Each_synchronous_transact_read_op_leaves_nothing_written() {
         var app = this._ui.Application;
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(OpScopeProofTests));
         var project = RevitFamilyFixtureHarness.CreateProjectDocument(app);
@@ -102,7 +200,7 @@ public sealed class OpScopeProofTests {
             };
             Assert.Multiple(() => {
                 foreach (var (key, ran) in runs)
-                    Assert.That(ran.Touched, Is.Not.InstanceOf<Touched.Unauthorized>(), key);
+                    Assert.That(ran.Touched, Is.Not.InstanceOf<Touched.Wrote>(), key);
                 // The two that are known to commit inside what they discard must say so, not `none`.
                 Assert.That(runs[0].Ran.Touched, Is.InstanceOf<Touched.RolledBack>(), "family.look commits inside its rollback group");
                 Assert.That(runs[0].Ran.Error, Is.Null, "family.look still answers under the scope's outer group");

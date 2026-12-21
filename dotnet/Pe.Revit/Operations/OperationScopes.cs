@@ -9,7 +9,7 @@ namespace Pe.Revit.Operations;
 // A handler's effect is the scope type in its signature. No scope parameter = Read.
 // Signature rule (OpRegistry.Define): (request[, document][, scope][, CancellationToken]).
 // The runner (Pe.Revit.Global OpRunner) hands the scope in and reads it back with the change monitor to state
-// what the call touched. An op never states that itself, and a scope an op builds for itself is read by nobody.
+// what the call touched. Only the scope the runner supplied contributes scope facts to that verdict.
 
 /// <summary>What a temporary change sets on a view; named on the answer when its undo does not hold.</summary>
 [Flags]
@@ -67,20 +67,17 @@ public abstract class OperationScope(Document? document) {
         try { return work(); } finally { _ = this._discarding.Remove(document); }
     }
 
-    /// <summary>Used by <see cref="Pe.Revit.Rehearsal.RehearsalRunner" /> so an op's TransactRead scope tracks discarding and rollback failures.</summary>
+    /// <summary>Marks a discard interval only. The caller owns rollback and must report any failure.</summary>
     internal T DiscardingInternal<T>(Document document, Func<T> work) => this.Discarding(document, work);
 
     internal void MarkRollbackFailed() => this.RollbackFailed = true;
 }
 
 public sealed class TransactRead(Document? document) : OperationScope(document) {
-    /// <summary>Runs <paramref name="work" /> inside a transaction group on the op's document and always rolls it back.</summary>
-    public T Run<T>(string name, Func<T> work) => this.Discarding(this.Document, () => {
-        using var group = new TransactionGroup(this.Document, DocumentSandbox.TransactionNamePrefix + name);
-        if (group.Start() != TransactionStatus.Started)
-            throw new InvalidOperationException($"'{name}' rollback group could not start.");
-        try { return work(); } finally { this.RollbackFailed |= group.RollBack() != TransactionStatus.RolledBack; }
-    });
+    /// <summary>Run in a rollback group. Check Facts().Undiscarded before claiming restoration.
+    /// Cleanup failures preserve the result (or the original exception) so callers can report residue.</summary>
+    public T Run<T>(string name, Func<T> work) => this.Discarding(this.Document, () =>
+        OperationMonitor.Group(this.Document, DocumentSandbox.TransactionNamePrefix + name, work, this));
 
     /// <summary>
     ///     <paramref name="work" /> may commit only in <paramref name="owned" />, a document the handler opened and
@@ -161,7 +158,6 @@ public sealed class ModelWrite(Document? document) : OperationScope(document) {
         sandbox.Complete();
         return result;
     }
-
 }
 
 /// <summary>Changes the active view or selection without a transaction.</summary>
@@ -175,14 +171,14 @@ public sealed class Handoff(Document? document) : OperationScope(document) {
     }
 }
 
-/// <summary>One committed change Revit reported while a call was running.</summary>
-/// <param name="Contained">Sandbox churn, or a commit in a document the call's scope was discarding when it fired.</param>
+/// <summary>One committed change. Contained marks sandbox churn or commits the scope was discarding.</summary>
 public sealed record ObservedChange(
     string DocumentTitle, IReadOnlyList<string> Transactions, int Added, int Modified, int Deleted, bool Contained) {
     /// <summary>The commit's element ids. Kept only by a window that named this commit's document in <see cref="OperationMonitor.Watch" />.</summary>
     public ObservedIds? Ids { get; init; }
-    /// <summary>The window's scope was discarding this commit's document when it fired, told by Document.Equals: a script run's fenced sibling.</summary>
-    public bool Discarded { get; init; }
+    public string? DocumentKey { get; init; }
+    public string? OpenId { get; init; }
+    public (long Mark, string Name)? UndoGroup { get; init; }
     /// <summary>A transaction group that held this commit was rolled back afterwards (<see cref="OperationMonitor.RolledBack" />), so it is not in the document.</summary>
     public bool RolledBack { get; init; }
 }
@@ -212,15 +208,61 @@ public static class OperationMonitor {
     /// </summary>
     public static void RolledBack(Document document, long mark) {
         lock (Gate)
-            foreach (var window in Open) window.RollBack(document, mark);
+            foreach (var window in Open) window.Settle(document, mark, null);
+    }
+
+    /// <summary>One explicit group. The monitor can attribute its exact range even inside a larger preview.</summary>
+    public static T Group<T>(Document document, string name, Func<T> work, TransactRead? preview = null) {
+        TransactionGroup? group = null;
+        var started = false;
+        var completed = false;
+        var mark = Mark();
+        Exception? cleanup = null;
+        try {
+            group = new TransactionGroup(document, name);
+            started = group.Start() == TransactionStatus.Started;
+            if (!started) throw new InvalidOperationException($"'{name}' transaction group could not start.");
+            var value = work();
+            if (preview == null) {
+                if (group.Assimilate() != TransactionStatus.Committed)
+                    throw new InvalidOperationException($"'{name}' transaction group did not commit.");
+                started = false;
+                lock (Gate)
+                    foreach (var window in Open) window.Settle(document, mark, name);
+            }
+            completed = true;
+            return value;
+        } catch when (!started) {
+            preview?.MarkRollbackFailed();
+            throw;
+        } finally {
+            if (started) {
+                try {
+                    if (group!.RollBack() != TransactionStatus.RolledBack)
+                        throw new InvalidOperationException($"'{name}' rollback was not confirmed.");
+                    RolledBack(document, mark);
+                } catch (Exception ex) { cleanup = ex; }
+            }
+            try { group?.Dispose(); } catch (Exception ex) { cleanup ??= ex; }
+            if (cleanup != null) {
+                preview?.MarkRollbackFailed();
+                lock (Gate)
+                    foreach (var window in Open)
+                        if (!document.IsValidObject || window.Owns(document)) window.RecoveryUncertain = true;
+                Serilog.Log.Error(cleanup, "Failed to settle transaction group {Name}", name);
+                // A TransactRead caller needs its result and failed scope to report an incident.
+                // Never mask a body exception. An explicit assimilating group has no scope to read.
+                if (completed && preview == null) throw new InvalidOperationException($"'{name}' recovery is uncertain.", cleanup);
+            }
+        }
     }
 
     public static void Attach(Autodesk.Revit.ApplicationServices.Application application) {
         lock (Gate) {
             if (_attached != null) return;
+            application.DocumentChanged += OnDocumentChanged;
             _attached = application;
         }
-        application.DocumentChanged += OnDocumentChanged;
     }
 
     /// <summary>
@@ -232,9 +274,7 @@ public static class OperationMonitor {
     public static Window Watch(OperationScope? scope = null, Document? idsOf = null, OperationScope? within = null) {
         var window = new Window(scope, idsOf);
         lock (Gate) {
-            // ponytail: two calls open at once cannot tell their commits apart (both may target one document), so
-            // both are marked and the runner calls nothing unauthorized on a marked call. Give each commit its
-            // call (an ambient scope on the API thread) if a real overlap ever hides a real unauthorized write.
+            // Concurrent calls may target the same document. Never assign a shared commit to just one.
             foreach (var other in Open) {
                 // Its own op's window: no second call, but what that op already overlapped may be in this one too.
                 if (within is not null && ReferenceEquals(other.Scope, within)) {
@@ -249,14 +289,33 @@ public static class OperationMonitor {
         return window;
     }
 
+    // A script preview can edit another open document. Only the target opening is temporary.
+    // Observers run on the API thread and must invalidate or re-read if recovery is uncertain.
+    internal static Window? PreviewOf(string openId) {
+        lock (Gate) return Open.FirstOrDefault(window => window.PreviewOpenId == openId);
+    }
+
     private static void OnDocumentChanged(object? sender, DocumentChangedEventArgs args) {
+        lock (Gate) if (Open.Count == 0) return;
+        var document = args.GetDocument();
+        var openId = document != null && PeDocumentIdentity.TryGetOpenId(document, out var id) ? id : null;
+        // A raw group rollback carries neither a range nor element ids. A known group's
+        // RolledBack notification supplies its exact range after RollBack returns.
+        if (args.Operation == UndoOperation.TransactionGroupRolledBack) {
+            lock (Gate) {
+                var order = ++_commits;
+                foreach (var window in Open)
+                    window.NoteRollback(order, document != null && window.Owns(document), openId);
+            }
+            return;
+        }
         int added = args.GetAddedElementIds().Count, modified = args.GetModifiedElementIds().Count,
             deleted = args.GetDeletedElementIds().Count;
         if (added == 0 && modified == 0 && deleted == 0) return;
         var names = args.GetTransactionNames().ToList();
         var sandbox = DocumentSandbox.RollbackScopeActive || DocumentSandbox.IsSandboxTransaction(names);
-        var document = args.GetDocument();
         var title = document?.Title ?? "<unknown>";
+        var key = PeDocumentIdentity.TryGetKey(openId, out var identity) ? identity : null;
         ObservedIds? ids = null;
         static List<long> Values(ICollection<ElementId> elementIds) => elementIds.Select(id => id.Value()).ToList();
         lock (Gate) {
@@ -265,10 +324,10 @@ public static class OperationMonitor {
                 var discarded = window.Scope?.Discards(document) == true;
                 window.Add(order, document is not null && window.Owns(document), new ObservedChange(title, names, added, modified, deleted, sandbox || discarded) {
                     // Document.Equals, never ReferenceEquals: Revit hands each event its own wrapper.
-                    Ids = window.IdsOf is { } wanted && document is not null && wanted.Equals(document)
+                    Ids = window.IdsOf is { IsValidObject: true } wanted && document is not null && wanted.Equals(document)
                         ? ids ??= new ObservedIds(Values(args.GetAddedElementIds()), Values(args.GetModifiedElementIds()), Values(args.GetDeletedElementIds()))
                         : null,
-                    Discarded = discarded
+                    DocumentKey = key, OpenId = openId
                 });
             }
         }
@@ -281,6 +340,31 @@ public static class OperationMonitor {
         internal Window(OperationScope? scope, Document? idsOf) => (this.Scope, this.IdsOf) = (scope, idsOf);
         public OperationScope? Scope { get; }
         internal Document? IdsOf { get; }
+        private readonly List<(long Order, bool Own)> _rollbacks = [];
+        internal string? PreviewOpenId { get; private set; }
+        private HashSet<(TrackedDocument, Action<TrackedDocument>)>? _onFailure;
+        internal void OnPreviewFailure(TrackedDocument tracked, Action<TrackedDocument> refresh) =>
+            (this._onFailure ??= []).Add((tracked, refresh));
+
+        public T Preview<T>(Func<T> work) {
+            var document = this.IdsOf ?? throw new InvalidOperationException("A preview requires its observed document.");
+            var scope = new TransactRead(document);
+            this.PreviewOpenId = PeDocumentIdentity.TryGetOpenId(document, out var id) ? id : null;
+            try { return scope.Run("Script preview", work); }
+            finally {
+                this.PreviewOpenId = null;
+                this.RecoveryUncertain |= scope.Facts().Undiscarded;
+                if (this.RecoveryUncertain && this._onFailure != null)
+                    foreach (var (tracked, refresh) in this._onFailure) {
+                        try { refresh(tracked); }
+                        catch (Exception ex) { Serilog.Log.Warning(ex, "Failed to refresh document state after uncertain preview"); }
+                    }
+                this._onFailure = null;
+            }
+        }
+
+        public bool RecoveryUncertain { get; internal set; }
+        public bool Unconfirmed { get { lock (Gate) return this.RecoveryUncertain || this._rollbacks.Count != 0; } }
         /// <summary>Another window was open at some point in this one's life, so its changes may be another call's.</summary>
         public bool Overlapped { get; internal set; }
         public IReadOnlyList<ObservedChange> Changes { get { lock (Gate) return this._changes.Select(seen => seen.Change).ToList(); } }
@@ -288,12 +372,19 @@ public static class OperationMonitor {
         internal bool Owns(Document document) =>
             (this.IdsOf is { IsValidObject: true } wanted && wanted.Equals(document)) || this.Scope?.IsFor(document) == true;
         internal void Add(long order, bool own, ObservedChange change) => this._changes.Add((order, own, change));
-        internal void RollBack(Document document, long mark) {
+        internal void NoteRollback(long order, bool own, string? openId) {
+            if (this._changes.Any(item => !item.Change.Contained && (own ? item.Own : item.Change.OpenId == openId)))
+                this._rollbacks.Add((order, own));
+        }
+        internal void Settle(Document document, long mark, string? undoGroup) {
             if (!this.Owns(document)) return;
+            if (undoGroup == null) this._rollbacks.RemoveAll(item => item.Own && item.Order > mark);
             for (var index = 0; index < this._changes.Count; index++) {
                 var (order, own, change) = this._changes[index];
                 if (order > mark && own)
-                    this._changes[index] = (order, own, change with { Contained = true, RolledBack = true });
+                    this._changes[index] = (order, own, undoGroup == null
+                        ? change with { Contained = true, RolledBack = true }
+                        : change with { UndoGroup = (mark, undoGroup) });
             }
         }
         public void Dispose() { lock (Gate) _ = Open.Remove(this); }

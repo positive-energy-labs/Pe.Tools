@@ -313,18 +313,16 @@ internal static class DraftIdentity {
 }
 
 /// <summary>
-///     Every mutating Placement call owns one unit: a SubTransaction inside the caller's open transaction
-///     (a WriteTransaction script, whose host transaction rejects errors and never shows a modal dialog).
-///     Placement never opens its own Transaction: one outside that host handling could resolve an error by
-///     deleting what was just verified, or block the external-event queue on a dialog. Any exception, including
-///     a refusal after conversion, rolls the unit back before it propagates, so the failing call leaves the same
-///     model whether the script catches it or not. An escaped exception then ends the script, and the host rolls
-///     back the whole script, including earlier calls.
+///     The caller opens the transaction on the target document and owns its failure handling.
+///     Each Placement write runs in a SubTransaction so a refusal rolls back that unit even if caught.
+///     Earlier commits survive a failed Transact unless an enclosing group also rolls back.
 /// </summary>
 internal static class DraftUnit {
     internal static T Run<T>(Document doc, string name, Func<T> body) {
         if (!doc.IsModifiable)
-            throw new PlacementRefusedException("Placement writes run in a WriteTransaction script.");
+            throw new PlacementRefusedException(
+                "Placement writes require an open transaction on the target document. In a script, wrap the call in Transact(name, edit).",
+                failureKind: PlacementFailureKind.TransactionFailed);
         using var sub = new SubTransaction(doc);
         return Own(name, sub.Start, sub.Commit, sub.RollBack, sub.GetStatus, body);
     }
