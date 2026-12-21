@@ -60,7 +60,7 @@ const LINES: Partial<Record<CoreDiagnosticCode, { line: string; door?: FailureSu
     "op.timed-out": { line: "Revit took too long and the request was stopped" },
     "update.download-failed": { line: "The update did not download", door: UPDATE_DOOR },
     "update.feed-unreachable": { line: "The update feed is not reachable", door: UPDATE_DOOR },
-    "update.stop-failed": { line: "The update could not confirm Revit stopped", door: UPDATE_DOOR },
+    "update.revit-blocks": { line: "Close Revit to update Pe.Tools", door: UPDATE_DOOR },
   };
 
 const MAX = 120;

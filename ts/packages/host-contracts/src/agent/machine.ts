@@ -263,20 +263,11 @@ export const planWaits = (machine: Machine): OfferedUpdatePlan | null => {
 
 export const CLOSE_REVIT = "Close Revit to update Pe.Tools, then check for updates again.";
 
-/** The pinned SDK can propose closing even an idle Revit without listing a blocker. */
-export function updatePlanRefusal(
-  plan: Pick<MachineUpdatePlan, "effects" | "revits" | "blockers">,
-): string | null {
-  const { close, reopen, restartYears } = plan.effects;
-  if (
-    plan.revits.length ||
-    close.length ||
-    reopen.length ||
-    restartYears.length ||
-    plan.blockers.some(({ code }) => code === "update.revit-blocks")
-  )
-    return CLOSE_REVIT;
-  return plan.blockers.length ? "This update is blocked. Check for updates again." : null;
+export function updatePlanRefusal({
+  blockers,
+}: Pick<MachineUpdatePlan, "blockers">): string | null {
+  if (blockers.some(({ code }) => code === "update.revit-blocks")) return CLOSE_REVIT;
+  return blockers.length ? "This update is blocked. Check for updates again." : null;
 }
 
 /** What waits on the person, in sentences. Providers never light it. */

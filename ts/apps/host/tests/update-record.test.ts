@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { updatePlanRefusal } from "@pe/host-contracts/agent";
 import { read, StateRejected } from "@pe/host-contracts/node/kinds";
 import { expect, test } from "vite-plus/test";
 import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { createUpdateRunner } from "../src/update-route.ts";
+import { readReceipt } from "../src/update-sdk.ts";
 import { interpretUpdate } from "../src/update-status.ts";
 import {
   rejectedUpdateLookup,
@@ -33,23 +35,28 @@ test("rejected update state supplies only an SDK lookup and never a host admissi
   expect(readFileSync(file.path, "utf8")).toBe(bytes);
   writeFileSync(file.path, JSON.stringify({ requestId, planId: "invalid" }));
   expect(rejectedUpdateLookup(file)).toBeNull();
+  writeFileSync(file.path, JSON.stringify({ requestId, planId: requestId }));
+  expect(rejectedUpdateLookup(file)).toBeNull();
 });
 
-test("an idle Revit with proposed effects still holds an update", () => {
-  const effects = { close: [], reopen: [], restartYears: [] };
-  const clear = { effects, revits: [], blockers: [] };
-  expect(updatePlanRefusal(clear)).toBeNull();
-  for (const change of [
-    { close: [{ pid: 7, processStartUtc: null }] },
-    { reopen: ["Model.rvt"] },
-    { restartYears: [2025] },
-  ])
-    expect(updatePlanRefusal({ ...clear, effects: { ...effects, ...change } })).toMatch(
-      /Close Revit to update/,
-    );
-  expect(
-    updatePlanRefusal({ ...clear, blockers: [{ code: "update.revit-blocks", detail: "" }] }),
-  ).toMatch(/Close Revit to update/);
+test("a broken primary progress file stays intact and cannot fall through to a different root or op receipt", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-update-"));
+  const ids = { requestId: randomUUID(), planId: randomUUID() };
+  const path = join(root, "updates", ids.requestId + ".progress.json");
+  mkdirSync(join(root, "updates"));
+  writeFileSync(path, "{");
+  const run = createUpdateRunner();
+  const redirect = `;  ${root} ;${join(root, "secondary")}`;
+  await expect(readReceipt(run, ids, redirect)).rejects.toBeInstanceOf(SyntaxError);
+  expect(readFileSync(path, "utf8")).toBe("{");
+  await expect(readReceipt(run, ids, " ; ")).rejects.toThrow(/primary SDK session folder/);
+});
+
+test("only the SDK's loaded-product blocker asks the user to close Revit", () => {
+  expect(updatePlanRefusal({ blockers: [] })).toBeNull();
+  const refused = (code: string) => updatePlanRefusal({ blockers: [{ code, detail: "" }] });
+  expect(refused("update.revit-blocks")).toMatch(/Close Revit to update/);
+  expect(refused("update.plan-stale")).toMatch(/blocked/);
 });
 
 test("a legacy warning is recoverable only after verified installation and successor health", () => {
@@ -69,7 +76,7 @@ test("a legacy warning is recoverable only after verified installation and succe
   const verify = (
     legs: ReceiptLeg[],
     evidence: Partial<Receipt["outcome"]> = {},
-    done: "warning" | "ok" = "warning",
+    done: ReceiptLeg["status"] = "warning",
   ) =>
     interpretUpdate({
       receiptError: null,
@@ -88,6 +95,7 @@ test("a legacy warning is recoverable only after verified installation and succe
         "failed",
       );
     expect(verify([installed(exit)])).toBe("failed");
+    expect(verify([installed(exit), healthy], {}, "failed")).toBe("failed");
     expect(verify([installed(exit), healthy], { successor: "unknown" }, "ok")).toBe("failed");
     expect(verify([installed(exit), healthy], { installation: "failed" }, "ok")).toBe("failed");
   }

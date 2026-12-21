@@ -9,11 +9,7 @@ import {
   type MachineSession,
   type Reading,
 } from "@pe/host-contracts/agent";
-import type {
-  DocumentInfo,
-  SessionShape,
-  UpdateReceipt,
-} from "@pe/host-contracts/pe-revit-contract";
+import type { DocumentInfo, SessionShape } from "@pe/host-contracts/pe-revit-contract";
 import type { MachineUpdatePlan } from "@pe/host-contracts/decoders";
 
 const AT = "2026-10-08T17:12:00.000Z";
@@ -234,7 +230,6 @@ const plan = (blocked: boolean): MachineUpdatePlan => {
     current: "0.7.0",
     installedRoot: "C:\\Users\\demo\\AppData\\Local\\Positive Energy\\Pe.Tools",
     latest: "0.7.1",
-    effects: { close: [], reopen: [], restartYears: [] },
     feed: "https://releases.positive-energy.example/pe-tools/feed.json",
     msi: {
       name: "Pe.Tools-0.7.1.msi",
@@ -243,10 +238,8 @@ const plan = (blocked: boolean): MachineUpdatePlan => {
       url: "https://releases.positive-energy.example/pe-tools/Pe.Tools-0.7.1.msi",
     },
     observedAtUtc: AT,
-    planId: "plan-20261008-1712-7f3a",
+    planId: "79f5c769-34b3-4f90-bbbc-c300a8297f3a",
     product: "Pe.Tools",
-    quiet: !blocked,
-    revits: [],
   };
 };
 
@@ -255,7 +248,7 @@ const UP_TO_DATE: MachineUpdatePlan = {
   available: false,
   latest: null,
   msi: null,
-  planId: "plan-20261008-1712-0000",
+  planId: "79f5c769-34b3-4f90-bbbc-c300a8290000",
 };
 
 const base = (over: Partial<Machine> = {}): Machine => ({
@@ -301,51 +294,26 @@ const withUpdate = (update: Partial<Machine["update"]>, over: Partial<Machine> =
   base({ ...over, update: { ...base().update, ...update } });
 
 const BLOCKED = plan(true);
-const RECEIPT: UpdateReceipt = {
-  readerPath: null,
-  stub: null,
-  outcome: { installation: "unknown", restoration: "unknown", successor: "unknown" },
-  timings: null,
-  timingsStatus: "pending",
-  legs: [
-    {
-      name: "download",
-      argument: null,
-      status: "ok",
-      observedAtUtc: "2026-10-08T17:20:04.000Z",
-      detail: null,
-      exitCode: null,
-    },
-    {
-      name: "handoff",
-      argument: null,
-      status: "ok",
-      observedAtUtc: "2026-10-08T17:20:41.000Z",
-      detail: "msiexec started",
-      exitCode: null,
-    },
-  ],
-  planId: "plan-20261008-1712-7f3a",
-  receiptPath: `${REGISTRY}\\updates\\plan-20261008-1712-7f3a.receipt.json`,
-  reopen: [],
+const exampleAttempt = {
   requestId: "6c1f0d1e-2b7a-4e0f-9a51-0b6f3c2d7e11",
-  restartYears: [],
-  state: "running",
+  version: "0.7.1",
+  startedAtUtc: "2026-10-08T17:20:00.000Z",
+  source: "tray" as const,
+};
+const offered = plan(false);
+const admitted = {
+  plan: offered,
+  requestId: exampleAttempt.requestId,
+  admittedPlanId: offered.planId,
+  receiptLeg: read,
 };
 const HANDOFF = withUpdate(
   {
-    plan: plan(false),
-    receipt: RECEIPT,
-    requestId: RECEIPT.requestId,
-    admittedPlanId: RECEIPT.planId,
-    receiptLeg: read,
+    ...admitted,
     lifecycle: {
+      ...exampleAttempt,
       state: "handing-off",
-      outcome: { status: "pending", evidence: null },
-      requestId: RECEIPT.requestId,
-      version: "0.7.1",
-      startedAtUtc: "2026-10-08T17:20:00.000Z",
-      source: "tray",
+      outcome: { status: "handoff", evidence: { kind: "not-attempted", reason: null } },
     },
   },
   {
@@ -357,34 +325,19 @@ const HANDOFF = withUpdate(
   },
 );
 
-/** An admitted apply, read at a different point of its receipt. */
-const receiptAt = (lifecycle: Machine["update"]["lifecycle"], legs: UpdateReceipt["legs"]) =>
-  withUpdate({
-    plan: plan(false),
-    receipt: { ...RECEIPT, state: lifecycle.state === "result" ? "failed" : "running", legs },
-    requestId: RECEIPT.requestId,
-    admittedPlanId: RECEIPT.planId,
-    receiptLeg: read,
-    lifecycle,
-  });
-const exampleAttempt = {
-  requestId: RECEIPT.requestId,
-  version: "0.7.1",
-  startedAtUtc: "2026-10-08T17:20:00.000Z",
-  source: "tray" as const,
-};
-const DOWNLOADING = receiptAt(
-  {
+const DOWNLOADING = withUpdate({
+  ...admitted,
+  lifecycle: {
     ...exampleAttempt,
     state: "preparing",
     dialog: "blocking",
     outcome: { status: "pending", evidence: null },
     deadlineAtUtc: "2026-10-08T17:35:00.000Z",
   },
-  [],
-);
-const FAILED = receiptAt(
-  {
+});
+const FAILED = withUpdate({
+  ...admitted,
+  lifecycle: {
     ...exampleAttempt,
     state: "result",
     outcome: {
@@ -396,17 +349,7 @@ const FAILED = receiptAt(
     },
     finishedAtUtc: "2026-10-08T17:20:19.000Z",
   },
-  [
-    {
-      name: "download",
-      argument: null,
-      status: "failed",
-      observedAtUtc: "2026-10-08T17:20:19.000Z",
-      detail: "digest mismatch: the download is not the published installer",
-      exitCode: 1,
-    },
-  ],
-);
+});
 const CHECK_FAILED = withUpdate({
   plan: null,
   planLeg: {
@@ -570,7 +513,7 @@ export const MACHINE_SEEDS = {
     }),
   ),
   "blocked-plan": ready(withUpdate({ plan: BLOCKED })),
-  "waiting-plan": ready(withUpdate({ plan: plan(false) })),
+  "waiting-plan": ready(withUpdate({ plan: offered })),
   "receipt-handoff": ready(HANDOFF),
   "update-downloading": ready(DOWNLOADING),
   "update-failed": ready(FAILED),

@@ -180,13 +180,14 @@ export function UpdateGroup({
   checking?: boolean;
 }) {
   const machine = machineOf(reading);
-  const receipt = machine?.update.receipt;
+  const requestId = machine?.update.requestId;
+  const observed = machine?.update.receiptLeg.observedAtUtc;
   const gap = disconnected(reading);
   const consent = useUpdateConsent(reading, fixture);
   const [timings, setTimings] = useState<UpdateTimingReport | null>(null);
   const check = useUpdateOp();
   useEffect(() => {
-    if (!receipt || fixture || gap || check.busy) return;
+    if (!requestId || !observed || fixture || gap || check.busy) return;
     const controller = new AbortController();
     void readSavedUpdateTimings(controller.signal)
       .then((report) => {
@@ -194,7 +195,7 @@ export function UpdateGroup({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [receipt, fixture, gap, check.busy]);
+  }, [requestId, observed, fixture, gap, check.busy]);
   if (!machine) return null;
   const status = updateStatus(machine, check.busy || checking);
   const recheck = (
