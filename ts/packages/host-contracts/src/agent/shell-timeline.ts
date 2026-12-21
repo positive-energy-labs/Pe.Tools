@@ -93,8 +93,6 @@ const shellTimelineEventSchema = z.discriminatedUnion("kind", [
       "work-edit",
       "work-restore",
       "run-start",
-      "run-held",
-      "run-resumed",
       "run-succeeded",
       "run-failed",
       "run-cancelled",

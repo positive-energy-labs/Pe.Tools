@@ -4,18 +4,13 @@ import type { z } from "zod";
 import { Button, type CommandName, type Outcome } from "@pe/ui/write";
 import { useCommand, type CommandOutcome, type CommandRef } from "./use-command";
 
-/**
- * The host's answer as write's one line. A held act (ADR 0038, ADR 0052) is a refusal carrying the
- * host's own sentence; a detached tab draws no line (COHESION defaults, write).
- */
+/** The host's answer as write's one line; a detached tab draws no line (COHESION defaults, write). */
 export const said = (o: CommandOutcome): Outcome | null =>
   o.kind === "done"
     ? { kind: "ok", text: "written" }
-    : o.kind === "held"
-      ? { kind: "refused", text: o.notice }
-      : o.kind === "failed"
-        ? { kind: "error", text: o.error }
-        : null;
+    : o.kind === "failed"
+      ? { kind: "error", text: o.error }
+      : null;
 
 /**
  * A reviewed host command as write's named `Button` with a `plan`: press plans it (after an optional

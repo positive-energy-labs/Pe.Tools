@@ -1,9 +1,8 @@
 import { z } from "zod";
-import { basisSchema, callerSchema } from "./caller.ts";
+import { callerSchema } from "./caller.ts";
 import { claimSchema, commandRefusalSchema, consumedSchema, workPathSchema } from "./command.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import {
-  retainedBasisSchema,
   retainedConsumedSchema,
   retainedFootprintSchema,
   retainedOriginalTargetSchema,
@@ -194,8 +193,6 @@ const actionAttempt = z.object({
   claims: z.array(claimSchema).default([]),
   refusal: commandRefusalSchema.optional(),
   cancellationRequested: z.boolean().optional(),
-  /** Why the crossing was admitted; null for a host leaf that crosses into no Revit document. */
-  basis: basisSchema.nullable(),
   target: executionTargetSchema,
   input: z.record(z.string(), z.unknown()),
   steps: z.array(actionStepSchema),
@@ -251,7 +248,8 @@ export const retainedAttempt = actionAttempt.extend({
   effects: retainedFootprintSchema.default([]),
   consumes: z.array(retainedConsumedSchema).default([]),
   refusal: retainedRefusalSchema.optional(),
-  basis: retainedBasisSchema.nullable(),
+  /** Retained rows written before basis removal carry `basis: null`; new rows omit it. */
+  basis: z.null().optional(),
   target: retainedOriginalTargetSchema,
 });
 const actionReceiptDefinition = receiptStates(
@@ -312,7 +310,7 @@ const changed = {
   deleted: z.number().int().nonnegative(),
 };
 /** What one native call did to the document. Filled by the scope and the change monitor, never by
- * an op. Omitted from what Pea reads when "none". `restoreFailed`, `unauthorized` and `unknown`
+ * an op. Omitted from what Pea reads when "none". `restoreFailed` and `unknown`
  * raise one notice at the terminal write. The C# twin is `Touched` in Pe.Shared.HostContracts
  * `Bridge/Touched.cs`; both assert `tests/fixtures/receipt-response.fixture.json`. */
 export const touchedSchema = z.discriminatedUnion("kind", [
@@ -333,7 +331,6 @@ export const touchedSchema = z.discriminatedUnion("kind", [
       .min(1),
   }),
   z.strictObject({ kind: z.literal("wrote"), ...changed }),
-  z.strictObject({ kind: z.literal("unauthorized"), ...changed }),
   z.strictObject({
     kind: z.literal("unknown"),
     reason: z.enum([
@@ -379,7 +376,6 @@ export function invocationOutcome(row: ActionReceipt | ActionStatus): Invocation
     row.state === "failed" &&
     row.notDispatched &&
     row.refusal?.kind !== "invalid" &&
-    row.refusal?.kind !== "held" &&
     row.refusal?.kind !== "claimed"
       ? { recovery: "retry" as const }
       : {}),

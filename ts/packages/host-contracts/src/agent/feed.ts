@@ -93,13 +93,12 @@ export const feedEventSchema = z.discriminatedUnion("kind", [
   }),
   /** A value read under `key` is out of date; `dep` is the canonical dep the change moves. */
   z.strictObject({ kind: z.literal("reading"), key: z.string(), dep: feedDepSchema }),
-  /** A command's receipt moved. `held` is the notice of a guarded act (ADR 0038, ADR 0052). */
+  /** A command's receipt moved. */
   z.strictObject({
     kind: z.literal("command"),
     id: z.string(),
     key: z.string(),
     state: z.enum(["running", "succeeded", "failed", "unknown", "incomplete", "cancelled"]),
-    held: z.string().nullable(),
     /** `receipts:<DocumentKey>` for a document-targeted command; `shell` for a host or session one. */
     dep: feedDepSchema,
   }),

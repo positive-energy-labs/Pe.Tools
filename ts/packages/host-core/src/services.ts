@@ -169,8 +169,6 @@ export class RevitRead extends Context.Service<
 >()("pe/RevitRead") {}
 
 /* ── 2. w2-journal-and-stop ───────────────────────────────────────────────────────────────── */
-/** Project-document acts held for the person (ADR 0038 / ADR 0052). */
-export type HeldActionKind = "synchronize" | "discard";
 export type WriteEvidence =
   | { readonly kind: "op-attempt"; readonly stepId: string }
   | { readonly kind: "home-write"; readonly seq: number; readonly sha256: Sha256 | null };
@@ -206,8 +204,6 @@ export interface Bound<P> {
   readonly footprint: Footprint;
   readonly target?: ExecutionTarget;
   readonly previewRef?: string;
-  /** Held project-document acts (synchronize / discard — ADR 0038/0052) are refused unless explicitly released. */
-  readonly held?: { readonly kind: HeldActionKind; readonly message: string } | null;
 }
 export interface StepRunner {
   readonly native: (step: {
@@ -259,7 +255,7 @@ export interface Command<I, P = unknown> {
 export class ActionJournal extends Context.Service<
   ActionJournal,
   {
-    /** Binds, checks claims & held acts, admits, runs, and conditionally retires a typed `Command`. */
+    /** Binds, checks claims, admits, runs, and conditionally retires a typed `Command`. */
     readonly execute: <I, P>(
       command: Command<I, P>,
       input: I,

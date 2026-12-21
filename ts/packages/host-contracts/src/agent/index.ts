@@ -15,7 +15,6 @@ export * from "./families.ts";
 export * from "./family-actions.ts";
 export * from "./feed.ts";
 export * from "./grounded-doc.ts";
-export * from "./guards.ts";
 export * from "./instances.ts";
 export * from "./list-search.ts";
 export * from "./machine.ts";

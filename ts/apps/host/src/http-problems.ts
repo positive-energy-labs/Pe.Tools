@@ -95,8 +95,6 @@ const handlers = {
   ReadBusy: response,
   ReadRetiring: response,
   LocalOpError: response,
-  ConsentPersistFailed: response,
-  ConsentNotifyFailed: response,
   StoreClosed: response,
 } as const;
 

@@ -118,9 +118,7 @@ export function Operation({
                       throw Error(
                         outcome.kind === "failed"
                           ? outcome.error
-                          : outcome.kind === "held"
-                            ? outcome.notice
-                            : "This tab stopped waiting for the read",
+                          : "This tab stopped waiting for the read",
                       );
                     setValue(readValue.parse(outcome.result));
                     setFailure(null);

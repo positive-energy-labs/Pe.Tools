@@ -20,7 +20,7 @@ import type { HumanVia } from "../src/identity.ts";
  *
  * Proves zero cross-contamination between Host A and Host B across all 8 Gate 3 invariants:
  *   1. Real HTTP + in-proc `/pe/mcp` (`http://pe.invalid`) + live event/fact feed
- *   2. Two-guard held actions (`synchronize` & `discard` — ADR 0038 / ADR 0052)
+ *   2. Pre-admission bind refusal leaves Host A untouched while Host B succeeds
  *   3. Single-use receipt burn
  *   4. Mid-write `RevitTransport` disconnect + `GET /op/:id` recovery (Cases A & B)
  *   5. `A -> B -> A` `home_write.seq` undo + SQL `CHECK` rejecting OS paths
@@ -94,7 +94,6 @@ import {
   type CorePorts,
   type CoreServices,
   type FleetEvent,
-  type HeldActionKind,
   type HomeEdit,
   type HostCoreOptions,
   type RequestIdentityValue,
@@ -821,7 +820,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
   /* ── Scenario 2 ──────────────────────────────────────────────────────────────────────────── */
 
   effectTest(
-    "Scenario 2: Two-guard held actions (synchronize & discard — ADR 0038 / ADR 0052) leave Host A untouched while Host B succeeds",
+    "Scenario 2: Pre-admission bind refusals leave Host A untouched while Host B succeeds",
     () =>
       Effect.gen(function* () {
         const { a, b } = yield* bootTwoHosts({ name: "s2-host-a" }, { name: "s2-host-b" });
@@ -830,24 +829,23 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const writerA = yield* mintWriter(a, yield* identifyOn(a, OWNER));
         const writerB = yield* mintWriter(b, yield* identifyOn(b, OWNER));
 
-        const makeHeldCommand = (kind: HeldActionKind) => {
+        const makeBindRefusedCommand = (problem: string) => {
           let runCalls = 0;
           const command: Command<{ readonly rid: string }, { readonly rid: string }> = {
-            key: `doc.${kind}`,
-            bind: (input) =>
-              Effect.succeed({
-                prepared: input,
-                claims: [],
-                consumes: [],
-                footprint: [],
-                target: { kind: "document", key: DOC, fence: FENCE },
-                held: { kind, message: `Person must explicitly confirm ${kind}.` },
-              }),
+            key: `doc.${problem}`,
+            bind: () =>
+              Effect.fail(
+                new Refused({
+                  problem,
+                  status: 409,
+                  message: `Refused at bind (${problem}).`,
+                }),
+              ),
             run: (prepared, step) =>
               Effect.gen(function* () {
                 runCalls += 1;
                 const sent = yield* step.native({
-                  key: `doc.${kind}.op`,
+                  key: `doc.${problem}.op`,
                   sessionId: SESSION,
                   body: {},
                   target: { key: DOC, fence: FENCE },
@@ -891,19 +889,19 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
             }),
         };
 
-        const syncCmd = makeHeldCommand("synchronize");
-        const discardCmd = makeHeldCommand("discard");
+        const refusedA = makeBindRefusedCommand("doc.stale-fence");
+        const refusedB = makeBindRefusedCommand("doc.missing-target");
 
-        const [syncRefused, discardRefused, hostBReceipt] = yield* Effect.all(
+        const [firstRefused, secondRefused, hostBReceipt] = yield* Effect.all(
           [
             refusalOf(
-              executeCommand(a, syncCmd.command, { rid: "held-sync-1" }, writerA, {
-                id: "cmd-held-sync",
+              executeCommand(a, refusedA.command, { rid: "refused-a-1" }, writerA, {
+                id: "cmd-refused-a",
               }),
             ),
             refusalOf(
-              executeCommand(a, discardCmd.command, { rid: "held-discard-1" }, writerA, {
-                id: "cmd-held-discard",
+              executeCommand(a, refusedB.command, { rid: "refused-b-1" }, writerA, {
+                id: "cmd-refused-b",
               }),
             ),
             executeCommand(b, normalCommand, { rid: "normal-b-1" }, writerB, {
@@ -913,18 +911,16 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           { concurrency: "unbounded" },
         );
 
-        // Both held acts on Host A refuse 409 action.held with ZERO DB rows, ZERO runs, ZERO wire exchanges.
-        expect(syncRefused).toMatchObject({ status: 409, problem: "action.held" });
-        expect(syncRefused.message).toContain("synchronize");
-        expect(discardRefused).toMatchObject({ status: 409, problem: "action.held" });
-        expect(discardRefused.message).toContain("discard");
-        expect(syncCmd.getRunCalls()).toBe(0);
-        expect(discardCmd.getRunCalls()).toBe(0);
+        // Both bind refusals on Host A leave ZERO DB rows, ZERO runs, ZERO wire exchanges.
+        expect(firstRefused).toMatchObject({ status: 409, problem: "doc.stale-fence" });
+        expect(secondRefused).toMatchObject({ status: 409, problem: "doc.missing-target" });
+        expect(refusedA.getRunCalls()).toBe(0);
+        expect(refusedB.getRunCalls()).toBe(0);
         expect(yield* countTable(a, peDbSchema.command)).toBe(0);
         expect(yield* countTable(a, peDbSchema.opAttempt)).toBe(0);
         expect(a.exchanges).toEqual([]);
-        expect(a.controls.revit.executionCount(SESSION, "held-sync-1")).toBe(0);
-        expect(a.controls.revit.executionCount(SESSION, "held-discard-1")).toBe(0);
+        expect(a.controls.revit.executionCount(SESSION, "refused-a-1")).toBe(0);
+        expect(a.controls.revit.executionCount(SESSION, "refused-b-1")).toBe(0);
 
         // Meanwhile Host B's normal command succeeded cleanly.
         expect(hostBReceipt).toMatchObject({
@@ -932,6 +928,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           state: "succeeded",
           result: { echoedKey: "ducts.size.op" },
         });
+        expect("basis" in hostBReceipt).toBe(false);
         expect(hostBRunCalls).toBe(1);
         expect(yield* countTable(b, peDbSchema.command)).toBe(1);
         expect(yield* countTable(b, peDbSchema.opAttempt)).toBe(1);

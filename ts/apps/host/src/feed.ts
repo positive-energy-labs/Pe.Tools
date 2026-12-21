@@ -96,11 +96,12 @@ function feedEventOf(event: HostEvent): FeedEvent | null {
       };
     case "receipt": {
       if (event.receipt.body.kind !== "action") return null;
-      const { id, key, state, refusal, target } = event.receipt.body.value;
-      const held = refusal?.kind === "held" ? refusal.message : null;
-      const command = { kind: "command", id, key, state, held } as const;
+      const { id, key, state, target } = event.receipt.body.value;
       return {
-        ...command,
+        kind: "command",
+        id,
+        key,
+        state,
         dep: target.kind === "document" ? feedDep.receipts(target.key) : feedDep.shell,
       };
     }

@@ -132,7 +132,6 @@ function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.
       readId,
     });
     if (outcome.kind === "failed") setFailure(outcome.error);
-    else if (outcome.kind === "held") setFailure(outcome.notice);
   };
 
   const runStop = async () => {
@@ -144,7 +143,6 @@ function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.
       readId: activeReadId,
     });
     if (outcome.kind === "failed") setFailure(outcome.error);
-    else if (outcome.kind === "held") setFailure(outcome.notice);
   };
 
   const refusal = s.writeRefusal;

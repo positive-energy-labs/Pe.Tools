@@ -14,24 +14,6 @@ import { executionTargetSchema, type ExecutionTarget } from "@pe/host-contracts/
 
 type RetainedOriginalTarget = z.infer<typeof Agent.retainedOriginalTargetSchema>;
 
-/** A narrow projection of script result evidence, including retained string-only results. */
-export const scriptHoldResultSchema = z.object({
-  held: z.string(),
-  heldDetails: z
-    .strictObject({
-      origin: Agent.holdOriginSchema.nullable(),
-      documents: z
-        .array(
-          z.strictObject({
-            act: Agent.guardedActSchema,
-            documentKey: Agent.documentKeySchema.nullable(),
-          }),
-        )
-        .min(1),
-    })
-    .nullish(),
-});
-
 type ReceiptTarget = ExecutionTarget | z.infer<typeof Agent.unavailableOriginalTargetSchema>;
 
 function projectReceiptTarget(original: RetainedOriginalTarget): ReceiptTarget {

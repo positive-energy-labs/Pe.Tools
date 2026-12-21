@@ -38,7 +38,6 @@ export function OpenControls({ children }: { children: ReactNode }) {
             const outcome = await run({ key }, commandTarget(key, request), request);
             if (outcome.kind === "done") return { state: "done", outcome: { state: "succeeded" } };
             if (outcome.kind === "failed") return refused(outcome.error);
-            if (outcome.kind === "held") return refused(outcome.notice);
             return refused("This window stopped waiting. The command's receipt is in History.");
           } catch (error) {
             return refused(error instanceof Error ? error.message : String(error));

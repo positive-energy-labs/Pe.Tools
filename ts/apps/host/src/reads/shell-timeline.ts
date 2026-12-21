@@ -36,8 +36,6 @@ import type { DesktopReadRuntime } from "./desktop-reads.ts";
 import { keepsLocalHistory } from "./history-routes.ts";
 import { readPromise } from "./read-promise.ts";
 
-import { receiptHold } from "../runs.ts";
-
 /** Immutable causal identity, minted before the harness receives a prompt. */
 type RunRef = z.infer<typeof callerRunRefSchema>;
 
@@ -76,15 +74,9 @@ const savedDocument = z.object({
   document: z.object({ key: documentKeySchema }),
 });
 
-function receiptMatchesDocument(
-  action: ActionReceipt,
-  document: DocumentKey,
-  { heldRefusal, resultHeld }: ReturnType<typeof receiptHold>,
-) {
+function receiptMatchesDocument(action: ActionReceipt, document: DocumentKey) {
   return (
     (action.target.kind === "document" && action.target.key === document) ||
-    heldRefusal?.identity.documentKey === document ||
-    resultHeld?.heldDetails?.documents.some(({ documentKey }) => documentKey === document) ||
     // The SDK session target does not include a document key. A committed save reply does.
     (action.target.kind === "sdk-session" &&
       action.key === "instances.save" &&
@@ -105,8 +97,7 @@ export function shellTimelineLogFact(
 ): boolean {
   if (event.kind === "receipt" && event.receipt.body.kind === "action") {
     if (!document) return true;
-    const action = event.receipt.body.value;
-    return !!receiptMatchesDocument(action, document, receiptHold(action));
+    return receiptMatchesDocument(event.receipt.body.value, document);
   }
   return (
     event.kind === "document-lifecycle" &&
@@ -426,28 +417,22 @@ export function projectShellTimeline(
     } else if (event.kind === "receipt" && event.receipt.body.kind === "action") {
       const { receipt } = event;
       const action = event.receipt.body.value;
-      const hold = receiptHold(action);
-      if (!receiptMatchesDocument(action, document, hold)) continue;
-      const { heldRefusal, resultHeld } = hold;
+      if (!receiptMatchesDocument(action, document)) continue;
       if (action.caller.kind === "pea" && action.caller.run)
         receiptRuns.add(runKey(action.caller.run));
       const previous = runPhases.get(action.id);
       const kind =
-        heldRefusal || resultHeld
-          ? "run-held"
-          : action.state === "running"
-            ? previous === "run-held" || previous === "run-incomplete" || previous === "run-resumed"
-              ? "run-resumed"
-              : "run-start"
-            : action.state === "succeeded"
-              ? "run-succeeded"
-              : action.state === "cancelled"
-                ? "run-cancelled"
-                : action.state === "incomplete"
-                  ? "run-incomplete"
-                  : action.state === "unknown"
-                    ? "run-unknown"
-                    : "run-failed";
+        action.state === "running"
+          ? "run-start"
+          : action.state === "succeeded"
+            ? "run-succeeded"
+            : action.state === "cancelled"
+              ? "run-cancelled"
+              : action.state === "incomplete"
+                ? "run-incomplete"
+                : action.state === "unknown"
+                  ? "run-unknown"
+                  : "run-failed";
       if (kind === previous) continue;
       runPhases.set(action.id, kind);
       events.push({
@@ -458,7 +443,7 @@ export function projectShellTimeline(
         at: Date.parse(receipt.at),
         actor: shellTimelineActor(action.caller),
         label: action.key,
-        detail: heldRefusal?.message ?? resultHeld?.held ?? action.outcome?.reason ?? null,
+        detail: action.outcome?.reason ?? null,
         target: { kind: "run", id: action.id },
       });
     } else if (event.kind === "document-lifecycle" && event.document === document) {

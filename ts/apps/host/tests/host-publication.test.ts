@@ -1,7 +1,14 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { documentKeySchema, feedDep, type DocumentBasisRef } from "@pe/host-contracts/agent";
+import {
+  actionReceiptSchema,
+  actionStatusSchema,
+  documentKeySchema,
+  feedDep,
+  touchedSchema,
+  type DocumentBasisRef,
+} from "@pe/host-contracts/agent";
 import {
   ActionJournal,
   AuthorityDb,
@@ -36,8 +43,10 @@ import { desktopBlobStoreLayer } from "../src/local/blob-store.ts";
 import { desktopCacheDbLayer } from "../src/local/cache-db.ts";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { feedResponse } from "../src/feed.ts";
-import { HostFacts } from "../src/host-facts.ts";
+import { HostFacts, persistedReceiptSchema } from "../src/host-facts.ts";
 import { actionDrainer } from "../src/receipt-export.ts";
+import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
+import { buildRuns } from "../src/runs.ts";
 import { effectTest } from "./effect-test.ts";
 
 test("the tail delivers startup commits in order, protects export, bounds replay and closes streams after final flush", async () => {
@@ -670,5 +679,311 @@ effectTest(
         }),
       );
       rmSync(root, { recursive: true, force: true });
+    }),
+);
+
+effectTest(
+  "existing SQLite receipts with basis:null and new receipts without basis survive reopen with truthful evidence while rejecting dead hold/basis/unauthorized shapes",
+  () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "pe-receipt-reopen-"));
+      const dbPath = join(root, "pe.db");
+      const doc = documentKeySchema.parse("doc:reopen-receipt-model");
+      const fence = { incarnationId: "inc-reopen", openId: "open-reopen", keyEpoch: 1 };
+      const legacyId = "00000000-0000-4000-8000-000000000701";
+      const liveId = "00000000-0000-4000-8000-000000000702";
+      const nowIso = "2026-12-21T14:00:00.000Z";
+      const nowMs = Date.parse(nowIso);
+      const wrote = touchedSchema.parse({
+        kind: "wrote",
+        transactions: ["Heal duct"],
+        added: 2,
+        modified: 1,
+        deleted: 0,
+      });
+      const legacyReceipt = {
+        id: legacyId,
+        key: "ducts.heal",
+        caller: { kind: "human" as const, via: "local" as const },
+        target: { kind: "document" as const, key: doc, fence },
+        input: { group: "g1" },
+        startedAt: nowIso,
+        basis: null,
+        effects: [],
+        consumes: [],
+        prepared: { state: "unprepared" as const },
+        recovery: [],
+        retirements: "none" as const,
+        state: "succeeded" as const,
+        result: { healed: 2 },
+        steps: [
+          {
+            id: "step-legacy-1",
+            key: "ducts.heal.apply",
+            kind: "native" as const,
+            transport: "bridge" as const,
+            input: { group: "g1" },
+            state: "succeeded" as const,
+            result: { healed: 2 },
+            touched: wrote,
+            bridgeReply: "touched" as const,
+          },
+        ],
+      };
+
+      const human = {
+        requestId: crypto.randomUUID(),
+        caller: { kind: "human", via: "local" },
+        readOnly: false,
+      } as const;
+
+      const coreLayer = () =>
+        hostCoreLayer().pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(createInMemoryTestLayer().layer, desktopAuthorityDbLayer(dbPath)),
+          ),
+        );
+      const withCore = <A, E>(
+        body: (
+          ctx: Context.Context<Layer.Success<ReturnType<typeof coreLayer>>>,
+        ) => Effect.Effect<A, E, never>,
+      ) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const ctx = yield* Layer.build(coreLayer());
+            return yield* body(ctx);
+          }),
+        ).pipe(Effect.ensuring(Effect.sync(() => closeSharedPeDb(dbPath))));
+
+      yield* Effect.gen(function* () {
+        // 1. Seed a pre-cut SQLite row carrying `basis: null` and run one new live command through ActionJournal.
+        yield* withCore((ctx) =>
+          Effect.gen(function* () {
+            const db = Context.get(ctx, AuthorityDb);
+            const journal = Context.get(ctx, ActionJournal);
+            yield* db.tx("test.seed-legacy-basis-null", (tx) => {
+              const { seq } = tx
+                .insert(peDbSchema.hostFact)
+                .values({
+                  kind: "receipt",
+                  payloadJson: JSON.stringify({
+                    id: legacyId,
+                    deps: [feedDep.receipts(doc)],
+                    receipt: legacyReceipt,
+                  }),
+                  createdMs: nowMs,
+                })
+                .returning({ seq: peDbSchema.hostFact.seq })
+                .get();
+              tx.insert(peDbSchema.command)
+                .values({
+                  id: legacyId,
+                  receiptId: legacyId,
+                  revision: 1,
+                  key: legacyReceipt.key,
+                  intentSha: "a".repeat(64),
+                  runRef: null,
+                  state: "succeeded",
+                  dispatchedMs: nowMs,
+                  receiptJson: JSON.stringify(legacyReceipt),
+                  firstSeq: seq,
+                  createdMs: nowMs,
+                  updatedMs: nowMs,
+                })
+                .run();
+            });
+
+            const liveCommand: Command<{ readonly note: string }, { readonly note: string }> = {
+              key: "ducts.size",
+              bind: (input) =>
+                Effect.succeed({
+                  prepared: input,
+                  claims: [],
+                  consumes: [],
+                  footprint: [],
+                  target: { kind: "document", key: doc, fence },
+                }),
+              run: () => Effect.succeed({ result: { sized: true } }),
+            };
+            const liveReceipt = yield* Effect.gen(function* () {
+              return yield* journal.execute(
+                liveCommand,
+                { note: "post-cut" },
+                yield* writer(human),
+                {
+                  id: liveId,
+                  wait: true,
+                },
+              );
+            }).pipe(
+              Effect.provide(ctx),
+              Effect.provideService(RequestIdentity, human),
+              Effect.provide(FeedDepsNoopLayer),
+            );
+            expect(liveReceipt.state).toBe("succeeded");
+            expect("basis" in liveReceipt).toBe(false);
+          }),
+        );
+
+        // 2. Reopen SQLite from scratch and verify both rows survive with full truthful evidence.
+        yield* withCore((ctx) =>
+          Effect.gen(function* () {
+            const journal = Context.get(ctx, ActionJournal);
+            const db = Context.get(ctx, AuthorityDb);
+            const rawLive = yield* db.read((tx) =>
+              tx
+                .select({ receiptJson: peDbSchema.command.receiptJson })
+                .from(peDbSchema.command)
+                .where(eq(peDbSchema.command.id, liveId))
+                .get(),
+            );
+            expect(rawLive).toBeDefined();
+            expect("basis" in JSON.parse(rawLive!.receiptJson)).toBe(false);
+
+            const rows = yield* journal
+              .read({ document: doc })
+              .pipe(Effect.provideService(RequestIdentity, human));
+            const decoded = actionReceiptSchema.array().parse(rows);
+            expect(decoded.map((r) => r.id).sort()).toEqual([legacyId, liveId]);
+            const reopenedLegacy = decoded.find((r) => r.id === legacyId)!;
+            expect(reopenedLegacy).toMatchObject({
+              id: legacyId,
+              state: "succeeded",
+              basis: null,
+              result: { healed: 2 },
+              steps: [{ id: "step-legacy-1", state: "succeeded", touched: wrote }],
+            });
+            expect(actionStatusSchema.parse(reopenedLegacy).id).toBe(legacyId);
+            const reopenedLive = decoded.find((r) => r.id === liveId)!;
+            expect(reopenedLive).toMatchObject({
+              id: liveId,
+              state: "succeeded",
+              result: { sized: true },
+            });
+            expect("basis" in reopenedLive).toBe(false);
+          }),
+        );
+
+        const db = openPeDb(dbPath);
+        const facts = new HostFacts(() => db, Date.now);
+        yield* Effect.promise(async () => {
+          try {
+            const replayed = facts.read(0);
+            expect(replayed.gap).toBe(false);
+            const receiptEntries = replayed.entries.filter(
+              (entry) =>
+                entry.event.kind === "receipt" && entry.event.receipt.body.kind === "action",
+            );
+            const receiptIds = new Set(
+              receiptEntries.map((entry) =>
+                entry.event.kind === "receipt" && entry.event.receipt.body.kind === "action"
+                  ? entry.event.receipt.body.value.id
+                  : "",
+              ),
+            );
+            expect([...receiptIds].sort()).toEqual([legacyId, liveId]);
+
+            const stream = feedResponse(facts, new Request("http://pe/feed?after=0"));
+            await facts.close();
+            const body = await stream.text();
+            expect(body).toContain(legacyId);
+            expect(body).toContain(liveId);
+            expect(body).not.toContain('"held":');
+
+            const timeline = projectShellTimeline(doc, [], replayed.entries);
+            expect(timeline.events.map((e) => [e.source.id, e.kind])).toEqual(
+              expect.arrayContaining([
+                [legacyId, "run-succeeded"],
+                [liveId, "run-succeeded"],
+              ]),
+            );
+
+            const { result: _droppedResult, steps: legacySteps, ...legacyHeader } = legacyReceipt;
+            const { result: _droppedStepResult, ...legacyStepHeader } = legacySteps[0]!;
+            const failedLegacy = actionReceiptSchema.parse({
+              ...legacyHeader,
+              state: "failed",
+              error: "Restore failed",
+              status: 500,
+              steps: [
+                {
+                  ...legacyStepHeader,
+                  state: "failed",
+                  error: "Restore failed",
+                  status: 500,
+                  touched: {
+                    kind: "restoreFailed",
+                    views: [{ view: { documentKey: doc, uniqueId: "v1", id: 1 }, left: ["crop"] }],
+                  },
+                },
+              ],
+            });
+            const registerRows = buildRuns(
+              { receipts: [{ revision: 1, action: failedLegacy }], works: [], machine: null },
+              nowMs,
+            );
+            expect(registerRows.some((r) => r.verb === "restoreFailed")).toBe(true);
+            expect(registerRows.every((r) => !("basis" in r))).toBe(true);
+          } finally {
+            await facts.close();
+            db.close();
+          }
+        });
+
+        // 3. Dead basis arms, held refusals, and unauthorized touched values are strictly rejected.
+        expect(
+          actionReceiptSchema.safeParse({
+            ...legacyReceipt,
+            basis: { kind: "grant", thread: "t1", headRevision: 1, lifetime: { key: doc, fence } },
+          }).success,
+        ).toBe(false);
+        expect(
+          actionReceiptSchema.safeParse({
+            ...legacyReceipt,
+            basis: { kind: "full-access", thread: "t1", lifetime: { key: doc, fence } },
+          }).success,
+        ).toBe(false);
+        expect(
+          actionReceiptSchema.safeParse({
+            ...legacyReceipt,
+            refusal: {
+              kind: "held",
+              act: "synchronize",
+              message: "Held: sync",
+              identity: { documentKey: doc, origin: null },
+            },
+          }).success,
+        ).toBe(false);
+        expect(
+          touchedSchema.safeParse({
+            kind: "unauthorized",
+            transactions: ["bad"],
+            added: 1,
+            modified: 0,
+            deleted: 0,
+          }).success,
+        ).toBe(false);
+        expect(
+          persistedReceiptSchema.safeParse({
+            schema: 1,
+            id: legacyId,
+            revision: 1,
+            at: nowIso,
+            stamp: null,
+            join: { requestId: legacyId },
+            body: {
+              kind: "action",
+              value: { ...legacyReceipt, basis: { kind: "human" } },
+            },
+          }).success,
+        ).toBe(false);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            closeSharedPeDb(dbPath);
+            rmSync(root, { recursive: true, force: true });
+          }),
+        ),
+      );
     }),
 );
