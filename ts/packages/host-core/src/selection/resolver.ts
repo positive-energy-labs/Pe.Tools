@@ -235,7 +235,7 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       "history.unavailable",
       409,
       lost
-        ? `History point '${view.point.id}' kept '${read}', but its saved answer cannot be read.`
+        ? `History point '${view.point.id}' has a storage gap for '${read}'.`
         : `History point '${view.point.id}' has no saved answer for '${read}'.`,
     );
   });

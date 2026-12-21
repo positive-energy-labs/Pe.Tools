@@ -19,6 +19,7 @@ import {
   Layer,
   Option,
   Queue,
+  Result,
   type Scope,
 } from "effect";
 import { z } from "zod";
@@ -107,9 +108,9 @@ export const CheckpointHistoryLimits = Context.Reference<CheckpointHistoryLimits
 
 const NS_POINT = "history_point";
 /**
- * Per document and question (`<document>\0<read>\0<args>`): what its next point seals. A staged
- * answer names its durable blob; `withdrawn` says it was asked with no answer kept; the `*` slot
- * says asks were lost, so every older answer ends. Consumed by the seal's own transaction.
+ * Per document and question (`<document>\0<read>\0<args>`), the next point seals a durable
+ * answer or a storage gap. A `withdrawn` row ends one answer. The `*` slot ends every older
+ * answer when asks were lost. The seal's own transaction consumes these rows.
  */
 const NS_PENDING = "history_pending";
 const EVERY_SLOT = "*";
@@ -151,16 +152,23 @@ const storedPointSchema = z.object({
   openingGap: openingGapSchema.optional(),
 });
 
+// A failed put stays subject to the same staging budget and Space basis as the attempted
+// answer. It names no blob, even if a readable winner happened to be on disk.
+const answerAttemptSchema = z.strictObject({
+  sizeBytes: z.number().int().nonnegative(),
+  /** A Space answer's model state (`spaceBasisOf`), absent for every other read. */
+  basisId: sha256Schema.optional(),
+});
+const publicationSchema = answerAttemptSchema.extend({
+  blobSha: sha256Schema,
+  inputs: consumedInputsSchema,
+});
+const gapSchema = answerAttemptSchema.extend({ gap: z.enum(["missing", "corrupt"]) });
+const pendingOrder = { at: z.number().int().nonnegative() };
 const pendingSchema = z.union([
-  z.strictObject({
-    at: z.number().int().nonnegative(),
-    blobSha: sha256Schema,
-    sizeBytes: z.number().int().nonnegative(),
-    inputs: consumedInputsSchema,
-    /** A Space answer's model state (`spaceBasisOf`); absent for every other read. */
-    basisId: sha256Schema.optional(),
-  }),
-  z.strictObject({ at: z.number().int().nonnegative(), withdrawn: z.literal(true) }),
+  publicationSchema.extend(pendingOrder),
+  gapSchema.extend(pendingOrder),
+  z.strictObject({ ...pendingOrder, withdrawn: z.literal(true) }),
   z.strictObject({ every: z.literal(true) }),
 ]);
 type Pending = z.output<typeof pendingSchema>;
@@ -186,14 +194,11 @@ const pendingRows = (db: CoreDb, document: DocumentKey): PendingRow[] =>
       return { key: row.key, slot: row.key.slice(document.length + 1), pending: parsed };
     });
 
-const storedPublicationRefSchema = z.object({
-  read: z.string(),
-  argsKey: z.string(),
-  blobSha: sha256Schema,
-  sizeBytes: z.number().int().nonnegative(),
-  inputs: consumedInputsSchema,
-  basisId: sha256Schema.optional(),
-});
+const question = { read: z.string(), argsKey: z.string() };
+const storedAnswerSchema = z.union([
+  publicationSchema.extend(question),
+  gapSchema.extend(question),
+]);
 
 /**
  * A Space answer stands at a point only when it was given at that point's own model state
@@ -205,7 +210,7 @@ const standsAt = (read: string, answerBasis: string | undefined, pointBasis: str
 /** A stored answer ref's model state; an unreadable ref has none. */
 const refBasisOf = (value: string) => {
   try {
-    return storedPublicationRefSchema.safeParse(JSON.parse(value)).data?.basisId;
+    return storedAnswerSchema.safeParse(JSON.parse(value)).data?.basisId;
   } catch {
     return undefined;
   }
@@ -426,12 +431,7 @@ export const makeCheckpointHistory: Effect.Effect<
     }>,
   ) {
     const slot = slotKey(read, argsKey);
-    let staged: {
-      blobSha: Sha256;
-      sizeBytes: number;
-      inputs: Publication["inputs"];
-      basisId?: Sha256;
-    } | null = null;
+    let staged: z.output<typeof publicationSchema | typeof gapSchema> | null = null;
     if (Option.isSome(kept)) {
       const { publication, retained } = kept.value;
       // A Space answer is kept with the model state its evidence was read at; unknown, not at all.
@@ -450,14 +450,14 @@ export const makeCheckpointHistory: Effect.Effect<
       ) {
         const landed = yield* Effect.forEach([encoded.value, ...retained], (bytes) =>
           blobs.put(bytes, true),
-        ).pipe(Effect.option);
-        if (Option.isSome(landed))
-          staged = {
-            blobSha: landed.value[0]!.sha256,
-            sizeBytes: encoded.value.byteLength,
-            inputs: publication.inputs,
-            ...(basisId.value ? { basisId: basisId.value } : {}),
-          };
+        ).pipe(Effect.result);
+        staged = {
+          sizeBytes: encoded.value.byteLength,
+          basisId: basisId.value,
+          ...(Result.isSuccess(landed)
+            ? { blobSha: landed.success[0]!.sha256, inputs: publication.inputs }
+            : { gap: landed.failure.code === "corrupt" ? "corrupt" : "missing" }),
+        };
       }
     }
     yield* pendingTx(document, "history.pending", (tx) => {
@@ -469,7 +469,7 @@ export const makeCheckpointHistory: Effect.Effect<
       else upsertPending(tx, pendingKey(document, slot), { at, withdrawn: true });
       // Oldest staged answers leave first once the document's staged bytes pass the budget.
       const stagedRows = rows
-        .flatMap((row) => ("blobSha" in row.pending ? [{ ...row, pending: row.pending }] : []))
+        .flatMap((row) => ("sizeBytes" in row.pending ? [{ ...row, pending: row.pending }] : []))
         .sort((a, b) => a.pending.at - b.pending.at);
       let total =
         (staged?.sizeBytes ?? 0) + stagedRows.reduce((n, r) => n + r.pending.sizeBytes, 0);
@@ -536,18 +536,10 @@ export const makeCheckpointHistory: Effect.Effect<
         ? "every"
         : new Set(pending.map((row) => row.slot));
     const keptEntries = pending.flatMap(({ slot, pending: row }) => {
-      if (!("blobSha" in row)) return [];
+      if (!("sizeBytes" in row)) return [];
       const split = slot.indexOf("\0");
-      return [
-        {
-          read: slot.slice(0, split),
-          argsKey: slot.slice(split + 1),
-          inputs: row.inputs,
-          blobSha: row.blobSha,
-          sizeBytes: row.sizeBytes,
-          basisId: row.basisId,
-        },
-      ];
+      const { at: _, ...answer } = row;
+      return [{ read: slot.slice(0, split), argsKey: slot.slice(split + 1), ...answer }];
     });
 
     // Membership is one watermark, O(1) per point: the document's observed captures committed
@@ -584,8 +576,9 @@ export const makeCheckpointHistory: Effect.Effect<
     // Asked, but given at another model state: not sealed, so its older answer is withdrawn too.
     const pubEntries = keptEntries.filter((entry) => standsAt(entry.read, entry.basisId, basisId));
     const sealing = new Set(pubEntries.map((entry) => slotKey(entry.read, entry.argsKey)));
-    // Consumed Work bytes landed durably with their keep, before its row named them.
-    const consumedRefs = pubEntries.flatMap((entry) =>
+    // A gap ends the older answer's standing without pinning any bytes.
+    const durable = pubEntries.filter((entry) => "blobSha" in entry);
+    const consumedRefs = durable.flatMap((entry) =>
       entry.inputs.work.map((w) => ({ blobSha: w.sha256 as Sha256, sizeBytes: w.sizeBytes })),
     );
 
@@ -610,16 +603,7 @@ export const makeCheckpointHistory: Effect.Effect<
 
     const atMs = yield* Clock.currentTimeMillis;
     const id = crypto.randomUUID();
-    const pubRefJsons = pubEntries.map((entry) =>
-      JSON.stringify({
-        read: entry.read,
-        argsKey: entry.argsKey,
-        blobSha: entry.blobSha,
-        sizeBytes: entry.sizeBytes,
-        inputs: entry.inputs,
-        basisId: entry.basisId,
-      }),
-    );
+    const pubRefJsons = pubEntries.map((entry) => JSON.stringify(entry));
     const workRefJsons = workEntries.map((entry) =>
       JSON.stringify({
         key: entry.key,
@@ -629,7 +613,7 @@ export const makeCheckpointHistory: Effect.Effect<
       }),
     );
     const allBlobRefs: ReadonlyArray<{ readonly blobSha: Sha256; readonly sizeBytes: number }> = [
-      ...pubEntries,
+      ...durable,
       ...consumedRefs,
       ...workEntries,
     ];
@@ -1294,9 +1278,13 @@ export const makeCheckpointHistory: Effect.Effect<
     // One row per question stands; an unreadable one is that answer's gap, never a fall back to an
     // older answer.
     for (const raw of snapshot.pubs) {
-      const ref = storedPublicationRefSchema.safeParse(Option.getOrUndefined(raw));
+      const ref = storedAnswerSchema.safeParse(Option.getOrUndefined(raw));
       if (!ref.success) {
         gaps.push({ role: "publication", reason: "corrupt", subject: "*" });
+        continue;
+      }
+      if ("gap" in ref.data) {
+        gaps.push({ role: "publication", reason: ref.data.gap, subject: ref.data.read });
         continue;
       }
       const blob = yield* verifiedBlob(ref.data.blobSha);

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -14,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { documentKeySchema, type DocumentKey, type StatelessRead } from "@pe/host-contracts/agent";
 import { NO_INPUTS } from "@pe/host-core/selection";
 import {
+  AuthorityDb,
   BlobError,
   BlobStore,
   CheckpointHistory,
@@ -38,7 +40,7 @@ import {
 import { workRoutesLayer } from "@pe/host-core/journal";
 import { spaceObservationsLayer } from "@pe/host-core/space";
 import { createCasStore } from "@pe/host-internal/cas";
-import { openPeDb } from "@pe/host-internal/sqlite";
+import { closeSharedPeDb, openPeDb } from "@pe/host-internal/sqlite";
 import { and, eq, gte, lt } from "drizzle-orm";
 import { Cause, Context, Effect, Exit, Layer, Option } from "effect";
 import { describe, expect, test } from "vite-plus/test";
@@ -209,6 +211,100 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       rmSync(dir, { recursive: true, force: true });
     }
   }, 15_000);
+
+  test.each(["answer", "consumed Work"])(
+    "a refused durable %s put leaves a named History gap across restart and retry",
+    async (blocked) => {
+      const dir = makeTempDir("pe-history-contention-");
+      const doc = docKey("contention");
+      const cas = createCasStore(dir);
+      const work = Buffer.from('{"flow":42}');
+      const input = {
+        key: { binding: "document" as const, route: "duct-systems", target: doc },
+        revision: 1,
+        sha256: sha256Hex(work),
+        sizeBytes: work.byteLength,
+      };
+      // Exercise both a first ask and a re-ask that must end a standing answer.
+      const old = {
+        read: blocked === "answer" ? "other" : "main",
+        argsKey: "{}",
+        answer: makeAnswer(1, 1, "old"),
+        inputs: NO_INPUTS,
+      };
+      const next = {
+        ...old,
+        read: "main",
+        answer: makeAnswer(2, 2, "next"),
+        inputs: { work: [input] },
+      };
+      const peer = { ...old, read: "other" };
+      const bytes = blocked === "answer" ? Buffer.from(JSON.stringify(next.answer)) : work;
+      const path = cas.pathOf(sha256Hex(bytes));
+      const open = <A, E>(body: Effect.Effect<A, E, CheckpointHistory | AuthorityDb>) =>
+        settle(body.pipe(Effect.provide(desktopServicesLayer(dir, null)))).finally(() =>
+          closeSharedPeDb(join(dir, "pe.db")),
+        );
+      try {
+        // Windows refuses r+ on an intact read-only winner. On POSIX a directory at the
+        // target refuses publication even under root, without changing file permissions.
+        if (process.platform === "win32") {
+          await cas.putBytesAsync(bytes, { sync: false });
+          chmodSync(path, 0o444);
+        } else mkdirSync(path, { recursive: true });
+        const first = await open(
+          Effect.gen(function* () {
+            const history = yield* CheckpointHistory;
+            yield* history.keep(doc, old, []);
+            const point = yield* history.record(doc, { kind: "captured" });
+            yield* history.keep(doc, next, [work]);
+            yield* history.keep(doc, peer, []);
+            return point;
+          }),
+        );
+        // Release before sealing. Neither readable bytes nor a later successful retry
+        // can retroactively turn the failed keep into a durable publication.
+        if (process.platform === "win32") chmodSync(path, 0o666);
+        else rmSync(path, { recursive: true });
+        const gap = await open(
+          Effect.gen(function* () {
+            const history = yield* CheckpointHistory;
+            const point = yield* history.record(doc, { kind: "captured" });
+            expect(Option.getOrThrow(yield* history.at(first.id)).publications).toEqual([old]);
+            expect(Option.getOrThrow(yield* history.at(point.id))).toMatchObject({
+              publications: [peer],
+              gaps: [{ role: "publication", subject: "main", reason: "missing" }],
+            });
+            // Only the intact answer shared by the first point and its peer is pinned.
+            const pins = yield* (yield* AuthorityDb).read((db) =>
+              db
+                .select({ key: historyKv.key })
+                .from(historyKv)
+                .where(eq(historyKv.ns, "history_blob_ref"))
+                .all(),
+            );
+            expect(pins).toEqual([{ key: sha256Hex(JSON.stringify(old.answer)) }]);
+            yield* history.keep(doc, next, [work]);
+            const recovered = yield* history.record(doc, { kind: "captured" });
+            expect(Option.getOrThrow(yield* history.at(recovered.id))).toMatchObject({
+              publications: [next, peer],
+              gaps: [],
+            });
+            return point;
+          }),
+        );
+        const reopened = Option.getOrThrow(
+          await open(Effect.flatMap(CheckpointHistory, (h) => h.at(gap.id))),
+        );
+        expect(reopened.publications).toEqual([peer]);
+        expect(reopened.gaps).toEqual([
+          { role: "publication", subject: "main", reason: "missing" },
+        ]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("torn/missing/zero/truncated/garbage CAS blobs refuse cleanly on read and heal via CheckpointHistory recapture (P43)", async () => {
     const dir = makeTempDir("pe-history-torn-blob-");
