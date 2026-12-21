@@ -3166,7 +3166,11 @@ process.exit(1);
       const hint = String((findRes.parsed as { hint?: string }).hint ?? "");
       expect(hint).toContain("Transact");
       expect(hint).toContain("rollback: true");
+      expect(hint).toContain("Synchronize stays separate from Apply");
       expect(hint).not.toContain("complete footprint");
+      expect(hint).not.toContain("come back held");
+      expect(peDo.description).toContain("Synchronize stays separate from Apply");
+      expect(peDo.description).not.toContain("result that says held");
 
       const readScript = await mcp.callTool("pe_read", {
         key: "script:@intent-pod/src/Run.cs",
