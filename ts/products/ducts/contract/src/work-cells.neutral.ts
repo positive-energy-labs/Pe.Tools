@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { cell, workSchema, type Cell } from "@pe/host-contracts/agent/work-schema";
+import { cellFor, type workSchema, type Cell } from "@pe/host-contracts/agent/work-schema";
 import { DUCT_UNIT_ROLES } from "./duct-inputs.ts";
-import type { LossHome } from "./product.ts";
 
+export const cell = cellFor();
 const cfm = { kind: "number", min: 0, unit: "cfm", digits: 0 } as const;
 const esp = {
   kind: "object",
@@ -56,7 +56,7 @@ export const fanWrites = {
   fanFlow: ["equipmentFlows"],
   terminalFlow: ["flows"],
   terminalDrop: ["terminalDrops"],
-} as const satisfies Record<LossHome, readonly (keyof typeof fanCells)[]>;
+} as const satisfies Record<string, readonly (keyof typeof fanCells)[]>;
 /** The cells a /fans apply lands, from the declared `writes`; every list of written cells derives from this one. */
 export const fanWriteSegments = Object.values(fanWrites).flat();
 export type FanWriteCell = (typeof fanWriteSegments)[number];

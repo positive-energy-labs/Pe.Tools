@@ -13,7 +13,7 @@ import {
 } from "@pe/host-contracts/agent/work-value";
 /** Duct-specific acquisition feeds the shared Work resolver; observed parameters and catalogs belong to the model layer. */
 import type { FanWriteCell } from "@pe/ducts-contract/work-cells.neutral";
-import type { Immutable } from "@pe/host-contracts/agent/route-types";
+import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import type {
   DuctsCriteriaLayer,
   DuctsFirm,

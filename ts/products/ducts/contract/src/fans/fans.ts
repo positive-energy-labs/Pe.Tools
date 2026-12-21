@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { Immutable } from "@pe/host-contracts/agent/route-types";
+import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import { workSchema } from "@pe/host-contracts/agent/work-schema";
 import { elementSubjectRecord } from "../duct-inputs.ts";
 import { fanCells, type FansWorkSchema } from "../work-cells.neutral.ts";

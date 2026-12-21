@@ -9,8 +9,6 @@ import type { DuctFlow } from "@pe/ducts-contract/duct-inputs";
 import { slotFlowOf } from "./kernel/terminal-flow.ts";
 import type { DuctSnapshot } from "./types.ts";
 
-type Node = DuctSnapshot["nodes"][number];
-
 export type FlowSource = DuctTerminalFlowSource;
 export interface TerminalFlow {
   cfm: number | null;
@@ -22,8 +20,7 @@ export interface FlowFinding {
   terminal: number;
 }
 
-export const markOf = (node: Node | null | undefined) =>
-  node?.facts.find((f) => f.key === "mark")?.text ?? null;
+export { markOf } from "./element-label.ts";
 
 /** A terminal's flow from the rooms route: its share of the served rooms' CFM, with where it came from. */
 export type RoomFlows = ReadonlyMap<number, { cfm: number; source: string }>;

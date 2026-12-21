@@ -1,8 +1,10 @@
 import { z } from "zod";
-import type { CellKey } from "./product-homes.ts";
 import { draftCellSchema } from "./draft.ts";
-import { schemaOf, type Domain, type DomainValue } from "./slots/sheet.ts";
-import { subjectRefCodeSchema } from "./subject-ref.ts";
+import { schemaOf, type Domain, type SchemaDomain, type DomainValue } from "./slots/domain.ts";
+import { subjectRefCodeSchema } from "./subject-code.ts";
+
+/** How a cell is keyed: one for the whole Work, one per free name, or one per subject. */
+export type CellKey = "route" | "name" | "subject";
 
 /** Unexported, so only cell() makes a cell. */
 const made: unique symbol = Symbol("declared");
@@ -11,7 +13,7 @@ const made: unique symbol = Symbol("declared");
  * One staged value family, with its ADR 0032 value domain; the schema follows from `schemaOf`. The
  * cell list builds the Work schema, and no cell names a home: a command's `writes` does.
  */
-export type Cell<D extends Domain = Domain, K extends CellKey = CellKey> = {
+export type Cell<D extends SchemaDomain = Domain, K extends CellKey = CellKey> = {
   readonly [made]: "cell";
   readonly domain: D;
   readonly per: K;
@@ -20,19 +22,30 @@ export type Cell<D extends Domain = Domain, K extends CellKey = CellKey> = {
   readonly deletable?: true;
   readonly record?: SubjectRecord;
 };
-type CellOptions<D extends Domain, K extends CellKey> = Pick<Cell<D, K>, "label" | "default"> & {
+type CellOptions<D extends SchemaDomain, K extends CellKey> = Pick<
+  Cell<D, K>,
+  "label" | "default"
+> & {
   deletable?: K extends "route" ? never : true;
   record?: K extends "route" ? never : SubjectRecord;
 };
-export function cell<
-  const D extends Domain,
-  const K extends CellKey,
-  const Options extends CellOptions<D, K> = {},
->(domain: D, per: K, draw?: Options): Cell<D, K> & Options;
-export function cell(domain: Domain, per: CellKey, draw: CellOptions<Domain, CellKey> = {}): Cell {
-  return { ...draw, [made]: "cell", domain, per };
+/** Bind the permitted domains once. The sheet supplies typed native option lookups. */
+export function cellFor<Allowed extends SchemaDomain = Domain>() {
+  function cell<
+    const D extends Allowed,
+    const K extends CellKey,
+    const Options extends CellOptions<D, K> = {},
+  >(domain: D, per: K, draw?: Options): Cell<D, K> & Options;
+  function cell(
+    domain: SchemaDomain,
+    per: CellKey,
+    draw: CellOptions<SchemaDomain, CellKey> = {},
+  ): Cell<SchemaDomain> {
+    return { ...draw, [made]: "cell", domain, per };
+  }
+  return cell;
 }
-export type Cells = Readonly<Record<string, Cell>>;
+type Cells = Readonly<Record<string, Cell<SchemaDomain>>>;
 const single = <S extends z.ZodType>(schema: S) => draftCellSchema(schema).default({});
 export type SubjectRecord = <S extends z.ZodType>(value: S) => z.ZodRecord<z.ZodType<string>, S>;
 const subjectRecord = <S extends z.ZodType>(value: S) => z.record(subjectRefCodeSchema, value);
@@ -41,7 +54,7 @@ const keyed = <S extends z.ZodType>(schema: S, record: SubjectRecord) =>
   record(draftCellSchema(schema)).default({});
 const deletableKeyed = <S extends z.ZodType>(schema: S, record: SubjectRecord) =>
   record(draftCellSchema(schema, { deletable: true })).default({});
-type Schema<C extends Cell> = z.ZodType<DomainValue<C["domain"]>>;
+type Schema<C extends Cell<SchemaDomain>> = z.ZodType<DomainValue<C["domain"]>>;
 export type WorkShape<C extends Cells> = {
   -readonly [K in keyof C]: C[K]["per"] extends "route"
     ? ReturnType<typeof single<Schema<C[K]>>>

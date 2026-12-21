@@ -19,12 +19,12 @@
  * the fans Work's drops, flows, complete-claim ESP and slots to Revit, and roles to the store. /duct-systems stores its
  * staged rule tables and verdicts and writes no element.
  */
-import { decode, subjectOf, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
+import { subjects, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-code";
 import { isRecord } from "@pe/host-contracts/agent/route-doc";
-import { fanSubjectCells } from "./work-cells.neutral.ts";
+import { cell, fanSubjectCells } from "./work-cells.neutral.ts";
 import type { FansDocument } from "./fans/fans.ts";
 import type { Author } from "@pe/host-contracts/agent/author";
-import { cell, workSchema, type Cell } from "@pe/host-contracts/agent/work-schema";
+import { workSchema, type Cell } from "@pe/host-contracts/agent/work-schema";
 import { serveSetting, type SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import { z } from "zod";
 import {
@@ -91,7 +91,10 @@ export const ductSystemCells = {
       groups: z
         .array(
           subjectRefCodeSchema.refine(
-            (code) => decode(code).ok && subjectOf(code).keyKind === "group",
+            (code) => {
+              const ref = subjects.decode(code);
+              return ref.ok && ref.value.keyKind === "group";
+            },
             {
               message: "a write-scope group is a group:<id> SubjectRef",
             },

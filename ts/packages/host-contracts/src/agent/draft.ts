@@ -1,7 +1,15 @@
 import { z } from "zod";
 import { authorSchema, type Author } from "./author.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
-import type { RouteStatePatch } from "./route-state.ts";
+
+/** A segment-array patch. Omit `value` to delete. Host-issued restore may replace the root at []. */
+export const routeStatePatchSchema = z.strictObject({
+  path: z.array(z.union([z.string(), z.number()]), {
+    error: 'must be a segment array, e.g. ["scope","edit"]',
+  }),
+  value: z.unknown().optional(),
+});
+export type RouteStatePatch = z.infer<typeof routeStatePatchSchema>;
 
 /*
  * One staged value per Work cell (ADR 0030 rule 8). The person and Pea write the same `edit`; the

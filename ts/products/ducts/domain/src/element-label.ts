@@ -1,5 +1,8 @@
-import type { Immutable } from "@pe/host-contracts/agent/route-types";
+import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import type { DuctSnapshot } from "./types.ts";
+
+export const markOf = (node: DuctSnapshot["nodes"][number] | null | undefined) =>
+  node?.facts.find((f) => f.key === "mark")?.text ?? null;
 
 /**
  * The one way a person reads a Revit element: its Mark (tag), else its type, family or category,

@@ -1,14 +1,8 @@
 import { z } from "zod";
 import { subjectRefCodeSchema } from "./subject-ref.ts";
 import type { RouteStateSpec, RouteWriteAdmission } from "./route-state.ts";
-
-export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined
-  ? T
-  : T extends (...args: never[]) => unknown
-    ? T
-    : T extends object
-      ? { readonly [K in keyof T]: Immutable<T[K]> }
-      : T;
+import type { Immutable } from "./immutable.ts";
+export type { Immutable } from "./immutable.ts";
 
 export type Many<T> =
   | { readonly kind: "ids"; readonly ids: readonly T[]; readonly active?: T }
