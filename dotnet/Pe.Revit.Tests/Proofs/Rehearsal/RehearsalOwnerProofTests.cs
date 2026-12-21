@@ -44,72 +44,69 @@ public sealed class RehearsalOwnerProofTests {
     private static Document? _isolated;
     private static RehearsalOutcome? _incident;
 
-    private static void Trace(string phase, object data) =>
-        Console.WriteLine($"[PE_REHEARSAL] {phase} {JsonConvert.SerializeObject(data)}");
     private const string StepFailure = "Recipe interrupted after the level commit.";
     public sealed record IncidentRequest(bool ThrowAfterCommit);
 
-    private static RehearsalExecution<DuctHealResult> InterruptRollback(Document doc, TransactRead scope, bool throwAfterCommit = false) {
+    private static RehearsalExecution<DuctHealResult> LeaveTransactionOpen(Document doc, TransactRead scope, bool throwAfterCommit = false) {
         if (_isolated is null || !ReferenceEquals(_isolated, doc))
             throw new InvalidOperationException("The incident proof requires its own disposable document.");
-        using var blocker = new Transaction(doc, "Prevent group rollback");
-        var probe = new Probe("incident");
-        long levelId = 0;
-        string? levelUid = null;
-        static object? Identity(Element? e) => e == null ? null : new { id = e.Id.Value(), e.UniqueId, type = e.GetType().Name };
-        void Read(string phase) => Trace(phase, new {
-            throwAfterCommit, levelId, levelUid,
-            dirty = probe.Read("dirty", () => doc.IsModified),
-            modifiable = probe.Read("modifiable", () => doc.IsModifiable),
-            blockerValid = blocker.IsValidObject,
-            blockerStatus = probe.Read("blocker", () => blocker.GetStatus().ToString()),
-            byId = probe.Read("byId", () => levelId == 0 ? null : Identity(doc.GetElement(levelId.ToElementId()))),
-            byUid = probe.Read("byUid", () => levelUid == null ? null : Identity(doc.GetElement(levelUid)))
-        });
-        Read("before-run");
+        using var blocker = new Transaction(doc, "Leave the document modifiable");
+        Assert.That((doc.IsModified, doc.IsModifiable, blocker.GetStatus()), Is.EqualTo((false, false, TransactionStatus.Uninitialized)));
+        long id = 0;
+        string uid = "";
+        (bool Dirty, bool Modifiable, TransactionStatus Status, string? ById, long? ByUid) BeforeRollback() =>
+            (doc.IsModified, doc.IsModifiable, blocker.GetStatus(),
+                (doc.GetElement(id.ToElementId()) as Level)?.UniqueId, (doc.GetElement(uid) as Level)?.Id.Value());
+        void CheckRemoved(bool modifiable, TransactionStatus status) {
+            Assert.That((doc.IsModified, doc.IsModifiable, blocker.GetStatus()), Is.EqualTo((false, modifiable, status)));
+            Assert.That(doc.GetElement(id.ToElementId()), Is.Null);
+            Assert.That(doc.GetElement(uid), Is.Null);
+        }
+
+        var committed = default((bool, bool, TransactionStatus, string?, long?));
         try {
             var execution = RehearsalRunner.RunInPlace(doc, new("incident", DuctHealer.ComputeRecipeSha(new([])), Scope: scope), ctx => {
-                (levelId, levelUid) = ctx.CommitStep("incident level", () => {
+                (id, uid) = ctx.CommitStep("incident level", () => {
                     var level = Level.Create(doc, 42);
                     return (level.Id.Value(), level.UniqueId);
                 });
-                if (blocker.Start() != TransactionStatus.Started)
-                    throw new InvalidOperationException("Could not hold the inner transaction open.");
-                Read("before-group-rollback");
+                _ = blocker.Start();
+                committed = BeforeRollback();
                 if (throwAfterCommit) throw new InvalidOperationException(StepFailure);
                 return new DuctHealResult(true, [], new(0, 0, 0));
             });
+            Assert.That(committed, Is.EqualTo((true, true, TransactionStatus.Started, uid, (long?)id)));
+            CheckRemoved(true, TransactionStatus.Started);
             _incident = execution.Outcome;
+            Assert.That(_incident.CreatedElementIds, Is.EqualTo(new[] { id }));
+            Assert.That(_incident.CreatedUniqueIds, Is.EqualTo(new[] { uid }));
             return execution;
         } finally {
-            try { Read("before-blocker-cleanup"); }
-            finally {
-                if (blocker.IsValidObject && blocker.GetStatus() == TransactionStatus.Started)
-                    Assert.That(blocker.RollBack(), Is.EqualTo(TransactionStatus.RolledBack));
-            }
-            Read("after-blocker-cleanup");
+            if (blocker.IsValidObject && blocker.GetStatus() == TransactionStatus.Started)
+                Assert.That(blocker.RollBack(), Is.EqualTo(TransactionStatus.RolledBack));
+            if (_incident != null) CheckRemoved(false, TransactionStatus.RolledBack);
         }
     }
 
-    [Op("test.rehearsal.incident", OpSubject.None, OpTouches.Geometry, Does = "Interrupt rollback on a disposable project.",
+    [Op("test.rehearsal.incident", OpSubject.None, OpTouches.Geometry, Does = "Leave a transaction open on a disposable project.",
         Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
     private static RehearsalOutcome Incident(IncidentRequest request, ProjectDocument doc, TransactRead scope) =>
-        InterruptRollback(doc.Value, scope, request.ThrowAfterCommit).Outcome;
+        LeaveTransactionOpen(doc.Value, scope, request.ThrowAfterCommit).Outcome;
 
-    [Op("test.rehearsal.preview", OpSubject.None, OpTouches.Geometry, Does = "Unwrap a duct preview after interrupted rollback.",
+    [Op("test.rehearsal.preview", OpSubject.None, OpTouches.Geometry, Does = "Unwrap a duct preview with modifiable residue.",
         Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
     private static DuctHealResult PreviewIncident(NoRequest _, ProjectDocument doc, TransactRead scope) =>
-        RevitDataRequestService.UnwrapRehearsalPreview(doc.Value, InterruptRollback(doc.Value, scope), [], CancellationToken.None);
+        RevitDataRequestService.UnwrapRehearsalPreview(doc.Value, LeaveTransactionOpen(doc.Value, scope), [], CancellationToken.None);
 
     [Test]
-    public void Rollback_failure_preserves_incident_and_observed_commit(UIApplication ui) => ProveIncident(ui, false);
+    public void Open_transaction_after_group_rollback_reports_incident_and_removed_commit(UIApplication ui) => ProveIncident(ui, false);
 
     [Test]
-    public void Rollback_failure_preserves_recipe_error_and_survivor_ids(UIApplication ui) =>
+    public void Open_transaction_after_group_rollback_preserves_recipe_error_and_removed_ids(UIApplication ui) =>
         ProveIncident(ui, preview: false, throwAfterCommit: true);
 
     [Test]
-    public void Rollback_failure_preserves_duct_preview_error_and_observed_commit(UIApplication ui) => ProveIncident(ui, true);
+    public void Open_transaction_after_group_rollback_fails_duct_preview_and_reports_commit(UIApplication ui) => ProveIncident(ui, true);
 
     private static void ProveIncident(UIApplication ui, bool preview, bool throwAfterCommit = false) {
         var doc = DuctWriteGuardProofTests.Project(ui.Application);
@@ -121,56 +118,47 @@ public sealed class RehearsalOwnerProofTests {
                 ? Run(doc, "test.rehearsal.preview", new NoRequest())
                 : Run(doc, "test.rehearsal.incident", new IncidentRequest(throwAfterCommit));
             var reply = SdkOperationReply.FromRun(run);
-            Trace("incident-reply", new {
-                preview, throwAfterCommit, error = run.Error?.ToString(), reply.Verdict, reply.Code, reply.Message,
-                reply.TouchedJson, outcome = _incident, reply.ResultJson
-            });
+            Assert.That(_incident, Is.Not.Null, run.Error?.ToString());
+            var outcome = _incident!;
+            var residue = new RehearsalResidue(0, null, "modifiable", "A transaction remained open.");
+            Assert.That(outcome.State, Is.EqualTo(RehearsalState.Incident));
+            Assert.That(outcome.Restoration.Opened, Is.True);
+            Assert.That(outcome.Restoration.RollbackSucceeded, Is.True);
+            Assert.That(outcome.Restoration.Confirmed, Is.False);
+            Assert.That(outcome.Restoration.Residue, Is.EqualTo(new[] { residue }));
+            Assert.That(outcome.Reason, Is.EqualTo(throwAfterCommit ? $"{residue.Detail} {StepFailure}" : residue.Detail));
+            // Wrote records the observed commit. Neither native lookup finds the level after rollback.
             Assert.That(run.Touched, Is.TypeOf<Touched.Wrote>(), run.Error?.Message);
             var effects = (Touched.Wrote)run.Touched;
-            Assert.That(effects.Added, Is.Positive);
-            Assert.That(effects.Transactions.Any(n => n.Contains("incident level")), Is.True);
-            Assert.That((string?)JObject.Parse(reply.TouchedJson!)["kind"], Is.EqualTo("wrote"));
-            Assert.That(_incident?.Reason, Is.Not.Null.And.Not.Empty);
+            Assert.That(effects.Added, Is.EqualTo(1));
+            Assert.That(effects.Transactions.Single(), Does.EndWith("incident level"));
+            var touched = JObject.Parse(reply.TouchedJson!);
+            Assert.That((string?)touched["kind"], Is.EqualTo("wrote"));
+            Assert.That((int?)touched["added"], Is.EqualTo(1));
+            Assert.That(touched["transactions"]!.Values<string>(), Is.EqualTo(effects.Transactions));
             if (preview) {
                 Assert.That(run.Error, Is.TypeOf<BridgeOperationException>());
                 Assert.That(reply.Verdict, Is.EqualTo(BridgeWire.Verdicts.Failed));
                 Assert.That(reply.ResultJson, Is.Null);
                 Assert.That(reply.Code, Is.EqualTo("RehearsalRestorationIncident"));
-                Assert.That(reply.Message, Is.EqualTo(_incident!.Reason));
-                Assert.That(_incident.State, Is.EqualTo(RehearsalState.Incident));
-                Assert.That(_incident.Restoration.Opened, Is.True);
-                Assert.That(_incident.Restoration.RollbackSucceeded, Is.False, _incident.Reason);
-                Assert.That(_incident.Restoration.Confirmed, Is.False);
-                Assert.That(_incident.Restoration.Residue.Any(r => r.Kind == "rollback-failed"), Is.True);
+                Assert.That(reply.Message, Is.EqualTo(outcome.Reason));
                 return;
             }
             Assert.That(run.Error, Is.Null);
-            Assert.That(run.Response, Is.TypeOf<RehearsalOutcome>());
-            var outcome = (RehearsalOutcome)run.Response!;
-            Assert.That(outcome.State, Is.EqualTo(RehearsalState.Incident));
-            Assert.That(outcome.Restoration.Opened, Is.True);
-            Assert.That(outcome.Restoration.RollbackSucceeded, Is.False);
-            Assert.That(outcome.Restoration.Confirmed, Is.False);
-            Assert.That(outcome.Restoration.Residue, Is.Not.Empty);
-            Assert.That(outcome.CreatedUniqueIds, Is.Not.Empty);
+            Assert.That(run.Response, Is.SameAs(outcome));
             Assert.That(reply.Verdict, Is.EqualTo(BridgeWire.Verdicts.Ok));
             var wire = JObject.Parse(reply.ResultJson!);
             Assert.That((string?)wire["state"], Is.EqualTo("incident"));
             Assert.That((bool?)wire["restoration"]!["confirmed"], Is.False);
-            Assert.That((bool?)wire["restoration"]!["rollbackSucceeded"], Is.False);
-            Assert.That((string?)wire["reason"], Is.EqualTo(_incident!.Reason));
-            if (throwAfterCommit) {
-                var rollback = outcome.Restoration.Residue.Single(r => r.Kind == "rollback-failed");
-                Assert.That(outcome.Reason, Does.Contain(StepFailure).And.Contain(rollback.Detail));
-                var level = outcome.Restoration.Residue.Single(r =>
-                    r.Kind == "still-present" && doc.GetElement(r.ElementId.ToElementId()) is Level);
-                Assert.That(level.UniqueId, Is.EqualTo(doc.GetElement(level.ElementId.ToElementId()).UniqueId));
-                Assert.That(wire["createdElementIds"]!.Values<long>(), Does.Contain(level.ElementId));
-                Assert.That(wire["createdUniqueIds"]!.Values<string>(), Does.Contain(level.UniqueId));
-                Assert.That(wire["restoration"]!["residue"]!.Any(r =>
-                    (string?)r["kind"] == "still-present" && (long?)r["elementId"] == level.ElementId &&
-                    (string?)r["uniqueId"] == level.UniqueId), Is.True);
-            }
+            Assert.That((bool?)wire["restoration"]!["rollbackSucceeded"], Is.True);
+            Assert.That((string?)wire["reason"], Is.EqualTo(outcome.Reason));
+            Assert.That(wire["createdElementIds"]!.Values<long>(), Is.EqualTo(outcome.CreatedElementIds));
+            Assert.That(wire["createdUniqueIds"]!.Values<string>(), Is.EqualTo(outcome.CreatedUniqueIds));
+            var discrepancy = wire["restoration"]!["residue"]!.Single();
+            Assert.That((string?)discrepancy["kind"], Is.EqualTo(residue.Kind));
+            Assert.That((string?)discrepancy["detail"], Is.EqualTo(residue.Detail));
+            Assert.That((long?)discrepancy["elementId"], Is.Zero);
+            Assert.That((string?)discrepancy["uniqueId"], Is.Null);
         } finally {
             _isolated = null;
             _incident = null;
@@ -302,38 +290,48 @@ public sealed class RehearsalOwnerProofTests {
         }
     }
 
-    private static void TraceNetwork(PlacementFixture f, long terminal, long expectedSystem, string phase) {
-        var probe = new Probe(phase);
-        object Port(Connector port) => new {
-            owner = port.Owner.Id.Value(), port.Id,
-            system = probe.Read("system", () => port.MEPSystem?.Id.Value()),
-            connected = probe.Read("connected", () => port.IsConnected),
-            peers = probe.Read("peers", () => port.AllRefs.Cast<Connector>()
-                .Where(c => c.Owner.Id != port.Owner.Id && c.ConnectorType is ConnectorType.End or ConnectorType.Curve)
-                .Select(c => new {
-                    owner = c.Owner.Id.Value(), c.Id, system = probe.Read("peerSystem", () => c.MEPSystem?.Id.Value()),
-                    forward = probe.Read("forward", () => port.IsConnectedTo(c)),
-                    reverse = probe.Read("reverse", () => c.IsConnectedTo(port))
-                }).ToArray())
-        };
-        Trace(phase, new {
-            terminal, expectedSystem,
-            terminalPort = probe.Read("terminal", () => Port(f.Port(terminal))),
-            systems = probe.Read("systems", () => new FilteredElementCollector(f.Doc).OfClass(typeof(MechanicalSystem))
-                .Cast<MechanicalSystem>().Select(m => new {
-                    reading = Rehearse.System(probe, m),
-                    members = probe.Read("members", () => m.Elements.Cast<Element>().Select(e => e.Id.Value()).ToArray()),
-                    network = probe.Read("network", () => m.DuctNetwork.Cast<Element>().Select(e => e.Id.Value()).ToArray())
-                }).ToArray()),
-            ducts = probe.Read("ducts", () => f.Real.Select(d => new {
-                id = d.Id.Value(), system = probe.Read("ductSystem", () => d.MEPSystem?.Id.Value()),
-                ports = Rehearse.Hvac(d).Select(Port).ToArray()
-            }).ToArray())
-        });
+    private static IEnumerable<Connector> Peers(Connector port) => port.AllRefs.Cast<Connector>()
+        .Where(c => c.Owner.Id != port.Owner.Id && c.ConnectorType is ConnectorType.End or ConnectorType.Curve);
+
+    private sealed record PlacementNetwork(long[] Ducts, long[] Fittings, long[] Members, long[] Network,
+        long[] Reachable, long TerminalPeer, string Name, bool WellConnected);
+
+    // Copy native facts inside DocumentChanged. The elements no longer exist when the recipe returns.
+    private static PlacementNetwork ReadConversion(PlacementFixture f, long terminal, long systemId) {
+        var system = (MechanicalSystem)f.Doc.GetElement(systemId.ToElementId());
+        var ducts = f.Real;
+        var port = f.Port(terminal);
+        var terminalPeer = Peers(port).Single();
+        if (!port.IsConnected || terminalPeer.Owner is not Duct || f.Placeholders.Length != 0)
+            throw new InvalidOperationException("The terminal did not connect to a converted duct.");
+        var edges = new List<(long From, long To)>();
+        foreach (var duct in ducts) {
+            if (duct.MEPSystem?.Id != system.Id)
+                throw new InvalidOperationException($"Duct {duct.Id} did not join {system.Id}.");
+            foreach (var end in Rehearse.Hvac(duct))
+                foreach (var peer in Peers(end)) {
+                    if (end.MEPSystem?.Id != system.Id || peer.MEPSystem?.Id != system.Id ||
+                        !end.IsConnectedTo(peer) || !peer.IsConnectedTo(end))
+                        throw new InvalidOperationException($"Invalid joint between {duct.Id} and {peer.Owner.Id}.");
+                    edges.Add((duct.Id.Value(), peer.Owner.Id.Value()));
+                    edges.Add((peer.Owner.Id.Value(), duct.Id.Value()));
+                }
+        }
+        var reached = new HashSet<long> { terminal };
+        var pending = new Queue<long>(reached);
+        while (pending.Count > 0) {
+            var id = pending.Dequeue();
+            foreach (var edge in edges.Where(e => e.From == id))
+                if (reached.Add(edge.To)) pending.Enqueue(edge.To);
+        }
+        return new(ducts.Select(d => d.Id.Value()).ToArray(), f.Fittings.Select(e => e.Id.Value()).ToArray(),
+            system.Elements.Cast<Element>().Select(e => e.Id.Value()).ToArray(),
+            system.DuctNetwork.Cast<Element>().Select(e => e.Id.Value()).ToArray(),
+            reached.ToArray(), terminalPeer.Owner.Id.Value(), system.Name, system.IsWellConnected);
     }
 
     [Test]
-    public void Placement_conversion_rehearses_reads_merged_system_and_restores(UIApplication ui) {
+    public void Placement_conversion_connects_the_named_network_at_commit_and_restores_the_draft(UIApplication ui) {
         var root = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("rehearsal-placement");
         var previous = SpaceStaging.RootOverride;
         SpaceStaging.RootOverride = root;
@@ -358,13 +356,28 @@ public sealed class RehearsalOwnerProofTests {
             Assert.That(f.Placeholders.Length, Is.GreaterThan(0));
             Assert.That(f.Real.Length, Is.Zero);
 
+            (long System, long Element)[] DraftNetwork() {
+                var port = f.Port(terminal);
+                Assert.That(port.IsConnected, Is.False);
+                Assert.That(Peers(port), Is.Empty);
+                Assert.That(port.MEPSystem?.Id.Value(), Is.EqualTo(systemId));
+                Assert.That(f.Fittings, Is.Empty);
+                var system = (MechanicalSystem)f.Doc.GetElement(systemId.ToElementId());
+                Assert.That(system.Name, Is.EqualTo("PE Rehearsal SA"));
+                Assert.That(system.DuctNetwork.Cast<Element>().Select(e => e.Id.Value()), Is.EqualTo(new[] { terminal }));
+                return new FilteredElementCollector(f.Doc).OfClass(typeof(MechanicalSystem)).Cast<MechanicalSystem>()
+                    .SelectMany(m => m.DuctNetwork.Cast<Element>().Select(e => (m.Id.Value(), e.Id.Value()))).ToArray();
+            }
+            var beforeNetwork = DraftNetwork();
+            var commits = new List<PlacementNetwork>();
+            Exception? readError = null;
             void Changed(object? sender, DocumentChangedEventArgs e) {
                 try {
-                    if (f.Doc.Equals(e.GetDocument()))
-                        TraceNetwork(f, terminal, systemId, $"event-{e.Operation}-{string.Join(",", e.GetTransactionNames())}");
-                } catch (Exception ex) { Trace("network-event-error", ex.ToString()); }
+                    if (e.Operation == UndoOperation.TransactionCommitted && f.Doc.Equals(e.GetDocument()) &&
+                        e.GetTransactionNames().Any(n => n.EndsWith("Pe Rehearsal Placement Commit", StringComparison.Ordinal)))
+                        commits.Add(ReadConversion(f, terminal, systemId));
+                } catch (Exception ex) { readError = ex; }
             }
-            TraceNetwork(f, terminal, systemId, "before-placement");
             RehearsalOutcome outcome;
             ui.Application.DocumentChanged += Changed;
             try {
@@ -377,14 +390,26 @@ public sealed class RehearsalOwnerProofTests {
             } finally {
                 ui.Application.DocumentChanged -= Changed;
             }
-            Trace("placement-result", new { systemId, terminal, outcome.Systems, outcome.PlacementReport, outcome.CreatedElementIds });
-            TraceNetwork(f, terminal, systemId, "after-placement");
-
+            Assert.That(readError, Is.Null);
+            var commit = commits.Single();
+            var placed = commit.Ducts.Concat(commit.Fittings).ToArray();
+            var reading = outcome.Systems.Single(s => s.Id == systemId);
+            Assert.That(DraftNetwork(), Is.EquivalentTo(beforeNetwork));
             Assert.Multiple(() => {
+                Assert.That(commit.Name, Is.EqualTo("PE Rehearsal SA"));
+                Assert.That(commit.Members, Is.EqualTo(new[] { terminal }));
+                Assert.That(commit.Ducts, Does.Contain(commit.TerminalPeer));
+                Assert.That(commit.Fittings, Is.Not.Empty);
+                Assert.That(commit.Network, Is.EquivalentTo(placed.Append(terminal)));
+                Assert.That(commit.Reachable, Is.EquivalentTo(commit.Network));
+                Assert.That(commit.WellConnected, Is.True);
+                Assert.That(reading.Name, Is.EqualTo(commit.Name));
+                Assert.That(reading.IsWellConnected, Is.EqualTo(commit.WellConnected));
                 Assert.That(outcome.State, Is.EqualTo(RehearsalState.Confirmed), outcome.Reason);
                 Assert.That(outcome.PlacementReport, Does.Contain("COMMITTED."));
-                Assert.That(outcome.Systems.Any(s => s.Name == "PE Rehearsal SA" && s.Sections.Count > 0), Is.True,
-                    "Stage B inner commit must merge converted ducts into PE Rehearsal SA");
+                Assert.That(placed, Is.SubsetOf(outcome.CreatedElementIds));
+                foreach (var id in placed) Assert.That(f.Doc.GetElement(id.ToElementId()), Is.Null);
+                Assert.That(outcome.Restoration.RollbackSucceeded, Is.True);
                 Assert.That(outcome.CreatedUniqueIds, Is.Not.Empty);
                 Assert.That(outcome.Restoration.Opened, Is.True);
                 Assert.That(outcome.Restoration.Confirmed, Is.True);
