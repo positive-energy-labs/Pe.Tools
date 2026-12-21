@@ -232,7 +232,8 @@ pnpm --filter @pe/host test --run --maxWorkers=2
 ```
 
 The host test script builds the plugin in `pretest`. Host test setup builds `@pe/ui`'s Pages bundle
-and the Release `Pe.Space.Runner`. Checkout setup restores the runner's Release dependencies.
+and the Release `Pe.Space.Runner`. Windows tests use the installer's `net48` target. Linux tests
+exercise the portable `net8.0` target. Checkout setup restores both.
 Host page-serving and export tests read `packages/ui/dist/pe-ui.js` and its CSS, so source
 files alone are not sufficient. The default suite excludes browser fixtures.
 
@@ -242,8 +243,8 @@ also runs type-aware lint, package compiler checks, projection checks and repo g
 product-removal guard runs only inside `pnpm verify`, which sets `PE_VERIFY=1`.
 The full host suite is a separate check.
 
-The Linux `main-check` skips tests gated on `process.platform !== "win32"`. The Windows installer
-candidate runs those files whole with `node scripts/windows-tests.ts` (from `ts`; `--list` prints the set).
+The Linux job in `main-check` skips tests gated on `process.platform !== "win32"`. Its Windows job
+runs those files whole with `node scripts/windows-tests.ts` from `ts` (`--list` prints the set).
 
 ## Revit proof decisions
 
@@ -358,7 +359,6 @@ service claim succeeds. The dev watcher restarts the same launcher when host sou
 Package outputs:
 
 - Desktop bundle: `.artifacts/packages/bundles/Pe.App.bundle.zip`
-- Portable install package: `.artifacts/packages/installers/Pe.Tools.<version>.install.zip`
 - Installer: `.artifacts/packages/installers/*.msi`
 
 **Testing the installer:** Use the unified host runner `python tools/release-sandbox/sandbox.py` (`start`, `exec`, `run --mode clean-install|direct-upgrade|auto-update`, `drive-ui`, `stop`, `status`). SDK `--msi-authoring` only proves the MSI builds and passes ICE.
@@ -372,27 +372,33 @@ It stages explicit hashed files and creates `acceptance.wsb`; it never launches 
 Preparation always adds the Microsoft VC++ x64 14.51.36247 installer from `%USERPROFILE%\WindowsSandbox\InstallerTests\Input\VcRuntime\vc_redist.x64.exe`.
 `VcRuntime.ps1` pins its SHA-256, and preparation refuses a missing or changed cache before staging. There is no VC++ flag or caller-supplied spec row.
 Every guest installs that pinned runtime before the previous MSI (skipped in `Guest.ps1` when `preamble.json` already proves the pinned SHA-256 installed cleanly); this is Sandbox setup, not a product MSI prerequisite.
-The spec contains `previousVersion`, `candidateVersion`, and `files` rows with `role`, `name`, `path`, and `sha256`.
-Require `previousMsi`, `candidateMsi`, `previousReceipt`, and `candidateReceipt` roles.
+The spec contains `previousVersion`, `candidateVersion`, `expectedSdkVersion`, and `files` rows with `role`, `name`, `path`, and `sha256`.
+Require `previousMsi`, `candidateMsi`, `previousReceipt`, `candidateReceipt`, and `sdkPackage` roles.
 Each original SDK installer receipt binds `releaseVersion`, `productKind: Msi`, `sourceRevision` (full SHA), and `sha256` of the final MSI.
 The input mapping is read-only. The evidence mapping is the only writable host mapping.
 Run `powershell -NoProfile -ExecutionPolicy Bypass -File tools/release-sandbox/Check.ps1` for preparation checks.
-The guest installs the real previous MSI into its OS-known install root. It requires the previous installed updater's
-published GitHub feed to offer the exact expected candidate version, SHA256 and length before admitting an update.
-It then uses the previous host's `POST /host/update` consent path, reads the SDK terminal receipt, and checks the responsive
-successor against the installed claim's PID, process start, path, version and tray child. Direct MSI installation proves only admission.
-The historical beta.192 bootstrap recovery used `recoveryZip`, a hashed external SDK CLI ZIP with `Pe.Revit.Cli.exe` at its root, when the previous host was unavailable. That result proves recovery only and cannot pass the normal host self-update gate. SDK beta.193 requires actual installed product authority for `update apply`; an external ZIP or checkout CLI cannot acquire it through flags or a manifest path. The recovery option is not a supported beta.193 apply path. An optional `dotnetRuntime` file installs that guest prerequisite; VC++ installation is unconditional.
+Before installation, the guest extracts the MSI payloads into isolated directories with `msiexec /a`.
+It checks the manifest's smoke paths and compares the installed product and Revit add-ins against
+the extracted files by path and SHA-256. Missing, changed and extra files all fail the comparison.
+For automatic updates, the previous installed host must admit the expected candidate from its GitHub
+feed. The guest verifies the plan, SDK terminal receipt and responsive successor's identity and tray child.
+Direct MSI installation alone cannot prove that handoff.
 The calibrated native console observer retains create/show events and refuses dropped events or visible product consoles.
 Tray child presence does not prove the tray icon or app-window interaction; those remain separate UI proof.
 An unpublished candidate cannot pass the GitHub-only predecessor check. Publishing and Sandbox launch are separate authorized steps.
 No Revit or Autodesk login is permitted in this Sandbox lane.
 
-`CreateBundleModule` owns the Pe.App year staging used by both transports.
+`CreateBundleModule` stages the Pe.App years once for the desktop bundle and the MSI.
 `CreateInstallerModule` packs the Host plugin and Pea CLI as JavaScript bundles and publishes their .NET Framework launchers. `Pe.Host.exe` uses the Windows GUI subsystem. It starts the shared Node without a console and sends the desktop bootstrap envelope over stdin. The Desktop and Start Menu shortcut passes `--show-tray` to show Tray. On a cold start that same launcher owns the service until shutdown because manual updaters check its PID. Subsequent shortcuts relay the request and exit. `pea.exe` forwards arguments, standard streams, and exit status to `bin/pea/main.mjs`.
 
 `pack` needs a T3 runtime archive with `dist/`, `node_modules/`, and `resource-monitor/` at its root. Pin the default HTTPS URL and SHA-256 on the `t3` payload in `product.payloads.json`. Use `T3CODE_PE_ARCHIVE` and `T3CODE_PE_ARCHIVE_SHA256` together for an explicit override. For a local build, set `T3CODE_PE_DIR` to the Windows x64 fork checkout after `vp run --filter t3 build` and `vp run build:resource-monitor`. Staging verifies the archive digest, extracts a disposable copy to check the runtime files, and ships the archive intact.
 
-The SDK bundle target publishes the Revit year matrix once for both transports. `pe-revit install package` and `pe-revit msi` consume the checked manifest and the same staged bytes. Pe.Tools signs the MSI and refreshes the MSI hash in the SDK receipt.
+The Windows Space runner uses the machine's .NET Framework 4.8. `CreateInstallerModule` publishes
+Release with `-f net48` so Space needs no private runtime. The MSI installs the x64 executable,
+binding redirects, dependencies and Pe XML documentation together in `bin/space`. Cross-publishing
+verifies the file layout. Replay a scene with the installed executable on Windows to verify execution.
+
+`pe-revit msi` consumes the checked manifest and staged files. Pe.Tools signs the MSI and refreshes its SHA-256 in the SDK installer receipt.
 
 Installer packaging rejects `--configuration` and requires a publish root for every desktop Revit
 year declared in `product.payloads.json`. Those years must come from the repo matrix in
@@ -620,7 +626,8 @@ adapter; a future Pea/host workflow can replace it when product use proves the r
 - Default no-config solution configuration: `Debug.R25`.
 - Solution configurations span `Debug`/`Release` for R23-R26, plus matching `.Tests` variants.
 - Revit 2023/2024 packages target `net48`.
-- Revit 2025/2026 and out-of-proc tooling target `net8.0-windows`.
+- Revit 2025/2026 and `Pe.Host.Tray` target `net8.0-windows`. `Pe.Aps` targets `net8.0`.
+- `Pe.Space.Runner` targets `net48` on Windows and `net8.0` for portable checkout runs.
 - `Pe.Shared.*` packages are `netstandard2.0` shared-neutral libraries.
 - Build packaging projects are explicit build-infrastructure tools.
 - `Pe.Revit.Tests` is the only package whose projects can take the fresh or attached rung; everything else is deterministic.
@@ -633,8 +640,7 @@ adapter; a future Pea/host workflow can replace it when product use proves the r
 - `Pe.Revit.Versioning` owns non-MSBuild Revit suffixes and Design Automation support facts.
 - `build/BuildArtifactLayout.cs` owns `.artifacts/...` package topology.
 - `build/ProductLayoutAuthority.cs` composes repo/build/install layout and SDK installer payload paths.
-- `pe-revit install package` and `pe-revit msi` own transport composition from the checked
-  `product.payloads.json`; `CreateInstallerModule` only produces its declared source directories.
+- `CreateInstallerModule` stages the payloads declared in `product.payloads.json` and delegates MSI composition to `pe-revit msi`.
 
 ## Compact command index
 

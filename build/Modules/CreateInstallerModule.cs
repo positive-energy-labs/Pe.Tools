@@ -203,15 +203,7 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
 
         await context.Shell.Command.ExecuteCommandLineTool(
             new GenericCommandLineToolOptions("dotnet") {
-                Arguments = [
-                    "publish", project,
-                    "-c", "Release",
-                    "-r", "win-x64",
-                    "--self-contained", "true",
-                    "-p:PublishTrimmed=false",
-                    "-p:PublishSingleFile=false",
-                    "-o", output
-                ]
+                Arguments = ["publish", project, "-c", "Release", "-f", "net48", "-o", output]
             },
             new CommandExecutionOptions { WorkingDirectory = rootDirectory.Path },
             cancellationToken
@@ -220,16 +212,15 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         var entry = payload.Required("entry");
         var files = new Folder(output);
         foreach (var required in new[] {
-            entry,
-            "Pe.Space.Runner.dll",
-            "Pe.Space.Runner.deps.json",
-            "Pe.Space.Runner.runtimeconfig.json",
-            "Pe.Space.dll",
-            "Pe.Shared.RevitData.dll",
-            "coreclr.dll"
+            entry, entry + ".config", "Pe.Space.Runner.xml",
+            "Pe.Space.dll", "Pe.Space.xml",
+            "Pe.Shared.RevitData.dll", "Pe.Shared.RevitData.xml",
+            "Pe.Shared.Product.dll", "Pe.Shared.Product.xml",
+            "Pe.Shared.StorageRuntime.dll", "Pe.Shared.StorageRuntime.xml",
+            "Pe.Bcl.Compat.dll", "Newtonsoft.Json.dll"
         }) {
             files.GetFile(required).Exists.ShouldBeTrue(
-                $"Space runner self-contained publish is missing required file '{required}' in {output}.");
+                $"Space runner net48 publish is missing required file '{required}' in {output}.");
         }
 
         signing.SignAndVerifyFile(Path.Combine(output, entry));
