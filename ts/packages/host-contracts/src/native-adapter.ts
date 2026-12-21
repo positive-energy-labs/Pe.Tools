@@ -34,10 +34,6 @@ export const nativeMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("navigation-request"), url: text }),
   z.strictObject({ type: z.literal("notice"), notice: z.null() }),
 ]);
-export const nativeAdapterSchema = z.strictObject({
-  renderer: rendererMessageSchema,
-  native: nativeMessageSchema,
-});
 export type RendererMessage = z.infer<typeof rendererMessageSchema>;
 export interface NativeMessageEvent {
   data: unknown;
