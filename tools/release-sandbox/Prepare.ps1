@@ -10,10 +10,7 @@ $specPath = (Resolve-Path -LiteralPath $Spec).Path
 $config = Get-Content -LiteralPath $specPath -Raw | ConvertFrom-Json
 $run = [IO.Path]::GetFullPath($RunDirectory)
 if (Test-Path -LiteralPath $run) { throw 'Use a new run directory; failed evidence is retained.' }
-foreach ($name in 'previousVersion', 'candidateVersion') {
-    if ([string]::IsNullOrWhiteSpace($config.$name)) { throw "Missing $name" }
-}
-if ([version]$config.previousVersion -ge [version]$config.candidateVersion) { throw 'Candidate version must increase.' }
+if ((Get-GateProductVersion $config.previousVersion) -ge (Get-GateProductVersion $config.candidateVersion)) { throw 'Candidate MSI product version must increase.' }
 $files = @($config.files)
 foreach ($role in 'previousMsi', 'candidateMsi', 'previousReceipt', 'candidateReceipt', 'sdkPackage') {
     if (@($files | Where-Object role -eq $role).Count -ne 1) { throw "Require exactly one $role" }
