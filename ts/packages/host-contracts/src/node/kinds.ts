@@ -15,8 +15,6 @@ export {
   updateState,
 } from "./store.ts";
 
-const mintToken = Symbol("kind-mint");
-
 import { mintHomePath, mintStatePath } from "../store-paths.ts";
 import { under } from "./store.ts";
 
@@ -44,9 +42,6 @@ type KindRule<T, A extends At> = {
   readonly parseBytes?: (bytes: Buffer) => unknown;
   readonly empty?: () => T;
   readonly onInvalid?: "discard" | "keep" | "fence";
-  /** The most bytes a file of this kind holds: a larger one reads as unavailable through one
-   *  bounded handle, and a write that would cross it is refused (`StateOverLimit`). */
-  readonly maxBytes?: number;
 };
 type Kind<T, A extends At, Args extends readonly unknown[]> = KindRule<T, A> & {
   /** The only way to a path. A home kind takes a home bound to this machine; a state kind takes the state root. */
@@ -54,49 +49,19 @@ type Kind<T, A extends At, Args extends readonly unknown[]> = KindRule<T, A> & {
 };
 
 /** A stored file: its kind and its path, bound together. Minted only by `Kind.in`. */
-let mintStored: <T, A extends At>(
-  kind: KindRule<T, A>,
-  binding: { path: PathAt<A>; machine: StateRoot },
-  place: string,
-) => StoredFile<T, A>;
-export class StoredFile<T, A extends At> {
-  readonly #brand = true;
+export type StoredFile<T, A extends At> = {
   readonly kind: KindRule<T, A>;
   readonly path: PathAt<A>;
   readonly place: string;
   readonly machine: StateRoot;
-  private constructor(
-    token: typeof mintToken,
-    kind: KindRule<T, A>,
-    path: PathAt<A>,
-    place: string,
-    machine: StateRoot,
-  ) {
-    if (token !== mintToken) throw Error("Stored I/O requires a kind-minted file.");
-    this.kind = kind;
-    this.path = path;
-    this.place = place;
-    this.machine = machine;
-    Object.freeze(this);
-  }
-  static {
-    mintStored = (kind, binding, place) =>
-      new StoredFile(mintToken, kind, binding.path, place, binding.machine);
-  }
-  static assert(file: unknown, at?: readonly At[]): void {
-    if (
-      typeof file !== "object" ||
-      file === null ||
-      !(#brand in file) ||
-      (at && !at.includes(file.kind.at))
-    )
-      throw Error("Stored I/O requires a kind-minted file of the right class.");
-  }
-  isState(): this is StoredFile<T, "state"> {
-    return this.kind.at === "state";
-  }
+};
+
+const issued = new WeakSet<object>();
+
+export function assertStoredFile(file: StoredFile<unknown, At>, at?: At): void {
+  if (!issued.has(file) || (at && file.kind.at !== at))
+    throw Error("Stored I/O requires a kind-minted file of the right class.");
 }
-Object.freeze(StoredFile);
 
 function kind<T, A extends At, Args extends readonly unknown[]>(
   at: A,
@@ -104,7 +69,6 @@ function kind<T, A extends At, Args extends readonly unknown[]>(
   bind: (root: RootAt<A>, segments: readonly string[]) => { path: PathAt<A>; machine: StateRoot },
   empty?: () => T,
   onInvalid?: "discard" | "keep" | "fence",
-  maxBytes?: number,
 ): Kind<T, A, Args> {
   const made: Kind<T, A, Args> = {
     at,
@@ -113,9 +77,15 @@ function kind<T, A extends At, Args extends readonly unknown[]>(
     parseBytes: spec.parseBytes,
     empty,
     onInvalid,
-    maxBytes,
-    in: (root, ...args) =>
-      mintStored(made, bind(root, spec.segments(...args)), spec.place(...args)),
+    in(root, ...args) {
+      const file = Object.freeze({
+        kind: made,
+        ...bind(root, spec.segments(...args)),
+        place: spec.place(...args),
+      });
+      issued.add(file);
+      return file;
+    },
   };
   return Object.freeze(made);
 }
@@ -127,9 +97,8 @@ export const homeKind = <T, Args extends readonly unknown[] = []>(spec: KindSpec
   }));
 /** Machine state. An optional file is empty when absent. Updates to an absent or rejected file begin with its empty value. */
 export const stateKind = <T, Args extends readonly unknown[] = []>(
-  spec: KindSpec<T, Args> & {
-    maxBytes?: number;
-  } & (
+  spec: KindSpec<T, Args> &
+    (
       | { empty?: () => NoInfer<T>; onInvalid?: "discard" | "keep" }
       | { empty?: never; onInvalid: "fence" }
     ),
@@ -143,7 +112,6 @@ export const stateKind = <T, Args extends readonly unknown[] = []>(
     }),
     spec.empty,
     spec.onInvalid,
-    spec.maxBytes,
   );
 
 export const stateLog = <T, Args extends readonly unknown[] = []>(

@@ -1,371 +1,192 @@
-import fs, { constants, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import fsPromises from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, test } from "vite-plus/test";
-import {
-  CasError,
-  canonicalJsonString,
-  createCasStore,
-  sha256Hex,
-  type BranchAnnouncementCasObject,
-  type WorkCommitCasObject,
-} from "./index.ts";
+import { afterEach, expect, test } from "vite-plus/test";
+import { canonicalJsonBytes, createCasStore, sha256Hex, type PortableCasObject } from "./index.ts";
 
-const makeTempDir = () => mkdtempSync(join(tmpdir(), "pe-cas-test-"));
-
-describe("@pe/host-internal/cas", () => {
-  test("stores immutable blobs at blobs/sha256/<aa>/<sha>, deduplicates idempotently, and verifies hashes on read", () => {
-    const dir = makeTempDir();
-    try {
-      const cas = createCasStore(dir);
-      const bytes = Buffer.from("immutable-geometry-pack-GPK1", "utf8");
-      const expectedSha = sha256Hex(bytes);
-
-      const first = cas.putBytes(bytes);
-      expect(first.existed).toBe(false);
-      expect(first.sha256).toBe(expectedSha);
-      expect(first.sizeBytes).toBe(bytes.byteLength);
-      expect(first.path).toBe(join(dir, "blobs", "sha256", expectedSha.slice(0, 2), expectedSha));
-      expect(existsSync(first.path)).toBe(true);
-
-      const second = cas.putBytes(bytes);
-      expect(second.existed).toBe(true);
-      expect(second.sha256).toBe(expectedSha);
-
-      expect(cas.has(expectedSha)).toBe(true);
-      expect(cas.getBytes(expectedSha)).toEqual(bytes);
-      expect(cas.getBytes("0".repeat(64))).toBeNull();
-
-      // Corrupt on disk -> verified read fails closed with CAS_HASH_MISMATCH.
-      writeFileSync(first.path, Buffer.from("tampered-bytes", "utf8"));
-      expect(() => cas.getBytes(expectedSha)).toThrow(CasError);
-      try {
-        cas.getBytes(expectedSha);
-      } catch (error) {
-        expect(error).toBeInstanceOf(CasError);
-        expect((error as CasError).code).toBe("CAS_HASH_MISMATCH");
-      }
-
-      // Path traversal / non-hex keys refused.
-      expect(() => cas.pathOf("../escape")).toThrow(CasError);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("canonical JSON produces identical SHA-256 regardless of key insertion order across portable objects", () => {
-    const dir = makeTempDir();
-    try {
-      const cas = createCasStore(dir);
-      const a = cas.putJson({ b: 2, a: { y: 1, x: 0 } });
-      const b = cas.putJson({ a: { x: 0, y: 1 }, b: 2 });
-      expect(a.sha256).toBe(b.sha256);
-      expect(b.existed).toBe(true);
-      expect(canonicalJsonString({ z: 1, a: 2 })).toBe('{"a":2,"z":1}');
-
-      const commit: WorkCommitCasObject = {
-        kind: "work-commit",
-        schemaVersion: 1,
-        subject: "fans:project:model.rvt",
-        parentSha: null,
-        author: "human",
-        committedAt: "2026-12-08T00:00:00.000Z",
-        payload: { cfm: 1200 },
-      };
-      const putCommit = cas.putPortable(commit);
-      expect(cas.getJson<WorkCommitCasObject>(putCommit.sha256)).toEqual(commit);
-
-      const announcement: BranchAnnouncementCasObject = {
-        kind: "branch-announcement",
-        schemaVersion: 1,
-        lineId: "central-1",
-        branchName: "siding/alt-ahu",
-        headSha: putCommit.sha256,
-        createdAt: "2026-12-08T00:00:00.000Z",
-        author: "pea",
-      };
-      const putAnn = cas.putPortable(announcement);
-      expect(cas.getJson<BranchAnnouncementCasObject>(putAnn.sha256)).toEqual(announcement);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("putBytes heals 0-byte/truncated blobs and putBytesAsync also heals same-length corrupt blobs", async () => {
-    const dir = makeTempDir();
-    try {
-      const cas = createCasStore(dir);
-      const bytes = Buffer.from("A".repeat(4111), "utf8");
-      const first = cas.putBytes(bytes);
-      expect(first.existed).toBe(false);
-      expect(first.sizeBytes).toBe(4111);
-
-      const syncFaults: readonly { name: string; corrupt: Buffer }[] = [
-        { name: "zero-byte", corrupt: Buffer.alloc(0) },
-        { name: "truncated", corrupt: bytes.subarray(0, 1024) },
-      ];
-
-      for (const fault of syncFaults) {
-        writeFileSync(first.path, fault.corrupt);
-        expect(() => cas.getBytes(first.sha256, { verify: true })).toThrow(CasError);
-
-        const healedSync = cas.putBytes(bytes);
-        expect(healedSync.existed, `putBytes(${fault.name})`).toBe(false);
-        expect(healedSync.sizeBytes, `putBytes(${fault.name})`).toBe(4111);
-        expect(statSync(first.path).size).toBe(4111);
-        expect(cas.getBytes(first.sha256, { verify: true })).toEqual(bytes);
-      }
-
-      const asyncFaults: readonly { name: string; corrupt: Buffer }[] = [
-        ...syncFaults,
-        { name: "same-length-garbage", corrupt: Buffer.from("B".repeat(4111), "utf8") },
-      ];
-
-      for (const fault of asyncFaults) {
-        writeFileSync(first.path, fault.corrupt);
-        expect(() => cas.getBytes(first.sha256, { verify: true })).toThrow(CasError);
-
-        const healedAsync = await cas.putBytesAsync(bytes, { sync: false });
-        expect(healedAsync.existed, `putBytesAsync(${fault.name})`).toBe(false);
-        expect(healedAsync.sizeBytes, `putBytesAsync(${fault.name})`).toBe(4111);
-        expect(statSync(first.path).size).toBe(4111);
-        expect(cas.getBytes(first.sha256, { verify: true })).toEqual(bytes);
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("Q2: mutating the caller buffer after putBytesAsync starts cannot overwrite a concurrent repair with mismatched bytes", async () => {
-    const dir = makeTempDir();
-    const realRename = fsPromises.rename;
-    try {
-      const cas = createCasStore(dir);
-      const original = Buffer.from("original bytes for concurrent CAS repair", "utf8");
-      const first = cas.putBytes(original);
-      // Tear the stored blob so putBytesAsync enters the heal write path.
-      writeFileSync(first.path, "");
-
-      let concurrentRepairRan = false;
-      fsPromises.rename = async (source, target) => {
-        // At the publication boundary, another writer completes a valid repair.
-        const repaired = cas.putBytes(original);
-        expect(repaired.existed).toBe(false);
-        expect(cas.getBytes(first.sha256, { verify: true })).toEqual(original);
-        concurrentRepairRan = true;
-        await realRename(source, target);
-      };
-      syncBuiltinESMExports();
-
-      const mutable = Buffer.from(original);
-      const writing = cas.putBytesAsync(mutable);
-      // Mutate caller's buffer after putBytesAsync returns its promise and before it settles.
-      mutable.fill(0x61);
-      const result = await writing;
-
-      expect(concurrentRepairRan).toBe(true);
-      expect(result.sha256).toBe(first.sha256);
-      expect(cas.getBytes(first.sha256, { verify: true })).toEqual(original);
-    } finally {
-      fsPromises.rename = realRename;
-      syncBuiltinESMExports();
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("Q2 sync: putBytes snapshots caller bytes before hashing and writing", () => {
-    const dir = makeTempDir();
-    const realOpenSync = fs.openSync;
-    try {
-      const cas = createCasStore(dir);
-      const original = Buffer.from("original sync snapshot bytes", "utf8");
-      const mutable = Buffer.from(original);
-      let mutatedDuringWrite = false;
-      fs.openSync = ((path, flags, mode) => {
-        if (String(path).endsWith(".tmp")) {
-          // Mutate caller's buffer after hashing and before writeSync executes.
-          mutable.fill(0x7a);
-          mutatedDuringWrite = true;
-        }
-        return realOpenSync(path, flags, mode);
-      }) as typeof fs.openSync;
-      syncBuiltinESMExports();
-
-      const result = cas.putBytes(mutable);
-      expect(mutatedDuringWrite).toBe(true);
-      expect(result.sha256).toBe(sha256Hex(original));
-      expect(cas.getBytes(result.sha256, { verify: true })).toEqual(original);
-    } finally {
-      fs.openSync = realOpenSync;
-      syncBuiltinESMExports();
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("P43r: sync putBytes heals a same-length zeroed blob while verified read before re-put still refuses", () => {
-    const dir = makeTempDir();
-    try {
-      const cas = createCasStore(dir);
-      const realBytes = Buffer.from("B".repeat(4111), "utf8");
-      const first = cas.putBytes(realBytes);
-      expect(first.existed).toBe(false);
-
-      // Plant a same-length zeroed blob at the address.
-      writeFileSync(first.path, Buffer.alloc(realBytes.byteLength, 0));
-
-      // Read-side still refuses with CAS_HASH_MISMATCH before re-put.
-      expect(() => cas.getBytes(first.sha256, { verify: true })).toThrow(CasError);
-      try {
-        cas.getBytes(first.sha256, { verify: true });
-      } catch (error) {
-        expect(error).toBeInstanceOf(CasError);
-        expect((error as CasError).code).toBe("CAS_HASH_MISMATCH");
-      }
-
-      // Sync put of the real bytes detects the content mismatch and heals atomically.
-      const healed = cas.putBytes(realBytes);
-      expect(healed.existed).toBe(false);
-      expect(healed.sha256).toBe(first.sha256);
-      expect(healed.sizeBytes).toBe(realBytes.byteLength);
-      expect(cas.getBytes(first.sha256, { verify: true })).toEqual(realBytes);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("parent directory is fsynced after durable writes and heal renames, while first-write sync:false stays unsynced", async () => {
-    if (process.platform === "win32") return;
-
-    const dir = makeTempDir();
-    const realOpenSync = fs.openSync;
-    const realFsyncSync = fs.fsyncSync;
-    const realCloseSync = fs.closeSync;
-    const realRenameSync = fs.renameSync;
-    const realOpenAsync = fsPromises.open;
-    const realRenameAsync = fsPromises.rename;
-
-    const events: string[] = [];
-    const trackedDirFds = new Set<number>();
-    const dirFlags = constants.O_RDONLY | constants.O_DIRECTORY;
-
-    try {
-      fs.openSync = ((path, flags, mode) => {
-        const fd = realOpenSync(path, flags, mode);
-        if (typeof flags === "number" && (flags & constants.O_DIRECTORY) !== 0) {
-          trackedDirFds.add(fd);
-          events.push(`sync:openDir:${String(path)}`);
-        }
-        return fd;
-      }) as typeof fs.openSync;
-      fs.fsyncSync = ((fd) => {
-        if (trackedDirFds.has(fd)) events.push("sync:fsyncDir");
-        realFsyncSync(fd);
-      }) as typeof fs.fsyncSync;
-      fs.closeSync = ((fd) => {
-        if (trackedDirFds.delete(fd)) events.push("sync:closeDir");
-        realCloseSync(fd);
-      }) as typeof fs.closeSync;
-      fs.renameSync = ((oldPath, newPath) => {
-        events.push(`sync:rename:${String(newPath)}`);
-        realRenameSync(oldPath, newPath);
-      }) as typeof fs.renameSync;
-
-      fsPromises.open = (async (path, flags, mode) => {
-        const handle = await realOpenAsync(path, flags, mode);
-        if (typeof flags === "number" && (flags & dirFlags) === dirFlags) {
-          events.push(`async:openDir:${String(path)}`);
-          const realSync = handle.sync.bind(handle);
-          const realClose = handle.close.bind(handle);
-          handle.sync = async () => {
-            events.push("async:fsyncDir");
-            await realSync();
-          };
-          handle.close = async () => {
-            events.push("async:closeDir");
-            await realClose();
-          };
-        } else if (String(path).endsWith(".tmp")) {
-          const realDatasync = handle.datasync.bind(handle);
-          handle.datasync = async () => {
-            events.push("async:datasyncTemp");
-            await realDatasync();
-          };
-        }
-        return handle;
-      }) as typeof fsPromises.open;
-      fsPromises.rename = (async (oldPath, newPath) => {
-        events.push(`async:rename:${String(newPath)}`);
-        await realRenameAsync(oldPath, newPath);
-      }) as typeof fsPromises.rename;
-      syncBuiltinESMExports();
-
-      const cas = createCasStore(dir);
-
-      // 1. Sync first write: rename -> openDir -> fsyncDir -> closeDir.
-      const syncBytes = Buffer.from("sync-durability-blob", "utf8");
-      const first = cas.putBytes(syncBytes);
-      expect(events).toEqual([
-        `sync:rename:${first.path}`,
-        `sync:openDir:${dirname(first.path)}`,
-        "sync:fsyncDir",
-        "sync:closeDir",
-      ]);
-
-      // 2. Sync heal (same-length zeroed blob): rename -> openDir -> fsyncDir -> closeDir.
-      events.length = 0;
-      writeFileSync(first.path, Buffer.alloc(syncBytes.byteLength, 0));
-      const healedSync = cas.putBytes(syncBytes);
-      expect(healedSync.existed).toBe(false);
-      expect(events).toEqual([
-        `sync:rename:${first.path}`,
-        `sync:openDir:${dirname(first.path)}`,
-        "sync:fsyncDir",
-        "sync:closeDir",
-      ]);
-
-      // 3. Async first write with sync:false (History opt-out): skips parent-dir fsync.
-      events.length = 0;
-      const unsyncedBytes = Buffer.from("history-unsynced-first-write", "utf8");
-      const firstAsync = await cas.putBytesAsync(unsyncedBytes, { sync: false });
-      expect(firstAsync.existed).toBe(false);
-      expect(events).toEqual([`async:rename:${firstAsync.path}`]);
-
-      // 4. Async heal even with sync:false: MUST sync temp file and fsync parent dir after heal rename.
-      events.length = 0;
-      writeFileSync(firstAsync.path, Buffer.alloc(0));
-      const healedAsync = await cas.putBytesAsync(unsyncedBytes, { sync: false });
-      expect(healedAsync.existed).toBe(false);
-      expect(events).toEqual([
-        "async:datasyncTemp",
-        `async:rename:${firstAsync.path}`,
-        `async:openDir:${dirname(firstAsync.path)}`,
-        "async:fsyncDir",
-        "async:closeDir",
-      ]);
-
-      // 5. Async default (durable) first write: syncs temp file and fsyncs parent dir after rename.
-      events.length = 0;
-      const durableAsyncBytes = Buffer.from("async-durable-first-write", "utf8");
-      const durableAsync = await cas.putBytesAsync(durableAsyncBytes);
-      expect(durableAsync.existed).toBe(false);
-      expect(events).toEqual([
-        "async:datasyncTemp",
-        `async:rename:${durableAsync.path}`,
-        `async:openDir:${dirname(durableAsync.path)}`,
-        "async:fsyncDir",
-        "async:closeDir",
-      ]);
-    } finally {
-      fs.openSync = realOpenSync;
-      fs.fsyncSync = realFsyncSync;
-      fs.closeSync = realCloseSync;
-      fs.renameSync = realRenameSync;
-      fsPromises.open = realOpenAsync;
-      fsPromises.rename = realRenameAsync;
-      syncBuiltinESMExports();
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+const roots: string[] = [];
+function makeTempDir() {
+  const dir = mkdtempSync(join(tmpdir(), "pe-cas-test-"));
+  roots.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+test("immutable verified bytes deduplicate by lower-case SHA-256, with explicit invalid, absent and corrupt results", async () => {
+  const dir = makeTempDir();
+  const cas = createCasStore(dir);
+  const bytes = Buffer.from("immutable-geometry-pack-GPK1");
+  const sha256 = sha256Hex(bytes);
+  const path = join(dir, "blobs", "sha256", sha256.slice(0, 2), sha256);
+  const blob = { sha256, sizeBytes: bytes.length, path };
+  expect(cas.stat(sha256)).toBeNull();
+  expect(cas.getBytes(sha256)).toBeNull();
+  expect(cas.getJson(sha256)).toBeNull();
+  expect(await cas.putBytesAsync(bytes)).toEqual({ ...blob, existed: false });
+  expect(await cas.putBytesAsync(bytes)).toEqual({ ...blob, existed: true });
+  expect(cas.has(sha256)).toBe(true);
+  expect(cas.stat(sha256)).toEqual(blob);
+  expect(cas.getBytes(sha256)).toEqual(bytes);
+  expect(() => cas.getJson(sha256)).toThrow(expect.objectContaining({ code: "CAS_JSON_DECODE" }));
+  writeFileSync(path, "tampered");
+  expect(() => cas.getJson(sha256)).toThrow(expect.objectContaining({ code: "CAS_HASH_MISMATCH" }));
+  for (const key of ["../escape", sha256.toUpperCase(), "a".repeat(63)]) {
+    expect(() => cas.pathOf(key)).toThrow(expect.objectContaining({ code: "CAS_INVALID_SHA256" }));
+    await expect(cas.putBytesAsync(bytes, { sync: false, sha256: key })).rejects.toMatchObject({
+      code: "CAS_INVALID_SHA256",
+    });
+  }
+});
+
+test("portable JSON keeps its exact content address and round-trips through the byte publisher", async () => {
+  const cas = createCasStore(makeTempDir());
+  const a = await cas.putBytesAsync(canonicalJsonBytes({ b: 2, a: { y: 1, x: 0 } }));
+  const b = await cas.putBytesAsync(canonicalJsonBytes({ a: { x: 0, y: 1 }, b: 2 }));
+  expect(a.sha256).toBe("befc3498e8e8668d0fd6ae00b6a747da1fbcb14c78550b490625c8841dc8a459");
+  expect(b).toEqual({ ...a, existed: true });
+  const commit: PortableCasObject = {
+    kind: "work-commit",
+    schemaVersion: 1,
+    subject: "fans:project:model.rvt",
+    parentSha: null,
+    author: "human",
+    committedAt: "2026-12-08T00:00:00.000Z",
+    payload: { cfm: 1200 },
+  };
+  const putCommit = await cas.putBytesAsync(canonicalJsonBytes(commit));
+  expect(cas.getJson<PortableCasObject>(putCommit.sha256)).toEqual(commit);
+
+  const announcement: PortableCasObject = {
+    kind: "branch-announcement",
+    schemaVersion: 1,
+    lineId: "central-1",
+    branchName: "siding/alt-ahu",
+    headSha: putCommit.sha256,
+    createdAt: "2026-12-08T00:00:00.000Z",
+    author: "pea",
+  };
+  const putAnn = await cas.putBytesAsync(canonicalJsonBytes(announcement));
+  expect(cas.getJson<PortableCasObject>(putAnn.sha256)).toEqual(announcement);
+});
+
+test("competing writers snapshot shared and sliced inputs before publication and repair", async () => {
+  const dir = makeTempDir();
+  const cas = createCasStore(dir);
+  const original = Buffer.alloc(4111, 0x42);
+  const sha256 = sha256Hex(original);
+  const path = cas.pathOf(sha256);
+  for (const fault of [
+    null,
+    Buffer.alloc(0),
+    original.subarray(0, 1024),
+    Buffer.alloc(original.length),
+    Buffer.alloc(original.length, 0x41),
+  ]) {
+    if (fault) {
+      writeFileSync(path, fault);
+      expect(() => cas.getBytes(sha256)).toThrow(
+        expect.objectContaining({ code: "CAS_HASH_MISMATCH" }),
+      );
+    }
+    const writes = Array.from({ length: 8 }, (_, i) => {
+      const mutable = new Uint8Array(new SharedArrayBuffer(original.length + 3), 3);
+      mutable.set(original);
+      const put = createCasStore(dir).putBytesAsync(mutable, i % 2 ? { sync: false, sha256 } : {});
+      mutable.fill(0x61);
+      return put;
+    });
+    const results = await Promise.all(writes);
+    expect(results.some((result) => !result.existed)).toBe(true);
+    for (const result of results)
+      expect(result).toMatchObject({ sha256, path, sizeBytes: original.length });
+    expect(cas.getBytes(sha256)).toEqual(original);
+    expect(readdirSync(dirname(path))).toEqual([sha256]);
+  }
+});
+
+test("failed publication preserves the obstruction, cleans its temp and retries after a shard disappears", async () => {
+  const cas = createCasStore(makeTempDir());
+  const bytes = Buffer.from("restore");
+  const path = cas.pathOf(sha256Hex(bytes));
+  mkdirSync(path, { recursive: true });
+  await expect(cas.putBytesAsync(bytes)).rejects.toMatchObject({ code: "CAS_IO_ERROR" });
+  expect(existsSync(path)).toBe(true);
+  expect(readdirSync(dirname(path))).toEqual([sha256Hex(bytes)]);
+  rmSync(dirname(path), { recursive: true });
+  expect((await cas.putBytesAsync(bytes)).existed).toBe(false);
+  expect(readFileSync(path)).toEqual(bytes);
+});
+
+// Node's own file trace observes the real open, fdatasync, rename and directory fsync in order.
+test.skipIf(process.platform === "win32")(
+  "durable writes, promotions and repairs flush file and parent, first disposable writes do neither",
+  () => {
+    const root = makeTempDir();
+    const trace = join(root, "events.json");
+    const moduleUrl = new URL("./index.ts", import.meta.url).href;
+    execFileSync(process.execPath, [
+      "--trace-event-categories=node.fs.async",
+      "--trace-event-file-pattern=" + trace,
+      "--input-type=module",
+      "--eval",
+      `
+      import { writeFileSync } from "node:fs";
+      import { createCasStore } from ${JSON.stringify(moduleUrl)};
+      const cas = createCasStore(process.argv[1]);
+      const bytes = Buffer.from("cache");
+      const first = await cas.putBytesAsync(bytes, { sync: false });
+      writeFileSync(first.path, "");
+      await cas.putBytesAsync(bytes, { sync: false });
+      const options = { sync: true };
+      const writing = cas.putBytesAsync(Buffer.from("authority"), options);
+      options.sync = false;
+      await writing;
+      const promoted = Buffer.from("promoted");
+      await cas.putBytesAsync(promoted, { sync: false });
+      await cas.putBytesAsync(promoted);
+    `,
+      root,
+    ]);
+    const events: { name: string; ph: string; args: { path?: string; new_path?: string } }[] =
+      JSON.parse(readFileSync(trace, "utf8")).traceEvents;
+    const cas = createCasStore(root);
+    const cache = cas.pathOf(sha256Hex("cache"));
+    const authority = cas.pathOf(sha256Hex("authority"));
+    const promoted = cas.pathOf(sha256Hex("promoted"));
+    const sequence = events
+      .filter((event) => event.ph === "b")
+      .flatMap(({ name, args }) => {
+        if (name === "rename") return [args.new_path];
+        if (name === "open" && args.path?.startsWith(root) && !args.path.endsWith(".tmp"))
+          return [args.path];
+        return name === "fdatasync" || name === "fsync" ? [name] : [];
+      });
+    expect(sequence).toEqual([
+      cache,
+      "fdatasync",
+      cache,
+      dirname(cache),
+      "fsync",
+      "fdatasync",
+      authority,
+      dirname(authority),
+      "fsync",
+      promoted,
+      promoted,
+      "fdatasync",
+      dirname(promoted),
+      "fsync",
+    ]);
+  },
+);

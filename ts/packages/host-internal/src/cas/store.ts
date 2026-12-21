@@ -1,385 +1,188 @@
 import { randomUUID } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-  writeSync,
-} from "node:fs";
-import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { constants, existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { Context, Effect, Layer, Schema } from "effect";
-import { canonicalJsonBytes, isSha256Hex, sha256Hex, type PortableCasObject } from "./canonical.ts";
+import { sha256Hex } from "@pe/host-contracts/node/kinds";
+import { Schema } from "effect";
 
 export class CasError extends Schema.TaggedError<CasError>()("CasError", {
   operation: Schema.String,
-  sha256: Schema.NullOr(Schema.String),
+  sha256: Schema.String,
   code: Schema.String,
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-export interface CasPutResult {
-  readonly sha256: string;
-  readonly sizeBytes: number;
-  readonly path: string;
-  readonly existed: boolean;
-}
-
-export interface CasReadOptions {
-  /** Recompute SHA-256 on read and fail with `CAS_HASH_MISMATCH` on corruption. Default `true`. */
-  readonly verify?: boolean;
-}
-
-export interface CasPutOptions {
-  /**
-   * Fsync the temp file before rename and the parent directory after rename. Default `true`
-   * (authority blobs); `false` skips syncing on first writes to match `cache.db`
-   * `synchronous=NORMAL`, while heals of corrupt blobs always sync.
-   */
-  readonly sync?: boolean;
-  /** The digest the caller already holds for these exact bytes (computed or verified); skips hashing. */
-  readonly sha256?: string;
-}
-
-export interface CasBlobStat {
-  readonly sha256: string;
-  readonly sizeBytes: number;
-  readonly path: string;
-}
-
-/**
- * Transport-agnostic local content-addressed blob store (`blobs/sha256/<aa>/<sha>`).
- * Atomic temp-file-then-rename publication, idempotent deduplication, and SHA-256 verification.
- */
-export interface CasStore {
-  readonly rootDir: string;
-  readonly pathOf: (sha256: string) => string;
-  readonly has: (sha256: string) => boolean;
-  readonly stat: (sha256: string) => CasBlobStat | null;
-  readonly putBytes: (bytes: Uint8Array) => CasPutResult;
-  readonly putBytesAsync: (bytes: Uint8Array, options?: CasPutOptions) => Promise<CasPutResult>;
-  readonly putJson: (value: unknown) => CasPutResult;
-  readonly putPortable: <T extends PortableCasObject>(object: T) => CasPutResult;
-  readonly getBytes: (sha256: string, options?: CasReadOptions) => Buffer | null;
-  readonly getJson: <T = unknown>(sha256: string, options?: CasReadOptions) => T | null;
-}
-
-const isMissing = (error: unknown): boolean =>
+export const isSha256Hex = (value: string): boolean =>
+  typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const isMissing = (error: unknown) =>
   typeof error === "object" &&
   error !== null &&
   "code" in error &&
-  ((error as { code?: unknown }).code === "ENOENT" ||
-    (error as { code?: unknown }).code === "ENOTDIR");
+  (error.code === "ENOENT" || error.code === "ENOTDIR");
 
-const assertSha256 = (operation: string, sha256: string): void => {
-  if (!isSha256Hex(sha256)) {
-    throw new CasError({
-      operation,
-      sha256,
-      code: "CAS_INVALID_SHA256",
-      message: `Invalid SHA-256 blob key "${sha256}".`,
-    });
-  }
-};
+function ioError(operation: string, sha256: string, cause: unknown) {
+  return new CasError({
+    operation,
+    sha256,
+    code: "CAS_IO_ERROR",
+    message: `Failed to ${operation} CAS blob ${sha256}.`,
+    cause,
+  });
+}
 
-type ExistingBlobState = "missing" | "intact" | "corrupt";
+// Only the disposable pool receives a digest already verified by HeavyReadCache or staging.
+export type CasPutOptions = { sync?: boolean; sha256?: never } | { sync: false; sha256: string };
 
-const fsyncParentDirSync = (dir: string): void => {
-  if (process.platform === "win32") return;
-  const dirFd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY);
+async function inspect(path: string, sha256: string, size: number, durable: boolean) {
   try {
-    fsyncSync(dirFd);
-  } finally {
-    closeSync(dirFd);
+    const info = await stat(path);
+    if (!info.isFile() || info.size !== size) return "corrupt";
+    await using file = await open(path, durable && process.platform === "win32" ? "r+" : "r");
+    if (sha256Hex(await file.readFile()) !== sha256) return "corrupt";
+    // A previous or competing put may have skipped syncing. Verify and flush the same handle.
+    if (durable) {
+      await file.datasync();
+      await syncParent(dirname(path));
+    }
+    return "intact";
+  } catch (error) {
+    if (isMissing(error)) return "missing";
+    throw ioError("verify", sha256, error);
   }
-};
+}
 
-const fsyncParentDirAsync = async (dir: string): Promise<void> => {
+async function syncParent(dir: string) {
   if (process.platform === "win32") return;
-  const dirHandle = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY);
-  try {
-    await dirHandle.sync();
-  } finally {
-    await dirHandle.close();
-  }
-};
+  await using parent = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY);
+  await parent.sync();
+}
 
-/** Create a local SHA-256 content-addressed store rooted at `<rootDir>/blobs/sha256/<aa>/<sha>`. */
-export function createCasStore(rootDir: string): CasStore {
-  const blobsRoot = join(rootDir, "blobs", "sha256");
-  const createdDirs = new Set<string>();
+export type CasStore = ReturnType<typeof createCasStore>;
 
-  const pathOf = (sha256: string): string => {
-    assertSha256("pathOf", sha256);
-    return join(blobsRoot, sha256.slice(0, 2), sha256);
+/** One immutable byte pool under <root>/blobs/sha256/<aa>/<sha>. */
+export function createCasStore(rootDir: string, role: "retained" | "disposable" = "retained") {
+  const local = (path: string) => {
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
+      throw Error(`Unexpected link in blob storage at ${path}`);
+    return path;
   };
-
-  const statBlob = (sha256: string): CasBlobStat | null => {
-    const path = pathOf(sha256);
-    try {
-      const info = statSync(path);
-      if (!info.isFile()) return null;
-      return { sha256, sizeBytes: info.size, path };
-    } catch (error) {
-      if (isMissing(error)) return null;
+  const shardsRoot = () => {
+    // A retained root can name relocated storage. The cache owns its root and must
+    // recheck it after resets so disposal cannot follow a link into retained bytes.
+    if (role === "disposable") local(rootDir);
+    const blobs = local(join(rootDir, "blobs"));
+    return local(join(blobs, "sha256"));
+  };
+  const pathOf = (sha256: string) => {
+    if (!isSha256Hex(sha256))
       throw new CasError({
-        operation: "stat",
+        operation: "pathOf",
         sha256,
-        code: "CAS_IO_ERROR",
-        message: `Failed to stat CAS blob ${sha256}.`,
-        cause: error,
+        code: "CAS_INVALID_SHA256",
+        message: `Invalid SHA-256 blob key "${sha256}".`,
       });
-    }
-  };
-
-  const has = (sha256: string): boolean => {
-    if (!isSha256Hex(sha256)) return false;
-    return existsSync(join(blobsRoot, sha256.slice(0, 2), sha256));
-  };
-
-  const inspectBlobSync = (
-    target: string,
-    sha256: string,
-    expectedBytes: number,
-  ): ExistingBlobState => {
-    try {
-      const info = statSync(target);
-      if (!info.isFile() || info.size !== expectedBytes) return "corrupt";
-      return sha256Hex(readFileSync(target)) === sha256 ? "intact" : "corrupt";
-    } catch (error) {
-      if (isMissing(error)) return "missing";
-      throw new CasError({
-        operation: "stat",
-        sha256,
-        code: "CAS_IO_ERROR",
-        message: `Failed to verify existing CAS blob ${sha256}.`,
-        cause: error,
-      });
-    }
-  };
-
-  const inspectBlobAsync = async (
-    target: string,
-    sha256: string,
-    expectedBytes: number,
-  ): Promise<ExistingBlobState> => {
-    try {
-      const info = await stat(target);
-      if (!info.isFile() || info.size !== expectedBytes) return "corrupt";
-      return sha256Hex(await readFile(target)) === sha256 ? "intact" : "corrupt";
-    } catch (error) {
-      if (isMissing(error)) return "missing";
-      throw new CasError({
-        operation: "stat",
-        sha256,
-        code: "CAS_IO_ERROR",
-        message: `Failed to verify existing CAS blob ${sha256}.`,
-        cause: error,
-      });
-    }
-  };
-
-  const putBytes = (bytes: Uint8Array): CasPutResult => {
-    // Copy caller bytes before hashing so mutations (including SharedArrayBuffer) cannot
-    // publish bytes whose content disagrees with the computed address.
-    const snapshot = new Uint8Array(bytes);
-    const sha256 = sha256Hex(snapshot);
-    const target = pathOf(sha256);
-    if (inspectBlobSync(target, sha256, snapshot.byteLength) === "intact") {
-      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
-    }
-
-    const dir = dirname(target);
-    const tempPath = join(dir, `.${sha256}.${randomUUID()}.tmp`);
-    try {
-      mkdirSync(dir, { recursive: true });
-      const fd = openSync(tempPath, "wx", 0o644);
-      try {
-        let offset = 0;
-        while (offset < snapshot.byteLength) {
-          offset += writeSync(fd, snapshot, offset, snapshot.byteLength - offset);
-        }
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
-      }
-      try {
-        renameSync(tempPath, target);
-      } catch (error) {
-        if (inspectBlobSync(target, sha256, snapshot.byteLength) === "intact") {
-          return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
-        }
-        throw error;
-      }
-      fsyncParentDirSync(dir);
-      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: false };
-    } catch (error) {
-      if (error instanceof CasError) throw error;
-      throw new CasError({
-        operation: "putBytes",
-        sha256,
-        code: "CAS_IO_ERROR",
-        message: `Failed to write CAS blob ${sha256}.`,
-        cause: error,
-      });
-    } finally {
-      try {
-        unlinkSync(tempPath);
-      } catch {
-        // Temp file already renamed or never created.
-      }
-    }
+    const shard = local(join(shardsRoot(), sha256.slice(0, 2)));
+    return local(join(shard, sha256));
   };
 
   const putBytesAsync = async (
     bytes: Uint8Array,
-    options?: CasPutOptions,
-  ): Promise<CasPutResult> => {
-    // Copy caller bytes synchronously before hashing or yielding so post-call mutations
-    // cannot publish mismatched bytes over a concurrent repair.
+    { sync = true, sha256: verified }: CasPutOptions = {},
+  ) => {
+    // Capture both bytes and policy before yielding, including views backed by shared memory.
     const snapshot = new Uint8Array(bytes);
-    const sha256 = options?.sha256 ?? sha256Hex(snapshot);
-    const target = pathOf(sha256);
-    const existing = await inspectBlobAsync(target, sha256, snapshot.byteLength);
-    if (existing === "intact") {
-      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
-    }
+    const sha256 = verified ?? sha256Hex(snapshot);
+    const path = pathOf(sha256);
+    const blob = { sha256, path, sizeBytes: snapshot.byteLength };
+    const dir = dirname(path);
+    const existing = await inspect(path, sha256, blob.sizeBytes, sync);
+    if (existing === "intact") return { ...blob, existed: true };
 
-    const durable = existing === "corrupt" || options?.sync !== false;
-    const dir = dirname(target);
-    const tempPath = join(dir, `.${sha256}.${randomUUID()}.tmp`);
+    // Healing always forces the file and its parent, even for disposable bytes.
+    const durable = sync || existing === "corrupt";
+    const temporary = join(dir, `.${sha256}.${randomUUID()}.tmp`);
+    let ownsTemp = false;
     try {
-      if (!createdDirs.has(dir)) {
-        await mkdir(dir, { recursive: true });
-        createdDirs.add(dir);
-      }
-      if (!durable) {
-        await writeFile(tempPath, snapshot, { flag: "wx", mode: 0o644 });
-      } else {
-        const handle = await open(tempPath, "wx", 0o644);
-        try {
-          await handle.writeFile(snapshot);
-          await handle.datasync();
-        } finally {
-          await handle.close();
-        }
+      await mkdir(dir, { recursive: true });
+      {
+        await using handle = await open(temporary, "wx", 0o644);
+        ownsTemp = true;
+        await handle.writeFile(snapshot);
+        if (durable) await handle.datasync();
       }
       try {
-        await rename(tempPath, target);
+        await rename(temporary, path);
+        ownsTemp = false;
       } catch (error) {
-        if ((await inspectBlobAsync(target, sha256, snapshot.byteLength)) === "intact") {
-          return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
-        }
-        throw error;
+        // Accept a competing writer only after verifying its bytes and requested durability.
+        if ((await inspect(path, sha256, blob.sizeBytes, durable)) !== "intact") throw error;
+        return { ...blob, existed: true };
       }
-      if (durable) {
-        await fsyncParentDirAsync(dir);
-      }
-      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: false };
+      if (durable) await syncParent(dir);
+      return { ...blob, existed: false };
     } catch (error) {
       if (error instanceof CasError) throw error;
-      throw new CasError({
-        operation: "putBytesAsync",
-        sha256,
-        code: "CAS_IO_ERROR",
-        message: `Failed to write CAS blob ${sha256}.`,
-        cause: error,
-      });
+      throw ioError("write", sha256, error);
     } finally {
-      await unlink(tempPath).catch(() => {});
+      if (ownsTemp) await unlink(temporary).catch(() => {});
     }
   };
 
-  const putJson = (value: unknown): CasPutResult => putBytes(canonicalJsonBytes(value));
-
-  const putPortable = <T extends PortableCasObject>(object: T): CasPutResult => putJson(object);
-
-  const getBytes = (sha256: string, options?: CasReadOptions): Buffer | null => {
-    const target = pathOf(sha256);
-    let data: Buffer;
+  const statBlob = (sha256: string) => {
+    const path = pathOf(sha256);
     try {
-      data = readFileSync(target);
+      const info = statSync(path, { throwIfNoEntry: false });
+      return info?.isFile() ? { sha256, sizeBytes: info.size, path } : null;
     } catch (error) {
       if (isMissing(error)) return null;
-      throw new CasError({
-        operation: "getBytes",
-        sha256,
-        code: "CAS_IO_ERROR",
-        message: `Failed to read CAS blob ${sha256}.`,
-        cause: error,
-      });
+      throw ioError("stat", sha256, error);
     }
+  };
 
-    if (options?.verify !== false) {
-      const actual = sha256Hex(data);
-      if (actual !== sha256) {
-        throw new CasError({
-          operation: "getBytes:verify",
-          sha256,
-          code: "CAS_HASH_MISMATCH",
-          message: `CAS blob ${sha256} failed integrity check (actual ${actual}).`,
-        });
-      }
+  const getBytes = (sha256: string) => {
+    const path = pathOf(sha256);
+    let data: Buffer;
+    try {
+      data = readFileSync(path);
+    } catch (error) {
+      if (isMissing(error)) return null;
+      throw ioError("read", sha256, error);
     }
+    const actual = sha256Hex(data);
+    if (actual !== sha256)
+      throw new CasError({
+        operation: "getBytes:verify",
+        sha256,
+        code: "CAS_HASH_MISMATCH",
+        message: `CAS blob ${sha256} failed integrity check (actual ${actual}).`,
+      });
     return data;
   };
 
-  const getJson = <T = unknown>(sha256: string, options?: CasReadOptions): T | null => {
-    const data = getBytes(sha256, options);
-    if (data === null) return null;
+  function getJson<T = unknown>(sha256: string): T | null {
+    const data = getBytes(sha256);
+    if (!data) return null;
     try {
       return JSON.parse(data.toString("utf8")) as T;
-    } catch (error) {
+    } catch (cause) {
       throw new CasError({
         operation: "getJson",
         sha256,
         code: "CAS_JSON_DECODE",
         message: `CAS blob ${sha256} is not valid JSON.`,
-        cause: error,
+        cause,
       });
     }
-  };
+  }
 
   return {
-    rootDir,
+    shardsRoot,
     pathOf,
-    has,
     stat: statBlob,
-    putBytes,
+    has: (sha256: string) => isSha256Hex(sha256) && existsSync(pathOf(sha256)),
     putBytesAsync,
-    putJson,
-    putPortable,
     getBytes,
     getJson,
   };
 }
-
-/** Effect service tag for the immutable SHA-256 CAS store. */
-export class CasStoreService extends Context.Service<CasStoreService, CasStore>()(
-  "pe/CasStoreService",
-) {
-  static readonly layer = (rootDir: string) =>
-    Layer.sync(CasStoreService, () => createCasStore(rootDir));
-}
-
-export const casEffect = <A>(operation: string, fn: () => A): Effect.Effect<A, CasError> =>
-  Effect.try({
-    try: fn,
-    catch: (error) =>
-      error instanceof CasError
-        ? error
-        : new CasError({
-            operation,
-            sha256: null,
-            code: "CAS_ERROR",
-            message: error instanceof Error ? error.message : String(error),
-            cause: error,
-          }),
-  });
