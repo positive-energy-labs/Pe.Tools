@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  ArrowDownLeft,
   ArrowRightLeft,
   RefreshCw,
   ArrowUpRight,
@@ -109,8 +108,6 @@ const glyphs = {
   "work-edit": [Pencil, "Work edited"],
   "work-restore": [RotateCcw, "Work restored"],
   "run-start": [ArrowUpRight, "Run started"],
-  "run-held": [Pause, "Run held"],
-  "run-resumed": [ArrowDownLeft, "Run resumed"],
   "run-succeeded": [Check, "Run succeeded"],
   "run-failed": [X, "Run failed"],
   "run-cancelled": [Minus, "Run cancelled"],

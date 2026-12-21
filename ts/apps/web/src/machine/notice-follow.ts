@@ -40,7 +40,6 @@ function cardOf(row: RegisterRow): MachineNotice {
     title: `${row.what} · ${row.verb}`,
     body: row.says ?? "",
     ...(row.url ? { href: row.url } : {}),
-    // A held act draws as a plain card: the person confirms a held send from its Activity row.
     ...(act?.kind === "automatic-updates" ? { act } : {}),
   };
 }

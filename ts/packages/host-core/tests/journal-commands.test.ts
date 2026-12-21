@@ -18,7 +18,6 @@ import {
   WorkWrite,
   type Command,
   type ConfirmationToken,
-  type HeldActionKind,
   type StepRunner,
 } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
@@ -56,7 +55,6 @@ interface Prepared {
   readonly tokens: ReadonlyArray<ConfirmationToken>;
 }
 interface Options {
-  readonly held?: HeldActionKind;
   /** Bind mints tokens for the staged family cells at the read revision. */
   readonly retire?: boolean;
   /** Retire only the families the op's result names. */
@@ -127,9 +125,6 @@ const makeCommand = (key: string, options: Options = {}) => {
             consumes: [],
             footprint: [],
             target: { kind: "document", key: DOC, fence },
-            ...(options.held && {
-              held: { kind: options.held, message: "This act is the person's to release." },
-            }),
           };
         }),
       run: (prepared, step) =>
@@ -245,30 +240,7 @@ const settleWire = Effect.gen(function* () {
 
 describe("ActionJournal.execute on in-process hosts", () => {
   effectTest(
-    "1. Held synchronize and discard acts are refused 409 before any row, run, or Revit call",
-    () =>
-      Effect.gen(function* () {
-        const host = yield* bootHost("host-a");
-        const before = yield* journalRows(host);
-        for (const kind of ["synchronize", "discard"] as const) {
-          const { command, calls } = makeCommand(`held.${kind}`, { held: kind });
-          const answer = yield* refused(
-            execute(host, command, { rids: [`held-${kind}`] }, { id: `held-${kind}` }),
-          );
-          expect(answer).toMatchObject({ problem: "action.held", status: 409 });
-          expect(answer.message).toContain(kind);
-          expect(answer.message).toContain("the person's to release");
-          expect(calls).toEqual({ bind: 1, run: 0, recover: 0 });
-          expect(host.controls.revit.executionCount(SESSION, `held-${kind}`)).toBe(0);
-        }
-        expect(yield* journalRows(host)).toEqual(before);
-        expect(host.sent).toEqual([]);
-        expect(host.reads).toEqual([]);
-      }),
-  );
-
-  effectTest(
-    "2. Admission guards: a stopped run and a discarded journal are refused with no row",
+    "1. Admission guards: a stopped run and a discarded journal are refused with no row",
     () =>
       Effect.gen(function* () {
         const host = yield* bootHost("host-a");

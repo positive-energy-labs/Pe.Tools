@@ -84,7 +84,6 @@ export function PodActionsPanel({
         const parsed = scheduleCaptureResultSchema.safeParse(outcome.result);
         if (parsed.success) setCapturedSchedule(parsed.data);
       } else if (outcome.kind === "failed") setActionError(outcome.error);
-      else if (outcome.kind === "held") setActionError(outcome.notice);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
     }

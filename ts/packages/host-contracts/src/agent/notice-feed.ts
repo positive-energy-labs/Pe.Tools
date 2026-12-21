@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { receiptTargetSchema } from "./action-receipts.ts";
 import { callerSchema } from "./caller.ts";
-import { retainedBasisSchema } from "./receipt-evidence.ts";
 
 /** In the order the eye takes them; waits and working lead and never fold. */
 export const NOTICE_GROUPS = ["waits", "working", "interrupted", "failed", "unread"] as const;
@@ -16,7 +15,7 @@ export const noticeRowSchema = z.strictObject({
   group: noticeGroupSchema,
   /** Monotonic per key: a card re-raises only when the revision moves. */
   revision: z.int().min(0),
-  /** The one word that says what the row is: asks, held, running, failed, done, machine… */
+  /** The one word that says what the row is: asks, running, failed, done, machine… */
   verb: z.string().min(1),
   what: z.string(),
   where: z.string(),
@@ -38,7 +37,6 @@ export const registerRowSchema = noticeRowSchema.extend({
   threadId: z.string().min(1).nullable(),
   delivery: z.enum(["ask", "terminal", "quiet"]),
   author: callerSchema.nullable(),
-  basis: retainedBasisSchema.nullable(),
   target: receiptTargetSchema.nullable(),
 });
 export type RegisterRow = z.infer<typeof registerRowSchema>;

@@ -1,9 +1,8 @@
 import { z } from "zod";
-import { basisSchema, callerSchema } from "./caller.ts";
+import { callerSchema } from "./caller.ts";
 import { claimSchema, commandRefusalSchema, consumedSchema, workPathSchema } from "./command.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import {
-  retainedBasisSchema,
   retainedConsumedSchema,
   retainedFootprintSchema,
   retainedOriginalTargetSchema,
@@ -194,8 +193,6 @@ const actionAttempt = z.object({
   claims: z.array(claimSchema).default([]),
   refusal: commandRefusalSchema.optional(),
   cancellationRequested: z.boolean().optional(),
-  /** Why the crossing was admitted; null for a host leaf that crosses into no Revit document. */
-  basis: basisSchema.nullable(),
   target: executionTargetSchema,
   input: z.record(z.string(), z.unknown()),
   steps: z.array(actionStepSchema),
@@ -251,7 +248,8 @@ export const retainedAttempt = actionAttempt.extend({
   effects: retainedFootprintSchema.default([]),
   consumes: z.array(retainedConsumedSchema).default([]),
   refusal: retainedRefusalSchema.optional(),
-  basis: retainedBasisSchema.nullable(),
+  /** Retained rows written before basis removal carry `basis: null`; new rows omit it. */
+  basis: z.null().optional(),
   target: retainedOriginalTargetSchema,
 });
 const actionReceiptDefinition = receiptStates(
@@ -312,7 +310,7 @@ const changed = {
   deleted: z.number().int().nonnegative(),
 };
 /** What one native call did to the document. Filled by the scope and the change monitor, never by
- * an op. Omitted from what Pea reads when "none". `restoreFailed`, `unauthorized` and `unknown`
+ * an op. Omitted from what Pea reads when "none". `restoreFailed` and `unknown`
  * raise one notice at the terminal write. The C# twin is `Touched` in Pe.Shared.HostContracts
  * `Bridge/Touched.cs`; both assert `tests/fixtures/receipt-response.fixture.json`. */
 export const touchedSchema = z.discriminatedUnion("kind", [
@@ -333,7 +331,6 @@ export const touchedSchema = z.discriminatedUnion("kind", [
       .min(1),
   }),
   z.strictObject({ kind: z.literal("wrote"), ...changed }),
-  z.strictObject({ kind: z.literal("unauthorized"), ...changed }),
   z.strictObject({
     kind: z.literal("unknown"),
     reason: z.enum([
@@ -346,6 +343,30 @@ export const touchedSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type Touched = z.infer<typeof touchedSchema>;
+const legacyUnauthorizedTouchedSchema = z.strictObject({
+  kind: z.literal("unauthorized"),
+  ...changed,
+});
+/**
+ * Normalizes persisted steps carrying the retired exact `touched.unauthorized` payload into
+ * `touched.wrote`, preserving transaction names and all counts on read without weakening live wire
+ * `touchedSchema`. Malformed inputs stay untouched so strict validation still rejects them.
+ */
+export function normalizePersistedReceipt<T>(raw: T): T {
+  if (typeof raw !== "object" || raw === null || !("steps" in raw) || !Array.isArray(raw.steps))
+    return raw;
+  let normalized = false;
+  const steps = raw.steps.map((step: unknown) => {
+    if (typeof step !== "object" || step === null || !("touched" in step)) return step;
+    const legacy = legacyUnauthorizedTouchedSchema.safeParse(
+      (step as { readonly touched: unknown }).touched,
+    );
+    if (!legacy.success) return step;
+    normalized = true;
+    return { ...step, touched: { ...legacy.data, kind: "wrote" as const } };
+  });
+  return normalized ? ({ ...raw, steps } as T) : raw;
+}
 /** The least every evidence record states (C# `IObserved`). A null or absent revision is no
  * source-revision proof: the observed basis is unavailable, never 0 or "current". The domain's own
  * members (Space's sources and manifest) ride beside these two and are kept. */
@@ -379,7 +400,6 @@ export function invocationOutcome(row: ActionReceipt | ActionStatus): Invocation
     row.state === "failed" &&
     row.notDispatched &&
     row.refusal?.kind !== "invalid" &&
-    row.refusal?.kind !== "held" &&
     row.refusal?.kind !== "claimed"
       ? { recovery: "retry" as const }
       : {}),

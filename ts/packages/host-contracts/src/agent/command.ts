@@ -3,7 +3,6 @@ import { blobRefSchema } from "./blob-ref.ts";
 import type { PeRouteId } from "./command-catalog.ts";
 import { packageDiagnosticSchema } from "./contribution.ts";
 import { documentActTargetSchema, documentMarkSchema } from "./document-key.ts";
-import { heldSchema } from "./guards.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import type { ActionReadingKey } from "./reading.ts";
 import type { GraphJsonValue } from "./route-graph.ts";
@@ -122,8 +121,6 @@ export const commandRefusalSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("run"), code: z.string(), message: z.string() }),
   z.strictObject({ kind: z.literal("trust"), code: z.string(), message: z.string() }),
   z.strictObject({ kind: z.literal("domain"), code: z.string(), message: z.string() }),
-  // A guarded act (ADR 0038): not done, waiting on the person. Never a person's refusal.
-  heldSchema,
 ]);
 type ActionNeed = import("./capability.ts").CapabilityNeeds;
 

@@ -40,6 +40,7 @@ import type {
 } from "@pe/host-contracts/agent";
 import {
   documentChangeSpanSchema,
+  normalizePersistedReceipt,
   sameOpenFence,
   SPACE_PROPOSALS_ROUTE,
 } from "@pe/host-contracts/agent";
@@ -143,7 +144,6 @@ interface Draft {
   readonly target: ExecutionTarget;
   readonly input: Record<string, unknown>;
   readonly startedAt: string;
-  readonly basis: null;
   readonly effects: Footprint;
   readonly consumes: ReadonlyArray<Consumed>;
   readonly claims: ReadonlyArray<Claim>;
@@ -160,7 +160,8 @@ interface Draft {
   status?: number;
   notDispatched?: true;
 }
-const asReceipt = (r: Draft): ActionReceipt => r as unknown as ActionReceipt;
+const asReceipt = (r: Draft): ActionReceipt =>
+  normalizePersistedReceipt(r) as unknown as ActionReceipt;
 const asFactReceipt = ({ claims: _, boundRetirement: __, ...r }: Draft): ActionReceipt =>
   r as unknown as ActionReceipt;
 const rawAdmissionHash = (a: {
@@ -253,7 +254,7 @@ const hasWriteStep = (draft: Draft): boolean =>
       s.state === "succeeded" &&
       (s.transport !== "bridge" ||
         !s.touched ||
-        ["wrote", "unauthorized", "unknown", "restoreFailed"].includes(s.touched.kind)),
+        ["wrote", "unknown", "restoreFailed"].includes(s.touched.kind)),
   );
 
 /** The `op_attempt.state` a receipt step projects to (the CHECKs and triggers hold the rest). */
@@ -1690,13 +1691,6 @@ export const makeJournal = () =>
               db.read((tx) => queryVisibleReceipts(tx, query, caller)).pipe(Effect.orDie),
           })
           .pipe(Effect.provideService(RequestIdentity, by));
-        // Two-guard held acts (ADR 0038 / ADR 0052): refused before any row, run or Revit call.
-        if (bound.held)
-          return yield* new Refused({
-            problem: "action.held",
-            message: `${bound.held.kind} is held for the person: ${bound.held.message}`,
-            status: 409,
-          });
 
         const at = yield* Clock.currentTimeMillis;
         const agent = agentOf(caller);
@@ -1720,7 +1714,6 @@ export const makeJournal = () =>
               ? (input as Record<string, unknown>)
               : { value: input },
           startedAt: iso(at),
-          basis: null,
           effects: bound.footprint,
           consumes: bound.consumes,
           claims,

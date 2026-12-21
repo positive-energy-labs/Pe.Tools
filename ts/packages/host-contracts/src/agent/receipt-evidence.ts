@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { basisSchema } from "./caller.ts";
 import { commandRefusalSchema, consumedSchema } from "./command.ts";
 import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 import { workKeySchema } from "./route-state.ts";
@@ -52,7 +51,6 @@ const handle = z.strictObject({
   key: retainedWorkKeySchema,
   revision: z.number().int().nonnegative(),
 });
-export const retainedBasisSchema = basisSchema;
 const [work, member, file, mark, process, ...otherConsumed] = consumedSchema.options;
 export const retainedConsumedSchema = z.discriminatedUnion("kind", [
   work.extend({ probe: work.shape.probe.extend({ handle }) }),

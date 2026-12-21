@@ -10,7 +10,7 @@ export const humanViaSchema = z.enum(["local", "tailnet", "lan", "ssh", "cli"]);
 
 /**
  * Who is crossing. The host mints it from the transport and `x-pe-context`; it is never parsed
- * from a request body or a page header. The receipt's `caller`, `basis`, `destination` and `id`
+ * from a request body or a page header. The receipt's `caller`, `destination` and `id`
  * together are the caller context ADR 0017 names (principal, thread, head revision, exact
  * destination, request id).
  */
@@ -95,39 +95,9 @@ export const sameCaller = (a: Caller | null | undefined, b: Caller | null | unde
       ? a.via === b.via && a.login === b.login && a.device === b.device
       : canonicalRouteInput(a) === canonicalRouteInput(b));
 
-/** Why a crossing was admitted; stored on the receipt and rechecked at every step begin (D4). */
-export const basisSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("human") }),
-  /** Document scope is rechecked at step begin; release must survive its own close. */
-  z.strictObject({
-    kind: z.literal("acquisition"),
-    id: z.string(),
-    scope: z.discriminatedUnion("kind", [
-      z.strictObject({ kind: z.literal("document"), lifetime: documentActTargetSchema }),
-      z.strictObject({ kind: z.literal("process"), session: z.string() }),
-      z.strictObject({ kind: z.literal("release") }),
-    ]),
-  }),
-  z.strictObject({
-    kind: z.literal("grant"),
-    thread: z.string(),
-    headRevision: z.number().int(),
-    device: z.string().optional(),
-    lifetime: documentActTargetSchema,
-  }),
-  /** The harness access switch was Full (ADR 0021): Pea writes any open document. */
-  z.strictObject({
-    kind: z.literal("full-access"),
-    thread: z.string(),
-    lifetime: documentActTargetSchema,
-  }),
-  z.strictObject({ kind: z.literal("empty-user-session"), session: z.string() }),
-]);
-
 export const refusalCodes = [
   "run.none",
   "run.closed",
-  "consent.stopped",
   "context.missing",
   "device.unpaired",
   "device.revoked",
