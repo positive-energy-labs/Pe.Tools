@@ -160,7 +160,8 @@ interface Draft {
   status?: number;
   notDispatched?: true;
 }
-const asReceipt = (r: Draft): ActionReceipt => r as unknown as ActionReceipt;
+const asReceipt = (r: Draft): ActionReceipt =>
+  normalizePersistedReceipt(r) as unknown as ActionReceipt;
 const asFactReceipt = ({ claims: _, boundRetirement: __, ...r }: Draft): ActionReceipt =>
   r as unknown as ActionReceipt;
 const rawAdmissionHash = (a: {
@@ -336,7 +337,7 @@ const blockPending = (draft: Draft, error: string) => {
 /* ── Sync row access (inside one AuthorityDb transaction) ─────────────────────────────────── */
 
 const parseDraft = (json: string): Draft => {
-  const draft = normalizePersistedReceipt(JSON.parse(json) as Draft);
+  const draft = JSON.parse(json) as Draft;
   // Historical receipts can still carry retirement metadata from before token authority.
   if (draft.boundRetirement?.mode !== "tokens") delete draft.boundRetirement;
   return draft;
