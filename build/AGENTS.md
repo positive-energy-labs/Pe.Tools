@@ -2,8 +2,8 @@
 
 The SDK owns release orchestration, bundle creation, MSI validation and receipts.
 The manifest names one command per app in `tools/stage_payload.py` and the final
-`release.signMsi` callback. This proof needs a matching SDK. The beta.250 pin
-cannot run the callback and must fail before staging.
+`release.signMsi` callback. The pinned beta.251 CLI supports that callback.
+The beta.250 CLI could not invoke it, so payload commands refused to stage.
 
 - `Program.cs` signs product executables, checks Node separately, and rechecks
   the staged apps and both add-in families against the bundle before MSI signing.

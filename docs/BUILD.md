@@ -299,9 +299,10 @@ HR applies only to checkout HR sessions. A cold restart discards unsaved edits b
 
 ### SDK release and product payloads
 
-This branch is a local integration proof. The pinned beta.250 CLI cannot call
-`release.signMsi`. Payload commands refuse that CLI before staging. Keep the
-candidate workflow disabled until the matching SDK is reviewed and adopted.
+SDK fixture and component checks verified development signing, unsigned builds
+and signing refusals in isolation. The full Pe.Tools candidate MSI, production
+signatures and timestamps, the installer receipt matching the final MSI, and
+installed workflows each need separate evidence.
 
 The Windows candidate workflow restores the pinned tools, installs the TypeScript
 workspace once and runs the following command on Blacksmith without publishing.
