@@ -94,7 +94,7 @@ export function createUpdateRunner(
             windowsHide: true,
             stdio: ["ignore", "pipe", "pipe"],
           },
-          (cause) => fail(new UpdateLaunchFailure("Tools lost a pipe to the updater.", { cause })),
+          (cause) => fail(new Error("Tools lost a pipe to the updater.", { cause })),
         );
       } catch (cause) {
         reject(new UpdateLaunchFailure("Tools could not start its installed updater.", { cause }));
@@ -153,8 +153,6 @@ export function createUpdateRunner(
     });
 }
 
-const updateVerb = createUpdateRunner();
-
 const automaticOffKind = stateKind({
   schema: z.string(),
   place: () => "Automatic update pause",
@@ -172,7 +170,9 @@ export const makeInstalledUpdateReader = (
     file: updateAdmissionKind.in(config.stateTree()),
     automaticOff: automaticOffKind.in(config.stateTree()),
     fact,
-    run: updateVerb,
+    run: createUpdateRunner(() => peRevitLauncher(config)),
+    sessionFilesRoot:
+      config.revitState.kind === "isolated" ? config.revitState.sessionFilesRoot : undefined,
     installed: config.lane === "installed",
     pid: config.processId,
     boundPort,

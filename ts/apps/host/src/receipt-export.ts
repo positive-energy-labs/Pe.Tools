@@ -1403,7 +1403,7 @@ export function recordUpdateFact(
       const timings = fact.kind === "settled" ? await updateDurations(fact, readTimings) : {};
       const standby =
         fact.kind === "settled" && exporter.client && exporter.stamps.host?.lane === "installed"
-          ? await readUpdateStandby(fact.receipt?.legs.at(-1)?.observedAtUtc, fact.elapsedMs)
+          ? await readUpdateStandby(fact.finishedAtUtc, fact.elapsedMs)
           : {};
       const body: ReceiptFact = {
         kind: "usage",
