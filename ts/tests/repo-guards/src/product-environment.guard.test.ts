@@ -63,12 +63,6 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Locates SDK-owned Revit session receipts for desktop discovery.",
     },
   ],
-  "ts/apps/host/src/foreign-addins.ts": [
-    {
-      line: 'user: join(env.APPDATA ?? "", "Autodesk", "Revit", "Addins"),',
-      reason: "Reads Autodesk's per-user Revit Addins folder to count stale add-in manifests.",
-    },
-  ],
   "ts/packages/mcps/src/shared/read-image.ts": [
     {
       line: "? path.join(os.homedir(), requested.slice(2))",

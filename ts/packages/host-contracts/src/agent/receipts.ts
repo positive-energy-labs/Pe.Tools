@@ -166,12 +166,6 @@ const receiptCountersSchema = z.strictObject({
   failedLeg: receiptLabelSchema.optional(),
   exitCode: z.number().int().optional(),
   producer: receiptComponentSchema.optional(),
-  /** Pe.Tools add-in manifests Revit can load that are not this install's own. */
-  foreignAddinCount: count.optional(),
-  foreignAddinYears: z
-    .array(z.string().regex(/^\d{4}$/))
-    .max(16)
-    .optional(),
 });
 export const safeMcpMetadataSchema = z.strictObject({
   sessionId: uuid.optional(),
