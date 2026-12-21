@@ -29,17 +29,74 @@ import {
   TRIAL_ELEMENT,
 } from "./space-snapshot-fixtures.ts";
 
-const reason = "The rollback group did not close cleanly.";
-const touched = touchedSchema.parse({
-  kind: "wrote",
-  transactions: ["incident level"],
-  added: 1,
-  modified: 0,
-  deleted: 0,
-});
+const rollbackError = "The rollback group did not close cleanly.";
+const stepFailure = "Recipe interrupted after the level commit.";
+// Separate fixture IDs from the earlier confirmation. The Windows proof checks the
+// native survivor by both keys. Here the host must retain that pairing through reopen.
+const survivor = {
+  elementId: 900002,
+  uniqueId: "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-000dbba2",
+  kind: "still-present",
+  detail: "A created element survived rollback.",
+};
+const survivorResidue = [
+  { elementId: 0, uniqueId: null, kind: "rollback-failed", detail: rollbackError },
+  { elementId: 0, uniqueId: null, kind: "modifiable", detail: "A transaction remained open." },
+  {
+    elementId: 0,
+    uniqueId: null,
+    kind: "document-dirty-after-rollback",
+    detail: "The document dirty state changed.",
+  },
+  survivor,
+];
+const cases = [
+  {
+    kind: "restoration-uncertain",
+    transaction: "incident level",
+    created: { elementId: TRIAL_ELEMENT, uniqueId: TRIAL_DUCT },
+    reason: rollbackError,
+    residue: [
+      { elementId: 0, uniqueId: null, kind: "restoration-uncertain", detail: rollbackError },
+    ],
+  },
+  {
+    kind: "still-present",
+    transaction: "PeSandbox::survivor level",
+    created: survivor,
+    reason: [...survivorResidue.map((r) => r.detail), stepFailure].join(" "),
+    residue: survivorResidue,
+  },
+];
 const target = { kind: "document", key: DOC, fence: FENCE };
 
-test("a rollback incident and a failed duct rehearsal survive host reopen with their original evidence", async () => {
+test.each(cases)(
+  "$kind incident and failed duct rehearsal retain original evidence across host reopen",
+  proveIncident,
+  60_000,
+);
+
+async function proveIncident({
+  kind,
+  transaction,
+  created,
+  reason,
+  residue,
+}: (typeof cases)[number]) {
+  const touched = touchedSchema.parse({
+    kind: "wrote",
+    transactions: [transaction],
+    added: 1,
+    modified: 0,
+    deleted: 0,
+  });
+  const evidence = {
+    state: "incident",
+    reason,
+    createdElementIds: [created.elementId],
+    createdUniqueIds: [created.uniqueId],
+    restoration: { opened: true, rollbackSucceeded: false, confirmed: false, residue },
+  };
   const stateRoot = mkdtempSync(join(tmpdir(), "pe-incident-"));
   const human = mintContext({ kind: "human", via: "local" });
   const ducts = structuredClone(snapshot);
@@ -84,18 +141,14 @@ test("a rollback incident and a failed duct rehearsal survive host reopen with t
           staged
             ? {
                 ...prior,
-                state: "incident",
-                reason,
+                ...evidence,
                 systems: [],
                 region: staged.receipt,
                 restoration: {
                   ...prior.restoration,
-                  rollbackSucceeded: false,
-                  confirmed: false,
-                  checksPerformed: [],
-                  residue: [
-                    { elementId: 0, uniqueId: null, kind: "restoration-uncertain", detail: reason },
-                  ],
+                  ...evidence.restoration,
+                  checksPerformed:
+                    kind === "still-present" ? prior.restoration.checksPerformed : [],
                 },
               }
             : prior,
@@ -130,22 +183,19 @@ test("a rollback incident and a failed duct rehearsal survive host reopen with t
     const first = confirmed.json.result.data.run;
     const through = () => settle(Context.get(host.context, SpaceObservations).committedThrough);
     const before = await through();
-    staged = stage(host.stateDir, { ...trialRegion(), scene: scenePsc1 });
+    staged = stage(host.stateDir, { ...trialRegion(created), scene: scenePsc1 });
     const incident = await call("rehearsal.run", request);
     expect(incident.status, incident.text).toBe(200);
-    expect(incident.json).toMatchObject({
-      state: "incident",
-      reason,
-      region: null,
-      restoration: { rollbackSucceeded: false, confirmed: false },
-    });
+    const returned = nativeResponseSchema(NATIVE_REHEARSAL).parse(incident.json);
+    expect(returned).toMatchObject({ ...evidence, alternative, region: null });
     expect(existsSync(staged.folder)).toBe(false);
-    const run = incident.json.run;
+    const run = returned.run;
     expect(run).not.toEqual(first);
     const fresh = await fork("First attempt");
-    staged = stage(host.stateDir, trialRegion());
+    staged = stage(host.stateDir, trialRegion(created));
     const only = await call("rehearsal.run", { ...request, alternative: fresh });
     expect(only.status, only.text).toBe(200);
+    expect(only.json).toMatchObject({ ...evidence, alternative: fresh, region: null });
     expect(existsSync(staged.folder)).toBe(false);
 
     // Drive the real duct product's Work preparation, preview and journal settlement.
@@ -200,8 +250,18 @@ test("a rollback incident and a failed duct rehearsal survive host reopen with t
     });
     expect(host.wire.keys()).toContain("ducts.heal.preview");
 
+    staged = undefined;
+    const { dbPath } = host;
     await host.close();
+    const disk = peDbGet<{ value: string }>(
+      { dbPath },
+      "SELECT value FROM kv WHERE ns='rehearsal_run' AND key=?",
+      run,
+    );
     host = await boot();
+    expect(host.dbPath).toBe(dbPath);
+    expect(disk).toBeDefined();
+    expect(JSON.parse(disk!.value)).toMatchObject({ ...evidence, run, alternative, region: null });
     expect(await through()).toBe(before);
     expect((await host.get("/pe/space/scenes/" + sha(scenePsc1) + "/artifact", human)).status).toBe(
       404,
@@ -209,19 +269,30 @@ test("a rollback incident and a failed duct rehearsal survive host reopen with t
     const store = Context.get(host.context, RehearsalOutcomes);
     const row = Option.getOrThrow(await settle(store.get(run)));
     expect(row).toMatchObject({
+      ...evidence,
       run,
-      state: "incident",
+      alternative,
       claimed: "incident",
-      reason,
       observationId: null,
+      region: null,
     });
     expect(await settle(store.ofRevision(fresh))).toMatchObject({
-      standing: { run: only.json.run, state: "incident" },
+      standing: { ...evidence, run: only.json.run },
       rehearsal: null,
     });
     const revision = await settle(store.ofRevision(alternative));
     expect(revision.runs[0]).toEqual(row);
-    expect(revision.rehearsal?.run).toBe(first);
+    expect(revision.rehearsal).toMatchObject({ run: first, state: "confirmed" });
+    expect(revision.standing?.run).toBe(first);
+    if (kind === "still-present") {
+      const reopened = revision.runs[0]!;
+      const retained = reopened.restoration.residue.find((r) => r.kind === "still-present");
+      expect(retained).toEqual(survivor);
+      expect(reopened.createdElementIds).toEqual([retained!.elementId]);
+      expect(reopened.createdUniqueIds).toEqual([retained!.uniqueId]);
+      expect(reopened.reason).toContain(stepFailure);
+      expect(reopened.reason).toContain(rollbackError);
+    }
     const compare = await call("decision.compare", {
       document: DOC,
       left: { kind: "alternative", alternativeId: alternative.id, revision: 0 },
@@ -257,6 +328,7 @@ test("a rollback incident and a failed duct rehearsal survive host reopen with t
         }),
       }),
     );
+    expect(host.wire.rehearsals).toHaveLength(0);
     const count = host.wire.count();
     const build = await host.http(
       "/pe/do",
@@ -268,7 +340,8 @@ test("a rollback incident and a failed duct rehearsal survive host reopen with t
       },
       human,
     );
-    expect(build.text).toContain("rehearsal.not-confirmed");
+    expect(build.status, build.text).toBe(200);
+    expect(build.json).toMatchObject({ kind: "refused", code: "rehearsal.not-confirmed" });
     expect(host.wire.count()).toBe(count);
     const stored = peDbGet<{ receipt_json: string }>(
       host,
@@ -298,4 +371,4 @@ test("a rollback incident and a failed duct rehearsal survive host reopen with t
     retireContext(human);
     rmSync(stateRoot, { recursive: true, force: true });
   }
-}, 60000);
+}
