@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -254,12 +254,15 @@ effectTest(
         }),
       );
 
-      // 2. Session 2 (different installB): must NEVER export installA's agent feedback.
+      // 2. Session 2 (different installB, dev lane): await a completed real drain past installA's
+      // agent-feedback row using a sentinel installB row whose UUID sorts after any random UUID.
+      // Because `readKvPage` orders `asc(kv.key)`, delivering the sentinel proves the drain
+      // scanned installA's row before `close()` and skipped it strictly via install isolation.
       failCollector = false;
+      const sentinelFeedbackB = "ffffffff-ffff-4fff-8fff-ffffffffffff";
       const beforeInstallB = collector.received.length;
       yield* withFileDb(dbPath, (db, run) =>
         Effect.promise(async () => {
-          // Use dev lane on installB so installA's update.pending is untouched while agent-feedback is scanned.
           const exp = createReceiptExport(
             db,
             { host: makeStamp(installB, "host", "dev"), web: null },
@@ -268,14 +271,58 @@ effectTest(
             run,
           );
           try {
+            await run(
+              db.tx("seed.sentinel-install-b", (tx) =>
+                tx
+                  .insert(peDbSchema.kv)
+                  .values({
+                    ns: "agent-feedback",
+                    key: sentinelFeedbackB,
+                    value: JSON.stringify({
+                      surface: "pea",
+                      expected: "install B control",
+                      observed: "sentinel",
+                      refs: [],
+                      feedbackId: sentinelFeedbackB,
+                      at: new Date().toISOString(),
+                      commit: "b".repeat(40),
+                      version: "0.7.43",
+                      installId: installB,
+                      callerKind: "pea",
+                      threadId: null,
+                      turnId: null,
+                      harnessProvider: null,
+                      harnessModel: null,
+                    }),
+                  })
+                  .run(),
+              ),
+            );
             exp.wakeUpdateDelivery();
-            await exp.close();
+            await expect
+              .poll(() =>
+                collector.received.slice(beforeInstallB).some((e) => e.uuid === sentinelFeedbackB),
+              )
+              .toBe(true);
+            await expect
+              .poll(async () =>
+                (await run(db.read((tx) => tx.select().from(peDbSchema.kv).all()))).some(
+                  (r) => r.ns === "agent-feedback.delivered" && r.key === sentinelFeedbackB,
+                ),
+              )
+              .toBe(true);
           } finally {
             await exp.close();
           }
+          const kvAfterB = await run(db.read((tx) => tx.select().from(peDbSchema.kv).all()));
+          expect(
+            kvAfterB.some((r) => r.ns === "agent-feedback.delivered" && r.key === agentFeedbackId),
+          ).toBe(false);
         }),
       );
-      expect(collector.received.length).toBe(beforeInstallB);
+      expect(collector.received.slice(beforeInstallB).map((e) => e.uuid)).toEqual([
+        sentinelFeedbackB,
+      ]);
 
       // 3. Session 3 (installA reopen): collector now answers 200 -> replays BOTH with exact original UUIDs.
       const beforeReplay = collector.received.length;
@@ -291,15 +338,18 @@ effectTest(
           try {
             exp.wakeUpdateDelivery();
             await expect.poll(() => collector.received.slice(beforeReplay).length).toBe(2);
+            await expect
+              .poll(async () => {
+                const rows = await run(db.read((tx) => tx.select().from(peDbSchema.kv).all()));
+                return (
+                  rows.filter((r) => r.ns === "update.pending").length === 0 &&
+                  rows.some((r) => r.ns === "agent-feedback.delivered" && r.key === agentFeedbackId)
+                );
+              })
+              .toBe(true);
           } finally {
             await exp.close();
           }
-          // Pending update cleared and agent-feedback marked delivered in file-backed SQLite.
-          const kvRows = await run(db.read((tx) => tx.select().from(peDbSchema.kv).all()));
-          expect(kvRows.filter((r) => r.ns === "update.pending")).toHaveLength(0);
-          expect(
-            kvRows.some((r) => r.ns === "agent-feedback.delivered" && r.key === agentFeedbackId),
-          ).toBe(true);
         }),
       );
 
@@ -335,7 +385,10 @@ effectTest(
       expect(JSON.stringify(agentEvent)).not.toContain(rawThread);
       expect(JSON.stringify(agentEvent)).not.toContain(rawTurn);
 
-      // 4. Session 4 (reopen after delivery): zero duplicate deliveries.
+      // 4. Session 4 (reopen after delivery): await a completed real drain past both queues via a
+      // fresh installA sentinel feedback row (key > agentFeedbackId, drained after update.pending)
+      // BEFORE `close()` to prove zero duplicate replay of updateRequestId or agentFeedbackId.
+      const sentinelDedupA = "ffffffff-ffff-4fff-8fff-fffffffffffe";
       const beforeFinal = collector.received.length;
       yield* withFileDb(dbPath, (db, run) =>
         Effect.promise(async () => {
@@ -347,13 +400,139 @@ effectTest(
             run,
           );
           try {
+            await run(
+              db.tx("seed.sentinel-dedup-a", (tx) =>
+                tx
+                  .insert(peDbSchema.kv)
+                  .values({
+                    ns: "agent-feedback",
+                    key: sentinelDedupA,
+                    value: JSON.stringify({
+                      surface: "pea",
+                      expected: "dedup control",
+                      observed: "sentinel",
+                      refs: [],
+                      feedbackId: sentinelDedupA,
+                      at: new Date().toISOString(),
+                      commit: "b".repeat(40),
+                      version: "0.7.43",
+                      installId: installA,
+                      callerKind: "pea",
+                      threadId: null,
+                      turnId: null,
+                      harnessProvider: null,
+                      harnessModel: null,
+                    }),
+                  })
+                  .run(),
+              ),
+            );
             exp.wakeUpdateDelivery();
+            await expect
+              .poll(() =>
+                collector.received.slice(beforeFinal).some((e) => e.uuid === sentinelDedupA),
+              )
+              .toBe(true);
+            await expect
+              .poll(async () =>
+                (await run(db.read((tx) => tx.select().from(peDbSchema.kv).all()))).some(
+                  (r) => r.ns === "agent-feedback.delivered" && r.key === sentinelDedupA,
+                ),
+              )
+              .toBe(true);
           } finally {
             await exp.close();
           }
         }),
       );
-      expect(collector.received.length).toBe(beforeFinal);
+      expect(collector.received.slice(beforeFinal).map((e) => e.uuid)).toEqual([sentinelDedupA]);
+
+      // 5. Installed update.pending install isolation + orphan cleanup: seed an installA pending
+      // update on a fresh file-backed DB, then drain on an installed-lane installB exporter with
+      // an installB positive-control update sorting strictly after installA's key.
+      const isoDbPath = join(root, "pe-update-iso.db");
+      const foreignUpdateId = "00000000-0000-4000-8000-000000000001";
+      const controlUpdateB = "ffffffff-ffff-4fff-8fff-fffffffffffd";
+      failCollector = true;
+      yield* withFileDb(isoDbPath, (db, run) =>
+        Effect.promise(async () => {
+          const expA = createReceiptExport(
+            db,
+            { host: makeStamp(installA), web: null },
+            0,
+            posthog(),
+            run,
+          );
+          try {
+            recordUpdateFact(expA, {
+              kind: "settled",
+              requestId: foreignUpdateId,
+              state: "failed",
+              version: "0.7.44",
+              fromVersion: "0.7.43",
+              elapsedMs: 5_000,
+              automatic: true,
+              receipt: null,
+              detail: "foreign install detail",
+              failedLeg: "install",
+              exitCode: 1603,
+            });
+            await expect
+              .poll(() => collector.received.some((e) => e.uuid === foreignUpdateId))
+              .toBe(true);
+          } finally {
+            await expA.close();
+          }
+        }),
+      );
+
+      failCollector = false;
+      const beforeUpdateIso = collector.received.length;
+      yield* withFileDb(isoDbPath, (db, run) =>
+        Effect.promise(async () => {
+          const expB = createReceiptExport(
+            db,
+            { host: makeStamp(installB), web: null },
+            0,
+            posthog(),
+            run,
+          );
+          try {
+            recordUpdateFact(expB, {
+              kind: "settled",
+              requestId: controlUpdateB,
+              state: "failed",
+              version: "0.7.44",
+              fromVersion: "0.7.43",
+              elapsedMs: 4_000,
+              automatic: false,
+              receipt: null,
+              detail: "install B control",
+              failedLeg: "reopen",
+              exitCode: 1,
+            });
+            // Wait until BOTH controlUpdateB is delivered AND update.pending is empty before close().
+            await expect
+              .poll(() =>
+                collector.received.slice(beforeUpdateIso).some((e) => e.uuid === controlUpdateB),
+              )
+              .toBe(true);
+            await expect
+              .poll(
+                async () =>
+                  (await run(db.read((tx) => tx.select().from(peDbSchema.kv).all()))).filter(
+                    (r) => r.ns === "update.pending",
+                  ).length,
+              )
+              .toBe(0);
+          } finally {
+            await expB.close();
+          }
+        }),
+      );
+      expect(collector.received.slice(beforeUpdateIso).map((e) => e.uuid)).toEqual([
+        controlUpdateB,
+      ]);
     }),
 );
 
@@ -564,32 +743,40 @@ effectTest(
         }),
       );
 
-      // Offline ReceiptExport.layer flushes private activity (including titles) on shutdown and skips unchanged rewrites.
+      // Offline ReceiptExport.layer: startup syncs existing private activity, post-startup activity
+      // is NOT yet in the file before shutdown, and closing the scope flushes it (no direct write
+      // masking the layer's shutdown flush).
       const actRoot = join(root, "offline-home");
       const actDbPath = join(actRoot, "pe.db");
       const actFile = activityExportPath(actRoot);
-      const privateTitle = "Offline Confidential Hospital MEP — Floor 4";
-      const peDb = openPeDb(actDbPath);
-      const history = new ActivityHistory(peDb);
+      const startupTitle = "Offline Confidential Hospital MEP — Startup";
+      const shutdownTitle = "Offline Confidential Hospital MEP — Post-Startup";
       const baseAt = 1_800_000_000_000;
       const sid = randomUUID();
-      history.line(
-        JSON.stringify({
-          source: "tray",
-          session: sid,
-          sequence: 1,
-          at: baseAt,
-          event: {
-            kind: "foreground",
-            app: "Revit",
-            pid: 77,
-            processStartMs: baseAt - 1000,
-            title: privateTitle,
-            lastInputMs: baseAt,
-          },
-        }),
-      );
-      peDb.close();
+      const writeSample = (seq: number, at: number, title: string) => {
+        const handle = openPeDb(actDbPath);
+        try {
+          new ActivityHistory(handle).line(
+            JSON.stringify({
+              source: "tray",
+              session: sid,
+              sequence: seq,
+              at,
+              event: {
+                kind: "foreground",
+                app: "Revit",
+                pid: 77,
+                processStartMs: baseAt - 1000,
+                title,
+                lastInputMs: at,
+              },
+            }),
+          );
+        } finally {
+          handle.close();
+        }
+      };
+      writeSample(1, baseAt, startupTitle);
 
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -615,17 +802,30 @@ effectTest(
             ),
           );
           const ctx = yield* Layer.build(layer);
+          // 1. Cold catch-up on startup writes startupTitle without any direct writeActivityExport call.
+          yield* Effect.promise(async () => {
+            await expect.poll(() => existsSync(actFile)).toBe(true);
+            expect(readFileSync(actFile, "utf8")).toContain(startupTitle);
+          });
+          // 2. Write a brand-new row AFTER startup; it is absent from actFile before scope close.
+          writeSample(2, baseAt + 5_000, shutdownTitle);
+          expect(readFileSync(actFile, "utf8")).not.toContain(shutdownTitle);
+
+          // 3. Separately verify unchanged-write skip on an isolated file (unlinked file stays absent
+          // when previous text matches; rewrites once new content differs).
+          const skipFile = join(actRoot, "skip-probe.log.txt");
           const db = Context.get(ctx, AuthorityDb);
-          const firstText = yield* writeActivityExport(db, actFile);
-          const firstMtime = statSync(actFile).mtimeMs;
-          // Unchanged content with previous signature skips disk write.
-          const sameText = yield* writeActivityExport(db, actFile, firstText);
-          expect(sameText).toBe(firstText);
-          expect(statSync(actFile).mtimeMs).toBe(firstMtime);
+          const firstText = yield* writeActivityExport(db, skipFile);
+          expect(existsSync(skipFile)).toBe(true);
+          unlinkSync(skipFile);
+          expect(yield* writeActivityExport(db, skipFile, firstText)).toBe(firstText);
+          expect(existsSync(skipFile)).toBe(false);
         }),
       ).pipe(Effect.ensuring(Effect.sync(() => closeSharedPeDb(actDbPath))));
 
-      expect(existsSync(actFile)).toBe(true);
-      expect(readFileSync(actFile, "utf8")).toContain(privateTitle);
+      // Scope close ran the layer's shutdown flush, persisting shutdownTitle atomically.
+      const exportedOnShutdown = readFileSync(actFile, "utf8");
+      expect(exportedOnShutdown).toContain(startupTitle);
+      expect(exportedOnShutdown).toContain(shutdownTitle);
     }),
 );

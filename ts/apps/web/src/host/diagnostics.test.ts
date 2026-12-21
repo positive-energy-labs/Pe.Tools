@@ -115,6 +115,17 @@ test("local messages never cross the wire, recent keeps 8 non-navigation faults,
 
   expect(collector.received[0]?.facts).toHaveLength(64);
   expect(collector.received[0]?.dropped).toBe(3);
+  expect(collector.received[0]?.facts.at(-1)?.body).toEqual({
+    kind: "diagnostic",
+    code: "navigation",
+    navigation: {
+      source: "link",
+      destination: "fans",
+      history: "push",
+      place: null,
+      refusal: null,
+    },
+  });
   expect(collector.received[1]?.facts).toHaveLength(1);
   expect(collector.received[1]?.facts[0]?.body).toEqual({
     kind: "diagnostic",
