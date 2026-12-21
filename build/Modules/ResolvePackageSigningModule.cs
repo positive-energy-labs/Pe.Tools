@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection.PortableExecutable;
-using System.Security.Cryptography;
+using System.Security.Cryptography.Pkcs;
+using OpenMcdf;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -82,40 +83,65 @@ public sealed class ResolvePackageSigningModule : Module<PackageSigningResult> {
     }
 }
 
-public sealed record PackageSigningResult(
-    string? Thumbprint,
-    string? SignToolPath,
-    IReadOnlyCollection<(string Name, string? Value)> BuildProperties,
-    bool IsUnsigned
-) {
-    private const string DevelopmentSigningSubject = "CN=Pe.Revit.Sdk Dev Code Signing";
+public sealed class PackageSigningResult {
+    private const string DevelopmentSigningSubject = "Pe.Revit.Sdk Dev Code Signing";
+    private const string MsiSignature = "\u0005DigitalSignature";
+    private readonly string? _thumbprint;
+    private readonly string? _pfx;
+    private readonly string? _signTool;
+    private readonly bool _development;
 
-    public static PackageSigningResult Development(string thumbprint, string signToolPath) => new(
-        thumbprint,
-        signToolPath,
-        [
-            ("PeCodeSignThumbprint", thumbprint),
-            ("PeSignToolPath", signToolPath),
-            ("PeSignTimestamp", "false")
-        ],
-        false
-    );
+    public IReadOnlyCollection<(string Name, string? Value)> BuildProperties { get; }
 
-    public static PackageSigningResult Unsigned() => new(null, ResolveSignToolPath(), [], true);
+    private PackageSigningResult(string? thumbprint, string? pfx, string? signTool, bool development) {
+        _thumbprint = thumbprint;
+        _pfx = pfx;
+        _signTool = signTool;
+        _development = development;
+        // Never import a second identity from the machine. Local dev signing is explicit too.
+        BuildProperties = [
+            ("PeDevSignDisabled", "true"),
+            ("PeCodeSignThumbprint", pfx is null ? thumbprint : null),
+            ("PeCodeSignPfx", pfx),
+            ("PeSignToolPath", signTool),
+            ("PeSignTimestamp", development ? "false" : "true")
+        ];
+    }
+
+    public static PackageSigningResult Development(string thumbprint, string signToolPath) =>
+        new(thumbprint, null, signToolPath, true);
+
+    public static PackageSigningResult Unsigned() => new(null, null, ResolveSignToolPath(), false);
 
     public static PackageSigningResult Configured(string? thumbprint, string? pfx) {
-        var properties = new List<(string Name, string? Value)>();
-        var signToolPath = ResolveSignToolPath();
-        AddEnvironmentProperty(properties, "PeCodeSignThumbprint", thumbprint);
-        AddEnvironmentProperty(properties, "PeCodeSignPfx", pfx);
-        AddEnvironmentProperty(properties, "PeSignToolPath", signToolPath);
-        AddEnvironmentProperty(properties, "PeSignTimestamp", Environment.GetEnvironmentVariable("PeSignTimestamp"));
-        return new PackageSigningResult(
-            thumbprint,
-            signToolPath,
-            properties,
-            false
-        );
+        var timestamp = Environment.GetEnvironmentVariable("PeSignTimestamp");
+        if (!string.IsNullOrEmpty(timestamp) && !string.Equals(timestamp, "true", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Distribution signing requires RFC3161 timestamping. PeSignTimestamp=false is development-only.");
+
+        if (!string.IsNullOrWhiteSpace(thumbprint)) {
+            using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
+            store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+            using var identity = store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, false).SingleOrDefault()
+                ?? throw new InvalidOperationException($"Signing certificate '{thumbprint}' was not found in CurrentUser/My.");
+            RejectDevelopmentCertificate(identity);
+            return new(identity.Thumbprint, null, ResolveSignToolPath(), false);
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(pfx);
+        var path = Path.GetFullPath(pfx);
+        using var certificate = X509CertificateLoader.LoadPkcs12FromFile(path, PfxPassword(), X509KeyStorageFlags.EphemeralKeySet);
+        RejectDevelopmentCertificate(certificate);
+        return new(certificate.Thumbprint, path, ResolveSignToolPath(), false);
+    }
+
+    private static string PfxPassword() =>
+        Environment.GetEnvironmentVariable("PE_CODESIGN_PFX_PASSWORD") is { Length: > 0 } password
+            ? password
+            : throw new InvalidOperationException("PE_CODESIGN_PFX_PASSWORD is required with PeCodeSignPfx.");
+
+    private static void RejectDevelopmentCertificate(X509Certificate2 certificate) {
+        if (certificate.Subject.Contains(DevelopmentSigningSubject, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Distribution payloads cannot use the SDK development certificate.");
     }
 
     private static string? ResolveSignToolPath() {
@@ -149,153 +175,92 @@ public sealed record PackageSigningResult(
     }
 
     public void VerifyPublishedAddin(string publishDirectory) {
-        var appDirectory = Path.Combine(publishDirectory, "Pe.App");
-        var requireTimestamp = !IsUnsigned && RequiresTimestamp();
-        foreach (var name in new[] { "Pe.App.dll", "Pe.Revit.Loader.dll", "Pe.Revit.Bridge.dll" }) {
-            var path = Path.Combine(appDirectory, name);
-            if (!File.Exists(path))
-                throw new FileNotFoundException($"Published Revit add-in file is missing: '{path}'.", path);
-
-            if (IsUnsigned)
-                VerifyUnsignedFile(path);
-            else
-                VerifySignedFile(path, requireTimestamp);
-        }
+        foreach (var name in new[] { "Pe.App.dll", "Pe.Revit.Loader.dll", "Pe.Revit.Bridge.dll" })
+            VerifyProductFile(Path.Combine(publishDirectory, "Pe.App", name));
     }
 
     public void SignAndVerifyFile(string path) {
-        if (!File.Exists(path))
-            throw new FileNotFoundException("Package signing input was not found.", path);
-        if (IsUnsigned) {
-            VerifyUnsignedFile(path);
-            return;
+        if (_thumbprint is not null) {
+            var args = new List<string> { "sign", "/fd", "SHA256" };
+            if (_pfx is null)
+                args.AddRange(["/sha1", _thumbprint]);
+            else
+                args.AddRange(["/f", _pfx, "/p", PfxPassword()]);
+            if (!_development)
+                args.AddRange(["/tr", Environment.GetEnvironmentVariable("PeSignTimestampUrl") ?? "http://timestamp.digicert.com", "/td", "SHA256"]);
+            RunSignTool(path, args);
         }
-        if (string.IsNullOrWhiteSpace(SignToolPath) || !File.Exists(SignToolPath))
-            throw new InvalidOperationException($"PeSignToolPath must identify signtool.exe: '{SignToolPath}'.");
-
-        var properties = BuildProperties.ToDictionary(row => row.Name, row => row.Value, StringComparer.OrdinalIgnoreCase);
-        properties.TryGetValue("PeCodeSignPfx", out var pfx);
-        var startInfo = new ProcessStartInfo(SignToolPath) {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        startInfo.ArgumentList.Add("sign");
-        if (!string.IsNullOrWhiteSpace(Thumbprint)) {
-            startInfo.ArgumentList.Add("/sha1");
-            startInfo.ArgumentList.Add(Thumbprint);
-        } else if (!string.IsNullOrWhiteSpace(pfx)) {
-            startInfo.ArgumentList.Add("/f");
-            startInfo.ArgumentList.Add(pfx);
-            var password = Environment.GetEnvironmentVariable("PE_CODESIGN_PFX_PASSWORD");
-            if (string.IsNullOrWhiteSpace(password))
-                throw new InvalidOperationException("PE_CODESIGN_PFX_PASSWORD is required with PeCodeSignPfx.");
-            startInfo.ArgumentList.Add("/p");
-            startInfo.ArgumentList.Add(password);
-        } else {
-            throw new InvalidOperationException("No package signing identity was resolved.");
-        }
-        startInfo.ArgumentList.Add("/fd");
-        startInfo.ArgumentList.Add("SHA256");
-        var timestamp = RequiresTimestamp();
-        if (timestamp) {
-            startInfo.ArgumentList.Add("/tr");
-            startInfo.ArgumentList.Add(Environment.GetEnvironmentVariable("PeSignTimestampUrl") ?? "http://timestamp.digicert.com");
-            startInfo.ArgumentList.Add("/td");
-            startInfo.ArgumentList.Add("SHA256");
-        }
-        startInfo.ArgumentList.Add(path);
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException($"Failed to start signtool for '{path}'.");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException($"Authenticode signing failed for '{path}' ({process.ExitCode}): {error.Trim()} {output.Trim()}");
-        VerifySignedFile(path, timestamp);
+        VerifyProductFile(path);
     }
 
-    public void VerifyVendorFile(string path) => VerifySignedFile(path, requireTimestamp: true, productCertificate: false);
-
-    private static void VerifyUnsignedFile(string path) {
-        if (!string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(Path.GetExtension(path), ".dll", StringComparison.OrdinalIgnoreCase))
+    private void VerifyProductFile(string path) {
+        if (_thumbprint is not null) {
+            VerifySignedFile(path, _thumbprint);
             return;
+        }
+
+        if (IsInstaller(path)) {
+            using var msi = RootStorage.OpenRead(path);
+            if (msi.ContainsEntry(MsiSignature) || msi.ContainsEntry("\u0005MsiDigitalSignatureEx"))
+                throw new InvalidOperationException($"Unsigned distribution contains a signed MSI: '{path}'.");
+            return;
+        }
 
         using var stream = File.OpenRead(path);
         using var pe = new PEReader(stream);
-        if (pe.PEHeaders.PEHeader?.CertificateTableDirectory.Size > 0)
+        var header = pe.PEHeaders.PEHeader ?? throw new InvalidDataException($"Missing PE header: '{path}'.");
+        if (header.CertificateTableDirectory.Size != 0 || header.CertificateTableDirectory.RelativeVirtualAddress != 0)
             throw new InvalidOperationException($"Unsigned distribution payload contains an Authenticode certificate table: '{path}'.");
     }
 
-    private bool RequiresTimestamp() {
-        var configured = BuildProperties.FirstOrDefault(row =>
-            string.Equals(row.Name, "PeSignTimestamp", StringComparison.OrdinalIgnoreCase)).Value;
-        if (!string.IsNullOrWhiteSpace(configured))
-            return !string.Equals(configured, "false", StringComparison.OrdinalIgnoreCase);
-        return !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PeCodeSignThumbprint"))
-               || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PeCodeSignPfx"));
+    public void VerifyVendorFile(string path) => VerifySignedFile(path, null);
+
+    private void VerifySignedFile(string path, string? expectedThumbprint) {
+        var localDev = _development && expectedThumbprint is not null;
+        var args = new List<string> { "verify", "/pa", "/all", "/q" };
+        if (!localDev) args.Add("/tw");
+        RunSignTool(path, args);
+
+        using var certificate = ReadSigner(path);
+        if (!localDev) RejectDevelopmentCertificate(certificate);
+        if (expectedThumbprint is not null && !string.Equals(certificate.Thumbprint, expectedThumbprint, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Packaged file '{path}' was signed by '{certificate.Thumbprint}', expected '{expectedThumbprint}'.");
     }
 
-    private void VerifySignedFile(string path, bool requireTimestamp = false, bool productCertificate = true) {
-        if (string.IsNullOrWhiteSpace(SignToolPath) || !File.Exists(SignToolPath))
-            throw new InvalidOperationException(
-                $"PeSignToolPath must identify signtool.exe before packaged signatures can be verified: '{SignToolPath}'."
-            );
+    private static bool IsInstaller(string path) => Path.GetExtension(path).Equals(".msi", StringComparison.OrdinalIgnoreCase);
 
-        var startInfo = new ProcessStartInfo(SignToolPath) {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        startInfo.ArgumentList.Add("verify");
-        startInfo.ArgumentList.Add("/pa");
-        startInfo.ArgumentList.Add("/q");
-        if (requireTimestamp)
-            startInfo.ArgumentList.Add("/tw");
-        startInfo.ArgumentList.Add(path);
-        using (var process = Process.Start(startInfo)
-               ?? throw new InvalidOperationException($"Failed to start signtool verification for '{path}'.")) {
-            var output = process.StandardOutput.ReadToEnd();
-            var error = process.StandardError.ReadToEnd();
-            process.WaitForExit();
-            if (process.ExitCode != 0)
-                throw new InvalidOperationException(
-                    $"Authenticode verification failed for '{path}' ({process.ExitCode}): {error.Trim()} {output.Trim()}"
-                );
-        }
-
-        X509Certificate2 certificate;
-        try {
+    private static X509Certificate2 ReadSigner(string path) {
+        if (!IsInstaller(path)) {
 #pragma warning disable SYSLIB0057 // Authenticode extraction has no X509CertificateLoader equivalent.
-            certificate = new X509Certificate2(X509Certificate.CreateFromSignedFile(path));
+            using var signer = X509Certificate.CreateFromSignedFile(path);
 #pragma warning restore SYSLIB0057
-        } catch (Exception exception) when (exception is CryptographicException or ArgumentException) {
-            throw new InvalidOperationException($"Packaged Revit binary is not Authenticode signed: {path}", exception);
+            return X509CertificateLoader.LoadCertificate(signer.GetRawCertData());
         }
 
-        using (certificate) {
-            if (requireTimestamp
-                && certificate.Subject.Contains(DevelopmentSigningSubject, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException(
-                    $"Distribution payload '{path}' is signed by the SDK development certificate."
-                );
-            if (productCertificate && !string.IsNullOrWhiteSpace(Thumbprint)
-                && !string.Equals(certificate.Thumbprint, Thumbprint, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException(
-                    $"Packaged Revit binary '{path}' was signed by '{certificate.Thumbprint}', expected '{Thumbprint}'."
-                );
-        }
+        // MSI stores its signature in a compound-file stream outside the PE certificate table.
+        using var msi = RootStorage.OpenRead(path);
+        using var signature = msi.OpenStream(MsiSignature);
+        var bytes = new byte[signature.Length];
+        signature.ReadExactly(bytes);
+        var signed = new SignedCms();
+        signed.Decode(bytes);
+        return signed.SignerInfos.Cast<SignerInfo>().Single().Certificate
+            ?? throw new InvalidDataException($"MSI signer certificate missing: '{path}'.");
     }
 
-    private static void AddEnvironmentProperty(
-        ICollection<(string Name, string? Value)> properties,
-        string name,
-        string? value
-    ) {
-        if (!string.IsNullOrWhiteSpace(value))
-            properties.Add((name, value));
+    private void RunSignTool(string path, List<string> args) {
+        if (!File.Exists(_signTool))
+            throw new InvalidOperationException($"PeSignToolPath must identify signtool.exe: '{_signTool}'.");
+        args.Add(path);
+        var start = new ProcessStartInfo(_signTool, args) {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+        };
+        using var process = Process.Start(start) ?? throw new InvalidOperationException($"Failed to start signtool for '{path}'.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        // /tw makes a missing timestamp a warning. Require a clean exit for every operation.
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"signtool {args[0]} failed for '{path}' ({process.ExitCode}): {error.Result.Trim()} {output.Result.Trim()}");
     }
 }
