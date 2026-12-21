@@ -3,6 +3,8 @@ using Pe.Shared.RevitData.Serialization;
 using Pe.Revit.DocumentData.ParameterLinks;
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.Global.Services.ParameterLinks;
+using Pe.Revit.Loader.Documents;
+using Pe.Revit.Operations;
 
 namespace Pe.Revit.Tests;
 
@@ -163,6 +165,8 @@ public sealed class ParameterLinksBehaviorTests {
                 Assert.That(circuit.get_Parameter(mocpResultGuid).AsDouble(), Is.EqualTo(expected).Within(1e-9));
             });
 
+            // Exercise the product updater before adding this fixture's separate circuit trigger.
+            CheckProfilePreview(uiApplication, document, profile, firstEquipment, circuit, tagInstanceGuid, tagResultGuid);
             updater = new ParameterLinksUpdater(uiApplication.ActiveAddInId, _ => profile, Guid.NewGuid());
             UpdaterRegistry.RegisterUpdater(updater, true);
             UpdaterRegistry.AddTrigger(updater.GetUpdaterId(), document,
@@ -211,6 +215,39 @@ public sealed class ParameterLinksBehaviorTests {
                 UpdaterRegistry.UnregisterUpdater(updater.GetUpdaterId());
             RevitFamilyFixtureHarness.CloseDocument(document);
         }
+    }
+
+    private static void CheckProfilePreview(UIApplication ui, Document document, ParameterLinkProfile profile,
+        Element source, Element target, Guid input, Guid output) {
+        var service = ParameterLinksService.Instance;
+        using var tracker = new DocumentTracker(ui);
+        OperationMonitor.Attach(ui.Application);
+        var ownUpdater = !service.Detail(document, false).Status.UpdaterRegistered;
+        if (ownUpdater) service.Initialize(ui.ActiveAddInId, tracker);
+        try {
+            Assert.That(service.Detail(document, false).Status.ActiveAssignmentCount, Is.Positive);
+            using (var watch = OperationMonitor.Watch(idsOf: document)) {
+                var disabled = profile with { Assignments = profile.Assignments.Select(a => a with { Enabled = false }).ToList() };
+                var active = watch.Preview(() => {
+                    using var transaction = new Transaction(document, "Disable links for preview");
+                    transaction.Start();
+                    Assert.That(new ParameterLinksProfileStorage().Write(document, disabled), Is.True);
+                    Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
+                    return service.Detail(document, false).Status.ActiveAssignmentCount;
+                });
+                Assert.That(active, Is.Zero);
+                Assert.That(watch.Changes.Any(c => c.RolledBack && c.Ids!.Modified.Contains(document.ProjectInformation.Id.Value())), Is.True);
+                Assert.That(watch.RecoveryUncertain, Is.False);
+            }
+            // No Detail call here. A refresh would repair a missing trigger and hide the regression.
+            foreach (var tag in new[] { "AFTER-PREVIEW", "AHU-1" }) {
+                using var change = new Transaction(document, "Change source after rollback");
+                change.Start();
+                Assert.That(source.get_Parameter(input).Set(tag), Is.True);
+                Assert.That(change.Commit(), Is.EqualTo(TransactionStatus.Committed));
+                Assert.That(target.get_Parameter(output).AsString(), Is.EqualTo(tag));
+            }
+        } finally { if (ownUpdater) service.Shutdown(); }
     }
 
     [Test]

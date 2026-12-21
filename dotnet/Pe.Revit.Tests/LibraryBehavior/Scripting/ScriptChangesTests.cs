@@ -48,7 +48,14 @@ public sealed class ScriptChangesTests {
     // D5, found on a real session: a script's Transaction.Commit() answered RolledBack with no exception and no
     // words, because a handler outside the script rolled the failure back. Here the test failure guard is that handler.
     [Test]
-    public void A_commit_revit_rolled_back_is_reported_in_revits_words(UIApplication uiApplication) {
+    public void A_commit_revit_rolled_back_is_reported_in_revits_words(UIApplication uiApplication) =>
+        CheckRejection(uiApplication, false);
+
+    [Test]
+    public void A_preview_still_reports_a_commit_rejected_by_Revit(UIApplication uiApplication) =>
+        CheckRejection(uiApplication, true);
+
+    private static void CheckRejection(UIApplication uiApplication, bool preview) {
         var document = OpenBlankProject(uiApplication, "rolled-back");
         var before = Walls(document);
 
@@ -66,7 +73,7 @@ public sealed class ScriptChangesTests {
             var wallId = wall.Id.Value;
             var status = transaction.Commit();
             Result(new { status = status.ToString(), wall = wallId, definition = error.GetId().Guid.ToString(), text = error.GetDescriptionText() });
-            """, "doomed");
+            """, "doomed", preview);
 
         Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), Words(result));
         var data = JToken.FromObject(result.Data!);
@@ -257,8 +264,16 @@ public sealed class ScriptChangesTests {
     // A warning under Transact is read by its preprocessor and may reach the event too.
     // It is one failure, acknowledged, and its transaction goes on.
     [Test]
-    public void A_warning_in_Transact_is_dismissed_once_and_the_write_is_kept(UIApplication uiApplication) {
+    public void A_warning_in_Transact_is_dismissed_once_and_the_write_is_kept(UIApplication uiApplication) =>
+        CheckWarning(uiApplication, false);
+
+    [Test]
+    public void A_warning_in_a_preview_is_dismissed_before_the_outer_rollback(UIApplication uiApplication) =>
+        CheckWarning(uiApplication, true);
+
+    private static void CheckWarning(UIApplication uiApplication, bool preview) {
         var document = OpenBlankProject(uiApplication, "warning");
+        var before = document.ProjectInformation.Name;
 
         var result = Run(uiApplication, document, """
             Transact("Warn", () => {
@@ -270,18 +285,21 @@ public sealed class ScriptChangesTests {
             _ = doc.PostFailure(message);
             Result(new { definition = warning.GetId().Guid.ToString() });
             });
-            """, "warned");
+            """, "warned", preview);
 
         Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), Words(result));
         Assert.Multiple(() => {
-            Assert.That(document.ProjectInformation.Name, Is.EqualTo("__pe_warned__"));
+            Assert.That(document.ProjectInformation.Name, Is.EqualTo(preview ? before : "__pe_warned__"));
             Assert.That(result.Failures, Has.Count.EqualTo(1), string.Join(" | ", result.Failures!.Select(failure => $"{failure.Outcome} {failure.Message}")));
             Assert.That(result.Failures![0].Outcome, Is.EqualTo(ScriptFailureOutcome.Dismissed));
             Assert.That(result.Failures[0].Severity, Is.EqualTo("Warning"));
             Assert.That(result.Failures[0].DefinitionId, Is.EqualTo(JToken.FromObject(result.Data!).Value<string>("definition")));
-            Assert.That(result.Changes!.Kept, Is.True);
+            Assert.That(result.Changes!.Kept, Is.EqualTo(!preview));
+            Assert.That(result.Changes.Modified.Ids, Does.Contain(document.ProjectInformation.Id.Value()));
             Assert.That(result.Changes.Overlapped, Is.False);
-            Assert.That(result.Changes.Summary, Does.Not.Contain("rolled back"));
+            Assert.That(result.Changes.Summary, Does.Not.Contain("Revit rolled back"));
+            Assert.That(result.Changes.Summary.Contains("Changes rolled back"), Is.EqualTo(preview));
+            Assert.That(result.Diagnostics.Select(d => d.Message), Has.None.Contain("Revit rolled back"));
         });
     }
 

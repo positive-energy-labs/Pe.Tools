@@ -82,6 +82,22 @@ public sealed class OpScopeProofTests {
     }
 
     [Test]
+    public void Refused_group_start_never_runs_the_body_or_claims_confirmed_recovery() {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
+        try {
+            var scope = new TransactRead(doc);
+            using var transaction = new Transaction(doc, "Prevent group start");
+            Assert.That(transaction.Start(), Is.EqualTo(TransactionStatus.Started));
+            var opened = false;
+            Assert.Catch(() => scope.Run("Blocked", () => opened = true));
+            Assert.That(opened, Is.False);
+            Assert.That(scope.Facts().Undiscarded, Is.True);
+            Assert.That(OpRunner.Touch(OpEffect.TransactRead, scope.Facts(), [], false), Is.InstanceOf<Touched.Unknown>());
+            Assert.That(transaction.RollBack(), Is.EqualTo(TransactionStatus.RolledBack));
+        } finally { _ = doc.Close(false); }
+    }
+
+    [Test]
     public void A_body_exception_survives_TransactRead_and_its_commit_is_reversed() {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
         try {
