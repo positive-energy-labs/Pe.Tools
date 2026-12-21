@@ -7,16 +7,12 @@
  * - `/call rehearsal.run` goes through the one rehearsal dispatch: the host binds the run id, never
  *   a recipe digest; the outcome is kept (the run row, then a confirmed run's region) and the answer
  *   carries no private staging receipt.
- * - No rehearsal answer (`rehearsal.run`, a rehearsed `space.query`) carries a created element's
- *   bare Revit UniqueId or ElementId: only its trial spelling. Rehearsed pictures are refused by name.
  * - Observed lookups (live, by basis, by exact ID, at a point) never return the trial capture.
- * - A script naming a created element as the host handed it out (any case) is refused
- *   `rehearsal.not-reality` before any Revit exchange; reality, and the observation ID, still run.
  * - A point sealed after the rehearsal attests the observed model state, never the trial's.
  *
  * Durable rows are read straight from pe.db, never through the doors under test.
  */
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -39,37 +35,22 @@ import {
   withoutTimings,
 } from "./space-snapshot-fixtures.ts";
 import { generatedJsonSchema } from "@pe/host-contracts/native-schemas";
-import { trialIdentity } from "@pe/host-core/rehearsal";
 import { tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
 import { converted } from "../../../packages/host-core/tests/j11-fixtures.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
-import { ok, opRunOk, scriptedCli } from "./j9-worker-cli.ts";
 
 const human = mintContext({ kind: "human", via: "local" });
-const REAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-00000101";
 /** The producer's digest of the recipe it ran, as native computes it (never the host's). */
 const recipeOf = (body: { kind: string; ductHeal?: unknown }) =>
   sha(new TextEncoder().encode(JSON.stringify([body.kind, body.ductHeal])));
-const RECIPE_SHA = sha(new TextEncoder().encode("native recipe: heal in the worker"));
 const OWN_BASIS = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
 
 /** Every rehearsal row pe.db holds, by namespace. */
 const rehearsalRows = (host: { dbPath: string }) =>
   peDbAll<{ ns: string; key: string; value: string }>(
     host,
-    "SELECT ns, key, value FROM kv WHERE ns LIKE 'rehearsal%' ORDER BY ns, key",
+    "SELECT ns, key, value FROM kv WHERE ns = 'rehearsal_run' AND instr(key,'/')=0 ORDER BY ns, key",
   );
-
-/**
- * Whether a rehearsal answer still names the created duct by a bare Revit id: its UniqueId outside
- * its trial spelling, or its ElementId as a number anywhere.
- */
-const namesBare = (answer: unknown, run: string) => {
-  const text = JSON.stringify(answer)
-    .replaceAll(trialIdentity(run, TRIAL_DUCT), "")
-    .replaceAll(trialIdentity(run, TRIAL_ELEMENT), "");
-  return text.includes(TRIAL_DUCT) || text.includes(`${TRIAL_ELEMENT}`);
-};
 
 /** A point as pe.db sealed it: its attested model state and Space watermark. */
 const sealed = (host: { dbPath: string }, point: string) => {
@@ -99,7 +80,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       reply: (key, body) => {
         if (key.startsWith("revit.detail.space-")) return pendingScene;
         if (key === "placement.build") return converted(DOC);
-        if (key === "scripting.execute") return { status: "Succeeded", output: "" };
         if (key !== "rehearsal.native-run") return null;
         const request = body as {
           kind: string;
@@ -187,12 +167,11 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       recipeSha256: recipeOf(request),
       alternative: request.alternative,
       region: null,
-      createdUniqueIds: [trialIdentity(ran.json.run, TRIAL_DUCT)],
+      createdUniqueIds: [TRIAL_DUCT],
     });
-    expect(namesBare(ran.json, ran.json.run)).toBe(false);
     // The catalog row the host serves for this key is its own, and its schema holds the answer.
     const served = tsOnlyOperationCatalog.find((r) => r.key === "rehearsal.run")!;
-    expect([served.origin, served.responseTypeName]).toEqual(["host-local", "RehearsalAnswer"]);
+    expect([served.origin, served.responseTypeName]).toEqual(["host-local", "RehearsalOutcome"]);
     expect(
       generatedJsonSchema(JSON.parse(served.responseSchemaJson!)).safeParse(ran.json).error
         ?.message,
@@ -210,8 +189,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       state: "confirmed",
       inputs: [],
     });
-    // The region is its own row, written once the capture is stored.
-    const trialId = kept.find((r) => r.ns === "rehearsal_region" && r.key === row.run)!.value;
+    const trialId = row.observationId;
     expect(trialId).toMatch(/^[0-9a-f]{64}$/);
     expect(trialId).not.toBe(observedId);
     // Another recipe on the same revision is not its rehearsal: refused by name, its staged region
@@ -225,9 +203,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     expect([other.status, other.json?.error?.code]).toEqual([409, "rehearsal.recipe-mismatch"]);
     expect(existsSync(strayRegion.folder)).toBe(false);
     const afterOther = rehearsalRows(host);
-    expect(afterOther.filter((r) => r.ns === "rehearsal_pin")).toEqual(
-      kept.filter((r) => r.ns === "rehearsal_pin"),
-    );
     expect(
       afterOther
         .filter((r) => r.ns === "rehearsal_run")
@@ -247,12 +222,12 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
           createdUniqueIds: [],
         }).restoration,
         confirmed: false,
-        residue: [{ elementId: 977365, uniqueId: null, kind: "still-borrowed", detail: "Duct" }],
+        residue: [{ elementId: 977365, uniqueId: null, kind: "still-present", detail: "Duct" }],
       },
     };
     const doubted = await call("rehearsal.run", request);
     expect(doubted.status, doubted.text).toBe(200);
-    expect(doubted.json).toMatchObject({ state: "incident", method: "in-place" });
+    expect(doubted.json).toMatchObject({ state: "incident" });
     pendingOver = {};
 
     // ── A point sealed after the rehearsal attests the observed model state. ──
@@ -306,16 +281,15 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
         },
         provenance: { observationId: trialId },
       });
-      // The runner's Handle names the created duct; the host re-spells its typed positions.
+      // The handle names the duct inside that rehearsal.
       expect(
         answered.json.answer.elements.map((e: { handle: unknown }) => e.handle),
       ).toContainEqual(
         expect.objectContaining({
-          elementId: trialIdentity(ran.json.run, TRIAL_ELEMENT),
-          uniqueId: trialIdentity(ran.json.run, TRIAL_DUCT),
+          elementId: TRIAL_ELEMENT,
+          uniqueId: TRIAL_DUCT,
         }),
       );
-      expect(namesBare(answered.json, ran.json.run)).toBe(false);
       const beyond = await call("space.query", { ...ofRun(ran.json.run), question: outside });
       expect([beyond.status, beyond.json.status, beyond.json.gap?.kind]).toEqual([
         200,
@@ -340,7 +314,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       return answered.json;
     };
     const rehearsedAnswer = await askRehearsed();
-    // A rehearsed picture would carry the trial's bare ids in its bytes: refused by name.
+    // Only replayable regions are published for rehearsals.
     const trialPicture = {
       kind: "scene",
       scene: {
@@ -387,34 +361,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
           "selection.trial-not-reality",
         ]);
       }
-      // (b) Acts naming a created element as the host handed it out (any case, by UniqueId or
-      // ElementId) are refused before Revit sees them; reality and the observation ID still run.
-      const before = host.wire.keys().length;
-      const handed = trialIdentity(ran.json.run, TRIAL_DUCT);
-      for (const named of [
-        handed,
-        handed.toUpperCase(),
-        trialIdentity(ran.json.run, TRIAL_ELEMENT),
-      ]) {
-        const script = await call("scripting.execute", {
-          source: `var e = doc.GetElement("${named}"); Console.WriteLine(e?.Name);`,
-          permissionMode: "ReadOnly",
-        });
-        // The script door reports its action's failure; the step's refusal is named inside it.
-        expect([script.status, script.json?.error?.code]).toEqual([409, "script.failed"]);
-        expect(script.json.error.message).toContain(
-          "is an element a rehearsal created; rehearsal elements never address real writes",
-        );
-      }
-      expect(host.wire.keys().length).toBe(before);
-      for (const named of [REAL_DUCT, trialId]) {
-        const real = await call("scripting.execute", {
-          source: `var e = doc.GetElement("${named}"); Console.WriteLine(e?.Name);`,
-          permissionMode: "ReadOnly",
-        });
-        expect(real.status, real.text).toBe(200);
-      }
-      expect(host.wire.keys().slice(before)).toEqual(["scripting.execute", "scripting.execute"]);
     };
     await checkBars();
 
@@ -458,127 +404,6 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       { state: "succeeded", result: { state: "converted", observationId: observedId } },
     ]);
     expect(host.wire.keys().slice(before)).toEqual(["placement.build"]);
-  } finally {
-    await host.close();
-    rmSync(stateRoot, { recursive: true, force: true });
-  }
-}, 120_000);
-
-test("J9 through the host doors: a refusal a detached copy can lift runs in the worker", async () => {
-  const stateRoot = mkdtempSync(join(tmpdir(), "pe-j9-worker-"));
-  const modelPath = join(stateRoot, "Space.rvt");
-  writeFileSync(modelPath, "saved-rvt-v1");
-  const cli = scriptedCli();
-  const host = await bootSpaceHost({
-    stateRoot,
-    doc: DOC,
-    docPath: modelPath,
-    fence: FENCE,
-    sessions: true,
-    rehearsalWorkerCli: cli.layer,
-    // The person's workshared document: native refuses in place and opens nothing (wire example
-    // `refusedWorkshared`).
-    reply: (key, body) => {
-      if (key !== "rehearsal.native-run") return null;
-      const request = body as { run: string; alternative: { id: string; revision: number } };
-      return rehearsalOutcome(
-        {
-          run: request.run,
-          recipeSha256: RECIPE_SHA,
-          alternative: request.alternative,
-          documentKey: DOC,
-          openingFence: FENCE,
-          createdUniqueIds: [],
-        },
-        {
-          method: null,
-          state: "refused",
-          route: {
-            kind: "refused",
-            reason: "workshared-file-central",
-            detail: "No detached worker is available; nothing was opened.",
-          },
-          restoration: {
-            opened: false,
-            revisionBefore: 5,
-            revisionAfter: 5,
-            opaque: false,
-            confirmed: false,
-            residue: [],
-            checksPerformed: ["not-opened"],
-          },
-          systems: [],
-          reason: "No detached worker is available; nothing was opened.",
-        },
-      );
-    },
-  });
-  try {
-    const p0 = await host.http("/pe/history", { kind: "captured", document: DOC }, human);
-    const alt = await host.http(
-      "/pe/alternatives",
-      { document: DOC, point: p0.json.id, name: "Worker" },
-      human,
-    );
-    expect(alt.status, alt.text).toBe(200);
-    const alternative = { id: alt.json.alternativeId, revision: 0 };
-    // The worker's detached copy ran it in place; Revit keys the copy as its own document, so its
-    // region is that copy's and never this document's evidence.
-    const region = stage(host.stateDir, trialRegion());
-    const run = crypto.randomUUID();
-    cli.script("session start", ok());
-    cli.script("doc open", ok());
-    cli.script(
-      "op run",
-      opRunOk(
-        rehearsalOutcome(
-          {
-            run,
-            recipeSha256: RECIPE_SHA,
-            alternative,
-            documentKey: "doc-detached-copy",
-            openingFence: { incarnationId: "inc-w", openId: "open-w", keyEpoch: 1 },
-            createdUniqueIds: [TRIAL_DUCT],
-          },
-          { region: region.receipt },
-        ),
-      ),
-    );
-    const ran = await host.http(
-      "/call",
-      { key: "rehearsal.run", request: { kind: "duct-heal", alternative, run } },
-      human,
-      { document: DOC },
-    );
-    expect(ran.status, ran.text).toBe(200);
-    expect(ran.json).toMatchObject({ run, state: "confirmed", method: "detached-worker" });
-    // One session exchange, then the worker: warmed over the saved model, the same request sent.
-    expect(host.wire.keys().filter((k) => k === "rehearsal.native-run")).toHaveLength(1);
-    expect(cli.calls.map((c) => c.split(" ").slice(0, 2).join(" "))).toEqual([
-      "session start",
-      "doc open",
-      "op run",
-    ]);
-    expect(cli.calls[1]).toContain(`doc open ${modelPath}`);
-    expect(cli.calls[1]).toContain("--detach");
-    expect(cli.calls[2]).toContain("op run rehearsal.native-run");
-    const row = JSON.parse(
-      rehearsalRows(host).find((r) => r.ns === "rehearsal_run" && r.key === run)!.value,
-    );
-    expect(row).toMatchObject({
-      document: DOC,
-      method: "detached-worker",
-      state: "confirmed",
-      savedFile: expect.objectContaining({
-        path: modelPath,
-        year: 2026,
-        sizeBytes: Buffer.byteLength("saved-rvt-v1"),
-      }),
-      createdUniqueIds: [trialIdentity(run, TRIAL_DUCT)],
-    });
-    expect(rehearsalRows(host).filter((r) => r.ns === "rehearsal_region")).toEqual([]);
-    expect(ran.json.createdUniqueIds).toEqual([trialIdentity(run, TRIAL_DUCT)]);
-    expect(existsSync(region.folder), "the copy's staged region is dropped").toBe(false);
   } finally {
     await host.close();
     rmSync(stateRoot, { recursive: true, force: true });

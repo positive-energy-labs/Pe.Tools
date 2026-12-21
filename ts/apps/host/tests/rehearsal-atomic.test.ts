@@ -154,6 +154,12 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
     mutate.run("$.recipeSha256", "b".repeat(64), rehearsalRunId);
     expect((await build({})).text).toContain("rehearsal.recipe-unknown");
     mutate.run("$.recipeSha256", "a".repeat(64), rehearsalRunId);
+    mutate.run("$.placement.level", "Level 1", rehearsalRunId);
+    expect((await build({})).text).toContain("rehearsal.recipe-unknown");
+    mutate.run("$.placement.level", "Level 9", rehearsalRunId);
+    mutate.run("$.placementDraft.digest", "different", rehearsalRunId);
+    expect((await build({})).text).toContain("rehearsal.recipe-unknown");
+    mutate.run("$.placementDraft.digest", "checked", rehearsalRunId);
     mutate.run("$.placement", null, rehearsalRunId);
     expect((await build({})).text).toContain("rehearsal.recipe-unknown");
     // Keep an older confirmed run underneath the one whose placement is absent.

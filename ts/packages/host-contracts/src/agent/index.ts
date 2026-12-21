@@ -39,7 +39,6 @@ export { spaceElementKey } from "./routes/space.ts";
 export * from "./run-registry.ts";
 export * from "./scene-view.ts";
 export * from "./space-pin.ts";
-export * from "./trial-identity.ts";
 export * from "./schedule-actions.ts";
 export * from "./schedule-grid-data.ts";
 export * from "./sdk-session.ts";

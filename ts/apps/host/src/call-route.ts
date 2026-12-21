@@ -26,8 +26,6 @@ import {
   HOST_RPC_ORIGIN_HEADER,
 } from "@pe/host-contracts/contracts";
 import {
-  hostOwnedNativeMessage,
-  isHostOwnedNative,
   type HostSessionScope,
   type TsOnlyOperationKey,
   type TsOnlyOperationSchemas,
@@ -437,7 +435,7 @@ const hasLocalReadEntry = (key: string): key is keyof typeof localReadEntries =>
 
 /**
  * The host answers these native operations itself, on the native target a native read resolves:
- * `rehearsal.run` is bound, routed, kept and re-spelled by its one dispatch, never passed raw.
+ * `rehearsal.run` is bound and kept by its one dispatch, never passed raw.
  */
 const targetedReadEntries = {
   "rehearsal.run": dispatchRehearsal,
@@ -663,6 +661,13 @@ const runReadOperation = (
         requireEligibleCaller({ key, principal: nativePrincipals(native.actor) }, caller, "/call"),
       catch: (error) => error,
     });
+    // A direct /call has no derived command to own an internal rollback transaction.
+    if (native.internal && native.effect === "TransactRead")
+      return yield* refuse(
+        "read.contract",
+        404,
+        `'${key}' is internal. Invoke its derived command.`,
+      );
     const reads = native.effect === "Read" || native.effect === "TransactRead";
     if (reads && emitter) {
       if (named?.kind !== "document")
@@ -1160,9 +1165,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       originClass: originClass(identity.caller),
     });
     const { key, request } = yield* callBody(req);
-    // Named before any header is read: a host-owned native has no public door at all.
-    if (isHostOwnedNative(key))
-      return yield* refuse("native.host-owned", 404, hostOwnedNativeMessage(key));
     // A viewed point admits only its declared point reads; live native reads and every write stay
     // closed. The point travels on, never stripped.
     if (held.point !== null && !Object.hasOwn(pointReadEntries, key))

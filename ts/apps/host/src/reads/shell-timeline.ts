@@ -232,14 +232,20 @@ export const timelineDesign = Effect.fn("Shell.timelineDesign")(function* (
     for (const gap of view.value.gaps)
       unreadable(gap.subject, `Work ${gap.subject} is ${gap.reason}`);
     const outcomes = yield* rehearsals.ofRevision({ id, revision });
-    const standing = outcomes.standing;
-    if (standing)
+    // Keep the confirmed comparison and disclose a later rollback incident alongside it.
+    const incident = outcomes.runs.find((run) => run.state === "incident");
+    for (const standing of [
+      outcomes.standing,
+      incident && incident.seq > (outcomes.standing?.seq ?? 0) ? incident : null,
+    ]) {
+      if (!standing) continue;
       evidence.push({
         kind: "rehearsal",
         subject: standing.run,
         state: standing.state,
         text: `Rehearsal ${standing.run} ${standing.state}${standing.reason ? `: ${standing.reason}` : ""}`,
       });
+    }
     const pinIds = view.value.evidence.filter((e) => e.kind === "space-pin").map((e) => e.id);
     return { pins: pinIds, evidence };
   });

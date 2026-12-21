@@ -1,17 +1,17 @@
 import { z } from "zod";
+import { nativeRequestSchema, nativeResponseSchema } from "./native-schemas.ts";
 import {
   buildReceiptSchema,
   placementBuildInputSchema,
   type BuildReceipt,
 } from "./build-receipt.ts";
 import { Schema } from "effect";
+import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import {
-  hostAnswerNatives,
-  hostAnswerRows,
-  type RehearsalAnswer,
-} from "../generated/host-answers.generated.ts";
-export { hostAnswerFreeText } from "../generated/host-answers.generated.ts";
-import { type HostOps, type RevitDetailSpaceScene } from "../generated/host-ops.generated.ts";
+  hostOpSafety,
+  type HostOps,
+  type RevitDetailSpaceScene,
+} from "../generated/host-ops.generated.ts";
 import {
   bridgeDocumentSnapshotSchema,
   hostRuntimeAssemblyDataSchema,
@@ -349,7 +349,7 @@ const compareViewSchema = Schema.Struct({
       state: rehearsalStateSchema,
       claimed: rehearsalStateSchema,
       reason: Schema.NullOr(Schema.String),
-      method: Schema.NullOr(Schema.Literals(["in-place", "detached-worker"])),
+      method: Schema.NullOr(Schema.Literal("in-place")),
       recipeSha256: Schema.String,
       systems: Schema.Array(Schema.Unknown),
       restorationConfirmed: Schema.Boolean,
@@ -1081,6 +1081,13 @@ type BuiltinOperation = Omit<
     | { request: Schema.Top; requestTypeName: string }
   );
 
+const { key: _nativeKey, ...rehearsal } = hostOpCatalog.find(
+  (op) => op.key === "rehearsal.native-run",
+)!;
+const rehearsalSchema = JSON.parse(rehearsal.responseSchemaJson);
+// Only the host consumes the private staging receipt.
+rehearsalSchema.properties.region = { type: "null" };
+
 /** Local wire schemas and discovery are authored together. Products add their own rows. */
 export const builtinLocalSchemas = {
   "placement.build.apply": {
@@ -1364,7 +1371,7 @@ export const builtinLocalSchemas = {
     response: spaceQueryResultSchema,
     displayName: "Ask a Dated Space Question",
     description:
-      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select an unbuilt design with alternative { id, revision } alone or with its documentKey. This computes a proposed answer from the base point and that revision’s space-proposals Work, never acquiring or saving it. Add alternative.rehearsal (a run id from rehearsal.run) to read instead the region Revit captured inside that confirmed rehearsal of the same alternative revision, labelled origin rehearsed with the run; every element the rehearsal created is named trial:<run>:<uniqueId> or trial:<run>:#<elementId> (never a real id; real writes refuse it), a scene of a rehearsal is refused (rehearsal.scene-unavailable: ask for sections), another alternative or revision, or a run that is not confirmed, is refused by name, and a question outside the captured region is an outside-reach gap. Omit basis and History headers. To exclude proposed geometry such as a pipe from its own clearance sweep, supply edit IDs in question.proposalExclusions (except for route and scene). Only explicit intent analysis can name a later observation of the same model state. For observed reality select by observationId (one exact capture), observationIds (the exact set from picture provenance, without an alternative), or basis (exact opening and revision), inside the input. A documentKey alone asks live. Multiple copies require an exact session or opening, otherwise the result is an ambiguous-opening gap. A selected opening that no longer matches returns stale-opening. With one matching opening the host binds its exact opening and revision, consults every unsuperseded capture of the newest model state at that basis together (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap acquires the requested bounds or placed focus through bounded revit.detail.space-scene slices (Expensive). Conflicting chunk digests prompt one fresh live read superseding the conflicting captures; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observations and rules it used; intent saved returns only that recorded answer or refuses; only intent analysis may name a later observation, and only one of the point's own model state (the same sources at the same revisions), and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, point-without-basis, other-document, other-basis, outside-point, incompatible-evidence, superseded-observation, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, proposal-unresolved, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
+      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select an unbuilt design with alternative { id, revision } alone or with its documentKey. This computes a proposed answer from the base point and that revision’s space-proposals Work, never acquiring or saving it. Add alternative.rehearsal (a run id from rehearsal.run) to read instead the region Revit captured inside that confirmed rehearsal of the same alternative revision, labelled origin rehearsed with the run; created element IDs describe only that run and are not current model evidence, a scene of a rehearsal is refused (rehearsal.scene-unavailable: ask for sections), another alternative or revision, or a run that is not confirmed, is refused by name, and a question outside the captured region is an outside-reach gap. Omit basis and History headers. To exclude proposed geometry such as a pipe from its own clearance sweep, supply edit IDs in question.proposalExclusions (except for route and scene). Only explicit intent analysis can name a later observation of the same model state. For observed reality select by observationId (one exact capture), observationIds (the exact set from picture provenance, without an alternative), or basis (exact opening and revision), inside the input. A documentKey alone asks live. Multiple copies require an exact session or opening, otherwise the result is an ambiguous-opening gap. A selected opening that no longer matches returns stale-opening. With one matching opening the host binds its exact opening and revision, consults every unsuperseded capture of the newest model state at that basis together (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap acquires the requested bounds or placed focus through bounded revit.detail.space-scene slices (Expensive). Conflicting chunk digests prompt one fresh live read superseding the conflicting captures; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observations and rules it used; intent saved returns only that recorded answer or refuses; only intent analysis may name a later observation, and only one of the point's own model state (the same sources at the same revisions), and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, point-without-basis, other-document, other-basis, outside-point, incompatible-evidence, superseded-observation, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, proposal-unresolved, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
 
     // A live ask may acquire through revit.detail.space-scene; a dated one is Bounded.
     costTier: "Expensive",
@@ -1422,29 +1429,34 @@ export const builtinLocalSchemas = {
     response: decisionCompareResultSchema,
     displayName: "Compare Two Design Sides",
     description:
-      "Compare two sides of one document by actual values: each side is exactly one selection, a History point { kind: point, pointId }, an alternative { kind: alternative, alternativeId, revision? (latest when omitted) } or today { kind: live, document? }. Each side returns its actual Work documents (key, revision, sha256, doc), its kept crossing pins with the host-derived verdict, clearance and obstructions plus any unreadable evidence (a point holds only pins committed before its seal), an alternative's kept schedule readings (verified, missing or corrupt) and rehearsals (state, reason, systems, method, restoration), and, when question (a space.query question) is given, that question answered offline on the side: a point over its own sealed evidence, an alternative over its base point plus its space-proposals (origin proposed; Revit's rehearsal is rehearsalStanding), live over the uniquely matching open copy or a dated last capture when closed. Multiple copies without a unique target give an ambiguous-opening gap (never acquiring; its basisId names exactly the captures that answered). diff.workChanges lists added, removed and changed paths per Work with both values; diff.measurementChanges compares pin verdicts, rehearsal standing and the spatial answer of any kind (status, gap and the whole answer without timings). A side never reads another side's state; a point, alternative or live side of another document refuses selection.document-mismatch (409) before anything is read. Never acquires geometry or changes the model: a live side makes one lightweight space-status read of the open copy's sources (its links, placements and revisions) to decide which captures stand for it now, and gaps when Revit cannot report them.",
+      "Compare two sides of one document by actual values: each side is exactly one selection, a History point { kind: point, pointId }, an alternative { kind: alternative, alternativeId, revision? (latest when omitted) } or today { kind: live, document? }. Each side returns its actual Work documents (key, revision, sha256, doc), its kept crossing pins with the host-derived verdict, clearance and obstructions plus any unreadable evidence (a point holds only pins committed before its seal), an alternative's kept schedule readings (verified, missing or corrupt) and rehearsals (state, reason, systems, restoration), and, when question (a space.query question) is given, that question answered offline on the side: a point over its own sealed evidence, an alternative over its base point plus its space-proposals (origin proposed; Revit's rehearsal is rehearsalStanding), live over the uniquely matching open copy or a dated last capture when closed. Multiple copies without a unique target give an ambiguous-opening gap (never acquiring; its basisId names exactly the captures that answered). diff.workChanges lists added, removed and changed paths per Work with both values; diff.measurementChanges compares pin verdicts, rehearsal standing and the spatial answer of any kind (status, gap and the whole answer without timings). A side never reads another side's state; a point, alternative or live side of another document refuses selection.document-mismatch (409) before anything is read. Never acquires geometry or changes the model: a live side makes one lightweight space-status read of the open copy's sources (its links, placements and revisions) to decide which captures stand for it now, and gaps when Revit cannot report them.",
     costTier: "Bounded",
     requestTypeName: "DecisionCompareRequest",
     responseTypeName: "DecisionCompareResult",
     searchTerms: ["compare", "decision", "alternative", "history", "point", "live", "options"],
   },
-  // The host's own operation (`local/rehearsal-dispatch.ts`) over native `rehearsal.native-run`: it
-  // binds, keeps and re-spells the run, so its public answer is `RehearsalAnswer`, not the native
-  // wire outcome. The row is the native row with that answer (generated: scripts/host-answers.ts).
-  "rehearsal.run": (({ key: _key, ...row }) => ({
-    ...row,
+  "rehearsal.run": {
+    ...rehearsal,
+    internal: false,
     request: Schema.declare(
-      (u: unknown): u is HostOps[(typeof hostAnswerNatives)["rehearsal.run"]]["request"] =>
-        typeof u === "object" && u !== null && !Array.isArray(u),
+      (u: unknown): u is HostOps["rehearsal.native-run"]["request"] =>
+        nativeRequestSchema("rehearsal.native-run").safeParse(u).success,
     ),
-    // The published schema is the contract; this guard only types the row (the dispatch decodes
-    // the request against it and builds the answer from a decoded outcome).
     response: Schema.declare(
-      (u: unknown): u is RehearsalAnswer =>
-        typeof u === "object" && u !== null && "run" in u && "createdUniqueIds" in u,
+      (u: unknown): u is HostOps["rehearsal.native-run"]["response"] & { region: null } =>
+        typeof u === "object" &&
+        u !== null &&
+        "region" in u &&
+        u.region === null &&
+        nativeResponseSchema("rehearsal.native-run").safeParse(u).success,
     ),
+    effect: hostOpSafety["rehearsal.native-run"].effect,
+    needs: "project-document",
+    requestTypeName: "RehearsalRunRequest",
+    responseTypeName: "RehearsalOutcome",
+    responseSchemaJson: JSON.stringify(rehearsalSchema),
     principal: ["human", "pea"] as const,
-  }))(hostAnswerRows["rehearsal.run"]),
+  },
   "logs.tail": {
     request: hostLogsRequestSchema,
     response: hostLogsDataSchema,
@@ -1456,20 +1468,6 @@ export const builtinLocalSchemas = {
     searchTerms: ["logs", "tail", "host log", "revit log", "diagnostics"],
   },
 } satisfies Readonly<Record<string, BuiltinOperation>>;
-
-/**
- * The native operations a host operation owns (scripts/host-answers.ts): only that operation's
- * dispatch names one. Discovery drops them, and `/call`, `/pe/do` and native read handles refuse them.
- */
-export type HostOwnedNativeKey = (typeof hostAnswerNatives)[keyof typeof hostAnswerNatives];
-const hostOwnedNatives: ReadonlySet<string> = new Set(Object.values(hostAnswerNatives));
-export const isHostOwnedNative = (key: string): key is HostOwnedNativeKey =>
-  hostOwnedNatives.has(key);
-/** The refusal every public door gives a host-owned native key, naming the operation to call. */
-export const hostOwnedNativeMessage = (key: HostOwnedNativeKey) =>
-  `'${key}' is the native implementation of ${
-    Object.entries(hostAnswerNatives).find(([, native]) => native === key)![0]
-  }; call that operation instead.`;
 
 /** GET /ops lists these beside native operations, without needing a Revit session. */
 export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = (

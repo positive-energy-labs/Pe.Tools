@@ -5,7 +5,6 @@ import { padSeq } from "../history/answer-timeline.ts";
 import { historyKv } from "../history/schema.ts";
 import { sameJson } from "../journal/json.ts";
 import { AuthorityDb, type CoreDb } from "../ports.ts";
-import { notReality } from "../rehearsal/trial.ts";
 import { Refused } from "../services.ts";
 import { readKv } from "../space/observations.ts";
 import { judgeBuild, type BuildAttempt } from "./receipt.ts";
@@ -48,8 +47,6 @@ export const buildReceiptsLayer = Layer.effect(
       const fence = yield* db.fence.pipe(Effect.mapError(unavailable));
       if (!fence.open)
         return yield* new Refused({ problem: "build.fenced", status: 409, message: fence.reason });
-      const trial = notReality(attempt);
-      if (trial) return yield* trial;
       const parsed = buildReceiptSchema.safeParse({
         ...judgeBuild(attempt),
         seq: 1,

@@ -27,9 +27,9 @@ export const isNavigation = (req: HttpServerRequest.HttpServerRequest) =>
 const refused = (message: string, problem = "domain.refused", status = 409) =>
   new Refused({ problem, status, message });
 
-/** The merged public catalog: native rows less host-local keys, then every host-local row. */
+/** The merged public catalog: public native rows less host-local keys, then every host-local row. */
 export const operationRows = (native: ReturnType<typeof boundOperations>["operations"]) => [
-  ...native.filter((op) => !isTsOnlyOperationKey(op.key)),
+  ...native.filter((op) => !op.internal && !isTsOnlyOperationKey(op.key)),
   ...tsOnlyOperationCatalog,
 ];
 

@@ -83,8 +83,6 @@ export const nativeOutputLayer = (pictures: PictureCaptures) =>
       const raw = yield* RevitRead;
       return RevitRead.of({
         documents: raw.documents,
-        // A host-owned native answers its owning op, which projects it; no picture rides it.
-        owned: raw.owned,
         native: (key, args) =>
           Effect.gen(function* () {
             const answer = yield* raw.native(key, args);
