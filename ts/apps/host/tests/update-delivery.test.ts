@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { hostname, userInfo } from "node:os";
 import { gunzipSync } from "node:zlib";
-import { ActionJournal, AuthorityDb, hostCoreLayer } from "@pe/host-core";
+import { AuthorityDb, hostCoreLayer } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { Context, Effect, FiberSet, Layer } from "effect";
 import { PostHog } from "posthog-node";
@@ -72,7 +72,6 @@ effectTest(
         hostCoreLayer().pipe(Layer.provideMerge(createInMemoryTestLayer().layer)),
       );
       const db = Context.get(context, AuthorityDb);
-      const journal = Context.get(context, ActionJournal);
       const run = yield* FiberSet.makeRuntimePromise();
       const installId = randomUUID();
       const [requestId, later] = [randomUUID(), randomUUID()].sort() as [string, string];
@@ -108,7 +107,6 @@ effectTest(
       const open = () =>
         createReceiptExport(
           db,
-          journal,
           { host: stamp, web: null },
           0,
           new PostHog("local-test", {

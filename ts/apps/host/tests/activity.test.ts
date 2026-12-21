@@ -1,12 +1,6 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import {
-  ActionJournal,
-  AuthorityDb,
-  hostCoreLayer,
-  RequestIdentity,
-  RevitFleet,
-} from "@pe/host-core";
+import { AuthorityDb, hostCoreLayer, RequestIdentity, RevitFleet } from "@pe/host-core";
 import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { Context, Effect, FiberSet, Layer, Stream } from "effect";
 import { HttpRouter } from "effect/http";
@@ -312,7 +306,6 @@ effectTest(
       const build = "a".repeat(12);
       const telemetry = createReceiptExport(
         Context.get(ctx, AuthorityDb),
-        Context.get(ctx, ActionJournal),
         {
           host: {
             version: "0.7.43",

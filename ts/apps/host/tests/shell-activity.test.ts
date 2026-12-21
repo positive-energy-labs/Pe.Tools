@@ -3,7 +3,6 @@ import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
-  ActionJournal,
   AuthorityDb,
   identify,
   ReadDoor,
@@ -242,7 +241,6 @@ const open = Effect.fn("ActivityTest.open")(function* () {
   const recordPeaRead = Effect.gen(function* () {
     const receipts = createReceiptExport(
       authority,
-      Context.get(ctx, ActionJournal),
       { host: null, web: null },
       0,
       undefined,
@@ -250,10 +248,8 @@ const open = Effect.fn("ActivityTest.open")(function* () {
     );
     yield* Effect.addFinalizer(() => Effect.promise(receipts.close));
     const run = { thread: "test-thread", turn: "test-run" };
-    yield* receipts.recordTurnDocumentRead(
-      { kind: "pea", context: "test", thread: run.thread, run },
-      target,
-    );
+    // Retain reader proof for pre-existing `document-read` receipts after retiring the unused writer.
+    yield* receipts.recordEffect({ kind: "document-read", target, run });
     return run;
   });
   return { db, facts, ctx, read, page, connect, recordPeaRead, rootPath, authority };
