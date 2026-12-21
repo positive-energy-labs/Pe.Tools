@@ -68,7 +68,7 @@ jobs:
           dotnet restore Pe.Tools.slnx -p:Configuration=Release.R25
 
       # CI runs the same verbs a human runs: plain isolated builds per matrix slice
-      # (net8 Debug, net48 Debug, Release). The build/ pipeline is pack/publish-only.
+      # (net8 Debug, net48 Debug, Release). The build/ pipeline is pack-only.
       - name: Compile Debug.R25
         run: dotnet build Pe.Tools.slnx -c Debug.R25 --no-restore -v:q -nologo
 

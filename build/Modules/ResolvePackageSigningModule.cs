@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -223,8 +222,6 @@ public sealed record PackageSigningResult(
 
     public void VerifyVendorFile(string path) => VerifySignedFile(path, requireTimestamp: true, productCertificate: false);
 
-    public void VerifyTimestampedFile(string path) => VerifySignedFile(path, requireTimestamp: true);
-
     private static void VerifyUnsignedFile(string path) {
         if (!string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(Path.GetExtension(path), ".dll", StringComparison.OrdinalIgnoreCase))
@@ -234,61 +231,6 @@ public sealed record PackageSigningResult(
         using var pe = new PEReader(stream);
         if (pe.PEHeaders.PEHeader?.CertificateTableDirectory.Size > 0)
             throw new InvalidOperationException($"Unsigned distribution payload contains an Authenticode certificate table: '{path}'.");
-    }
-
-    public void VerifyReleaseInstallZip(string path, string expectedVersion, IReadOnlyCollection<string> expectedYears) {
-        using var archive = ZipFile.OpenRead(path);
-        var manifestEntry = archive.Entries.SingleOrDefault(entry =>
-            string.Equals(entry.FullName, "product.payloads.json", StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException($"Install package has no root product.payloads.json: {path}");
-        using var manifestStream = manifestEntry.Open();
-        using var manifest = JsonDocument.Parse(manifestStream);
-        var actualVersion = manifest.RootElement.GetProperty("version").GetString();
-        if (!string.Equals(actualVersion, expectedVersion, StringComparison.Ordinal))
-            throw new InvalidOperationException($"Install package version '{actualVersion}' does not match release '{expectedVersion}'.");
-        var declaredYears = manifest.RootElement.GetProperty("years").EnumerateArray()
-            .Select(value => value.GetString()).Where(value => value is not null).Select(value => value!).ToHashSet(StringComparer.Ordinal);
-        if (!declaredYears.SetEquals(expectedYears))
-            throw new InvalidOperationException(
-                $"Install package years [{string.Join(", ", declaredYears.Order())}] do not match release matrix [{string.Join(", ", expectedYears.Order())}]."
-            );
-        var addinSource = manifest.RootElement.GetProperty("payloads").EnumerateArray()
-            .Single(payload => payload.GetProperty("type").GetString() == "VersionedAddin")
-            .GetProperty("source").GetString()?.TrimEnd('/')
-            ?? throw new InvalidOperationException("Install package VersionedAddin has no source.");
-        foreach (var year in expectedYears) {
-            var yearEntries = archive.Entries.Where(entry =>
-                entry.FullName.StartsWith($"{addinSource}/{year}/", StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (yearEntries.Length == 0)
-                throw new InvalidOperationException($"Install package is missing the declared Revit {year} payload.");
-            if (!yearEntries.Any(entry => Path.GetFileName(entry.FullName).Equals("Pe.App.dll", StringComparison.OrdinalIgnoreCase))
-                || !yearEntries.Any(entry => Path.GetFileName(entry.FullName).StartsWith("Pe.Revit.Loader.", StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException($"Install package Revit {year} payload is missing its signed app or selector.");
-        }
-
-        var signedEntries = archive.Entries.Where(entry => {
-            var name = Path.GetFileName(entry.FullName);
-            return name.Equals("Pe.Host.exe", StringComparison.OrdinalIgnoreCase)
-                   || name.Equals("pea.exe", StringComparison.OrdinalIgnoreCase)
-                   || name.Equals("Pe.Revit.Cli.exe", StringComparison.OrdinalIgnoreCase)
-                   || name.Equals("Pe.App.dll", StringComparison.OrdinalIgnoreCase)
-                   || name.StartsWith("Pe.Revit.Loader.", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
-        }).ToArray();
-        foreach (var required in new[] { "Pe.Host.exe", "pea.exe", "Pe.Revit.Cli.exe", "Pe.App.dll" })
-            if (!signedEntries.Any(entry => Path.GetFileName(entry.FullName).Equals(required, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException($"Install package is missing required signed payload '{required}'.");
-
-        var temp = Path.Combine(Path.GetTempPath(), "pe-release-signatures", Guid.NewGuid().ToString("N"));
-        try {
-            Directory.CreateDirectory(temp);
-            foreach (var entry in signedEntries) {
-                var extracted = Path.Combine(temp, Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(entry.FullName));
-                entry.ExtractToFile(extracted);
-                VerifyTimestampedFile(extracted);
-            }
-        } finally {
-            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
-        }
     }
 
     private bool RequiresTimestamp() {

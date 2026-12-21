@@ -28,7 +28,6 @@ builder.Services.Replace(ServiceDescriptor.Singleton<IExceptionOutputFormatter, 
 builder.Services.AddLogging(logging => logging.AddFilter("ModularPipelines", LogLevel.Critical));
 
 builder.Services.AddOptions<BuildOptions>().Bind(builder.Configuration.GetSection("Build"));
-builder.Services.AddOptions<PublishOptions>().Bind(builder.Configuration.GetSection("Publish"));
 
 BuildCliArguments parsedArgs;
 try {
@@ -42,22 +41,12 @@ try {
     return;
 }
 
-var isPublish = parsedArgs.Commands.Contains("publish");
-var isDistributionBuild = isPublish
-    || string.Equals(Environment.GetEnvironmentVariable("PeDistributionBuild"), "true", StringComparison.OrdinalIgnoreCase);
+var isDistributionBuild =
+    string.Equals(Environment.GetEnvironmentVariable("PeDistributionBuild"), "true", StringComparison.OrdinalIgnoreCase);
 var hasConfiguredSigningIdentity =
     !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PeCodeSignThumbprint"))
     || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PeCodeSignPfx"));
 
-if (isPublish
-    && !hasConfiguredSigningIdentity) {
-#pragma warning disable ConsoleUse
-    using var standardError = new StreamWriter(Console.OpenStandardError());
-    standardError.WriteLine("Publish requires an explicit production PeCodeSignThumbprint or PeCodeSignPfx; the local SDK development certificate is acceptance-only.");
-#pragma warning restore ConsoleUse
-    Environment.ExitCode = 1;
-    return;
-}
 if (isDistributionBuild
     && hasConfiguredSigningIdentity
     && string.Equals(Environment.GetEnvironmentVariable("PeSignTimestamp"), "false", StringComparison.OrdinalIgnoreCase)) {
@@ -81,9 +70,6 @@ if (parsedArgs.Commands.Contains("pack")) {
     if (parsedArgs.PackTargets.Contains(PackTarget.Installer))
         _ = builder.Services.AddModule<CreateInstallerModule>();
 }
-
-if (parsedArgs.Commands.Contains("publish"))
-    _ = builder.Services.AddModule<PublishGithubModule>();
 
 var pipeline = builder.Build();
 var loggerProvider = pipeline.RootServices.GetRequiredService<IModuleLoggerProvider>();
@@ -244,7 +230,7 @@ namespace Build {
         HashSet<string> Commands
     ) {
         private static readonly HashSet<string> SupportedCommands =
-            ["pack", "publish"];
+            ["pack"];
         private static readonly HashSet<string> SupportedPackTargets =
             new(StringComparer.OrdinalIgnoreCase) { "all", "desktop", "installer" };
 
@@ -274,7 +260,7 @@ namespace Build {
             }
 
             if (commands.Count == 0)
-                throw new ArgumentException("Expected at least one command. Supported commands: pack, publish. Pack targets: desktop, installer, all.");
+                throw new ArgumentException("Expected at least one command. Supported command: pack. Pack targets: desktop, installer, all.");
 
             var unsupportedCommands = commands
                 .Where(command => !SupportedCommands.Contains(command))
@@ -282,7 +268,7 @@ namespace Build {
                 .ToArray();
             if (unsupportedCommands.Length > 0)
                 throw new ArgumentException(
-                    $"Unsupported command(s): {string.Join(", ", unsupportedCommands)}. Supported commands: pack, publish. Pack targets: desktop, installer, all.");
+                    $"Unsupported command(s): {string.Join(", ", unsupportedCommands)}. Supported command: pack. Pack targets: desktop, installer, all.");
 
             if (explicitPackTargets.Count > 0 && !commands.Contains("pack"))
                 throw new ArgumentException("Pack targets require the pack command. Use: pack desktop, pack installer, or pack all.");

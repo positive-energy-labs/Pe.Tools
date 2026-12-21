@@ -400,15 +400,14 @@ year declared in `product.payloads.json`. Those years must come from the repo ma
 builds so stale payloads cannot survive while concurrent outputs remain isolated by year. Other pack
 targets may still use `--configuration` for a narrow artifact.
 
-### Publish is a GitHub release workflow
+### Signing and release
 
-The build pipeline has a `publish` command, but its module publishes release assets through GitHub and is skipped without a GitHub token. Treat it as CI/release-lane behavior, not a normal local validation command. Publish requires a production certificate through `PeCodeSignThumbprint` or `PeCodeSignPfx`; PFX use also requires `PE_CODESIGN_PFX_PASSWORD`. RFC 3161 timestamping is mandatory (`PeSignTimestamp=false` is rejected); `PeSignTimestampUrl` may override the default timestamp service.
+The build pipeline packs; it does not publish. A production identity comes from `PeCodeSignThumbprint` or `PeCodeSignPfx`; PFX use also requires `PE_CODESIGN_PFX_PASSWORD`. With one configured, RFC 3161 timestamping is mandatory (`PeSignTimestamp=false` is rejected); `PeSignTimestampUrl` may override the default timestamp service.
 
 Without an explicitly configured signing identity, local `pack` initializes the SDK development
 certificate and signs its PE/MSI outputs without a timestamp. Those artifacts are acceptance-only:
 they validate the complete signing and packaging mechanics on a developer machine that trusts the
-certificate, but must not be distributed. `pack publish` rebuilds with the explicitly configured,
-timestamped production identity and verifies the release artifacts before upload.
+certificate, but must not be distributed.
 
 The SDK-owned `pe-revit release --build` path invokes this repo's existing `pack` command through
 the manifest's `release.build` entry. SDK distribution mode bypasses the local development
@@ -416,10 +415,6 @@ certificate and verifies that reconstructed PE payloads are unsigned when no pro
 is configured. With `PeCodeSignThumbprint` or `PeCodeSignPfx`, the same path signs and verifies the
 payloads with mandatory timestamping. The SDK also refuses any staged binary carrying its
 development certificate, so the invalid local-certificate state cannot ship.
-
-```powershell
-dotnet run --project .\build\Build.csproj -c Release -- pack publish
-```
 
 ## Runtime and install layout decisions
 
@@ -658,7 +653,6 @@ adapter; a future Pea/host workflow can replace it when product use proves the r
 | Package one year                  | `dotnet run --project .\build\Build.csproj -c Release -- pack --configuration Release.R25`                                                                                                                   |
 | Package desktop bundle only       | `dotnet run --project .\build\Build.csproj -c Release -- pack desktop --configuration Release.R25`                                                                                                           |
 | Package installer only            | `dotnet run --project .\build\Build.csproj -c Release -- pack installer`                                                                                                                                     |
-| Publish GitHub release artifacts  | `dotnet run --project .\build\Build.csproj -c Release -- pack publish`                                                                                                                                       |
 | Put installed shims on PATH         | `dotnet tool run pe-revit -- path ensure` (once); run checkout CLI via `dotnet tool run pe-revit -- ...` or `pnpm --dir ts --filter @pe/pea pea`                                                             |
 | Run source web dev explicitly     | `pnpm --dir ts dev`                                                                                                                                                                                          |
 | Validate installed `pea` lane     | `pea --installed ...`                                                                                                                                                                                        |

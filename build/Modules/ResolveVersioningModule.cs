@@ -3,10 +3,7 @@ using Build.Options;
 using JetBrains.Annotations;
 using Microsoft.Extensions.Options;
 using ModularPipelines.Context;
-using ModularPipelines.Git.Extensions;
-using ModularPipelines.Git.Options;
 using ModularPipelines.Modules;
-using ModularPipelines.Options;
 
 namespace Build.Modules;
 
@@ -17,16 +14,16 @@ namespace Build.Modules;
 ///     never override it. No GitVersion.
 /// </summary>
 public sealed class ResolveVersioningModule(IOptions<BuildOptions> buildOptions) : Module<ResolveVersioningResult> {
-    protected override async Task<ResolveVersioningResult?> ExecuteAsync(IModuleContext context,
+    protected override Task<ResolveVersioningResult?> ExecuteAsync(IModuleContext context,
         CancellationToken cancellationToken) {
         var version = ReadManifestVersion();
         if (!string.IsNullOrEmpty(buildOptions.Value.Version) && buildOptions.Value.Version != version)
             throw new InvalidOperationException(
                 $"Build__Version cannot override product.payloads.json: declared '{version}', received '{buildOptions.Value.Version}'.");
 
-        var versioning = await CreateFromVersionStringAsync(context, version);
+        var versioning = new ResolveVersioningResult { Version = version, IsPrerelease = version.Contains('-') };
         context.Summary.KeyValue("Build", "Version", versioning.Version);
-        return versioning;
+        return Task.FromResult<ResolveVersioningResult?>(versioning);
     }
 
     /// <summary>
@@ -47,42 +44,6 @@ public sealed class ResolveVersioningModule(IOptions<BuildOptions> buildOptions)
 
         throw new InvalidOperationException(
             "No release version resolved: add a \"version\" field to product.payloads.json at the repo root.");
-    }
-
-    /// <summary>
-    ///     Resolve versions using the specified version string.
-    /// </summary>
-    private static async Task<ResolveVersioningResult> CreateFromVersionStringAsync(IModuleContext context,
-        string version) {
-        return new ResolveVersioningResult {
-            Version = version,
-            IsPrerelease = version.Contains('-'),
-            PreviousVersion = await FetchPreviousVersionAsync(context)
-        };
-    }
-
-    /// <summary>
-    ///     Retrieves the previous version from the git history.
-    /// </summary>
-    private static async Task<string> FetchPreviousVersionAsync(IModuleContext context) {
-        var describeResult = await context.Git().Commands.Describe(
-            new GitDescribeOptions { Tags = true, Abbrev = "0", Arguments = ["HEAD^"] },
-            new CommandExecutionOptions { ThrowOnNonZeroExitCode = false, LogSettings = CommandLoggingOptions.Silent });
-
-        var previousTag = describeResult.StandardOutput.Trim();
-        if (!string.IsNullOrWhiteSpace(previousTag)) return previousTag;
-
-        var revisionResult = await context.Git().Commands.RevList(
-            new GitRevListOptions {
-                MaxParents = "0",
-                MaxCount = "1",
-                Pretty = "format:%H",
-                Arguments = ["HEAD"],
-                NoCommitHeader = true
-            },
-            new CommandExecutionOptions { LogSettings = CommandLoggingOptions.Silent });
-
-        return revisionResult.StandardOutput.Trim();
     }
 }
 
@@ -107,9 +68,4 @@ public sealed record ResolveVersioningResult {
     ///     such as "alpha", "beta", or similar identifiers.
     /// </remarks>
     public required bool IsPrerelease { get; init; }
-
-    /// <summary>
-    ///     The previous release version.
-    /// </summary>
-    public required string PreviousVersion { get; init; }
 }
