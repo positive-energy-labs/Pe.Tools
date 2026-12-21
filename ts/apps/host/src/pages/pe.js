@@ -415,11 +415,17 @@
 
   /** Run a catalog act as this Page. A document act carries the opening captured by pe.documentAct(). */
   pe.do = async (key, input = {}, expectedDocument) => {
-    if (key.startsWith("script:"))
+    if (key.startsWith("script:")) {
+      if (
+        input !== undefined &&
+        (typeof input !== "object" || input === null || Array.isArray(input))
+      )
+        throw new Error("pe.do script options must be a plain object.");
       return pe.script(key, {
         ...input,
-        expectedDocument: expectedDocument ?? input.expectedDocument,
+        ...(expectedDocument !== undefined ? { expectedDocument } : {}),
       });
+    }
     const row = await act(key, input, expectedDocument);
     if (row.state !== "succeeded")
       throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
@@ -439,6 +445,40 @@
     return `script:@${at[1]}/${member}`;
   };
 
+  const SCRIPT_OPTION_KEYS = new Set(["input", "rollback", "timeoutSeconds", "expectedDocument"]);
+  const DIFF_OPTION_KEYS = new Set([
+    "script",
+    "input",
+    "timeoutSeconds",
+    "expect",
+    "expectedDocument",
+  ]);
+  const assertPlainObject = (value, label) => {
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+      throw new Error(`${label} must be a plain object.`);
+  };
+  const validateScriptOptions = (options, allowedKeys, label) => {
+    assertPlainObject(options, label);
+    for (const key of Object.keys(options)) {
+      if (!allowedKeys.has(key))
+        throw new Error(
+          `${label} does not accept option '${key}'. Scripts own their Revit transactions natively; pass { rollback: true } to pe.script(keyOrPath, { input, rollback: true, expectedDocument }) to preview changes.`,
+        );
+    }
+    if (
+      "rollback" in options &&
+      options.rollback !== undefined &&
+      typeof options.rollback !== "boolean"
+    )
+      throw new Error(`${label} option 'rollback' must be a boolean.`);
+    if (
+      "timeoutSeconds" in options &&
+      options.timeoutSeconds !== undefined &&
+      (typeof options.timeoutSeconds !== "number" || !Number.isFinite(options.timeoutSeconds))
+    )
+      throw new Error(`${label} option 'timeoutSeconds' must be a finite number.`);
+  };
+
   /**
    * Run C# in Revit, one door for every script. `keyOrPath` is a Pod's declared entrypoint, as its key
    * (`script:@sample-pod/src/Census.cs`) or, on that Pod's own Page, as a `.cs`/`.csx` path (`./checks/census.csx`
@@ -450,10 +490,9 @@
    * Answers what the script gave `Result(...)`. Throws with the compiler's or the runtime's own words when the script
    * did not succeed; the whole run record (status, diagnostics, output, artifacts, changes) is `error.run` and `pe.lastRun`.
    */
-  pe.script = async (
-    keyOrPath,
-    { input, rollback, timeoutSeconds = 120, expectedDocument } = {},
-  ) => {
+  pe.script = async (keyOrPath, options = {}) => {
+    validateScriptOptions(options, SCRIPT_OPTION_KEYS, "pe.script");
+    const { input, rollback, timeoutSeconds = 120, expectedDocument } = options;
     const inline = keyOrPath.includes("\n") || !/^script:@|\.csx?$/i.test(keyOrPath);
     let key = inline || keyOrPath.startsWith("script:@") ? keyOrPath : scriptKey(keyOrPath);
     let scriptContent = inline ? keyOrPath : undefined;
@@ -467,7 +506,7 @@
     }
     const body = {
       ...(input === undefined ? {} : { input }),
-      ...(rollback === undefined ? {} : { rollback: Boolean(rollback) }),
+      ...(rollback === undefined ? {} : { rollback }),
       timeoutSeconds,
     };
     const row =
@@ -561,8 +600,10 @@
 
   /**
    * Run a script once and answer what it changed, as rows a Page can draw. `run` is `{ script, input,
-   * rollback, timeoutSeconds, expect, expectedDocument }` with `script` and the rest as `pe.script` takes
-   * them. Elements in `expect` are read before the run; elements Revit observed as added or modified
+   * timeoutSeconds, expect, expectedDocument }` with `script` and the rest as `pe.script` takes them.
+   * `rollback` is not supported here because `pe.diff` reads after-values after Revit returns; use
+   * `pe.script(keyOrPath, { input, rollback: true, expectedDocument })` for a rollback preview.
+   * Elements in `expect` are read before the run; elements Revit observed as added or modified
    * (`pe.lastRun.changes`) are read after. Compared per element: its type and each of `parameterNames`, on
    * Revit's raw value, shown as Revit displays it. Answers `{ data, changes, elements: [{ id, change, name,
    * category }], rows: [{ id, change, parameter, before, after }], unchanged, unread, truncated }`;
@@ -580,7 +621,12 @@
       throw new Error(
         'pe.diff takes the run itself: pe.diff({ script: "heals/x.csx", input, expect: [ids], expectedDocument }, parameterNames).',
       );
-    const { script, input, rollback, timeoutSeconds, expect = [], expectedDocument } = run;
+    if ("rollback" in run && run.rollback !== undefined)
+      throw new Error(
+        "pe.diff does not support rollback because it reads after-values after Revit finishes; use pe.script(keyOrPath, { input, rollback: true, expectedDocument }) to preview changes.",
+      );
+    validateScriptOptions(run, DIFF_OPTION_KEYS, "pe.diff");
+    const { script, input, timeoutSeconds, expect = [], expectedDocument } = run;
     if (!expectedDocument)
       throw new Error("pe.diff requires the document act that produced its input.");
     // ponytail: reads at most 500 elements a side; `truncated` says so. Page the read if a Page ever draws more.
@@ -612,7 +658,7 @@
     };
     const ids = (changes, ...kinds) => kinds.flatMap((kind) => changes?.[kind]?.ids || []);
     const before = await read([...new Set(expect)]);
-    const data = await pe.script(script, { input, rollback, timeoutSeconds, expectedDocument });
+    const data = await pe.script(script, { input, timeoutSeconds, expectedDocument });
     const changes = pe.lastRun?.changes ?? null;
     const after = await read(ids(changes, "added", "modified"));
     const elements = [];
@@ -828,11 +874,13 @@
    * in code. Every press fires a bubbling `pe-do` event whose `detail` is `{ key, state, receipt, error }` once
    * it settles.
    */
+  const UNSUPPORTED_DO_ATTRIBUTES = ["mode", "permission-mode", "permissionmode", "rollback"];
+  const DO_SCRIPT_INPUT_KEYS = new Set(["input", "rollback", "timeoutSeconds"]);
   if (typeof customElements !== "undefined" && !customElements.get("pe-do"))
     customElements.define(
       "pe-do",
       class PeDo extends HTMLElement {
-        static observedAttributes = ["key"];
+        static observedAttributes = ["key", ...UNSUPPORTED_DO_ATTRIBUTES];
         #row = null;
         #receipt = null; // the last run's outcome, display only: the next press replaces it
         #seed = null;
@@ -904,8 +952,22 @@
             ++this.#seen;
           });
         }
-        attributeChangedCallback() {
-          if (this.button && this.isConnected) void this.resolve();
+        attributeChangedCallback(name) {
+          if (!this.button || !this.isConnected) return;
+          if (name === "key") void this.resolve();
+          else if (this.#row) this.#ready();
+          else {
+            const attrError = this.#attributeError();
+            if (attrError) this.#refuse(attrError);
+            else void this.resolve();
+          }
+        }
+        #attributeError() {
+          const bad = UNSUPPORTED_DO_ATTRIBUTES.find((name) => this.hasAttribute(name));
+          if (!bad) return null;
+          return bad === "rollback"
+            ? "<pe-do> does not support a 'rollback' attribute; pass { rollback: true } in input or call pe.script(keyOrPath, { input, rollback: true, expectedDocument })."
+            : `<pe-do> does not support '${bad}'; script modes were removed. Pass { rollback: true } in input or call pe.script(keyOrPath, { input, rollback: true, expectedDocument }) to preview changes.`;
         }
         // Busy is its own attribute: a running act never hides why the row cannot run now.
         #show(state, text, busy = false) {
@@ -918,10 +980,12 @@
         #ready() {
           const { row, id } = this.#row;
           const busy = pendingPresses.has(id);
+          const attrError = this.#attributeError();
           this.#disable(busy || this.#blocked(this.#row));
-          // The current reason first, every time, ahead of a run in flight: a refused read of this row (its source is
-          // not answering), then the row's availability. A receipt shows only while the row can run again.
-          if (this.#problem) this.#show("refused", this.#problem, busy);
+          // The current reason first, every time, ahead of a run in flight: an unsupported control attribute,
+          // a refused read of this row, then the row's availability. A receipt shows only while the row can run again.
+          if (attrError) this.#show("refused", attrError, busy);
+          else if (this.#problem) this.#show("refused", this.#problem, busy);
           else if (unavailable(row))
             this.#show(
               "refused",
@@ -1079,7 +1143,11 @@
             this.isConnected && this.#row === pendingPresses.get(id) && !this.#blocked(opening);
           let detail;
           try {
+            const attrError = this.#attributeError();
+            if (attrError) throw Error(attrError);
             const input = clicked.input ?? JSON.parse(clicked.inputText ?? "{}");
+            if (row.kind === "script")
+              validateScriptOptions(input, DO_SCRIPT_INPUT_KEYS, "<pe-do> script input");
             let expectedDocument;
             if (row.needs !== "nothing") {
               if (target?.kind === "document" && target.fence)
@@ -1120,9 +1188,9 @@
           this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
           return detail;
         }
-        // Whether this opening cannot run now: its read was refused, or its row is not available.
+        // Whether this opening cannot run now: an unsupported attribute, a refused read, or unavailable row.
         #blocked(opening) {
-          return !!this.#problem || unavailable(opening.row);
+          return !!this.#attributeError() || !!this.#problem || unavailable(opening.row);
         }
         #disable(off) {
           if (this.button === this) this.setAttribute("aria-disabled", String(off));

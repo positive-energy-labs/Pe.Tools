@@ -2989,4 +2989,218 @@ process.exit(1);
       await host.close();
     }
   });
+
+  test("W1-SCRIPT-INTENT: real gunshi CLI parser and MCP refuse unsupported preview/mode flags and inputs with 0 dispatches while normal and rollback previews succeed", async () => {
+    const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
+    const peaBearer = "pea-w1-script-intent";
+    const mcpSessions = new Map([
+      [
+        peaBearer,
+        {
+          thread: "thr-w1-intent",
+          turn: "turn-w1-intent",
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "owner" as const,
+        },
+      ],
+    ]);
+    const host = await bootHost({
+      mcpSessions,
+      setupHomes: ({ userHome }) => {
+        const podDir = join(userHome, "Pods", "intent-pod");
+        mkdirSync(join(podDir, "src"), { recursive: true });
+        writeFileSync(
+          join(podDir, "pod.json"),
+          JSON.stringify({
+            id: "intent-pod",
+            title: "Intent Pod",
+            entrypoints: [{ sourcePath: "src/Run.cs", name: "Run" }],
+          }),
+        );
+        writeFileSync(join(podDir, "src", "Run.cs"), 'WriteLine("intent-pod-ok");\n');
+      },
+      exchange: defaultScriptExchange(dispatched),
+    });
+    const cliCtx = mintContext({ kind: "human", via: "cli" });
+    const prevHostCtx = process.env[HOST_CONTEXT_VARIABLE];
+    const prevRuntimeRoot = process.env.PE_HOST_RUNTIME_ROOT;
+    const isolatedOutbox = makeIsolatedTempDir(join(tmpdir(), "pe-w1-intent-outbox-"));
+    process.env[HOST_CONTEXT_VARIABLE] = reveal(cliCtx);
+    process.env.PE_HOST_RUNTIME_ROOT = isolatedOutbox;
+    const outboxDir = join(stateTree(isolatedOutbox).state, host.serviceName, "do-outbox");
+    const countOutbox = () => (existsSync(outboxDir) ? readdirSync(outboxDir).length : 0);
+    const cliRunner = new PeaCliCommands({ hostBaseUrl: host.baseUrl });
+    const origLog = console.log;
+    const origStdoutWrite = process.stdout.write.bind(process.stdout);
+    const logs: string[] = [];
+    try {
+      // 1. Real gunshi CLI parser refuses unsupported preview/mode flags (space and = forms) and boolean =value with 0 dispatches!
+      const badArgvs: string[][] = [
+        [
+          "host",
+          "call",
+          "--host",
+          host.baseUrl,
+          "--key",
+          "op:scripting.execute",
+          "--document-key",
+          DOC_KEY,
+          "--request",
+          JSON.stringify({ scriptContent: 'WriteLine("no");' }),
+          "--mode",
+          "safe",
+        ],
+        [
+          "host",
+          "call",
+          `--host=${host.baseUrl}`,
+          "--key=op:scripting.execute",
+          `--document-key=${DOC_KEY}`,
+          `--request=${JSON.stringify({ scriptContent: 'WriteLine("no");' })}`,
+          "--mode=safe",
+        ],
+        [
+          "host",
+          "call",
+          "--host",
+          host.baseUrl,
+          "--key",
+          "script:@intent-pod/src/Run.cs",
+          "--document-key",
+          DOC_KEY,
+          "--request",
+          JSON.stringify({ mode: "safe" }),
+        ],
+        [
+          "script",
+          "execute",
+          "--host",
+          host.baseUrl,
+          "--document-key",
+          DOC_KEY,
+          "--script-content",
+          'WriteLine("no");',
+          "--permission-mode",
+          "ReadOnly",
+        ],
+        [
+          "script",
+          "execute",
+          `--host=${host.baseUrl}`,
+          `--document-key=${DOC_KEY}`,
+          '--script-content=WriteLine("no");',
+          "--permission-mode=ReadOnly",
+        ],
+        [
+          "script",
+          "execute",
+          "--host",
+          host.baseUrl,
+          "--document-key",
+          DOC_KEY,
+          "--script-content",
+          'WriteLine("no");',
+          "--rollback=false",
+        ],
+      ];
+      for (const argv of badArgvs) {
+        await expect(
+          cliRunner.runArgv(argv),
+          `expected reject: ${argv.join(" ")}`,
+        ).rejects.toThrow();
+      }
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+      expect(countOutbox()).toBe(0);
+
+      // 2. Legitimate CLI parsing: --help works, --rollback --json dispatches rollback:true, and host call succeeds!
+      console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+      await cliRunner.runArgv(["host", "call", "--help"]);
+      await cliRunner.runArgv(["script", "execute", "--help"]);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+
+      const stdoutChunks: string[] = [];
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        stdoutChunks.push(String(chunk));
+        return true;
+      }) as typeof process.stdout.write;
+      await cliRunner.runArgv([
+        "script",
+        "execute",
+        "--host",
+        host.baseUrl,
+        "--document-key",
+        DOC_KEY,
+        "--script-content",
+        'WriteLine("cli-preview");',
+        "--rollback",
+        "--json",
+      ]);
+      process.stdout.write = origStdoutWrite;
+      expect(JSON.parse(stdoutChunks.join("").trim())).toMatchObject({ status: "Succeeded" });
+      const scriptCallsAfterPreview = dispatched.filter((d) => d.key === "scripting.execute");
+      expect(scriptCallsAfterPreview).toHaveLength(1);
+      expect((scriptCallsAfterPreview[0]!.body as Record<string, unknown>).rollback).toBe(true);
+
+      await cliRunner.runArgv([
+        "host",
+        "call",
+        "--host",
+        host.baseUrl,
+        "--key",
+        "op:scripting.execute",
+        "--document-key",
+        DOC_KEY,
+        "--request",
+        JSON.stringify({ scriptContent: 'WriteLine("cli-call-ok");' }),
+      ]);
+      console.log = origLog;
+      expect((JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome).kind).toBe("executed");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
+
+      // 3. MCP pe_find hint + pe_read refusal (R3) + pe_do strict named-script input validation + rollback preview!
+      await settle(host.runs.open({ thread: "thr-w1-intent", turn: "turn-w1-intent" }, [], false));
+      const mcp = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearer}` });
+      const findRes = await mcp.callTool("pe_find", {});
+      expect(findRes.isError, findRes.text).toBe(false);
+      const hint = String((findRes.parsed as { hint?: string }).hint ?? "");
+      expect(hint).toContain("Transact");
+      expect(hint).toContain("rollback: true");
+      expect(hint).not.toContain("complete footprint");
+
+      const readScript = await mcp.callTool("pe_read", {
+        key: "script:@intent-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+      });
+      expect(readScript.isError || readScript.parsed.ok === false).toBe(true);
+
+      const badMcpInput = await mcp.callTool("pe_do", {
+        key: "script:@intent-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+        input: { mode: "safe" },
+      });
+      expect(badMcpInput.isError || badMcpInput.parsed.ok === false).toBe(true);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
+
+      const okMcpPreview = await mcp.callTool("pe_do", {
+        key: "script:@intent-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+        input: { rollback: true },
+      });
+      expect(okMcpPreview.isError, okMcpPreview.text).toBe(false);
+      const scriptCallsAfterMcp = dispatched.filter((d) => d.key === "scripting.execute");
+      expect(scriptCallsAfterMcp).toHaveLength(3);
+      expect((scriptCallsAfterMcp[2]!.body as Record<string, unknown>).rollback).toBe(true);
+    } finally {
+      console.log = origLog;
+      process.stdout.write = origStdoutWrite;
+      if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
+      else process.env[HOST_CONTEXT_VARIABLE] = prevHostCtx;
+      if (prevRuntimeRoot === undefined) delete process.env.PE_HOST_RUNTIME_ROOT;
+      else process.env.PE_HOST_RUNTIME_ROOT = prevRuntimeRoot;
+      retireContext(cliCtx);
+      rmSync(isolatedOutbox, { recursive: true, force: true });
+      await host.close();
+    }
+  });
 });

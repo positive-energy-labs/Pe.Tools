@@ -26,3 +26,24 @@ test("no CLI subcommand and no --help materializes skills into the user's Docume
     await rm(productHome, { recursive: true, force: true });
   }
 });
+
+test("real pea CLI rejects unsupported preview/mode flags (including = forms) while keeping --help and -- terminator", async () => {
+  const log = console.log;
+  console.log = () => {};
+  try {
+    const { runPeaMain } = await import("../src/cli.ts");
+    for (const bad of [
+      ["host", "call", "--key", "op:scripting.execute", "--mode", "safe"],
+      ["host", "call", "--key=op:scripting.execute", "--mode=safe"],
+      ["script", "execute", "--source-path", "src/Run.cs", "--permission-mode", "ReadOnly"],
+      ["script", "execute", "--source-path=src/Run.cs", "--permission-mode=ReadOnly"],
+      ["script", "execute", "--source-path", "src/Run.cs", "--rollback=false"],
+    ]) {
+      await expect(runPeaMain(bad), bad.join(" ")).rejects.toThrow();
+    }
+    await expect(runPeaMain(["host", "call", "--help"])).resolves.toBeUndefined();
+    await expect(runPeaMain(["script", "execute", "--help"])).resolves.toBeUndefined();
+  } finally {
+    console.log = log;
+  }
+});

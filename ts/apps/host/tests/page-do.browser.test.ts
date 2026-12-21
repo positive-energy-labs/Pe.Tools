@@ -98,7 +98,10 @@ const PAGE_HTML = `<!doctype html>
   <head><meta charset="utf-8"><title>Page Do Witness</title><script>window.__errs=[];window.addEventListener("error",(e)=>window.__errs.push(e.message));</script><script src="/pages/pe.js"></script></head>
   <body>
     <h1>Page Do Witness</h1>
-    <pe-do id="do-mutate" key="op:scripting.execute" input='{"scriptContent":"WriteLine(\\"browser-ok\\");"}'>Run Script</pe-do>
+    <pe-do id="do-mutate" class="primary-action" data-testid="mutate-btn" aria-label="Run Script" key="op:scripting.execute" input='{"scriptContent":"WriteLine(\\"browser-ok\\");"}'>Run Script</pe-do>
+    <pe-do id="do-bad-mode" key="op:scripting.execute" mode="safe" input='{"scriptContent":"WriteLine(\\"no-mode\\");"}'>Bad Mode</pe-do>
+    <pe-do id="do-bad-perm" key="op:scripting.execute" permission-mode="ReadOnly" input='{"scriptContent":"WriteLine(\\"no-perm\\");"}'>Bad Perm</pe-do>
+    <pe-do id="do-bad-rollback" key="op:scripting.execute" rollback input='{"scriptContent":"WriteLine(\\"no-rb\\");"}'>Bad Rollback</pe-do>
     <pe-do id="do-doc-query" key="op:revit.context.summary">Summary</pe-do>
     <pe-do id="do-host-query" key="op:host.status">Host Status</pe-do>
     <pe-do id="do-denied" key="op:aps.auth.token">APS Token</pe-do>
@@ -121,6 +124,12 @@ const PAGE_HTML = `<!doctype html>
         hasPe: typeof window.pe === "object",
         errs: window.__errs ?? [],
         mutateState: document.querySelector("#do-mutate")?.getAttribute("data-state") ?? null,
+        badModeState: document.querySelector("#do-bad-mode")?.getAttribute("data-state") ?? null,
+        badModeStatus: document.querySelector("#do-bad-mode .pe-do-status")?.textContent ?? "",
+        badPermState: document.querySelector("#do-bad-perm")?.getAttribute("data-state") ?? null,
+        badPermStatus: document.querySelector("#do-bad-perm .pe-do-status")?.textContent ?? "",
+        badRollbackState: document.querySelector("#do-bad-rollback")?.getAttribute("data-state") ?? null,
+        badRollbackStatus: document.querySelector("#do-bad-rollback .pe-do-status")?.textContent ?? "",
         docQueryState: document.querySelector("#do-doc-query")?.getAttribute("data-state") ?? null,
         hostQueryState: document.querySelector("#do-host-query")?.getAttribute("data-state") ?? null,
         deniedState: document.querySelector("#do-denied")?.getAttribute("data-state") ?? null,
@@ -178,6 +187,42 @@ const PAGE_HTML = `<!doctype html>
               { script: 'WriteLine("edit");', expect: [77], expectedDocument },
               ["Diameter"],
             );
+          } else if (action === "probeRejectedScriptIntent") {
+            const expectedDocument = await window.pe.documentAct();
+            const runCase = async (fn) => {
+              try {
+                await fn();
+                return { ok: true };
+              } catch (error) {
+                return { ok: false, message: error?.message ?? String(error) };
+              }
+            };
+            payload = {
+              scriptMode: await runCase(() =>
+                window.pe.script('WriteLine("no");', { mode: "safe", expectedDocument }),
+              ),
+              scriptPerm: await runCase(() =>
+                window.pe.script('WriteLine("no");', { permissionMode: "ReadOnly", expectedDocument }),
+              ),
+              scriptBadRollback: await runCase(() =>
+                window.pe.script('WriteLine("no");', { rollback: "false", expectedDocument }),
+              ),
+              diffRollback: await runCase(() =>
+                window.pe.diff(
+                  { script: 'WriteLine("no");', rollback: true, expect: [77], expectedDocument },
+                  ["Diameter"],
+                ),
+              ),
+              diffMode: await runCase(() =>
+                window.pe.diff(
+                  { script: 'WriteLine("no");', mode: "safe", expect: [77], expectedDocument },
+                  ["Diameter"],
+                ),
+              ),
+              badModePress: document.querySelector("#do-bad-mode").press() ?? null,
+              badPermPress: document.querySelector("#do-bad-perm").press() ?? null,
+              badRollbackPress: document.querySelector("#do-bad-rollback").press() ?? null,
+            };
           }
         } catch (error) {
           payload = { error: error?.message ?? String(error) };
@@ -634,6 +679,12 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
         origin: string;
         hasPe: boolean;
         mutateState: string | null;
+        badModeState: string | null;
+        badModeStatus: string;
+        badPermState: string | null;
+        badPermStatus: string;
+        badRollbackState: string | null;
+        badRollbackStatus: string;
         docQueryState: string | null;
         hostQueryState: string | null;
         deniedState: string | null;
@@ -756,6 +807,53 @@ test("Chromium: Page focus return, <pe-do> op mutation sends 1 page.act and 0 pa
       });
       expect(diff.unread).toBe(1);
       expect(diff.truncated).toBe(false);
+
+      // 1d. Unsupported preview intent / control attributes refuse BEFORE any HTTP /act or Revit dispatch!
+      wireRequests.length = 0;
+      const scriptsBeforeRejects = dispatchedOps.filter(
+        (d) => d.key === "scripting.execute",
+      ).length;
+      const detailReadsBeforeRejects = detailReadCount;
+      const rejectedSnap = await askPage<PageSnapshot>("snapshot");
+      expect(rejectedSnap.badModeState).toBe("refused");
+      expect(rejectedSnap.badModeStatus).toMatch(/mode/);
+      expect(rejectedSnap.badPermState).toBe("refused");
+      expect(rejectedSnap.badPermStatus).toMatch(/permission-mode/);
+      expect(rejectedSnap.badRollbackState).toBe("refused");
+      expect(rejectedSnap.badRollbackStatus).toMatch(/rollback/);
+      await askPage("click", "#do-bad-mode");
+      await askPage("click", "#do-bad-perm");
+      await askPage("click", "#do-bad-rollback");
+      const rejectedProbes = await askPage<{
+        scriptMode: { ok: boolean; message?: string };
+        scriptPerm: { ok: boolean; message?: string };
+        scriptBadRollback: { ok: boolean; message?: string };
+        diffRollback: { ok: boolean; message?: string };
+        diffMode: { ok: boolean; message?: string };
+        badModePress: unknown;
+        badPermPress: unknown;
+        badRollbackPress: unknown;
+      }>("probeRejectedScriptIntent");
+      expect(rejectedProbes.scriptMode.ok).toBe(false);
+      expect(rejectedProbes.scriptMode.message).toMatch(/mode/);
+      expect(rejectedProbes.scriptPerm.ok).toBe(false);
+      expect(rejectedProbes.scriptPerm.message).toMatch(/permissionMode/);
+      expect(rejectedProbes.scriptBadRollback.ok).toBe(false);
+      expect(rejectedProbes.scriptBadRollback.message).toMatch(/boolean/);
+      expect(rejectedProbes.diffRollback.ok).toBe(false);
+      expect(rejectedProbes.diffRollback.message).toMatch(
+        /pe\.script\(keyOrPath,\s*\{\s*input,\s*rollback:\s*true,\s*expectedDocument\s*\}\)/,
+      );
+      expect(rejectedProbes.diffMode.ok).toBe(false);
+      expect(rejectedProbes.diffMode.message).toMatch(/mode/);
+      expect(rejectedProbes.badModePress).toBeNull();
+      expect(rejectedProbes.badPermPress).toBeNull();
+      expect(rejectedProbes.badRollbackPress).toBeNull();
+      expect(countDoor("/act")).toBe(0);
+      expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(
+        scriptsBeforeRejects,
+      );
+      expect(detailReadCount).toBe(detailReadsBeforeRejects);
 
       // 2. Click <pe-do id="do-doc-query"> (op:revit.context.summary): MUST send 1 page.act and 0 page.call!
       wireRequests.length = 0;

@@ -8,7 +8,7 @@
  *    - Workspace capture forwards `podDirectory` from the same capture and stamps `suppressDialogs`
  *      (`false` for human, `true` for pea) with zero `caller`/`holdOrigin`/`permissionMode`.
  *    - Model probes (`for.probes`) run `revit.detail.elements` with their own `probeStepId`,
- *      refuse `wrong-model` without executing `scripting.execute`, and pass on matching probes.
+ *      settle `incomplete` (HTTP 409) without executing `scripting.execute`, and pass on matching probes.
  *    - Replay identity recovers the persisted `pe.db` receipt with 0 new transport dispatches,
  *      and rejects reused `actionId` with changed input (`409 action.id-reused`).
  *    - Changed opening fence (`openId`) refuses before dispatching to `RevitTransport`.

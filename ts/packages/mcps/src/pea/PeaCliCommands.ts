@@ -8,7 +8,7 @@ import {
 import { HostLogTarget, type HostOpResponse } from "@pe/host-contracts/operation-types";
 import { createPeClient, isPeRouteId } from "@pe/product-catalog/catalog";
 import { contextFetch } from "@pe/runtime/context";
-import { define } from "gunshi";
+import { cli, define } from "gunshi";
 import { readFileSync } from "node:fs";
 import { mentionOf } from "./mention.ts";
 
@@ -22,6 +22,7 @@ import {
   assertPendingDoMatch,
   cliDo,
   doTarget,
+  parseScriptDoInput,
   readCliStdin,
   readPlaceOpening,
   resolveCliScriptContent,
@@ -47,6 +48,73 @@ const readFileMissingOk = (path: string) => {
 const pendingConflict = (id: string | undefined) =>
   Error(`Action '${id}' has an unacknowledged immutable request`);
 
+const toKebabName = (name: string) =>
+  name.replace(/[A-Z]/g, (match, offset: number) => (offset > 0 ? "-" : "") + match.toLowerCase());
+
+interface CliTokenLike {
+  readonly kind: string;
+  readonly name?: string;
+  readonly rawName?: string;
+  readonly value?: string;
+  readonly inlineValue?: boolean;
+}
+
+interface CliOptionContextLike {
+  readonly name?: string;
+  readonly commandPath?: readonly string[];
+  readonly toKebab?: boolean;
+  readonly args?: Record<
+    string,
+    {
+      readonly type?: string;
+      readonly short?: string;
+      readonly toKebab?: boolean;
+      readonly negatable?: boolean;
+    }
+  >;
+  readonly tokens?: readonly CliTokenLike[];
+}
+
+/** Reject undeclared flags and invalid inline boolean values before any CLI command runs or dispatches. */
+export function assertKnownCliOptions(ctx: CliOptionContextLike): void {
+  const tokens = ctx.tokens;
+  if (!Array.isArray(tokens) || tokens.length === 0) return;
+  const declared = ctx.args ?? {};
+  const longNames = new Set<string>();
+  const booleanLongNames = new Set<string>();
+  const shortNames = new Set<string>();
+  for (const [rawArg, schema] of Object.entries(declared)) {
+    const longName = ctx.toKebab || schema?.toKebab ? toKebabName(rawArg) : rawArg;
+    longNames.add(longName);
+    if (schema?.type === "boolean") {
+      booleanLongNames.add(longName);
+      if (schema.negatable) {
+        longNames.add(`no-${longName}`);
+        booleanLongNames.add(`no-${longName}`);
+      }
+    }
+    if (schema?.short) shortNames.add(schema.short);
+  }
+  const commandLabel = ctx.commandPath?.length ? ctx.commandPath.join(" ") : (ctx.name ?? "pea");
+  for (const token of tokens) {
+    if (token.kind === "option-terminator") break;
+    if (token.kind !== "option" || !token.rawName || !token.name) continue;
+    if (token.rawName.startsWith("--")) {
+      if (!longNames.has(token.name))
+        throw new Error(
+          `Unknown option '${token.rawName}' for '${commandLabel}'. Scripts own their Revit transactions natively; use --rollback to preview changes.`,
+        );
+      if (booleanLongNames.has(token.name) && token.inlineValue)
+        throw new Error(
+          `Boolean option '${token.rawName}' does not accept an inline value ('=${token.value ?? ""}').`,
+        );
+    } else if (token.rawName.startsWith("-")) {
+      if (!shortNames.has(token.name))
+        throw new Error(`Unknown option '${token.rawName}' for '${commandLabel}'.`);
+    }
+  }
+}
+
 export class PeaCliCommands {
   constructor(private readonly options: PeaCliCommandOptions = {}) {}
 
@@ -56,6 +124,18 @@ export class PeaCliCommands {
       host: this.hostCommand(),
       script: this.scriptCommand(),
     };
+  }
+
+  /** Parse and execute argv through gunshi with the same strict option guard used by `pea`. */
+  async runArgv(args: readonly string[]): Promise<void> {
+    await cli([...args], define({ name: "pea", toKebab: true, run: () => {} }), {
+      name: "pea",
+      version: "0.1.0",
+      subCommands: this.commands(),
+      fallbackToEntry: true,
+      onBeforeCommand: assertKnownCliOptions,
+      renderHeader: null,
+    });
   }
 
   hostCommand() {
@@ -256,6 +336,7 @@ export class PeaCliCommands {
       },
       toKebab: true,
       run: async (ctx) => {
+        assertKnownCliOptions(ctx);
         const key = firstNonBlank(ctx.values.key);
         if (!key) throw new Error("Provide --key <operation.key>.");
         const scope = this.documentScope(ctx.values);
@@ -273,6 +354,7 @@ export class PeaCliCommands {
           return;
         }
         const doKey = doCapabilityKindOf(key) ? key : `op:${key}`;
+        const isScriptKey = doCapabilityKindOf(doKey) === "script";
         const target = doTarget(scope);
         const result = await cliDo({
           hostBaseUrl: scope.hostBaseUrl,
@@ -285,16 +367,22 @@ export class PeaCliCommands {
               if (rawInline && rawFile)
                 throw new Error("Provide either --request or --request-file, not both.");
               const rawText = rawInline ?? (rawFile ? readFileMissingOk(rawFile) : undefined);
+              const parsedInput =
+                rawText !== undefined
+                  ? (JSON.parse(rawText) as Record<string, unknown>)
+                  : undefined;
+              if (isScriptKey) parseScriptDoInput(parsedInput);
               return assertPendingDoMatch(actionId, pending, {
                 key: doKey,
                 target,
-                input: rawText !== undefined ? JSON.parse(rawText) : undefined,
+                input: parsedInput,
                 hasInput: rawText !== undefined,
               });
             }
-            const input = parseOptionalJson(ctx.values.request, ctx.values.requestFile) as
+            const rawInput = parseOptionalJson(ctx.values.request, ctx.values.requestFile) as
               | Record<string, unknown>
               | undefined;
+            const input = isScriptKey ? parseScriptDoInput(rawInput) : rawInput;
             const opening = capabilityOpensPlace(doKey)
               ? await readPlaceOpening(scope.hostBaseUrl, actionId)
               : undefined;
@@ -357,6 +445,7 @@ export class PeaCliCommands {
         "Get-Content .\\Probe.cs | pea script execute --stdin --source-name Probe.cs",
       ].join("\n"),
       run: async (ctx) => {
+        assertKnownCliOptions(ctx);
         try {
           const sourcePath = firstNonBlank(ctx.values.sourcePath);
           const sourceName = firstNonBlank(ctx.values.sourceName);
