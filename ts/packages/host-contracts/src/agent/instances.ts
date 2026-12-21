@@ -37,7 +37,6 @@ export const instancesLaunchSchema = z.union([
     into: newRevit,
     copy: z.literal(true),
     cloudVersion: cloudVersionSchema.optional(),
-    detach: z.literal(true).optional(),
   }),
   z
     .strictObject({

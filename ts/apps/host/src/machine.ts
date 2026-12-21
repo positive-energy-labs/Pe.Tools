@@ -898,9 +898,7 @@ const stampSpellings = z.union([
     .transform(({ Saves, IsModified }) => ({ saves: Saves, isModified: IsModified })),
   z.strictObject({ saves: z.number(), isModified: z.boolean() }),
 ]);
-export const cliStamp = z
-  .unknown()
-  .transform((value) => stampSpellings.safeParse(value).data ?? null);
+const cliStamp = z.unknown().transform((value) => stampSpellings.safeParse(value).data ?? null);
 const cliLineageEvent = z
   .strictObject({
     LineageId: z.string(),

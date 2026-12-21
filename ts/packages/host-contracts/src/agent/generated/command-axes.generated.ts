@@ -157,7 +157,7 @@ export const commandTable = {
   "findings.say": {"axes":{"subject":"None","touches":["Metadata"],"effect":"WorkWrite","cost":"Mutation","cardinality":"One"},"effect":"WorkWrite","via":"command"},
   "instances.close": {"axes":{"subject":"None","touches":["Metadata"],"effect":"SessionWrite","cost":"Mutation","cardinality":"One"},"effect":"SessionWrite","via":"command"},
   "instances.dialogs": {"axes":{"subject":"None","touches":["Metadata"],"effect":"SessionWrite","cost":"Mutation","cardinality":"One"},"effect":"SessionWrite","via":"command"},
-  "instances.open": {"axes":{"subject":"None","touches":["Metadata"],"effect":"SessionWrite","cost":"Bounded","cardinality":"One"},"effect":"SessionWrite","via":"command"},
+  "instances.open": {"axes":{"subject":"None","touches":["Metadata"],"effect":"SessionWrite","cost":"Mutation","cardinality":"One"},"effect":"SessionWrite","via":"command"},
   "instances.read": {"axes":{"subject":"None","touches":["Metadata"],"effect":"Read","cost":"Bounded","cardinality":"One"},"effect":"Read","via":"command"},
   "instances.reset": {"axes":{"subject":"None","touches":["Metadata"],"effect":"SessionWrite","cost":"Mutation","cardinality":"One"},"effect":"SessionWrite","via":"command"},
   "instances.restart": {"axes":{"subject":"None","touches":["Metadata"],"effect":"SessionWrite","cost":"Mutation","cardinality":"One"},"effect":"SessionWrite","via":"command"},

@@ -1,5 +1,6 @@
 import {
   bindWork,
+  commandCatalogAxes,
   instancesActions,
   documentKeySchema,
   type Caller,
@@ -290,6 +291,7 @@ const into = { start };
 
 test("the session copy read belongs to instances.open and stays out of operation and capability discovery", () => {
   const key = "instances.inspect-copy";
+  expect(commandCatalogAxes["instances.open"].cost).toBe("Mutation");
   expect(hostOpCatalog.find((op) => op.key === key)).toMatchObject({
     internal: true,
     needs: "nothing",
@@ -326,6 +328,7 @@ test("a disposable opening is explicit, exclusive, and recovered by action ID af
       { ...input, template: true },
       { ...input, reload: DOC_ACT },
       { ...input, detach: false },
+      { ...input, detach: true },
       { ...input, source: "cloud:model" },
       { ...input, source: "relative.rvt" },
       { ...input, source: join(dir, "template.rte") },
@@ -448,6 +451,7 @@ test("ordinary open, template, reload and empty background start remain discover
   const parse = instancesActions["instances.open"].input;
   const source = "recent:Hospital";
   expect(parse.parse({ source, into, copy: false }).source).toBe(source);
+  expect(parse.parse({ source, into, copy: false, detach: true })).toHaveProperty("detach", true);
   expect(parse.parse({ source, into: { start: { ...start, owner: "you" } } }).source).toBe(source);
   expect(parse.parse({ source: "floor.rte", into, template: true })).toHaveProperty(
     "template",
@@ -782,7 +786,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     }
   });
 
-  test("instances: pe-revit-cli contributed steps enforce verifyDocumentFence, persist request-ID opState recovery and cancel,", async () => {
+  test("instances: pe-revit-cli steps enforce document fences, persist request IDs for recovery and honor cancellation", async () => {
     const dir = makeIsolatedTempDir(join(tmpdir(), "pe-instances-2b-"));
     cleanup.push(dir);
     const scope = Scope.makeUnsafe();

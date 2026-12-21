@@ -62,7 +62,7 @@ import {
   sdkEnvelope as sdkEnvelopeEffect,
   type SdkCliLaunchConfig,
 } from "./local/index.ts";
-import { cliStamp, hostMachineFace, receiptProcessOf, type AttachmentRead } from "./machine.ts";
+import { hostMachineFace, receiptProcessOf, type AttachmentRead } from "./machine.ts";
 import { resolveHomeRecent } from "./revit-home.ts";
 import { documentCensus, sdkDocumentActSchema } from "./sdk-document-identity.ts";
 import { resolveStartProject } from "./session-route.ts";
@@ -745,11 +745,10 @@ const openDocument = Effect.fn("Instances.open")(function* (
   const target = started?.target ?? p.target!;
   const selected = yield* controlledRequest(step, "instances.open", target);
   const opened = copy?.path ?? spec.source;
-  const reload = !spec.copy ? spec.reload : undefined;
-  const template = !spec.copy && spec.template;
-  const detach = copy ? yield* inspectCopy(step, target, copy) : spec.detach;
-  if (copy && spec.detach && !detach)
-    return yield* productRefusal("The copy is standalone and cannot be detached.");
+  const original = spec.copy ? undefined : spec;
+  const reload = original?.reload;
+  const template = original?.template;
+  const detach = copy ? yield* inspectCopy(step, target, copy) : original?.detach;
   const answer = yield* runSdkStep<Envelope<DocOpResult>>(step, "instances.open", {
     expectSession: selected.expectSession,
     keepEnvelope: true,
@@ -767,17 +766,7 @@ const openDocument = Effect.fn("Instances.open")(function* (
       window: copy && detach ? "headless" : undefined,
       expectDoc: reload ?? (template || (copy && detach) ? "new" : "absent"),
     }),
-  }).pipe(
-    Effect.mapError((e) =>
-      copy
-        ? productRefusal(
-            `${e.message} Open unresolved. Inspect ${p.id} and ${opened} before another attempt.`,
-            e.problem,
-            e.status,
-          )
-        : e,
-    ),
-  );
+  });
   const { result: document, resolved } = answer;
   const result = {
     opened,
@@ -820,46 +809,6 @@ const openDocument = Effect.fn("Instances.open")(function* (
     return yield* productRefusal(
       `Revit did not confirm an independent opening of ${opened}. Inspect the session and copy before continuing.`,
     );
-  // The admitted source must still be the same after handoff. Only a positively
-  // identified untouched standalone opening can be closed on a failed post-check.
-  if (p.sha256) {
-    const source = yield* productIO("file.source", () => verifyCopy(spec.source, p.sha256)).pipe(
-      Effect.result,
-    );
-    if (source._tag === "Failure") {
-      const before = cliStamp.parse(document.document.stamp);
-      const after = cliStamp.parse(native.stamp);
-      if (
-        !detach &&
-        before?.isModified === false &&
-        after?.isModified === false &&
-        before.saves === after.saves &&
-        native.changeRevision !== null &&
-        document.document.changeRevision === native.changeRevision
-      ) {
-        yield* productIO("file.verify", () => verifyCopy(copy.path, copy.sha256));
-        yield* runSdkStep(step, "instances.open.close", {
-          expectSession: selected.expectSession,
-          document: act,
-          process,
-          argv: docCloseArgv({
-            ...selected,
-            doc: act.fence.openId,
-            expectDoc: act,
-            unsaved: "keep",
-          }),
-        });
-        const remaining = yield* listDocuments(config, selection, process);
-        if (remaining.length === 0)
-          return yield* productRefusal(
-            `Source verification failed. Closed the unchanged copy and retained ${opened}. ${source.failure.message}`,
-          );
-      }
-      return yield* productRefusal(
-        `Source verification failed. Inspect ${p.id} opening ${act.fence.openId} and ${opened}. ${source.failure.message}`,
-      );
-    }
-  }
   return {
     result: { ...result, copiedFrom: spec.source, copy, native, detached: native.isDetached },
   };
