@@ -276,7 +276,7 @@ try {
         } finally { if ($job.State -eq 'Running') { $job | Stop-Job }; $job | Remove-Job -Force }
     }
     $config = Get-Content $spec -Raw | ConvertFrom-Json
-    $plan = [pscustomobject]@{ available = $true; current = '1.0'; latest = '2.0'; msi = @{ digest = 'sha256:' + $files[2].sha256.ToLowerInvariant(); size = 20 }; revits = @(); effects = @{ restartYears = @(); reopen = @() }; blockers = @() }
+    $plan = [pscustomobject]@{ available = $true; current = $config.previousVersion; latest = $config.candidateVersion; msi = @{ digest = 'sha256:' + $files[2].sha256.ToLowerInvariant(); size = 20 }; blockers = @() }
     AssertCandidate $plan $config 20
     $plan.latest = '3'
     $refused = $false

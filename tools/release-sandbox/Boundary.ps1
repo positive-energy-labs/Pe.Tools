@@ -6,10 +6,18 @@ function Invoke-GateSdk($exe, $arguments, $name) {
     @{ name = $name; argv = $arguments; executable = $exe; sha256 = (Get-FileHash $exe).Hash; exitCode = $code } | ConvertTo-Json -Compress | Add-GateLine "$run\commands.jsonl"
     return Get-Content "$run\$name.json" -Raw | ConvertFrom-Json
 }
+function Test-GateLegacyUpdater($config) {
+    # Only the released outgoing hosts use the Revit restoration plan and _update journal.
+    return $config.previousVersion -cmatch '^0\.7\.4[3-7]$'
+}
 function AssertCandidate($plan, $config, [long]$candidateLength) {
     $msi = @($config.files | Where-Object role -eq 'candidateMsi')[0]
-    if (!$plan.available -or $plan.current -ne $config.previousVersion -or $plan.latest -ne $config.candidateVersion -or $plan.msi.digest -ne ('sha256:' + $msi.sha256.ToLowerInvariant()) -or $plan.msi.size -ne $candidateLength) { throw 'Published feed does not offer the exact expected candidate.' }
-    if (@($plan.revits).Count -ne 0 -or @($plan.effects.restartYears).Count -ne 0 -or @($plan.effects.reopen).Count -ne 0 -or @($plan.blockers).Count -ne 0) { throw 'Sandbox update must have an empty Revit fleet and no document restoration.' }
+    if (($plan.available -isnot [bool]) -or !$plan.available -or $plan.current -ne $config.previousVersion -or $plan.latest -ne $config.candidateVersion -or $plan.msi.digest -ne ('sha256:' + $msi.sha256.ToLowerInvariant()) -or $plan.msi.size -ne $candidateLength) { throw 'Published feed does not offer the exact expected candidate.' }
+    if ($plan.blockers -isnot [array] -or $plan.blockers.Count) { throw 'Expected an explicit empty update blocker list.' }
+    if (Test-GateLegacyUpdater $config) {
+        if ($plan.quiet -isnot [bool] -or !$plan.quiet -or @($plan.revits).Count -or @($plan.effects.close).Count -or
+            @($plan.effects.restartYears).Count -or @($plan.effects.reopen).Count) { throw 'Expected a quiet predecessor plan without Revit effects.' }
+    } elseif ($plan.PSObject.Properties.Name -match '^(revits|quiet|effects)$') { throw 'Unexpected predecessor fields in current plan.' }
 }
 function AssertTerminal($receipt) {
     if ($receipt.state -ne 'ok' -or @($receipt.legs | Where-Object { $_.status -in 'failed', 'refused', 'warning' }).Count -or !@($receipt.legs | Where-Object { $_.name -eq 'install' -and $_.status -eq 'ok' -and $_.exitCode -in 0, 3010 }).Count -or !@($receipt.legs | Where-Object { $_.name -eq 'done' -and $_.status -eq 'ok' }).Count) { throw 'Update has no successful terminal installation/restoration receipt.' }
