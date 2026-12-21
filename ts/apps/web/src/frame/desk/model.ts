@@ -95,7 +95,7 @@ export function useRevitLaunch() {
     open: (source: string, into: RevitDestination) =>
       run(
         "open",
-        instancesActions["instances.open"].input.parse({ source, into }),
+        instancesActions["instances.open"].input.parse({ source, into, copy: false }),
         "Opening document…",
       ),
     outcome,

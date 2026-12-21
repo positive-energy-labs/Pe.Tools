@@ -1,11 +1,17 @@
 import {
   bindWork,
+  commandCatalogAxes,
+  instancesActions,
   documentKeySchema,
-  type ActionReceipt,
   type Caller,
   type DocumentActTarget,
 } from "@pe/host-contracts/agent";
 import { workAuthor } from "@pe/host-core/identity";
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { buildCapabilities } from "@pe/product-catalog/capability-rows";
+import { commandLeafRefusal } from "../src/fleet-helpers.ts";
+import { operationRows } from "../src/ops-catalog.ts";
+import { scriptSourceRevision } from "../src/script-revision.ts";
 import { hostTimeline } from "../src/reads/work-timeline.ts";
 import type { CloudVersion } from "../src/cloud-version.ts";
 /**
@@ -14,18 +20,27 @@ import type { CloudVersion } from "../src/cloud-version.ts";
  * 2. `PUR-003`: `cloudVersionDownloader` wired with APS token provider over a real local HTTP server.
  * 3. `Findings`: `FindingsRuntime` (`clock` & `ids`) injected through the Host Layer (zero module globals).
  * 4. `instances`: contributed `pe-revit-cli` steps (stamping, desktop `verifyDocumentFence` fail-closed,
- *    persisted request-ID `opState` recovery, persisted request-ID `cancel`) + `Bound.held` on both
- *    `synchronize` and `discard` before journal row allocation or SDK dispatch.
+ *    persisted request-ID `opState` recovery, persisted request-ID `cancel`) and lifecycle admission.
  * 5. Pod member (`pod.member.write` create-only + `pod.member.save` CAS) through `HomesService.apply`:
  *    stale-CAS 409 refusal and `HomesService.undo(seq)` restoration.
  */
 import { NodeFileSystem } from "@effect/platform-node";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { FINDING_KINDS, type SheetSlotData } from "@pe/host-contracts/agent/slots";
 import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
@@ -59,7 +74,6 @@ import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "ef
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
-import { foldAcquisitions, planAcquisition } from "../src/acquisition.ts";
 import { cloudVersionDownloader } from "../src/cloud-version.ts";
 import { bindCommandRuntime } from "../src/command-registry.ts";
 import { desktopHostLayer, localPortsLayer } from "../src/compose.ts";
@@ -80,17 +94,8 @@ import { sheetExecutors } from "../src/slots/sheet.ts";
 import { settingsGatewayLocal } from "../src/tiered-settings.ts";
 import { settle } from "./effect-test.ts";
 
-const makeTestMachineLayer = (overrides: {
-  attachments?: readonly AttachmentRead[];
-  sessions?: readonly unknown[];
-  documents?: readonly {
-    readonly openId: string;
-    readonly title: string;
-    readonly isFamily?: boolean;
-  }[];
-}) => {
+const makeTestMachineLayer = (overrides: { attachments?: readonly AttachmentRead[] }) => {
   const sources: MachineSources = {
-    actions: async () => [],
     host: () =>
       Effect.succeed({
         serviceName: "test",
@@ -104,11 +109,11 @@ const makeTestMachineLayer = (overrides: {
         autostart: null,
       } as never),
     peers: () => Effect.succeed([]),
-    sessions: () => Effect.succeed((overrides.sessions ?? []) as never),
+    sessions: () => Effect.succeed([]),
     documents: () =>
       Effect.succeed({
         state: "ok",
-        documents: (overrides.documents ?? []) as never,
+        documents: [],
       }),
     holdings: () => Effect.succeed({ state: "none", holdings: [] } as never),
     attachments: () => Effect.succeed(overrides.attachments ?? []),
@@ -215,6 +220,247 @@ const makeRoster = (): FleetRoster => ({
     },
   ],
   complete: true,
+});
+
+// The desktop contribution's real missing-config refusal is the stopping point on Linux.
+// File effects and all admission, request ID, refusal and reopen paths use the production owners.
+async function copyJournal(
+  dir: string,
+  downloadVersion?: ReturnType<typeof cloudVersionDownloader>,
+) {
+  const scope = Scope.makeUnsafe();
+  const config = resolveDesktopHostConfig();
+  const layer = desktopHostLayer(config, {
+    ports: {
+      authorityDb: { path: join(dir, "pe.db") },
+      cacheDb: { path: join(dir, "cache.db") },
+      blobs: { rootDir: join(dir, "blobs") },
+      contributions: { steps: [makeRevitLaunchStep()] },
+    },
+  });
+  const ctx = await settle(Layer.build(layer).pipe(Scope.provide(scope)));
+  const journal = Context.get(ctx, ActionJournal);
+  const identity: RequestIdentityValue = {
+    requestId: randomUUID(),
+    caller: { kind: "human", via: "local" },
+    readOnly: false,
+  };
+  const by = await settle(writer(identity).pipe(Effect.provide(ctx)));
+  const home = join(dir, "pea-work");
+  const open = instancesExecutors({ config, peaWork: home, downloadVersion })["instances.open"]!;
+  return {
+    home,
+    execute: (
+      input: unknown,
+      id: string = randomUUID(),
+      afterBind?: (destination: string) => void,
+    ) =>
+      settle(
+        journal
+          .execute(
+            afterBind
+              ? {
+                  ...open,
+                  bind: (raw, ctx) =>
+                    open.bind(raw, ctx).pipe(
+                      Effect.tap(({ footprint }) =>
+                        Effect.sync(() => {
+                          afterBind(footprint.find((f) => f.kind === "file")!.path);
+                        }),
+                      ),
+                    ),
+                }
+              : open,
+            input,
+            by,
+            { id },
+          )
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      ),
+    read: (id: string) =>
+      settle(journal.read({ id }).pipe(Effect.provideService(RequestIdentity, identity))),
+    close: async () => {
+      await settle(Scope.close(scope, Exit.void));
+      closeAllSharedPeDbs();
+    },
+  };
+}
+
+const start = { year: "2026", owner: "pea", addins: "off" } as const;
+const into = { start };
+
+test("the session copy read belongs to instances.open and stays out of operation and capability discovery", () => {
+  const key = "instances.inspect-copy";
+  expect(commandCatalogAxes["instances.open"].cost).toBe("Mutation");
+  expect(hostOpCatalog.find((op) => op.key === key)).toMatchObject({
+    internal: true,
+    needs: "nothing",
+    effect: "Read",
+  });
+  expect(commandLeafRefusal(key, undefined)).toContain(key);
+  expect(commandLeafRefusal(key, "instances.open")).toBeNull();
+  expect(operationRows(hostOpCatalog).some((op) => op.key === key)).toBe(false);
+  const keys = buildCapabilities(
+    { ops: hostOpCatalog, routes: [], packages: [], skills: [] },
+    scriptSourceRevision,
+  ).map((row) => row.key);
+  expect(keys).toContain("op:instances.open");
+  expect(keys).not.toContain(`op:${key}`);
+});
+
+test("a disposable opening is explicit, exclusive, and recovered by action ID after SQLite reopen", async () => {
+  const dir = makeIsolatedTempDir(join(tmpdir(), "pe-copy-"));
+  cleanup.push(dir);
+  const source = join(dir, "Project.rvt");
+  const bytes = Buffer.from("synthetic disposable file");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  writeFileSync(source, bytes);
+  const before = statSync(source);
+  const input = { source, into, copy: true };
+  const id = randomUUID();
+  const first = await copyJournal(dir);
+  let destination: string;
+  let stepId: string;
+  try {
+    for (const bad of [
+      { source, into },
+      { ...input, into: { session: { pid: 123 } } },
+      { ...input, template: true },
+      { ...input, reload: DOC_ACT },
+      { ...input, detach: false },
+      { ...input, detach: true },
+      { ...input, source: "cloud:model" },
+      { ...input, source: "relative.rvt" },
+      { ...input, source: join(dir, "template.rte") },
+    ]) {
+      const badId = randomUUID();
+      await expect(first.execute(bad, badId)).rejects.toBeInstanceOf(Refused);
+      expect(await first.read(badId)).toHaveLength(0);
+    }
+    expect(readdirSync(dir)).not.toContain("pea-work");
+    const [row, retry] = await Promise.all([first.execute(input, id), first.execute(input, id)]);
+    expect(row.state).toBe("failed");
+    if (row.state === "failed") expect(row.error).toContain("Desktop host config is required");
+    expect(row.steps).toHaveLength(1);
+    stepId = row.steps[0]!.id;
+    expect(retry.steps[0]!.id).toBe(stepId);
+    expect(row.consumes).toContainEqual({
+      kind: "file",
+      probe: { path: source },
+      expected: sha256,
+    });
+    destination = row.effects.find((f) => f.kind === "file")!.path;
+    const [slot] = readdirSync(first.home);
+    expect(readdirSync(first.home)).toHaveLength(1);
+    expect(destination).toBe(join(first.home, slot!, "model.rvt"));
+    expect(row.claims).toContainEqual({
+      kind: "session-slot",
+      selector: { year: start.year, selection: { id: slot } },
+    });
+    const invocation = z
+      .object({
+        argv: z.array(z.string()),
+        copy: z.object({ sha256: z.string(), path: z.string() }),
+      })
+      .parse(row.steps[0]!.input);
+    expect(invocation.argv[invocation.argv.indexOf("--id") + 1]).toBe(slot);
+    expect(invocation.argv[invocation.argv.indexOf("--expect-session") + 1]).toBe("absent");
+    expect(invocation.argv).toContain("--background");
+    expect(invocation.argv).toContain("--snapshot");
+    expect(invocation.argv).not.toContain(source);
+    expect(invocation.copy).toEqual({ sha256, path: destination });
+    expect(readFileSync(destination)).toEqual(bytes);
+    writeFileSync(destination, "edited");
+    expect(readFileSync(source)).toEqual(bytes);
+    expect(statSync(source).mtimeMs).toEqual(before.mtimeMs);
+  } finally {
+    await first.close();
+  }
+  writeFileSync(source, "new source");
+  const reopened = await copyJournal(dir);
+  try {
+    const row = await reopened.execute(input, id);
+    expect(row.steps.map((s) => s.id)).toEqual([stepId]);
+    expect(row.state).toBe("failed");
+    await expect(reopened.execute({ ...input, upgrade: true }, id)).rejects.toMatchObject({
+      problem: "action.id-reused",
+      status: 409,
+    });
+    expect(readFileSync(destination, "utf8")).toBe("edited");
+    expect(readdirSync(reopened.home)).toHaveLength(1);
+    const second = await reopened.execute(input);
+    const other = second.effects.find((f) => f.kind === "file")!.path;
+    expect(other).not.toBe(destination);
+    expect(readFileSync(other, "utf8")).toBe("new source");
+    expect(readFileSync(destination, "utf8")).toBe("edited");
+  } finally {
+    await reopened.close();
+  }
+});
+
+test("copies refuse changed source bytes, reserved folder collisions, hard links and redirected work roots before SDK dispatch", async () => {
+  const dir = makeIsolatedTempDir(join(tmpdir(), "pe-copy-races-"));
+  cleanup.push(dir);
+  const source = join(dir, "Project.rvt");
+  writeFileSync(source, "bound");
+  const input = { source, into, copy: true };
+  const journal = await copyJournal(dir);
+  try {
+    const changed = await journal.execute(input, randomUUID(), () =>
+      writeFileSync(source, "changed"),
+    );
+    expect(changed.state).toBe("failed");
+    expect(changed.steps).toHaveLength(0);
+    if (changed.state === "failed") expect(changed.error).toMatch(/admitted bytes/);
+    const collision = await journal.execute(input, randomUUID(), (path) => {
+      mkdirSync(dirname(path));
+      writeFileSync(path, "unrelated");
+    });
+    expect(collision.state).toBe("failed");
+    expect(collision.steps).toHaveLength(0);
+    expect(readFileSync(collision.effects.find((f) => f.kind === "file")!.path, "utf8")).toBe(
+      "unrelated",
+    );
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(elsewhere);
+    const alias = join(dir, "alias.rvt");
+    linkSync(source, alias);
+    await expect(journal.execute({ ...input, source: alias })).rejects.toMatchObject({
+      problem: "file.source",
+    });
+    const other = join(elsewhere, "other.rvt");
+    writeFileSync(other, "unrelated");
+    const redirected = join(dir, "redirected");
+    mkdirSync(redirected);
+    symlinkSync(elsewhere, join(redirected, "pea-work"), "junction");
+    const nested = await copyJournal(redirected);
+    try {
+      const blocked = await nested.execute({ ...input, source: other });
+      expect(blocked.state).toBe("failed");
+      expect(blocked.steps).toHaveLength(0);
+      expect(readdirSync(elsewhere)).toEqual(["other.rvt"]);
+    } finally {
+      await nested.close();
+    }
+  } finally {
+    await journal.close();
+  }
+});
+
+test("ordinary open, template, reload and empty background start remain discoverable", () => {
+  const parse = instancesActions["instances.open"].input;
+  const source = "recent:Hospital";
+  expect(parse.parse({ source, into, copy: false }).source).toBe(source);
+  expect(parse.parse({ source, into, copy: false, detach: true })).toHaveProperty("detach", true);
+  expect(parse.parse({ source, into: { start: { ...start, owner: "you" } } }).source).toBe(source);
+  expect(parse.parse({ source: "floor.rte", into, template: true })).toHaveProperty(
+    "template",
+    true,
+  );
+  expect(
+    parse.parse({ source: DOC_KEY, into: { session: { pid: 1 } }, reload: DOC_ACT }),
+  ).toHaveProperty("reload", DOC_ACT);
+  expect(instancesActions["instances.start"].input.parse(start)).toEqual(start);
 });
 
 describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
@@ -390,6 +636,42 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
           join(dir, "bad.rvt"),
         ),
       ).rejects.toThrow(/APS project must match/);
+      expect(seenAuth).toHaveLength(3);
+      const journal = await copyJournal(dir, download);
+      const input = { source, into, copy: true, cloudVersion: version };
+      try {
+        for (const bad of [
+          { ...input, copy: false },
+          { ...input, links: "allow" },
+          { ...input, source: dest },
+        ])
+          await expect(journal.execute(bad)).rejects.toBeInstanceOf(Refused);
+        expect(seenAuth).toHaveLength(3);
+        const row = await journal.execute(input);
+        const path = row.effects.find((f) => f.kind === "file")!.path;
+        expect(readFileSync(path)).toEqual(payload);
+        expect(readdirSync(dirname(path))).toEqual(["model.rvt"]);
+        expect(row.steps[0]!.input).toHaveProperty("copy", {
+          path,
+          sha256: expectedSha,
+          bytes: payload.length,
+          storageId: result.storageId,
+        });
+        expect(seenAuth.slice(3)).toEqual(seenAuth.slice(0, 3));
+        const wrong = await journal.execute({
+          ...input,
+          cloudVersion: { ...version, itemId: "other" },
+        });
+        expect(wrong.state).toBe("failed");
+        if (wrong.state === "failed") expect(wrong.error).toMatch(/lineage/);
+        expect(wrong.steps).toHaveLength(0);
+        expect(readdirSync(dirname(wrong.effects.find((f) => f.kind === "file")!.path))).toEqual(
+          [],
+        );
+        expect(seenAuth).toHaveLength(7);
+      } finally {
+        await journal.close();
+      }
     } finally {
       server.close();
     }
@@ -504,7 +786,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     }
   });
 
-  test("instances: pe-revit-cli contributed steps enforce verifyDocumentFence, persist request-ID opState recovery and cancel, and hold synchronize/discard before dispatch", async () => {
+  test("instances: pe-revit-cli steps enforce document fences, persist request IDs for recovery and honor cancellation", async () => {
     const dir = makeIsolatedTempDir(join(tmpdir(), "pe-instances-2b-"));
     cleanup.push(dir);
     const scope = Scope.makeUnsafe();
@@ -715,13 +997,11 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       expect(fenceCalled).toBe(1);
       expect(fenceOut).toEqual({ kind: "refused", message: "fence mismatch" });
 
-      // Sanity check that `instancesExecutors` exposes all 10 CoreCommands with zero legacy wrapper.
+      // Sanity check that `instancesExecutors` exposes the lifecycle commands with zero legacy wrapper.
       const inst = instancesExecutors({ config });
       expect(Object.keys(inst).sort()).toEqual([
-        "instances.cleanup",
         "instances.close",
         "instances.dialogs",
-        "instances.handover",
         "instances.open",
         "instances.reset",
         "instances.restart",
@@ -1209,56 +1489,6 @@ process.exit(1);
       },
     };
     const machineLayer = makeTestMachineLayer({
-      sessions: [
-        {
-          case: "controlled-active",
-          id: "sdk-census",
-          custody: "controlled",
-          detail: "ok",
-          dialogs: null,
-          execution: { allowed: true, code: null, detail: null },
-          observedAtUtc: procStart,
-          origin: "checkout",
-          project: "/models/Project1.rvt",
-          worktree: process.cwd(),
-          year: 2026,
-          shape: {
-            payload: "checkout",
-            posture: "foreground",
-            purpose: "interactive",
-            quarantine: false,
-            reload: "hot",
-          },
-          bridge: {
-            bridge: "ready",
-            documents: [
-              {
-                openId: "open-2b",
-                title: "Project1.rvt",
-                isFamily: false,
-                isWorkshared: false,
-                isDetached: false,
-              },
-            ],
-            lineage: null,
-            modal: null,
-            phase: "ready",
-            privateBytes: null,
-            queue: null,
-            sessionDescriptor: "revit-2b",
-            unresponsive: false,
-          },
-          process: { pid: process.pid, processStartUtc: procStart, executable: "Revit.exe" },
-          receipt: {
-            payload: "checkout",
-            buildStamp: "test",
-            generationId: "gen-1",
-            generationRoot: process.cwd(),
-            overridePath: null,
-            receiptPath,
-          },
-        },
-      ],
       attachments: [
         {
           session: "revit-2b",
@@ -1277,7 +1507,6 @@ process.exit(1);
           ],
         } as never,
       ],
-      documents: [{ openId: "open-2b", title: "Project1.rvt", isFamily: false }],
     });
 
     const coreLayer = Layer.mergeAll(
@@ -1492,11 +1721,13 @@ process.exit(1);
     const fakeBin = join(dir, "bin");
     mkdirSync(fakeBin, { recursive: true });
     const procStart = "2026-12-13T10:00:00.000Z";
+    const censusLog = join(dir, "census.log");
     const fakeDotnet = join(fakeBin, "dotnet");
     writeFileSync(
       fakeDotnet,
       `#!/usr/bin/env node
 const args = process.argv.slice(2).join(" ");
+require("node:fs").appendFileSync(${JSON.stringify(censusLog)}, args + "\\n");
 const pid = ${process.pid};
 const startUtc = ${JSON.stringify(procStart)};
 const env = (result) => ({
@@ -1551,32 +1782,7 @@ process.exit(1);
         },
       },
     };
-    const machineLayer = makeTestMachineLayer({
-      sessions: [
-        {
-          case: "observed-active",
-          id: "sdk-uncontrolled",
-          custody: "observed",
-          detail: "ok",
-          dialogs: null,
-          execution: { allowed: true, code: null, detail: null },
-          observedAtUtc: procStart,
-          year: 2026,
-          bridge: {
-            bridge: "answering",
-            documents: [],
-            lineage: null,
-            modal: null,
-            phase: "ready",
-            privateBytes: null,
-            queue: null,
-            sessionDescriptor: "revit-unc",
-            unresponsive: false,
-          },
-          process: { pid: process.pid, processStartUtc: procStart, executable: "Revit.exe" },
-        },
-      ],
-    });
+    const machineLayer = makeTestMachineLayer({});
 
     const sdkStepIds: string[] = [];
     let adoptOutcome: "unknown" | "succeeded" = "unknown";
@@ -1691,7 +1897,7 @@ process.exit(1);
             inst["instances.restart"]!,
             {
               session: {
-                selection: { id: "sdk-uncontrolled" },
+                selection: { pid: process.pid },
                 process: { pid: process.pid, processStartUtc: procStart, executable: "Revit.exe" },
               },
               unsaved: "keep",
@@ -1702,6 +1908,11 @@ process.exit(1);
       );
       expect(parkedInst.state).toBe("unknown");
       expect(sdkStepIds).toHaveLength(1);
+
+      const reads = readFileSync(censusLog, "utf8").trim().split("\n");
+      expect(reads).toHaveLength(2);
+      expect(reads[0]).toContain(`session list --pid ${process.pid}`);
+      expect(reads[1]).toContain(`doc list --pid ${process.pid}`);
 
       adoptOutcome = "succeeded";
       await settle(journal.reconcile().pipe(Effect.provide(ctx)));
@@ -2009,197 +2220,6 @@ process.exit(1);
       if (prevFirm === undefined) delete process.env[productPathNames.sharedRootVariable];
       else process.env[productPathNames.sharedRootVariable] = prevFirm;
     }
-  });
-
-  test("W2-2B-ACQUISITION-FOLD: foldAcquisitions resolves held, reconciling, Save-As successor/artifact, handover, and released from ActionJournal receipts (prepared: unprepared)", () => {
-    const peaWork = "C:\\pea-work";
-    const acqId = "act-acq-2b-1";
-    const proc = { pid: 8080, processStartUtc: "2026-12-13T11:00:00.000Z" };
-    const intent = planAcquisition(
-      acqId,
-      peaWork,
-      { kind: "create", year: "2026" },
-      {
-        into: { start: { year: "2026", addins: "off", owner: "pea" } },
-        source: "C:\\models\\Tower.rvt",
-      },
-      false,
-    );
-    const origin = intent.document!.origin;
-    expect(origin.kind).toBe("file-copy");
-    if (origin.kind !== "file-copy") throw Error("Expected file-copy");
-    const baseline = { path: origin.baseline, sha256: "a".repeat(64), bytes: 1024 };
-    const files = [origin.baseline, origin.work];
-    const openAct: DocumentActTarget = {
-      key: documentKeySchema.parse("doc-tower-v1"),
-      fence: { incarnationId: "inc-acq", openId: "open-acq", keyEpoch: 1 },
-    };
-    const saveAsAct: DocumentActTarget = {
-      key: documentKeySchema.parse("doc-tower-v2"),
-      fence: { incarnationId: "inc-acq", openId: "open-acq", keyEpoch: 2 },
-    };
-
-    const baseReceipt = (overrides: Record<string, unknown>): ActionReceipt =>
-      ({
-        id: "r-1",
-        key: "instances.open",
-        caller: { kind: "pea", via: "mcp", threadId: "t-1" },
-        target: { kind: "host" },
-        input: {},
-        prepared: { state: "unprepared" },
-        state: "succeeded",
-        admittedAt: "2026-12-13T11:00:00.000Z",
-        settledAt: "2026-12-13T11:00:01.000Z",
-        steps: [],
-        retirements: "none",
-        ...overrides,
-      }) as unknown as ActionReceipt;
-
-    // 1. In-flight/unknown `instances.open` (no `result`, only `step.input` persisted) folds as `reconciling`!
-    const runningOpen = baseReceipt({
-      id: acqId,
-      key: "instances.open",
-      state: "unknown",
-      steps: [
-        {
-          id: "s-start",
-          key: "instances.open.start",
-          kind: "native",
-          state: "unknown",
-          input: { acquisition: intent, acquisitionFiles: files, acquisitionBaseline: baseline },
-          dispatchedAt: "2026-12-13T11:00:00.100Z",
-        },
-      ],
-    });
-    const [reconciling] = foldAcquisitions([runningOpen]);
-    expect(reconciling).toBeDefined();
-    expect(reconciling!.state).toBe("reconciling");
-    expect(reconciling!.files).toEqual(files);
-    expect(reconciling!.baseline).toEqual(baseline);
-
-    // 2. Completed `instances.open` folds as `held` with exact process, document, files, and baseline!
-    const completedOpen = baseReceipt({
-      id: acqId,
-      key: "instances.open",
-      state: "succeeded",
-      result: {
-        acquisition: acqId,
-        opened: origin.work,
-        acquisitionProvenance: { intent, files, baseline },
-      },
-      steps: [
-        {
-          id: "s-start",
-          key: "instances.open.start",
-          kind: "native",
-          state: "succeeded",
-          input: { acquisition: intent, acquisitionFiles: files, acquisitionBaseline: baseline },
-          result: { session: { process: proc } },
-          dispatchedAt: "2026-12-13T11:00:00.100Z",
-        },
-        {
-          id: "s-open",
-          key: "instances.open",
-          kind: "native",
-          state: "succeeded",
-          input: { acquisition: intent, acquisitionFiles: files, acquisitionBaseline: baseline },
-          result: { document: { path: origin.work, key: openAct.key, fence: openAct.fence } },
-          dispatchedAt: "2026-12-13T11:00:00.200Z",
-        },
-      ],
-    });
-    const [held] = foldAcquisitions([completedOpen]);
-    expect(held!.state).toBe("held");
-    expect(held!.process).toEqual(proc);
-    expect(held!.document).toEqual({ process: proc, act: openAct });
-    expect(held!.files).toEqual(files);
-    expect(held!.baseline).toEqual(baseline);
-
-    // 3. `instances.save` (save-as with `artifactOf` + `step.input.process`) advances keyEpoch and records artifact!
-    const savedArtifact = { path: "C:\\out\\copy.rvt", sha256: "b".repeat(64), bytes: 2048 };
-    const saveAsReceipt = baseReceipt({
-      id: "act-save-as-1",
-      key: "instances.save",
-      state: "succeeded",
-      result: {
-        acquisitionProvenance: { artifactOf: acqId, artifact: savedArtifact },
-      },
-      steps: [
-        {
-          id: "s-save",
-          key: "instances.save",
-          kind: "native",
-          state: "succeeded",
-          input: { document: openAct, process: proc, artifactOf: acqId },
-          result: {
-            document: { path: savedArtifact.path, key: saveAsAct.key, fence: saveAsAct.fence },
-          },
-          dispatchedAt: "2026-12-13T11:01:00.000Z",
-        },
-      ],
-    });
-    const [afterSave] = foldAcquisitions([completedOpen, saveAsReceipt]);
-    expect(afterSave!.document?.act).toEqual(saveAsAct);
-    expect(afterSave!.artifacts).toEqual([savedArtifact]);
-
-    // 4. `instances.handover` populates handover & advances fence using `step.input.process`, and `instances.cleanup` releases!
-    const handoverAct: DocumentActTarget = {
-      key: documentKeySchema.parse("doc-tower-v3"),
-      fence: { incarnationId: "inc-acq", openId: "open-acq", keyEpoch: 3 },
-    };
-    const handoverResult = {
-      result: { path: intent.document!.result, sha256: "c".repeat(64), bytes: 4096 },
-      diffPlan: intent.document!.diffPlan,
-      work: { path: origin.work, sha256: "d".repeat(64), bytes: 2048 },
-    };
-    const handoverReceipt = baseReceipt({
-      id: "act-handover-1",
-      key: "instances.handover",
-      input: { acquisition: acqId },
-      state: "succeeded",
-      result: handoverResult,
-      steps: [
-        {
-          id: "s-handover",
-          key: "instances.handover.save",
-          kind: "native",
-          state: "succeeded",
-          input: { document: saveAsAct, process: proc },
-          result: {
-            document: {
-              path: intent.document!.result,
-              key: handoverAct.key,
-              fence: handoverAct.fence,
-            },
-          },
-          dispatchedAt: "2026-12-13T11:02:00.000Z",
-        },
-      ],
-    });
-    const [afterHandover] = foldAcquisitions([completedOpen, saveAsReceipt, handoverReceipt]);
-    expect(afterHandover!.handover).toEqual(handoverResult);
-    expect(afterHandover!.document?.act).toEqual(handoverAct);
-
-    const cleanupReceipt = baseReceipt({
-      id: "act-cleanup-1",
-      key: "instances.cleanup",
-      input: { acquisition: acqId, unsaved: "keep" },
-      state: "succeeded",
-      result: {
-        acquisition: acqId,
-        closed: handoverAct.key,
-        removed: files,
-        kept: [],
-        stopped: proc,
-      },
-    });
-    const [released] = foldAcquisitions([
-      completedOpen,
-      saveAsReceipt,
-      handoverReceipt,
-      cleanupReceipt,
-    ]);
-    expect(released!.state).toBe("released");
   });
 
   test("compose.ts localPortsLayer wires verifyDesktopDocumentFence into the pe-revit-cli StepContribution", async () => {
