@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { sha256Hex } from "../src/sha256.ts";
 
-// FIPS 180-4 / NIST CSRC example vectors, plus the encoding and block-boundary edges.
 describe("sha256Hex", () => {
   it("hashes the empty message", () => {
     expect(sha256Hex("")).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
@@ -39,7 +38,6 @@ describe("sha256Hex", () => {
   });
 
   it("hashes strings as UTF-8", () => {
-    // "héllo 🌍" encodes to 11 UTF-8 bytes (é is 2, 🌍 is 4); digests are oracle-checked with sha256sum.
     expect(sha256Hex("héllo 🌍")).toBe(sha256Hex(new TextEncoder().encode("héllo 🌍")));
     expect(sha256Hex("héllo 🌍")).toBe(
       "cbbcee01a3fc5f1c0db23e02be25316adf28ede876031fdbabe5f4fabe47ed7f",

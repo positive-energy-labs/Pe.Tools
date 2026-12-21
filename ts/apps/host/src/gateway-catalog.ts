@@ -20,13 +20,6 @@ import { pairedDevice } from "./page-identity.ts";
 
 export { pairedDevice };
 
-/*
- * The door policy every HTTP door shares: who may call which operation, and what it runs on. Pure
- * functions of the caller, the key and the fleet roster; every refusal is the core `Refused`, so a
- * door answers it with its own status and its dotted code in `x-pe-refusal`. Write admission itself
- * is not here: it is `writer(identity)` in `@pe/host-core`, the only mint of a `Writer`.
- */
-
 type GeneratedOperation = (typeof hostOpCatalog)[number];
 const generatedByKey = new Map<string, GeneratedOperation>(
   hostOpCatalog.map((operation) => [operation.key, operation]),
@@ -40,12 +33,6 @@ const boundOperationsSchema = Schema.Struct({
   keys: Schema.Array(Schema.String),
 });
 
-/**
- * A Revit session's `host.ops.catalog` answer joined to the generated catalog, which owns every
- * row's schemas and metadata (HostProtocol 58). A key the generated catalog does not know, or another
- * contract version, means the host and the Revit add-in come from different builds: refused, named.
- * Revit binds the host-owned natives too: they are in `keys`, never in the public `operations`.
- */
 export function boundOperations(value: unknown): {
   readonly keys: readonly string[];
   readonly operations: readonly GeneratedOperation[];
@@ -70,7 +57,6 @@ export function boundOperations(value: unknown): {
   };
 }
 
-/** One rule for /call and /actions: a declared human-only op refuses every other caller. */
 export function requireEligibleCaller(
   definition: { key: string; principal?: readonly Principal[] },
   caller: Caller,
@@ -84,16 +70,6 @@ export function requireEligibleCaller(
     );
 }
 
-/**
- * The exact target an operation runs on, resolved against the fleet roster: a host-local key runs on
- * the host; a session-scoped one on the named session; a document-scoped one on the one open
- * lifetime of the named key in that session. There is no active-document fallback.
- *
- * Departs from the old bridge-snapshot resolution, which also refused a family op on a project
- * document: `FleetDocument` does not carry the family/project bit, so that check is Revit's
- * (it refuses the wrong document kind natively). The boundary that still holds: an unopened,
- * closed or ambiguous key refuses here, before anything is dispatched.
- */
 export function gatewayTarget(
   key: string,
   needs: string,
@@ -133,7 +109,6 @@ export function gatewayTarget(
   return { kind: "document", ...document.act, session: document.sessionId };
 }
 
-/** Resolve one operation's catalog metadata (host-local or generated + live Revit bound catalog). */
 export async function operationDefinition(
   key: string,
   revitRead?: RevitRead["Service"],
@@ -171,12 +146,8 @@ export async function operationDefinition(
   return bound;
 }
 
-/* ── Caller policy (moved here from the deleted control module) ─────────────────────────── */
-
-/** What Pe.App's `TsHostCallClient` asks with no context: host-local Pod reads for native scripts. */
 const ANONYMOUS_CALL_KEYS = new Set(["pod.list", "pod.capture"]);
 
-/** At /call an anonymous caller runs only the add-in's two Pod reads; every other key refuses. */
 export function admitAnonymousCall(caller: Caller, key: string): void {
   if (caller.kind === "anonymous" && !ANONYMOUS_CALL_KEYS.has(key))
     throw refuse(
@@ -186,24 +157,14 @@ export function admitAnonymousCall(caller: Caller, key: string): void {
     );
 }
 
-/**
- * A script whose requested mode is ReadOnly (the contract default). Revit rolls back its changes to
- * the target document and the native sibling fence rolls back a commit on any other open document,
- * so the target needs no write authority. It is a read for a human, and for Pea or a Page that
- * names its target (ADR 0062). NoTransaction and WriteTransaction are always writes.
- */
 export const readsOnly = (key: string, input: unknown): boolean => {
   if (key !== "scripting.execute") return false;
   const run = (input ?? {}) as { permissionMode?: unknown; sourcePath?: unknown };
-  // A Pod entrypoint run that names no mode takes the mode pod.json declares (native
-  // `PodManifest.ModeFor`), which may write, so it is a read only when it says ReadOnly. Inline
-  // source defaults to ReadOnly.
   return run.sourcePath == null
     ? (run.permissionMode ?? "ReadOnly") === "ReadOnly"
     : run.permissionMode === "ReadOnly";
 };
 
-/** Only authenticated human and Pea invocations author shared Work. */
 export const workActorOf = (caller: Caller) => {
   const actor = shellTimelineActor(caller);
   if (actor.kind === "human" || actor.kind === "pea") return actor;
@@ -214,7 +175,6 @@ export const workActorOf = (caller: Caller) => {
   );
 };
 
-/** A human-only door: anonymous is `context.missing`, any other caller `human.only`. */
 export function requireHuman(caller: Caller, door: string, what: string) {
   if (caller.kind === "human") return caller;
   throw caller.kind === "anonymous"
@@ -230,20 +190,16 @@ export function requireHuman(caller: Caller, door: string, what: string) {
       );
 }
 
-/** Who may run a ReadOnly script on `target` without write authority. A Page reads as Pea does. */
 export const consentedRead = (
   caller: Caller,
   key: string,
   input: unknown,
   target?: { readonly key: string },
 ): boolean =>
-  // TODO(readonly-script-isolation): docs/features/routes/LEDGER.md#s7-d090a2a7d4 User ruling
-  // 2026-10-29: Pea ReadOnly scripts must run without approval; do not restore blanket approval.
   readsOnly(key, input) &&
   (caller.kind === "human" ||
     ((caller.kind === "pea" || caller.kind === "page" || pairedDevice(caller)) && !!target));
 
-/** Admit a script action on `target`, returning its document footprint (empty for ReadOnly reads). */
 export function admitScript(
   caller: Caller,
   target: { readonly key: DocumentKey; readonly fence?: DocumentActTarget["fence"] },

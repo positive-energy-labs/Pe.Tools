@@ -8,7 +8,6 @@ import { openSqliteDatabase, type DrizzleDb, type OpenedSqliteDatabase } from ".
 
 const cacheConnections = new WeakMap<DatabaseSync, DrizzleDb>();
 
-/** Blob inventory shares the cache connection and participates in the caller's transaction. */
 export function recordBlobRow(
   raw: DatabaseSync,
   sha256: string,
@@ -24,10 +23,6 @@ export function recordBlobRow(
     .run();
 }
 
-/**
- * Open the derived, WAL-backed reading and blob inventory.
- * Because `cache.db` is rebuildable, any schema/migration mismatch wipes and recreates it cleanly.
- */
 export function openCacheDbSync(dbPath: string): OpenedSqliteDatabase {
   let opened = openSqliteDatabase({ path: dbPath, synchronous: "NORMAL" });
   try {

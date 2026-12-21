@@ -1,8 +1,3 @@
-/**
- * Visibility cannot change answers. The crossing path starts in free air off the subject's outward
- * face normal, the pin builder always asks the host to derive clearance, and neither pins nor scene
- * questions have any field view state could travel in (checked at compile time by `ViewLeak`).
- */
 import { describe, expect, test } from "vite-plus/test";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import { elementIndex } from "@pe/web-kernel/element-index";
@@ -94,7 +89,6 @@ describe("crossing geometry & pin contract", () => {
     expect(scene.focus.map((f) => f.subjectUniqueId)).toEqual(["uid-101"]);
     expect(scene.unresolvedElementIds).toEqual([202]);
 
-    // Even when ALL element IDs are unresolved on a dated ask, it is still forwarded (never silently null).
     const allMissing = sceneQuestion(
       "doc-a" as DocumentKey,
       5,
@@ -139,6 +133,5 @@ describe("measurement label & distance wording", () => {
   });
 });
 
-// No pin field and no scene-question field can carry view state (a type error if one appears).
 const noViewLeak: [ViewLeak] extends [never] ? true : ViewLeak = true;
 void noViewLeak;

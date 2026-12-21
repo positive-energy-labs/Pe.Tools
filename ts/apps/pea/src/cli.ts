@@ -15,7 +15,6 @@ export async function runPeaMain(args = process.argv.slice(2)): Promise<void> {
     await (await import("@pe/browser/cli")).runBrowserCli(args.slice(1), "pea browser");
     return;
   }
-  // `pea mcp` serves an MCP client, never the owner: it keeps only a context it was spawned with.
   if (args[0] !== "mcp") await adoptTerminalContext();
 
   await cli(args, createPeaCliCommand(), {
@@ -24,7 +23,6 @@ export async function runPeaMain(args = process.argv.slice(2)): Promise<void> {
     description: "Pea product/operator CLI.",
     subCommands: createPeaCliSubCommands(),
     fallbackToEntry: true,
-    // JSON and MCP stdout are protocol streams.
     ...(args.includes("--json") || args[0] === "mcp" ? { renderHeader: null } : {}),
   });
 }
@@ -70,7 +68,6 @@ export function createPeaCliSubCommands() {
   };
 }
 
-/** stderr, never stdout (stdout is the MCP protocol stream); exits before anything is served. */
 function verifiedMcpHost(value: string | undefined): string {
   try {
     return verifyMcpHost(value);

@@ -19,8 +19,8 @@ public class Faces {
     }
 
     public static double GetMinSizeCylindrical(CylindricalFace face) {
-        var radius = face.get_Radius(0); // version agnostic, unlike `face.Radius`
-        var radiusValue = radius.GetLength(); // Get the magnitude of the radius vector
+        var radius = face.get_Radius(0);
+        var radiusValue = radius.GetLength();
         var diameter = 2 * radiusValue;
         return UnitUtils.ConvertFromInternalUnits(diameter, UnitTypeId.Inches);
     }
@@ -31,8 +31,8 @@ public class Faces {
         var p2 = face.Evaluate(new UV(bb.Max.U, bb.Min.V));
         var p3 = face.Evaluate(new UV(bb.Min.U, bb.Max.V));
 
-        var width = p1.DistanceTo(p2); // Width in feet
-        var height = p1.DistanceTo(p3); // Height in feet
+        var width = p1.DistanceTo(p2);
+        var height = p1.DistanceTo(p3);
         return (width, height);
     }
 
@@ -40,10 +40,10 @@ public class Faces {
         var bb = face.GetBoundingBox();
         var p = face.Evaluate(point);
 
-        return p.DistanceTo(face.Evaluate(new UV(bb.Min.U, point.V))) >= marginFeet && // left
-               p.DistanceTo(face.Evaluate(new UV(bb.Max.U, point.V))) >= marginFeet && // right
-               p.DistanceTo(face.Evaluate(new UV(point.U, bb.Min.V))) >= marginFeet && // btm
-               p.DistanceTo(face.Evaluate(new UV(point.U, bb.Max.V))) >= marginFeet; // top
+        return p.DistanceTo(face.Evaluate(new UV(bb.Min.U, point.V))) >= marginFeet &&
+               p.DistanceTo(face.Evaluate(new UV(bb.Max.U, point.V))) >= marginFeet &&
+               p.DistanceTo(face.Evaluate(new UV(point.U, bb.Min.V))) >= marginFeet &&
+               p.DistanceTo(face.Evaluate(new UV(point.U, bb.Max.V))) >= marginFeet;
     }
 
     public static UV ConstrainUVPointWithMargin(Face face, UV point, double margin) {
@@ -51,17 +51,14 @@ public class Faces {
         var (faceWidth, faceHeight) = GetFaceDimensionsInFeet(face);
         var tapDiameter = margin * 2;
 
-        // Get the current position ratios (0-1 in UV space)
         var uRatio = (point.U - bb.Min.U) / (bb.Max.U - bb.Min.U);
         var vRatio = (point.V - bb.Min.V) / (bb.Max.V - bb.Min.V);
 
-        // If face is smaller than tap in width, center horizontally
         if (faceWidth <= tapDiameter * 1.2)
             uRatio = 0.5;
         else
             uRatio = Math.Max(margin / faceWidth, Math.Min(1 - (margin / faceWidth), uRatio));
 
-        // If face is smaller than tap in height, center vertically
         if (faceHeight <= tapDiameter * 1.2)
             vRatio = 0.5;
         else
@@ -73,7 +70,6 @@ public class Faces {
         );
     }
 
-    ///<summary>Using a length and an angle, get a new point relative to a reference point</summary>
     public static UV GetPointAtAngle(UV referencePoint, double lengthFeet, double angleInDegrees) {
         var angleInRadians = angleInDegrees * (Math.PI / 180.0);
         var newX = referencePoint.U + (lengthFeet * Math.Cos(angleInRadians));

@@ -1,8 +1,3 @@
-/**
- * Launch the Pe plugin on T3 with a checkout frontend, backend only, or bundled Pe web.
- * T3 reads its desktop bootstrap secret from stdin. The checkout launcher owns the
- * child processes and the plugin owns the Pe service receipt.
- */
 import { webClient } from "../../../scripts/web-paths.ts";
 import { devT3Home, runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
 import { createJiti } from "jiti";
@@ -69,7 +64,6 @@ const port = values.port === undefined ? undefined : Number(values.port);
 if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536))
   fail(`--port must be a port number (got ${JSON.stringify(values.port)}).`);
 
-/** Each input the server needs, and the one command that produces it. */
 const runtime = t3Dir
   ? { directory: resolve(t3Dir, "apps", "server"), revision: undefined }
   : process.platform === "win32"
@@ -104,9 +98,6 @@ for (const { path, make } of [
 ])
   if (!existsSync(path)) fail(`${path} is missing (${make}).`);
 
-// The built web app names the one host it talks to, and that host refuses any other name. Here the
-// host is this checkout's own, so a build made for the installed host would draw and then be
-// refused on every call.
 process.env.PE_LANE ??= "dev";
 const jiti = createJiti(import.meta.url);
 const { resolveDesktopHostConfig } = await jiti.import<typeof import("../src/desktop-config.ts")>(
@@ -140,12 +131,9 @@ if (!source) {
     );
 }
 
-// T3 under the plugin lives at /_t3/; a web build for / would load blank (T3 refuses it too).
 if (t3Web && !readFileSync(t3Web, "utf8").includes('src="/_t3/assets/'))
   fail(`${t3Web} is not built for /_t3/. Rebuild the p3 web app with T3CODE_WEB_BASE=/_t3/.`);
 
-// T3's desktop bootstrap requires a concrete port. The SDK chooses the remembered port
-// when free. Its zero result means bind elsewhere before attempting the claim.
 const installedPort = Number(new URL(hostProcessIdentity.defaultHostBaseUrl).port);
 if (port === installedPort) fail("This port is reserved for the installed host.");
 async function probePort(port: number) {
@@ -162,8 +150,6 @@ async function probePort(port: number) {
 let listen = port ?? (await chooseServicePort(config.rootPath, config.serviceName, 0));
 if (!listen || listen === installedPort) listen = await probePort(0);
 
-// T3's own data sits outside the checkout (T3 makes no scratch folder inside a Git repository);
-// the rest of the dev state stays in the checkout's `.artifacts/pe-tools`.
 const checkout = resolve(hostDir, "../../..");
 const devT3 = devT3Home(checkout);
 if (!values["base-dir"]) {
@@ -180,12 +166,10 @@ const args = [
 ];
 const env = {
   ...process.env,
-  // This child has its own T3 home and lifecycle even when launched from a T3 terminal.
   T3_BOOT_SERVICE_UNIT: undefined,
   T3_SERVICE_LAUNCHER_CONTEXT: undefined,
   T3CODE_HOME: baseDir,
   T3CODE_PLUGIN_ENTRY: inputs.plugin.path,
-  // The dev lane's static web root (src/static-spa.ts).
   PE_TOOLS_WEB_DIST: source ? undefined : inputs.web.path,
   PE_DEV_FRONTEND: frontend ? "1" : undefined,
   PE_DEV_NO_TRAY: values["no-tray"] ? "1" : undefined,
@@ -237,9 +221,6 @@ if (values.open) {
     process.exit(0);
   }
 }
-// T3 takes its database lock before it loads the plugin. For an explicit takeover, retire
-// the verified incumbent first under the SDK supervisor lease and pass that lease to the
-// actual serving process. The plugin alone publishes a new owner after it has bound.
 async function prepareTakeover() {
   const { rootPath, serviceName } = config;
   const incumbent = await serviceCredentials.discoverService(rootPath, serviceName);
@@ -264,7 +245,6 @@ async function prepareTakeover() {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() >= deadline)
           throw error;
-        // A supervisor can die at any point in the wait. The SDK reconciles its lease.
         await serviceCredentials.sweepDeadServiceFiles(rootPath, { prefix: serviceName });
         if (!waiting) console.log("Waiting for checkout supervisor lease");
         waiting = true;
@@ -274,7 +254,6 @@ async function prepareTakeover() {
   }
   function release() {
     process.off("exit", release);
-    // An inherited lease still belongs to the outer SDK supervisor.
     if (!inherited && existsSync(path) && readFileSync(path, "utf8") === lease) unlinkSync(path);
   }
   process.once("exit", release);
@@ -325,7 +304,6 @@ let failed = false;
 const stop = () => {
   if (stopping) return;
   stopping = true;
-  // A disconnect before the plugin loads has no graceful handler yet.
   if (child.exitCode === null && child.signalCode === null) {
     const timeout = setTimeout(() => child.kill("SIGKILL"), 12_000).unref();
     child.once("exit", () => clearTimeout(timeout));
@@ -364,8 +342,6 @@ child.on("message", (claim) => {
       .catch((error: Error) => console.error(error.message));
   }
 });
-// T3's desktop envelope (DesktopBackendBootstrap). It reads fd 0 once and closes it; T3 derives
-// the rotating owner token from the secret, and only Pe's loopback sign-in door asks for one.
 if (runtime)
   child.stdin!.end(
     JSON.stringify({

@@ -7,7 +7,6 @@ using Pe.Shared.RevitData.Serialization;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Retain the actual lens DTO on an owned model copy; never synthesize a reply.</summary>
 public sealed class NativeLensFixtureRecorder {
     [Test]
     public void Lens_refuses_unboxed_and_missing_elements_without_creating_a_view(UIApplication ui) {
@@ -84,7 +83,6 @@ public sealed class NativeLensFixtureRecorder {
             ui.Application.DocumentChanged += Changed;
             RevitViewImageData image;
             try {
-                // Planted offender proves this monitor would reject a committed crop/category transaction.
                 using (var offender = new Transaction(doc, "SI-S3 mutant unfocused-write")) {
                     offender.Start();
                     view.DetailLevel = ViewDetailLevel.Fine;

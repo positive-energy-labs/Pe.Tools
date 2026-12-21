@@ -7,17 +7,9 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     The recorded project-a zones (filled regions, facts of `project-a-20260919`) through the staged formula: product PNG cut by
-///     <see cref="RevitViewImageRegistration.CropPixels" />, registered by <see cref="RevitViewImageRegistration.FromCrop" />.
-///     A zone inside its view's crop must draw where the registration places it; one outside must map outside the cut.
-///     Edges-on-ink alone does not discriminate here (half the cut is zone fill; edges shifted 15 px still score 80-100%),
-///     so the zone's own fill must also fit best at zero shift.
-/// </summary>
 [TestFixture]
 public sealed class ViewImageZoneTests {
     private static readonly string Dir = Path.Combine(PrivateFixtures.RepoRoot(), "dotnet", "Pe.Revit.Tests", "Fixtures", "ViewImageFacts", "project-a-20260919");
-    // Client drawings: gitignored like Old_Template.rvt; fetch from Pe.Tools/.artifacts/fixtures/view-image-facts/project-a-20260919/.
     private static readonly bool Present = File.Exists(Path.Combine(Dir, "facts.json"));
     private static readonly Lazy<JObject> LazyFacts = new(() => JObject.Parse(File.ReadAllText(Path.Combine(Dir, "facts.json"))));
     private static JObject Facts {
@@ -29,7 +21,6 @@ public sealed class ViewImageZoneTests {
 
     private static (double X, double Y) Xy(JToken t) => ((double)t[0]!, (double)t[1]!);
     private static JObject View(long id) => (JObject)Facts["views"]!.Single(v => (long)v["id"]! == id);
-    // Absent fixture: one case that ignores by name rather than silently running none.
     public static IEnumerable<long> Views => Present ? LazyFacts.Value["views"]!.Select(v => (long)v["id"]!) : [0L];
     public static IEnumerable<long> Zones => Present ? LazyFacts.Value["regions"]!.Select(r => (long)r["id"]!) : [0L];
 
@@ -54,7 +45,6 @@ public sealed class ViewImageZoneTests {
         return new Cut(rect, registration!, bgra);
     }
 
-    // Model XY -> cut-image pixel, read back through the registration's corners (not the crop math that made them).
     private static (double U, double V) Pixel(RevitViewImageRegistration r, (double X, double Y) p) {
         double ux = r.TopRight[0] - r.TopLeft[0], uy = r.TopRight[1] - r.TopLeft[1], vx = r.BottomLeft[0] - r.TopLeft[0], vy = r.BottomLeft[1] - r.TopLeft[1];
         double dx = p.X - r.TopLeft[0], dy = p.Y - r.TopLeft[1];
@@ -117,7 +107,6 @@ public sealed class ViewImageZoneTests {
         });
     }
 
-    // The zone's fill colour is the mode inside its outer loop; the shift (±4 px) whose mask best overlaps that colour is the residual offset.
     private static (int Dx, int Dy, double Best, double Zero) FillFit(List<(double U, double V)> poly, byte[] bgra, int w, int h) {
         var mask = new bool[w * h];
         for (var y = 0; y < h; y++)

@@ -4,21 +4,10 @@ using System.IO;
 
 namespace Pe.Revit.Tests.Rehearsal;
 
-/// <summary>
-///     J1 Arm 1 · stage fidelity. The same change runs on three byte-identical copies: (A) open SubTransaction +
-///     <c>doc.Regenerate()</c> then rolled back, (B) inner Transaction committed inside a TransactionGroup that rolls
-///     back, (C) a real committed build. Stage C is the comparison: every field A or B reads differently is listed as
-///     unsettled for that method. Nothing is asserted about which stage is right; the assertions are only that A and B
-///     leave their copy exactly as it was and that every copy started from the same bytes.
-///     Evidence: <c>arm-1a-placement.json</c>, <c>arm-1b-synthetic.json</c> (judged by tools/rehearse_probe.py check).
-/// </summary>
 [TestFixture]
 public sealed class RehearsalStageFidelityProofTests {
     private static readonly string[] Stages = ["A", "B", "C"];
 
-    /// <summary>Arm 1A: Placement conversion (DuctPlacer.Commit) of one solved draft with a terminal, a duct
-    /// schedule and a MechanicalSystem holding the terminal. The draft is solved after each copy opens (DraftIdentity
-    /// binds the opening's key, so a draft solved in the seed would read stale in a copy), then saved.</summary>
     [Test]
     public void Placement_conversion_three_way(UIApplication ui) => Probe.Run("1a-placement", p => {
         var root = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("rehearse-1a");
@@ -66,13 +55,6 @@ public sealed class RehearsalStageFidelityProofTests {
         }
     });
 
-    /// <summary>
-    ///     Arm 1B (synthetic): a fan whose one 444 cfm exhaust outlet discharges through a duct with an open end, the
-    ///     shape of Chadds EX 1 (11620957:1; ducts LEDGER 2026-10-30). The change is a bespoke edit (the duct resized
-    ///     8 → 10 in, standing in for a Pea script body: a script owns its own transactions and cannot be wrapped by a
-    ///     stage) plus a cap on the open end. Each stage reads the system without DuctSnapshots' Try(...) and records
-    ///     whether DuctSystemHarm.Of(before, after) fires there.
-    /// </summary>
     [Test]
     public void Flowing_open_end_cap_and_bespoke_edit_three_way(UIApplication ui) => Probe.Run("1b-synthetic", p => {
         var root = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("rehearse-1b");
@@ -140,7 +122,6 @@ public sealed class RehearsalStageFidelityProofTests {
         }
     });
 
-    /// <summary>Everything a stage can change that a reviewer would read: elements, connectors, schedule cells, systems.</summary>
     internal static JObject Snapshot(Probe p, Document doc) => new() {
         ["inventory"] = Rehearse.Inventory(p, doc),
         ["topology"] = Rehearse.Topology(p, doc),

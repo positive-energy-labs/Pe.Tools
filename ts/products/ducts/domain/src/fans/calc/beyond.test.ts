@@ -1,7 +1,3 @@
-/**
- * Beyond a stopping unit (kaitpw 2026-10-30, "yes show"): one hop past each unit this fan's walk
- * stops at, never back into the walk, never through the next unit, and never a priced leg.
- */
 import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
 
@@ -31,11 +27,6 @@ const seg = (id: number, a: [P, number], b: [P, number] | P) =>
       ...(Array.isArray(b[0]) ? [port(1, b[0], b[1] as number)] : []),
     ],
   });
-/**
- * fan 1 -2- ERV 3 (the stop). ERV 3's other ports: duct 4 (5 ft) to grille 5; duct 6 (30 ft) to
- * fitting 7; duct 10 (2 ft) to unit 9, then duct 11 past it. Duct 11 names its joint to 9 on one
- * side only.
- */
 const snapshot = snapshotOf({
   nodes: [
     node(1, "equipment", [[[-10, 0, 0], 2]]),
@@ -75,7 +66,6 @@ const sheet = {
 it("every other port of a stopping unit runs out as a stub, cut at the reach, never into the walk", () => {
   expect(stoppingUnits(sheet)).toEqual([{ unitId: 3, ends: [3] }]);
   const beyond = beyondOf(snapshot, sheet, (id) => `U-${id}`);
-  // 2 is this fan's walk; 7 lies past the 15 ft reach; 11 lies past unit 9 (the next unit).
   expect(beyond).toEqual([
     {
       unitId: 3,
@@ -110,7 +100,6 @@ const RV7 = 6953852;
 it.skipIf(!existsSync(CHADDS))(
   "MUAS-1 on Chadds: RV-15's and RV-7's other ports run out as stubs, none of it priced",
   () => {
-    // Kept: an untyped file boundary (a retained host capture outside git), not a constructed shape.
     const snap = (
       JSON.parse(readFileSync(CHADDS, "utf8").replace(/^\uFEFF/, "")) as { result: DuctSnapshot }
     ).result;
@@ -131,11 +120,9 @@ it.skipIf(!existsSync(CHADDS))(
     const kinds = new Map(snap.nodes.map((n) => [n.id, n.kind]));
     for (const unit of [RV15, RV7]) {
       const ids = beyond.find((b) => b.unitId === unit)!.elementIds;
-      // Each ERV's other ports run out as stubs: bounded, and ending in a cut or a grille.
       expect(ids.length).toBeGreaterThan(1);
       expect(ids.length).toBeLessThan(60);
     }
-    // Context only: nothing beyond is walked, and no leg of either pass stands on it.
     const walked = new Set(built.walkedElementIds);
     const priced = new Set(
       [...Object.values(built.legs), ...Object.values(built.assumed.legs)].map((l) => l.elementId),

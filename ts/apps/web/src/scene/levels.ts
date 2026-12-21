@@ -7,7 +7,6 @@ const SOURCE_STATES = { loaded: true, unloaded: true, unavailable: true } satisf
 
 export type SceneLevels = RevitDetailSpaceScene.Artifact.SceneLevels;
 
-/** PSC1 is an external boundary; a corrupt datum must not put a plausible line in the picture. */
 export function assertLevels(levels: SceneLevels) {
   const vector = (v: number[]) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
   if (!levels || !Array.isArray(levels.sources) || !Array.isArray(levels.planes))

@@ -9,7 +9,6 @@ namespace Pe.Revit.FamilyFoundry.Reconcile;
 
 public sealed record SharedParameterAuthority(string ResourceId, string? CollectionId);
 
-/// <summary>Pod execution resolves declared current APS definitions. Non-pod capture replay can supply embedded definitions.</summary>
 public sealed class FamilySharedParameterSource(Document document,
     IReadOnlyList<ParametersApi.Parameters.ParametersResult>? definitions = null,
     string? collectionId = null,

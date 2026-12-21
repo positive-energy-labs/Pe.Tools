@@ -1,4 +1,3 @@
-/** Alternative-only Work. Pe.Space decides geometric validity and coverage during replay. */
 import {
   canonicalRouteInput,
   documentKeySchema,
@@ -13,7 +12,6 @@ import { Refused } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 
 const name = z.string().regex(/\S/);
-// SpaceProposals.CanonicalJson omits null members. The host placement is the only one.
 const subject = z.strictObject({
   placement: z.strictObject({
     hostDocumentKey: documentKeySchema,
@@ -98,7 +96,6 @@ export function validateProposals(doc: unknown, document: DocumentKey) {
       });
 }
 
-/** Read just the named revision's proposal bytes. An unreadable document never means no edits. */
 export const makeProposalReader = Effect.gen(function* () {
   const store = yield* makeAlternativeReader;
   return Effect.fn("Selection.proposals")(

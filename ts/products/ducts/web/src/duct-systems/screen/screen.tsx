@@ -6,8 +6,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Cell, Empty, type CommandName } from "@pe/ui/write";
 import { fansLink } from "@pe/ducts-contract/fans/link";
 import type { SubjectKey } from "@pe/web-kernel/attention";
-// Dated exception (ADR 0069, closes at ub-delete-kit): the kernel does not carry the subject-text
-// scope yet, and the ducts picture furniture mounted here reads kit's.
 import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { ductElements, linkSearch } from "../../identity.ts";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
@@ -80,7 +78,6 @@ import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { RulesTree, ruleOfIds } from "./rules-pane.tsx";
 import { SystemColours } from "./settings.tsx";
 import { SystemTree } from "./tree-sidebar.tsx";
-// Every ducts pane shares this data directly from route props.
 function useNetworkData(pane: DuctsPaneProps) {
   const { pricing, network: networkRead, target, work: workAccess } = pane;
   const held = "value" in pricing ? pricing.value : undefined;
@@ -93,13 +90,11 @@ function useNetworkData(pane: DuctsPaneProps) {
   const selected = pane.selected.join(",");
   const doc = target?.kind === "document" ? target.key : null;
   const search = useMemo(() => linkSearch(target, pane.search), [target, pane.search]);
-  // The existing drawing views accept mutable arrays; decoded Values stay immutable.
   const snapshot = ("value" in networkRead ? networkRead.value : null) as
     | import("@pe/ducts-contract/duct-systems/ducts-read").DuctsNetworkData
     | null;
   const pricingData = useDrawing(held);
   const priced = pricing.state === "ready" ? pricingData : undefined;
-  // One identity per pricing Value: the panes memoize on it.
   const calcView = useMemo<Priced | null>(
     () => (priced ? { ...priced.survey, calcs: priced.calcs } : null),
     [priced],
@@ -123,7 +118,6 @@ function useNetworkData(pane: DuctsPaneProps) {
     .map((group) => edit.subject[group] ?? workDoc?.subject[group]?.edit?.value)
     .find((ids) => ids != null);
   const version = snapshot?.sourceVersion;
-  // Domain readonly sweep reached 28 files; coverage still accepts the mutable snapshot alias.
   const coverage = snapshot ? systemReadCoverage(snapshot, snapshot) : null;
   const stageScope = async (row: {
     kind?: string;
@@ -156,7 +150,6 @@ function useNetworkData(pane: DuctsPaneProps) {
       ? workAccess.at(["writeIntent"]).stage(intent, { label: "Choose write scope" })
       : { code: "scope", message: "Choose a write target in the active system" };
   };
-  /** "Choose write scope": one named command per scope, so Pea and the tutorial press the same act. */
   const scopeCommand = (row?: unknown, compact?: boolean) => {
     const choice = scopeChoice.safeParse(row);
     if (!choice.success) return null;
@@ -276,23 +269,16 @@ function NetworkFrame({
 }
 const NO_GROUPS: readonly string[] = [];
 const NO_NEIGHBOURS: readonly Neighbour[] = [];
-/** The open list as one string: what a hold, a side and a list scope key on. */
 const NO_NOTES: Readonly<Record<string, SystemNote>> = {};
 const NO_SYSTEMS: ReturnType<typeof systemList> = [];
-/** "n of m systems read", or null when the snapshot holds every system. */
 const partialWord = (coverage: Coverage) =>
   coverage && coverage.read < coverage.of
     ? `${coverage.read} of ${coverage.of} systems read`
     : null;
-/**
- * The systems list's empty state from the same coverage the read line counts: systems the
- * document holds but this read has not reached are "not read", never "none in scope".
- */
 export const systemsEmpty = (coverage: Coverage) =>
   coverage && coverage.of > 0 && coverage.read === 0
     ? { message: `None of ${coverage.of} systems read yet`, exit: "Choose systems in Open systems" }
     : { message: "No duct systems in this scope", exit: "Read a model containing duct systems" };
-/** The scoped read's extent. */
 function ReadCoverage({ coverage }: { coverage: Coverage }) {
   const partial = partialWord(coverage);
   if (!coverage || (!partial && !coverage.report)) return null;
@@ -324,9 +310,6 @@ export function SystemsPane({
   const notes = (data.hasScope ? analysis?.notes : undefined) ?? NO_NOTES;
   const system = systems;
   const systemKeys = { system, active, systemSearch };
-  // A selection is made in the systems open when it was made; closing any of them drops it, so a
-  // switch or a return never reads a stale pick (mk-j1-1). The list stays memoized off the
-  // selection, so it reads the latest through a ref.
   const latest = useRef(pane);
   latest.current = pane;
   const dropSelection = useCallback(() => {
@@ -544,7 +527,6 @@ function ScopedInbox({
     </NetworkFrame>
   );
 }
-/** The /ducts picture slot's overlay: the opened systems' network as parts for the kernel's picture pane. */
 export function NetworkPicture({
   pane,
   rulingSearch,
@@ -656,8 +638,6 @@ function ScopedNetworkPicture({
   const jump = useRef<((key: SubjectKey) => void) | null>(null);
   return (
     <NetworkFrame data={data} jump={jump}>
-      {/* The picture is a Pane and sizes as this body's flex child: a block wrapper collapsed it to
-          its head, so it measured zero height and never captured (mk-j0-1). */}
       <DuctsPicture
         pane={pane}
         snapshot={data.snapshotRead.state === "ready" ? snapshot : null}
@@ -750,7 +730,6 @@ function useInboxProjection(
       scope,
       findings: surveyed.findings,
       flows: surveyed.flows,
-      // The survey's unit flows; a fan's own flow on a network is on its calc (`calc.fan.flowCfm`).
       equipmentFlows: surveyed.equipmentFlows,
       doc,
       nameOf,
@@ -795,7 +774,6 @@ export function RulesBody({ pane, wide = false }: { pane: DuctsPaneProps; wide?:
           nameOf={nameOf}
         />
       ) : pane.pricing.state === "refreshing" ? (
-        // Loading only while a newer pricing is read; a settled refusal is the shell's line.
         <p className="text-ink-2 p-2">Loading rules</p>
       ) : null}
     </>
@@ -803,8 +781,6 @@ export function RulesBody({ pane, wide = false }: { pane: DuctsPaneProps; wide?:
   return <NetworkFrame data={data}>{rulesPane}</NetworkFrame>;
 }
 type SystemListItem = ReturnType<typeof systemList>[number];
-/** Keep query renders below the model, drawing and ruling builders. */
-// Memoized on the Page keys it reads: a selection or a camera move never re-renders 355 rows.
 const SystemsList = memo(function SystemsList({
   header,
   systems,
@@ -821,7 +797,6 @@ const SystemsList = memo(function SystemsList({
   header: ReactNode;
   systems: readonly SystemListItem[];
   all: boolean;
-  /** The system's fans: its hover hint and the head of its breakdown popover. */
   fansOf: (system: SystemListItem) => FanFact[];
   nameOf: (id: number) => string;
   notes: Readonly<Record<string, SystemNote>>;
@@ -833,13 +808,11 @@ const SystemsList = memo(function SystemsList({
   };
   onQuery: (search: ListSearch) => void;
   coverage: Coverage;
-  /** An open system is closing: a selection made in it no longer belongs. */
   onClose: () => void;
 }) {
   const door = useAdmittedSubject();
   const searchable = useMemo(() => (drawn ? systemSearch(drawn) : null), [drawn]);
   const openSystem = (name: string) => {
-    // Choosing one of all, or toggling an open system off, closes systems; adding one closes none.
     if (all || page.system.includes(name)) onClose();
     if (all) door?.select([systemCode(name)]);
     else door?.toggle(systemCode(name));
@@ -861,7 +834,6 @@ const SystemsList = memo(function SystemsList({
   const active = page.active;
   useEffect(() => {
     if (systems.some((row) => row.key === active)) of.reveal(active);
-    // The active system is revealed when its pane mounts; filtering never replaces the query.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
   const empty = systemsEmpty(coverage);
@@ -937,7 +909,6 @@ type KindCell = ReturnType<DuctsPaneProps["work"]["at"]>;
 type KindNode = Parameters<typeof kindMeaning>[0];
 const refusedOutcome = (refusal: { message: string } | null) =>
   refusal ? ({ kind: "refused", text: refusal.message } as const) : null;
-/** One unit kind as a choice cell: the menu offers each kind with its meaning, unfit ones refused. */
 function UnitKind({ node, label, cell }: { node: KindNode; label: string; cell: KindCell }) {
   const options = DUCT_UNIT_KINDS.map((kind) => ({
     kind,
@@ -990,7 +961,6 @@ function KindMenu({
     refused: (o) => o.refusal,
   });
   return (
-    // A bounded scroller: the picker keeps a fixed width and a short height in its popover.
     <Scroll className="max-h-64 w-72">
       <List of={of} label="Unit kinds" row={(o) => ({ title: o.kind, sub: o.meaning })} />
     </Scroll>

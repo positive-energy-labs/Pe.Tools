@@ -8,10 +8,6 @@ namespace Pe.Revit.Tests;
 
 [TestFixture]
 public sealed class DuctSlotChainTests {
-    /// <summary>
-    ///     What the early door check prevents: the store stage keeps a recovery file and posts a notice before the
-    ///     fitting stage meets the door, and the group's rollback undoes neither.
-    /// </summary>
     [Test]
     public void An_apply_refused_at_the_write_door_keeps_no_recovery_file_and_posts_no_notice(UIApplication uiApplication) {
         var app = uiApplication.Application;
@@ -41,7 +37,6 @@ public sealed class DuctSlotChainTests {
                     Roles = new() { [document.ProjectInformation.UniqueId] = new DuctRoleRecord("passive", DateTimeOffset.UnixEpoch) }
                 });
 
-            // The store's home is declared and the fitting's entity home is not.
             using var homes = Pe.Shared.Product.HomeDoor.Enter("x", ["ductLosses"]);
             var preview = ObservedDuctWrites.Apply(document, request, true);
             Assert.That(preview.Writes.Where(w => w.Kind is "store" or "fitting").Select(w => $"{w.Kind} {w.Outcome} {w.Reason}".Trim()),
@@ -62,7 +57,6 @@ public sealed class DuctSlotChainTests {
 
     [Test]
     public void Null_snapshot_overrides_use_defaults_instead_of_stored_slot_receipts(UIApplication uiApplication) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
@@ -91,7 +85,6 @@ public sealed class DuctSlotChainTests {
 
     [Test]
     public void Applied_slot_receipts_do_not_override_next_request_defaults(UIApplication uiApplication) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
@@ -108,7 +101,6 @@ public sealed class DuctSlotChainTests {
             var applied = ObservedDuctWrites.Apply(document, initial, false);
             Assert.That(applied.Writes.Any(w => w.Kind == "store" && w.Outcome == "written"), Is.True);
 
-            // The store is a receipt; omitted request slots use the C# defaults.
             var inputs = DuctSnapshots.Snapshot(document, Decode("{}"),
                 selector: new DuctSnapshotSelector(Kind: DuctSelectorKind.Roster), metadataOnly: true);
             Assert.Multiple(() => {

@@ -1,5 +1,4 @@
 import type { Point2, AffineFrame } from "@pe/web-kernel/lib/affine-frame";
-/** Revit's plan export: pixel size and where three corners sit in model feet. */
 type PlanRegistration = {
   imageSha256?: string;
   width: number;
@@ -23,29 +22,21 @@ function planCanvasTransform(
   ];
 }
 
-/** A level's plan image and where Revit says its pixels sit in the model. */
 export interface PlanImage {
   href: string;
   registration: PlanRegistration;
 }
 
-/** Model feet at the registered image's four corners, including a rotated crop. */
 export const planCorners = (plan: PlanImage): Point2[] => {
   const { topLeft: a, topRight: b, bottomLeft: c } = plan.registration;
   return [a, b, c, [b[0] + c[0] - a[0], b[1] + c[1] - a[1]]];
 };
 
-/**
- * The plan frame as the registration's viewport. `fitFrame` maps model (x, y) to
- * (tx + s·x, ty − s·y), which is `toPx` with pxPerFt = s, minX = −tx/s, maxY = ty/s: the SVG's
- * own frame, handed to `planCanvasTransform` unchanged. Revit's registration stays the authority.
- */
 function planViewport(frame: Pick<AffineFrame, "scale" | "toViewport">) {
   const [tx, ty] = frame.toViewport([0, 0]);
   return { minX: -tx / frame.scale, maxY: ty / frame.scale, pxPerFt: frame.scale };
 }
 
-/** The one plan image layer, under the zones, in the zones' coordinate frame. */
 export function PlanImageLayer({
   plan,
   frame,

@@ -8,10 +8,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Reconcile;
 
-/// <summary>
-/// A nonexecutable preview for a family document. Formula interpretation uses rolled-back native transactions;
-/// <see cref="Original"/> is the captured evidence. Apply recomputes from intent and verifies <see cref="PlanHash"/>.
-/// </summary>
 public sealed record FamilyPreview(
     FamilyModel Original,
     string PlanHash,
@@ -22,10 +18,6 @@ public sealed record FamilyPreview(
     IReadOnlyList<string> ObservedResourceIds);
 
 public static class FamilyPlanningExtensions {
-    /// <summary>
-    /// Previews a patch against a family document. Native formula interpretation is rollback-only, and the returned
-    /// original capture is evidence. Apply with <see cref="ReconcileFamily"/> recomputes and checks the expected hash.
-    /// </summary>
     public static FamilyPreview PreviewFamily(this Document familyDocument, FamilyPatch patch,
         ExecutionOptions? executionOptions = null, Func<Document, FamilySharedParameterSource>? sharedSource = null) {
         using var source = sharedSource?.Invoke(familyDocument) ?? new FamilySharedParameterSource(familyDocument);
@@ -77,12 +69,6 @@ internal static class FamilyPreparation {
         return new PreparedFamily(original, patch, desired, plan, []);
     }
 
-    /// <summary>
-    ///     Every value apply will leave uncarried for want of a mappingUnit, named as apply names it: the plan's own NormalizeParamSources runs here
-    ///     in one rolled-back transaction and its Reports are the preview's. One judge, so an existing destination's blank types, every ranked source
-    ///     and each kept source come out as the receipt has them (ReconcileFamily de-dupes the two exactly). Only a plan where some mapping could need
-    ///     a unit (NormalizeParamSources.CouldNeedUnit) pays for the dry run.
-    /// </summary>
     private static IReadOnlyList<string> UncarriedValues(Document document, FamilyPlan plan) {
         if (plan.Queue.Operations.OfType<Operations.NormalizeParamSources>().SingleOrDefault() is not { } normalization ||
             !normalization.CouldNeedUnit(document.FamilyManager)) return [];
@@ -94,7 +80,7 @@ internal static class FamilyPreparation {
             _ = normalization.Execute(new FamilyDocument(document), new FamilyProcessingContext { FamilyName = document.Title }, new OperationContext());
             return normalization.Reports.ToList();
         } catch (Exception) {
-            return []; // apply meets the same failure and refuses the family by its own message
+            return [];
         } finally {
             subTransaction?.RollBack();
             transaction?.RollBack();
@@ -121,13 +107,6 @@ internal static class FamilyPreparation {
         return diagnostics;
     }
 
-    /// <summary>
-    ///     A shared parameter changing identity (another GUID, or back to a family parameter) leaves through
-    ///     <c>FamilyManager.ReplaceParameter(shared → family)</c> (NormalizeParameter.cs ReplaceDefinition). When the parameter drives a
-    ///     grouped element (a nested member of an array) or labels an array, Revit refuses that edit at commit: "Changes to groups are allowed
-    ///     only in group edit mode" (native, domains-guid hold 2026-09-18; the same hop converged once the array was removed). Refusing here
-    ///     makes preview and apply agree instead of apply failing after a clean preview.
-    /// </summary>
     private static IReadOnlyList<FamilyModelDiagnostic> GroupedIdentityDiagnostics(Document document, FamilyModel current, FamilyModel desired, JObject authored) {
         var diagnostics = new List<FamilyModelDiagnostic>();
         foreach (var name in (authored["parameters"] as JObject)?.Properties().Where(p => p.Value is JObject).Select(p => p.Name) ?? []) {
@@ -147,12 +126,6 @@ internal static class FamilyPreparation {
         return diagnostics;
     }
 
-    /// <summary>
-    ///     Source cleanup (NormalizeParamSources → TransferAndRemoveParameter) carries each removed source's formula to its destination. One
-    ///     that cannot cross (<see cref="FamilyFormulaCopy.Blocker" />, or Revit refuses it) is dropped, named here as a run effect, and each
-    ///     type's value is carried by the mapping's strategy instead. It runs as apply would, in one rolled-back transaction, so a value the
-    ///     strategy cannot carry refuses here, naming the value and the type, before any effect.
-    /// </summary>
     private static (List<string> Effects, List<FamilyModelDiagnostic> Refusals) SourceFormulaCrossings(
         Document document, FamilyModel desired, FamilyPlan plan, JObject authored) {
         var effects = new List<string>();
@@ -161,7 +134,6 @@ internal static class FamilyPreparation {
         var authoredNames = (authored["parameters"] as JObject)?.Properties().Select(p => p.Name).ToHashSet(StringComparer.Ordinal) ?? [];
         ForgeTypeId? Spec(FamilyModelParameter wanted) => wanted.SharedSpecId is { } specId ? new ForgeTypeId(specId)
             : wanted.DataType is { } dataType ? Operations.SetParamMetadata.Spec(dataType) : null;
-        // A destination of another data type steps aside and is its own first source (NormalizeParamSources), so its formula is judged too.
         bool Retyped(string key, FamilyModelParameter wanted) => fm.FindParameter(key) is { } have && !have.IsBuiltInParameter() &&
             Spec(wanted) is { } spec && have.Definition.GetDataType() != spec;
         var work = plan.Changes.Where(c => c.Section == "parameters.sources" && desired.Parameters.TryGetValue(c.Key, out var wanted) && wanted.Formula is null)
@@ -186,17 +158,15 @@ internal static class FamilyPreparation {
                 var targetSpec = target?.Definition.GetDataType() ?? Spec(wanted);
                 if (targetSpec is null) continue;
                 var strategy = (wanted.MappingStrategy ?? MappingStrategy.CoerceByStorageType).ToString();
-                // FamilyModelUnitValidation already refused a declared unit that is not one of this spec's.
                 var unit = wanted.MappingUnit is { } symbol ? MappingUnit.Resolve(targetSpec, symbol) : null;
                 foreach (var (name, from) in sources) {
-                    if (!string.IsNullOrEmpty(target?.Formula)) break; // the destination's own formula wins; nothing is copied
+                    if (!string.IsNullOrEmpty(target?.Formula)) break;
                     if (target is not null && FamilyFormulaCopy.IsExactAliasOf(fm.Parameters, from, target)) continue;
                     target ??= fm.AddParameter(change.Key, GroupTypeId.General, targetSpec, wanted.IsInstance ?? false);
                     var blocker = FamilyFormulaCopy.Blocker(fm.Parameters, from.Formula, from.Definition.GetDataType(), targetSpec, target.IsInstance);
                     if (blocker is null)
                         try { fm.SetFormula(target, from.Formula); continue; }
                         catch (Autodesk.Revit.Exceptions.ApplicationException) { blocker = FamilyFormulaCopy.NativeRefusal; }
-                    // A value needing a unit is named by UncarriedValues, as apply's value transfer names it; only refusals are judged here.
                     var (carried, _) = FamilyFormulaCopy.Carry(new FamilyDocument(document), from, name, target, strategy, keep: true, unit);
                     if (carried.Count > 0)
                         refusals.AddRange(carried.Select(refusal => new FamilyModelDiagnostic(FamilyModelDiagnosticCodes.ValueNotCoercible,
@@ -213,7 +183,6 @@ internal static class FamilyPreparation {
         return (effects, refusals);
     }
 
-    /// <summary>Ask Revit to canonicalize formulas without retaining document mutation.</summary>
     internal static FamilyModel ResolveNativeFormulas(FamilyModel desired, Document document,
         IDictionary<(string Parameter, string Formula), string>? cache = null) {
         var fm = document.FamilyManager;
@@ -239,9 +208,7 @@ internal static class FamilyPreparation {
             if (document.IsModifiable) { subTransaction = new SubTransaction(document); subTransaction.Start(); }
             else { transaction = new Transaction(document, "Interpret family formulas"); transaction.Start(); }
             started = true;
-            // A template can start with no family type (Mechanical Equipment does), and Revit refuses SetFormula without a
-            // current one ("There is no valid family type"). This type lives only inside the rollback below, so a fresh
-            // build needs no caller-made seed type and keeps none.
+            // FOOTGUN: Revit templates can open with no family type. SetFormula then fails until a current type exists.
             if (fm.CurrentType is null) _ = fm.NewType("formula interpretation");
             foreach (var (name, parameter, target) in pending) {
                 if (FamilyModelValidator.FormulaNames(parameter.Formula!).Any(reference => fm.FindParameter(reference) is null)) continue;

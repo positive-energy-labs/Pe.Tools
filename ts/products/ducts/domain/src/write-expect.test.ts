@@ -1,7 +1,3 @@
-/**
- * The write guard's expectation (raze MAP R4) is the native evidence of every read a proposal decided from, unchanged:
- * native code, not this function, derives what a write depends on and judges it.
- */
 import { expect, it } from "vite-plus/test";
 
 import { toCapture } from "./capture.ts";
@@ -20,7 +16,6 @@ it("forwards every decision read's evidence verbatim", () => {
 });
 
 it("keeps each read's evidence through the measured capture, outside its identity", () => {
-  // Product reads are captures (walk-owner toCapture); the write sends their evidence back unchanged.
   const captured = toCapture(snapshotOf({ evidence: fan.evidence }));
   expect(ductWriteExpect([captured])).toEqual({ reads: [fan.evidence] });
   expect(captured.digest).toBe(toCapture(snapshotOf({})).digest);

@@ -43,7 +43,6 @@ export type PodReceipt = NonNullable<Data<"pod.runs">["runs"][number]["receipt"]
 export type PodRunSource = NonNullable<Data<"pod.runs">["runs"][number]["source"]>;
 export type PodMemberComposeRequest = Request<"pod.member.compose">;
 
-/** The SDK calls the source payload `checkout`; only presentation calls it `dev`. */
 export type Lane = import("./desktop-config.ts").HostLane;
 
 type FleetSession = FleetRoster["sessions"][number];
@@ -55,7 +54,6 @@ const laneOf = ({ selector }: FleetSession) =>
 const isWorkshared = (doc: FleetDocument) =>
   doc.persistence === "local-workshared" || doc.persistence === "cloud" || Boolean(doc.centralPath);
 
-/** Status must answer even when the installed manifest is unreadable; the throw belongs to boot. */
 function hostVersion(config: Pick<DesktopHostConfigValue, "lane" | "rootPath">): string {
   try {
     return resolveHostVersion(config);
@@ -67,7 +65,6 @@ function hostVersion(config: Pick<DesktopHostConfigValue, "lane" | "rootPath">):
 const RUNTIME_IDENTITY = `pe-host-ts/${process.version}`;
 
 function resolvePeaWorld(config: Pick<DesktopHostConfigValue, "stateTree">) {
-  // Pea's machine-state folder, not a home and not where a conversation starts (that is T3's).
   const root = resolve(config.stateTree().agent);
   return {
     id: `pea:${Buffer.from(root).toString("base64url")}`,
@@ -207,7 +204,6 @@ export const listBridgeSessions = Effect.fnUntraced(function* (
         };
       }),
   };
-  // Enforce the exact wire contract at the producer seam (D-008).
   Schema.decodeUnknownSync(bridgeSessionsListSchema)(payload);
   return payload;
 });

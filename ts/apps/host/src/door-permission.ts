@@ -1,10 +1,3 @@
-/**
- * Single declared permission table and door middleware for every Pe HTTP & in-process mount (P-062).
- *
- * Every mount (whether `pe`-owned, `gateway`, `pages`, `plugins`, `admin`, `update`, or `history`)
- * passes through ONE central permission check before its handler runs, so no mount can silently
- * forget to check `RequestIdentity`, `readOnly`, or `RunRegistry`.
- */
 import { PE_MCP_PATH } from "@pe/host-contracts/contracts";
 import type { PeRoutePermission } from "@pe/host-contracts/pe-api";
 import {
@@ -22,13 +15,7 @@ import { normalizePePath } from "./pe-path.ts";
 
 export type DoorPermission = PeRoutePermission | "service" | "mcp";
 
-/**
- * The declared permission for one `(pathname, method)` mount.
- * `peRoutes` owns product permissions; protocol, admin, update, and history doors sit beside it.
- */
 function requestPermission(pathname: string, method: string): DoorPermission {
-  // Read-only POST endpoints declared as `kind: "Reading"` in `command-registry.ts`, plus the
-  // direct-loopback SDK receipt producer (which enforces its own socket + fleet-process custody).
   if (
     method === "POST" &&
     (pathname === "/schedules/readings" ||
@@ -38,7 +25,6 @@ function requestPermission(pathname: string, method: string): DoorPermission {
   )
     return "read";
   if (method === "POST" && pathname === "/pe/do") return "operation";
-  // `pathname` is normalized once; never double-decode route params.
   const declared = matchPeRoute(method === "HEAD" ? "GET" : method, pathname, {
     decodeParams: false,
   });
@@ -52,10 +38,6 @@ function requestPermission(pathname: string, method: string): DoorPermission {
   return "caller";
 }
 
-/**
- * Enforces the declared permission for one request before its handler runs.
- * Every mutating route requires a `Writer` (refusing read-only clients and stopped Pea runs).
- */
 const admitDoorPermission = (
   identity: RequestIdentityValue,
   permission: DoorPermission,
@@ -90,13 +72,9 @@ const admitDoorPermission = (
     }
 
     if (permission === "operation") {
-      // Add-in loopback callbacks reach `/call` anonymously (`admitAnonymousCall` filters by key).
-      // Page doors (`/pages/:slug/call` and `/pages/:slug/act`) and `/actions` never admit anonymous.
       if (caller.kind === "anonymous" && pathname !== "/call") {
         return yield* refuse("context.missing", 401, "anonymous callers cannot use this door.");
       }
-      // `/actions` directly requires a live Writer; `/pages/:slug/act` forwards through `cross(...)`
-      // onto `/actions` with `readOnly: identity?.readOnly ?? true` so the page door cannot escalate.
       if (pathname === "/actions") {
         yield* writer(identity);
       }
@@ -127,14 +105,9 @@ const admitDoorPermission = (
       return;
     }
 
-    // `permission === "caller"`: identified caller; non-GET requires a writable identity (`Writer`).
     if (method !== "GET") yield* writer(identity);
   });
 
-/**
- * Global router middleware enforcing `requestPermission` + `admitDoorPermission` on EVERY route
- * mounted on the inner router (both external HTTP requests and in-process `inProc` calls).
- */
 export const doorPermissionMiddleware = HttpRouter.middleware(
   (handler) =>
     Effect.gen(function* () {

@@ -27,12 +27,6 @@ const unitWord = (unit: MeasuredDisplayUnit) => unit.symbol || unit.label || nul
 const unitLock = (unit: MeasuredDisplayUnit | null | undefined): string | null =>
   unit && (!unit.typeId || unit.refusal) ? (unit.refusal ?? NO_UNIT) : null;
 
-/**
- * Whether a patch can express a change to this cell — the one thing that decides if it is editable.
- * A patch writes `types.<typeName>.<parameter>` on the family document, so an unresolved parameter
- * (not on this family), a project binding (the value lives on instances, not in the family) and a
- * formula-driven parameter (the family computes it) are all outside what a patch can say.
- */
 function patchable(row: TypeRow, key: string): boolean {
   const scope = row.scopes[key];
   const storageType = row.storageTypes[key];
@@ -45,7 +39,6 @@ function patchable(row: TypeRow, key: string): boolean {
   );
 }
 
-/** What a cell's value MEANS — its hint, so a read-only cell still explains itself. */
 function cellReason(row: TypeRow, key: string, instance: boolean): string {
   const scope = row.scopes[key];
   if (!scope || scope === "Unresolved")
@@ -65,7 +58,6 @@ function cellReason(row: TypeRow, key: string, instance: boolean): string {
   return `Type "${row.typeName}" of ${row.familyName}: ${what}${observed} currently. Type to stage your value; type the model value back to clear it. Plan generates the spec from staged values only.`;
 }
 
-/** Typed text as the patch's value, or the reason it cannot be one (decided before anything is called). */
 async function valueOf(
   text: string,
   storageType: FamilyCellValue["storageType"],
@@ -74,7 +66,6 @@ async function valueOf(
 ): Promise<FamilyCellValue | string> {
   const typed = text.trim();
   if (measured) {
-    // A bare number stages with the column's unit and calls nothing; anything else is Revit's to read.
     if (typed === "") return "blank commits nothing — a cleared cell is not zero";
     if (unit?.refusal) return unit.refusal;
     const bare = /^[+-]?(\d+\.?\d*|\.\d+)$/.test(typed);
@@ -99,7 +90,6 @@ async function valueOf(
   return { value: typed, storageType };
 }
 
-/** Yes and No from list's collection, inside the cell's own picker. */
 function YesNo(p: { label: string; choose: (text: string) => void }) {
   const of = useCollection({
     nodes: YES_NO.map((item) => ({ key: item, item })),
@@ -113,7 +103,6 @@ function YesNo(p: { label: string; choose: (text: string) => void }) {
   );
 }
 
-/** What reading and editing one family type's cell needs beside its row and column. */
 export interface FamilyCellEdit {
   cells: Readonly<Record<string, FamilyCellState>>;
   propose: ProposeFamilyCell;
@@ -121,8 +110,6 @@ export interface FamilyCellEdit {
   readOnly: boolean;
 }
 
-// Identity by NAME (ruling, msg-authority-family-identity): a cell keys on the family's name,
-// never its element id, which Revit reissues on every reload.
 const addressOf = (row: TypeRow, col: ParamColumn): FamilyCellAddress => ({
   familyName: row.familyName,
   typeName: row.typeName,
@@ -132,12 +119,6 @@ const yesNoOf = (row: TypeRow, col: ParamColumn) => (row.yesNos ? row.yesNos[col
 const unitOf = (row: TypeRow, col: ParamColumn) =>
   row.displayUnits ? row.displayUnits[col.key] : col.displayUnit;
 
-/**
- * One parameter cell as the grid draws it: the staged edit in Work (bold; Pea's in the pea tone),
- * the reading's value under it, and a lock with its reason. A project binding and a formula are facts
- * about where a value lives, so they read locked with that fact as the hint and never alarm. A staged
- * edit stores no baseline, so nothing here can claim the reading moved beneath it.
- */
 export function paramCell(row: TypeRow, col: ParamColumn, edit: FamilyCellEdit): GridCellData {
   const scope = row.scopes[col.key];
   if (!scope || scope === "Unresolved")
@@ -162,7 +143,6 @@ export function paramCell(row: TypeRow, col: ParamColumn, edit: FamilyCellEdit):
   };
 }
 
-/** Stage typed text on one cell; the refusal's reason, or null. Typing the model value back clears the stage. */
 export async function commitParamCell(
   row: TypeRow,
   col: ParamColumn,

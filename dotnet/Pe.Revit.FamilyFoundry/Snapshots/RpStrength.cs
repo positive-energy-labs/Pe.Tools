@@ -3,7 +3,6 @@ using Newtonsoft.Json.Converters;
 
 namespace Pe.Revit.FamilyFoundry.Snapshots;
 
-/// <summary>The `ELEM_REFERENCE_NAME` value set by number (Revit's "Is Reference" combo).</summary>
 [JsonConverter(typeof(StringEnumConverter))]
 public enum RpStrength {
     Left = 0,

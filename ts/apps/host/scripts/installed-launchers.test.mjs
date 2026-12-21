@@ -186,7 +186,6 @@ test(
     `,
       );
 
-      // Cold tray activation starts the host; concurrent opens must reuse it.
       ownerExit = open("--show-tray");
       void ownerExit.catch(() => {});
       for (let attempt = 0; (await serverPids()).length === 0 && attempt < 30; attempt++)
@@ -302,7 +301,6 @@ test(
       const lines = createInterface({ input: child.stdout });
       const [readyLine] = await once(lines, "line");
       assert.equal(readyLine, "READY");
-      // Send SIGINT to the process group (both shim and Node child), matching Windows Ctrl+C.
       process.kill(-child.pid, "SIGINT");
       const [exitCode, signal] = await once(child, "exit");
       assert.equal(signal, null, "pea shim must not die on SIGINT before child cleans up");
@@ -338,7 +336,6 @@ test(
     t.after(async () => {
       if (child && child.exitCode === null && child.signalCode === null) child.kill();
       await exited;
-      // Windows may still hold the fixture's node.exe briefly after the breakaway child exits.
       rmSync(root, { force: true, recursive: true, maxRetries: 6, retryDelay: 100 });
     });
     function artifact(path, content) {
@@ -370,8 +367,6 @@ test(
     }
     const host = publish("Pe.Host.Launcher", "Pe.Host.exe", "bin/host");
     const pea = publish("Pea.Launcher", "pea.exe", "bin/pea");
-    // The SDK returns its handoff on stdout. Check both pipes with the same
-    // hidden window and ignored stdin that the installed host uses.
     const handoff = spawnSync(
       host,
       [
@@ -523,8 +518,6 @@ test(
         server.secretOk && server.legacyTokenEmpty && !server.leaked && !server.secretEnv,
         true,
       );
-      // Both shipped updaters require the receipt PID to match the newly launched entry
-      // before they probe health. The worker must still serve that port and release its lock.
       const { discoverService } = await import("@pe/revit-client/pe-service");
       const receipt = await discoverService(root, "host", { verifyOwner: true });
       assert.equal(receipt?.pid, child.pid);
@@ -540,8 +533,6 @@ test(
       assert.throws(() => process.kill(server.pid, 0), { code: "ESRCH" });
     }
 
-    // P34 Windows straggler witness: force-killing Pe.Host.exe kills Node and any normal grandchild
-    // (provider CLI, MCP, PTY shell, resource-monitor) while an explicit --breakaway child survives.
     artifact(
       "bin/t3/dist/bin.mjs",
       `

@@ -1,4 +1,3 @@
-
 using System;
 using System.ComponentModel;
 using System.IO;
@@ -43,7 +42,6 @@ public static class PeBrowserJob {
  static string PipeArguments(out IntPtr read,out IntPtr write) {
   STARTUPINFO info;
   GetStartupInfo(out info);
-  // libuv supplies the child CRT descriptor table as count, descriptor flags, then HANDLEs.
   const int readFd = 3, writeFd = 4;
   if(info.reserved3 == IntPtr.Zero || info.reserved2 < sizeof(int))
    throw new InvalidOperationException("Missing inherited Chrome debugging pipes");
@@ -55,7 +53,6 @@ public static class PeBrowserJob {
   write = Marshal.ReadIntPtr(info.reserved3, handles + writeFd * IntPtr.Size);
   if(read == IntPtr.Zero || read == new IntPtr(-1) || write == IntPtr.Zero || write == new IntPtr(-1))
    throw new InvalidOperationException("Invalid inherited Chrome debugging pipe handle");
-  // Chrome must not inherit the guardian's control/stdout/stderr pipes.
   foreach(int stream in new[] { -10, -11, -12 }) {
    IntPtr handle = GetStdHandle(stream);
    if(handle != IntPtr.Zero && handle != new IntPtr(-1) && !SetHandleInformation(handle, 1, 0))
@@ -69,15 +66,14 @@ public static class PeBrowserJob {
   if(!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(limits))) throw new Win32Exception();
   var si=new STARTUPINFO(); si.cb=Marshal.SizeOf(si); PROCESS_INFORMATION pi;
   if(inheritOutput) {
-   si.flags=0x100; // STARTF_USESTDHANDLES
-   // The job's stdin is its owner's control pipe. Keep it out of the payload.
+   si.flags=0x100;
    if(!SetHandleInformation(GetStdHandle(-10),1,0)) throw new Win32Exception();
    si.stdout=GetStdHandle(-11); si.stderr=GetStdHandle(-12);
   }
   IntPtr read = IntPtr.Zero, write = IntPtr.Zero;
   if(debuggingPipe) command += PipeArguments(out read,out write);
   try {
-   uint flags=0x08000004u; // CREATE_NO_WINDOW | CREATE_SUSPENDED: never flash Windows Terminal for console children (e.g. node.exe); GUI browsers ignore CREATE_NO_WINDOW.
+   uint flags=0x08000004u; // FOOTGUN: Windows console children can flash Terminal on launch. GUI browsers ignore CREATE_NO_WINDOW.
    if(!CreateProcess(exe,new StringBuilder(command),IntPtr.Zero,IntPtr.Zero,debuggingPipe||inheritOutput,flags,IntPtr.Zero,null,ref si,out pi))
     throw new Win32Exception();
   } finally {
@@ -108,7 +104,6 @@ public static class PeBrowserJob {
    Observe("process.handles.signalled");
    foreach(IntPtr h in observed) CloseHandle(h); observed.Clear();
    if(browser!=IntPtr.Zero) { CloseHandle(browser); browser=IntPtr.Zero; }
-   // Job accounting retains exited process references; release our signalled handles first.
    while(ActiveProcesses()!=0) { if(Remaining()==0) throw new TimeoutException("Owned job accounting did not reach zero after joined handles were released"); System.Threading.Thread.Sleep(10); }
    Observe("job.empty"); CloseHandle(job); job=IntPtr.Zero;
   }
@@ -130,13 +125,13 @@ public static class PeBrowserJob {
  [StructLayout(LayoutKind.Sequential)] struct UNICODE_STRING { public ushort Length, MaximumLength; public IntPtr Buffer; }
 
  static string ReadProcessCommandLine(uint pid) {
-  IntPtr handle=OpenProcess(0x1000,false,pid); // PROCESS_QUERY_LIMITED_INFORMATION
+  IntPtr handle=OpenProcess(0x1000,false,pid);
   if(handle==IntPtr.Zero) return null;
   IntPtr buffer=IntPtr.Zero;
   try {
    uint size=4096, needed;
    buffer=Marshal.AllocHGlobal((int)size);
-   int status=NtQueryInformationProcess(handle,60,buffer,size,out needed); // ProcessCommandLineInformation
+   int status=NtQueryInformationProcess(handle,60,buffer,size,out needed);
    if((status==unchecked((int)0xC0000004) || status==unchecked((int)0xC0000023)) && needed>size) {
     Marshal.FreeHGlobal(buffer);
     size=needed;
@@ -153,11 +148,10 @@ public static class PeBrowserJob {
   }
  }
 
- // Native Win32 census works even when WMI/CIM is denied (e.g. Windows Sandbox and hardened desktops).
  public static void ProfileAvailable(string profile) {
   try {
    string normalized=System.IO.Path.GetFullPath(profile).Replace('\\','/').ToLowerInvariant();
-   IntPtr snapshot=CreateToolhelp32Snapshot(0x00000002,0); // TH32CS_SNAPPROCESS
+   IntPtr snapshot=CreateToolhelp32Snapshot(0x00000002,0);
    if(snapshot==new IntPtr(-1)) throw new Win32Exception();
    try {
     var entry=new PROCESSENTRY32 { dwSize=(uint)Marshal.SizeOf(typeof(PROCESSENTRY32)) };
@@ -178,11 +172,6 @@ public static class PeBrowserJob {
   } catch(Exception e) { Console.Error.WriteLine(e); Environment.ExitCode=1; }
  }
 
- // A task runner's job (vp run: KILL_ON_JOB_CLOSE, no breakaway) kills every descendant when it exits,
- // and CREATE_BREAKAWAY_FROM_JOB is refused there. WMI creates the process from its own host instead,
- // so the child joins no caller job and inherits no caller handle. When WMI is denied (Windows Sandbox
- // or hardened hosts), fall back to explicit CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW so callers
- // whose job permits breakaway (such as pea.exe) still detach cleanly.
  public static void CreateOutsideJob(string cwd,string command) {
   Exception wmiError=null;
   try {
@@ -199,7 +188,7 @@ public static class PeBrowserJob {
    }
   } catch(Exception e) { wmiError=e; }
   var si=new STARTUPINFO(); si.cb=Marshal.SizeOf(si); PROCESS_INFORMATION pi;
-  const uint breakawayNoWindow=0x01000000u | 0x08000000u; // CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW
+  const uint breakawayNoWindow=0x01000000u | 0x08000000u;
   if(CreateProcess(null,new StringBuilder(command),IntPtr.Zero,IntPtr.Zero,false,breakawayNoWindow,IntPtr.Zero,cwd,ref si,out pi)) {
    CloseHandle(pi.thread); CloseHandle(pi.process);
    Console.WriteLine(pi.pid);
@@ -231,7 +220,6 @@ public static class PeBrowserJob {
  }
 
  static void SweepApp(string profile,string manifestId) {
-  // Chromium's GenerateAppIdFromManifestId hashes the URL twice before encoding it.
   var id=new StringBuilder(32);
   using(var sha=SHA256.Create()) {
    byte[] hash=sha.ComputeHash(sha.ComputeHash(Encoding.UTF8.GetBytes(manifestId)));
@@ -281,14 +269,12 @@ public static class PeBrowserJob {
    if(status==0 && !GetExitCodeProcess(browser,out code)) throw new Win32Exception();
    if(status!=0 && status!=258) throw new Win32Exception();
    CloseHandle(browser); browser=IntPtr.Zero;
-   // Keep ownership even if the program leaves a descendant holding its output open.
    while(ActiveProcesses()!=0 && !cancel.WaitOne(10)) {}
    if(cancel.WaitOne(0)) {
     if(!TerminateJobObject(job,1)) throw new Win32Exception();
     while(ActiveProcesses()!=0) System.Threading.Thread.Sleep(5);
     return;
    }
-   // Report the payload's status over stdout. A normal guardian exit is always successful.
    Console.WriteLine("\nPEA_PROBE_EXIT "+code);
   } finally {
    if(browser!=IntPtr.Zero) CloseHandle(browser);

@@ -1,6 +1,5 @@
 import { expect } from "vite-plus/test";
 
-/** Read one SSE event matching `predicate` from `/feed` with an explicit timeout. */
 export async function readFeedUntil(
   url: string,
   headers: Record<string, string>,

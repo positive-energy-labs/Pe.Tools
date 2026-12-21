@@ -1,14 +1,3 @@
-/**
- * CAPTURES — the one picture currency (pages ledger, 2026-10-04). Every successful
- * `revit.context.view-image` answer through `/call`, whoever asked (web, pea CLI, the
- * `capture_view` tool), and each successful Revit window taking are kept here. The PNG is stored
- * once per sha under `blobs/`, and one receipt per
- * taking appended to `pe.db` `kv` (`capture-receipts`). `GET /captures` lists the receipts newest first and
- * `GET /captures/<sha>.png` serves a blob from this store only.
- *
- * The store is product-wide (`<product>/state/captures`), not per host service, so a dev host and
- * the installed host draw the same `<img src="/captures/<sha>.png">`.
- */
 import { requireHostMount } from "./command-registry.ts";
 import { randomUUID } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
@@ -32,19 +21,16 @@ import { sha256Hex, writeArtifact } from "./page-artifacts.ts";
 
 const isMissing = (error: unknown) => (error as { code?: string } | null)?.code === "ENOENT";
 
-/** A taking that would carry the store past its byte bound is refused; nothing is evicted. */
 export class PictureStoreFull extends Schema.TaggedError<PictureStoreFull>()("PictureStoreFull", {
   message: Schema.String,
   maxBytes: Schema.Number,
 }) {}
 
-/** Chosen default (no bound existed): 1 GiB over blobs plus the receipts file (ADR 0029 rule 15). */
 const PICTURE_STORE_MAX_BYTES = 1024 ** 3;
 
 export class PictureCaptures {
   private readonly blobs: string;
   private readonly scope: string;
-  /** Bytes on disk plus every reservation. Two concurrent takings of one new sha both count it: refused early, never written past the bound. */
   private used: Promise<number> | undefined;
   constructor(
     private readonly storage: StateDirectory,
@@ -55,7 +41,6 @@ export class PictureCaptures {
     this.scope = stateScopeKey(storage);
   }
 
-  /** Reserve `bytes` against the bound before anything is written, or refuse. */
   private async reserve(bytes: number) {
     this.used ??= readdir(this.blobs)
       .then(
@@ -85,7 +70,7 @@ export class PictureCaptures {
     );
   }
 
-  // Content-addressed and never renamed over: Windows refuses that while a reader holds the blob.
+  // FOOTGUN: Windows can refuse to replace a file while a reader holds it open.
   private write(sha: string, bytes: Buffer) {
     return writeArtifact(this.blobs, pictureKind.in(this.storage, sha), bytes);
   }
@@ -94,7 +79,6 @@ export class PictureCaptures {
     return pictureKind.in(this.storage, sha).path;
   }
 
-  /** Keep one taking: the blob if this sha is new, then one appended receipt. */
   async keep(
     bytes: Buffer,
     facts: Pick<
@@ -116,7 +100,6 @@ export class PictureCaptures {
       ...facts,
     });
     const lineBytes = Buffer.byteLength(JSON.stringify(receipt)) + 1;
-    // Every taking keeps its own receipt; only the blob is shared by sha.
     await this.reserve(((await this.isNew(sha)) ? bytes.length : 0) + lineBytes);
     await this.write(sha, bytes);
     appendKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema, () => ({
@@ -125,10 +108,6 @@ export class PictureCaptures {
     return receipt;
   }
 
-  /**
-   * Hold one blob by its hash with no receipt: an imported pod's capture is an old observation, not
-   * a taking on this host. Returns the sha.
-   */
   async adopt(bytes: Buffer): Promise<string> {
     const sha = sha256Hex(bytes);
     if (await this.isNew(sha)) await this.reserve(bytes.length);
@@ -136,7 +115,6 @@ export class PictureCaptures {
     return sha;
   }
 
-  /** Every current receipt, newest first. */
   async list(): Promise<CaptureReceipt[]> {
     return readKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema).reverse();
   }
@@ -153,7 +131,6 @@ export class PictureCaptures {
   }
 }
 
-/** The host's one picture store; time is the layer's `Clock`. It holds no open resource between calls. */
 export class PictureCaptureStore extends Context.Service<PictureCaptureStore, PictureCaptures>()(
   "pe/PictureCaptures",
 ) {
@@ -188,7 +165,6 @@ const serveCapture = (req: HttpServerRequest.HttpServerRequest) =>
         Effect.map((list) => Response.jsonUnsafe({ captures: list })),
         Effect.catch((error) => Effect.succeed(failed(error))),
       );
-    // The caller names only a sha, never a path.
     const sha = blobPattern.exec(path)?.[1];
     if (!sha) return Effect.succeed(Response.empty({ status: 400 }));
     return Effect.tryPromise(() => captures.blob(sha)).pipe(
@@ -196,7 +172,6 @@ const serveCapture = (req: HttpServerRequest.HttpServerRequest) =>
         bytes
           ? Response.uint8Array(bytes, {
               contentType: "image/png",
-              // Content-addressed: the bytes under a sha never change.
               headers: { "cache-control": "public, max-age=31536000, immutable" },
             })
           : Response.empty({ status: 404 }),
@@ -205,7 +180,6 @@ const serveCapture = (req: HttpServerRequest.HttpServerRequest) =>
     );
   });
 
-/** `/captures/*` also claims the bare path. Resolve the mount at boot, after the registry loads. */
 export const capturesRoute = Layer.unwrap(
   Effect.sync(() =>
     HttpRouter.add(...requireHostMount("GET", "/captures/*", "File").address, serveCapture),

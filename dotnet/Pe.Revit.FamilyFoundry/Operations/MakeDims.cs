@@ -3,18 +3,12 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>
-///     Create dimensions between N named references (planes, levels, reference lines): labeled by a parameter,
-///     locked to a literal, or EQ. Harvested from RefPlaneDimCreator: view choice, reference arrays,
-///     `NewLinearDimension`, `AreSegmentsEqual`, `FamilyLabel`.
-/// </summary>
 public sealed class MakeDims((string Slug, FamilyModelDim Spec)[] dims, FamilyModel model) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     private const double Stagger = 0.5;
 
     public override string Description => $"Create {dims.Length} dimensions: {string.Join(", ", dims.Select(d => d.Slug))}";
 
     public override OperationLog Execute(FamilyDocument doc, FamilyProcessingContext ctx, OperationContext g) {
-        // Newly created planes have no usable dimension references until geometry is regenerated.
         doc.Document.Regenerate();
         var logs = new List<LogEntry>();
         var labels = new List<(Dimension, FamilyParameter)>();

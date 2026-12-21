@@ -7,33 +7,12 @@ using System.Globalization;
 
 namespace Pe.Revit.DocumentData.Parameters;
 
-/// <summary>
-///     Bounded project-document parameter mutation core (doc-in/data-out). Every edit resolves its exact target and
-///     reads <see cref="ParameterTarget" /> evidence; <see cref="ParameterEditPlan" /> judges it (Expected vs
-///     Current, admission groups, alias conflicts, coalescing) before anything is written. Dry runs read, judge and
-///     parse without opening a transaction and return Current per edit; wet runs write in one host-owned transaction
-///     (one Revit undo step) with dialog-suppressed failure handling.
-///     <para>
-///         Writability gates on <see cref="Parameter.IsReadOnly" /> ONLY. Never consult
-///         <see cref="Parameter.UserModifiable" /> — it reports false for writable built-ins like
-///         Mark and Type Comments even though IsReadOnly is false and Set() succeeds (proven in
-///         ScheduleCellBindingProofTests).
-///     </para>
-/// </summary>
 public static class ParameterValueApplier {
     public const string DefaultTransactionName = "Pe Apply Parameter Values";
 
-    /// <summary>Each edit is its own admission group. Over the cap throws an ArgumentException; nothing is processed.</summary>
     public static ParameterValueApplyData Apply(Document document, ParameterValueApplyRequest request) =>
         Run(document, request, request.DryRun ? ParameterEditPlan.Evidence.IfGiven : ParameterEditPlan.Evidence.Required);
 
-    /// <summary>
-    ///     The script door: writes WITHOUT dry-run evidence, for in-process scripts that own their own review. Pea
-    ///     and web write through <c>revit.apply.parameter-values</c> (<see cref="Apply" />), which requires it; this
-    ///     has no op and is not host-facing. Everything else holds: edits name exact parameter ids, a read-only
-    ///     document throws and a read-only parameter refuses, identical edits to one parameter write once, differing
-    ///     ones refuse together, and a given Expected is still checked.
-    /// </summary>
     public static ParameterValueApplyData WriteWithoutEvidence(
         Document document, IReadOnlyList<ParameterValueEdit> edits, string? transactionName = null
     ) {
@@ -75,10 +54,6 @@ public static class ParameterValueApplier {
         return new ParameterValueApplyData(applied, false, results);
     }
 
-    /// <summary>
-    ///     Judges and writes (or, dry, validates) grouped edits in the caller's transaction. A group is admitted whole.
-    ///     Result [g][k] answers groups[g][k], with Index = k. Coalesced writes over the cap throw before any write.
-    /// </summary>
     internal static IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> ApplyGroups(
         Document document,
         IReadOnlyList<IReadOnlyList<ParameterValueEdit>> groups,
@@ -112,10 +87,6 @@ public static class ParameterValueApplier {
     private static IReadOnlyList<ParameterValueEditResult> Flatten(IReadOnlyList<IReadOnlyList<ParameterValueEditResult>> groups) =>
         groups.SelectMany(group => group).Select((result, index) => result with { Index = index }).ToList();
 
-    /// <summary>
-    ///     A parameterId resolves exactly: negative as a BuiltInParameter, positive against the element's own
-    ///     parameter ids. A name resolves only on a dry run (discovery); a wet run must say which parameter it means.
-    /// </summary>
     private static (Parameter? Parameter, ParameterTarget? Current, string? Refusal) Resolve(
         Document document, ParameterValueEdit edit, bool dryRun
     ) {
@@ -157,7 +128,6 @@ public static class ParameterValueApplier {
 
     private static ParameterValueEditResult Write(Document document, Parameter parameter, ParameterValueEdit edit, bool dryRun) {
         try {
-            // IsReadOnly is the ONLY writability gate; UserModifiable lies for writable built-ins.
             if (parameter.IsReadOnly)
                 return new ParameterValueEditResult(0, false,
                     $"Parameter '{parameter.Definition?.Name ?? DescribeParameterReference(edit)}' is read-only on element {edit.ElementId}.");
@@ -174,15 +144,6 @@ public static class ParameterValueApplier {
         }
     }
 
-    /// <summary>
-    ///     Parses the wire value for the parameter's storage type (invariant culture) and returns the
-    ///     invariant raw that will be written, a display round-trip echo for measurable doubles, and
-    ///     a deferred write. Double semantics are strict: an explicit Unit converts exactly via
-    ///     UnitUtils.ConvertToInternalUnits (canonical, document-independent); RawInternal accepts
-    ///     internal units verbatim; bare numerals on measurable specs are REJECTED as ambiguous
-    ///     (they'd silently mean internal units); unit display strings (79 °F, 2' 6") still parse
-    ///     via UnitFormatUtils. YesNo integers additionally accept yes/no/true/false.
-    /// </summary>
     private static (string ParsedRaw, string? ParsedDisplay, Func<bool> Write) ParseValue(
         Document document,
         Parameter parameter,
@@ -226,7 +187,6 @@ public static class ParameterValueApplier {
     }
 
     private static int ParseInteger(Parameter parameter, string value) {
-        // A Yes/No parameter reads through the one Yes/No reader; any other integer (2, -5) is not a Yes/No value (F-J3-5b).
         if (parameter.Definition?.GetDataType() is { } dataType && dataType == SpecTypeId.Boolean.YesNo)
             return YesNoValue.TryParse(value, out var yes) ? (yes ? 1 : 0) : throw new InvalidOperationException(
                 $"Value '{value}' is not a Yes/No value for parameter '{parameter.Definition.Name}' (yes/no/true/false in any case, or 1/0).");
@@ -252,8 +212,6 @@ public static class ParameterValueApplier {
             if (edit.RawInternal || !isMeasurable)
                 return bare;
 
-            // Refusing is the correctness feature: a bare numeral would silently mean internal
-            // units (feet, ft³/s...) — "1500" intended as CFM would write ~900,000 CFM.
             throw new InvalidOperationException(
                 $"Bare numeric value '{value}' is ambiguous for measurable parameter '{parameter.Definition?.Name}'. Pass unit (e.g. unit: \"CFM\"), or rawInternal: true if the value is already in internal units.");
         }

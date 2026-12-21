@@ -5,30 +5,15 @@ using Serilog;
 
 namespace Pe.Revit.Global.Lib;
 
-/// <summary>
-///     Label parameter bindings of loaded families, read from bytes (<see cref="RfaLabels" />). Two sources of the same records:
-///     the project file itself, when it is exactly the open document's last save (one pass over the project, about 19 s for 643
-///     families in a 280 MB project); otherwise each family through EditFamily → SaveAs to a temp file → read (about 1 s each).
-///     The Revit API has no in-memory serialization of a document, so there is no third way to the bytes.
-/// </summary>
 public static class FamilyLabels {
     private static readonly Lazy<Dictionary<long, string[]>> BuiltInNames = new(() =>
         Enum.GetNames(typeof(BuiltInParameter))
             .GroupBy(name => Convert.ToInt64(Enum.Parse(typeof(BuiltInParameter), name)))
             .ToDictionary(g => g.Key, g => g.OrderBy(name => name, StringComparer.Ordinal).ToArray()));
 
-    /// <summary>
-    ///     Every <c>BuiltInParameter</c> name with this value, from the running Revit's enum. Aliases (one value, several names, e.g.
-    ///     <c>ALL_MODEL_TYPE_MARK</c> / <c>WINDOW_TYPE_ID</c>) are ordered ordinally, so the first name is deterministic across runs
-    ///     where <c>Enum.GetName</c> is not. Empty for a value this Revit does not define.
-    /// </summary>
     public static IReadOnlyList<string> BuiltInParameterNames(long id) =>
         BuiltInNames.Value.TryGetValue(id, out var names) ? names : [];
 
-    /// <summary>
-    ///     The labels of <paramref name="family" />, loaded in its owner document. Must run outside a transaction on that document
-    ///     (EditFamily's rule). The file's own family (a family document's <c>OwnerFamily</c>) is refused: read its file instead.
-    /// </summary>
     public static Result<IReadOnlyList<RfaLabel>> ReadLabels(this Family family) {
         var source = family.Document;
         if (source.IsFamilyDocument && source.OwnerFamily?.Id == family.Id)
@@ -61,13 +46,6 @@ public static class FamilyLabels {
         }
     }
 
-    /// <summary>
-    ///     The labels of every family loaded in <paramref name="project" /> (or those <paramref name="family" /> selects, by name).
-    ///     Reads the project file when the document is unmodified, local, and its <c>Document.GetDocumentVersion</c> equals the
-    ///     file's BasicFileInfo identity; otherwise reads each family through <see cref="ReadLabels" />. A cloud model always takes
-    ///     the per-family route: the API names its project and model GUIDs, not its local CollaborationCache file.
-    ///     Must run outside a transaction (EditFamily's rule, for the fallback).
-    /// </summary>
     public static Result<ProjectLabels> ReadFamilyLabels(this Document project, Func<string, bool>? family = null) {
         if (project.IsFamilyDocument) return new InvalidOperationException($"'{project.Title}' is a family document; read its families with Family.ReadLabels.");
         var include = family ?? (_ => true);
@@ -94,7 +72,6 @@ public static class FamilyLabels {
         return new ProjectLabels(null, families, diagnostics);
     }
 
-    /// <summary>Why the project file is not the open document's state, or null when it is.</summary>
     private static string? FileRouteRefusal(Document project) {
         if (project.IsModelInCloud) return "a cloud model (its local cache file is not reachable through the API)";
         if (project.IsModified) return "the document has unsaved changes";

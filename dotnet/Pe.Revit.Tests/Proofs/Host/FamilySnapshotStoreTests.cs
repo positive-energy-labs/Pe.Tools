@@ -11,7 +11,6 @@ public sealed class FamilySnapshotStoreTests {
         var outputDirectory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(
             nameof(this.Warm_start_reseeds_persisted_snapshots_and_drops_deleted_families));
 
-        // Build a project with two loaded families and save it.
         var projectDocument = RevitFamilyFixtureHarness.CreateProjectDocument(application);
         Document? familyDocumentA = null;
         Document? familyDocumentB = null;
@@ -24,7 +23,6 @@ public sealed class FamilySnapshotStoreTests {
 
             projectPath = RevitFamilyFixtureHarness.SaveDocumentCopy(projectDocument, outputDirectory, "snapshot-store-project");
 
-            // Extract both into the shadow and persist at the save boundary.
             var shadow = DocShadow.For(projectDocument);
             foreach (var familyId in new[] { familyIdA, familyIdB }) {
                 var family = (Family)projectDocument.GetElement(familyId.ToElementId());
@@ -38,7 +36,6 @@ public sealed class FamilySnapshotStoreTests {
             RevitFamilyFixtureHarness.CloseDocument(projectDocument);
         }
 
-        // Reopen: both snapshots must warm-start into the fresh document's shadow.
         var reopened = application.OpenDocumentFile(projectPath);
         try {
             FamilySnapshotStore.WarmStart(reopened);
@@ -48,7 +45,6 @@ public sealed class FamilySnapshotStoreTests {
                 Assert.That(shadow.TryGet(familyIdB, out _), Is.True, "family B should warm-start");
             });
 
-            // Delete family A and save WITHOUT persisting (simulates changes the store never saw).
             using (var transaction = new Transaction(reopened, "Delete family A")) {
                 _ = transaction.Start();
                 _ = reopened.Delete(familyIdA.ToElementId());
@@ -60,8 +56,6 @@ public sealed class FamilySnapshotStoreTests {
             RevitFamilyFixtureHarness.CloseDocument(reopened);
         }
 
-        // Reopen again: the store still contains A, but A no longer resolves. Non-workshared docs do
-        // not report deletions via GetChangedElements — the unresolvable-id check must drop it.
         var reopenedAgain = application.OpenDocumentFile(projectPath);
         try {
             FamilySnapshotStore.WarmStart(reopenedAgain);

@@ -1,7 +1,3 @@
-/**
- * The one route-level 3D picture shell: capture, retention, orbit/pose, stage verbs, attention
- * selection/hover, section editor, context controls, annotations overlay, readout, and furniture.
- */
 import type * as Atom from "effect/reactivity/Atom";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -190,7 +186,6 @@ function jumpSubject(key: SubjectKey, members: Members, elements: ElementIndex) 
   return { selected: key as string, ids: new Set(ids.filter((n) => Number.isFinite(n) && n > 0)) };
 }
 
-/** What the route's pane frame draws around the picture: a head (title, help, actions) and the body. */
 export type PicturePane = (
   body: ReactNode,
   head: { title?: ReactNode; help: string; actions: ReactNode },
@@ -198,7 +193,6 @@ export type PicturePane = (
 
 const CORNERS = ["tl", "tr", "bl", "br"] as const;
 type Corner = (typeof CORNERS)[number];
-// A bottom dock stacks upward, so its first floater sits on the corner.
 const DOCK: Record<Corner, string> = {
   tl: "top-0 left-0 flex-col items-start",
   tr: "top-0 right-0 flex-col items-end",
@@ -206,7 +200,6 @@ const DOCK: Record<Corner, string> = {
   br: "bottom-0 right-0 flex-col-reverse items-end",
 };
 type Toggle = { key: string; label: string; chord?: string; on?: boolean; open?: boolean };
-/** Layers or floaters as one checkable menu in the head: each row toggles one, its chord beside it. */
 function Toggles(p: { label: string; items: readonly (Toggle & { toggle: () => void })[] }) {
   const on = p.items.filter((i) => i.on ?? i.open).map((i) => i.key);
   const of = useCollection({
@@ -350,7 +343,6 @@ export function Picture<L extends string, F extends string>({
     ],
   );
   const pictureDocument = native ?? source.doc;
-  // One scene at a time: the overview, or the detailed read once asked; never staged.
   const { read, holding } = usePictureScene(
     { document: native, revision: source.version, request: pictureSize ? request : null },
     { document: request ? pictureDocument : null, focus: detailScope, system: source.label },
@@ -382,7 +374,6 @@ export function Picture<L extends string, F extends string>({
   useMembers(doc, members);
 
   const cameraScope = `${pictureKey}/${page.picture}`;
-  // The first fit is the subject's: a direct switch fits the new meshes, never held ones (M1-f).
   const fitScope = `${cameraScope}/${JSON.stringify(content.focus)}`;
   const initial = useRef<{ scope: string; pose: OrbitViewport | null }>({
     scope: fitScope,
@@ -483,7 +474,6 @@ export function Picture<L extends string, F extends string>({
     [attentionLit, hoverGroup],
   );
 
-  // Section, clip, plane, and annotation overlay state (folded from ModelPicture).
   const sceneView = useMemo(() => sceneViewSchema.parse(page.sceneView), [page.sceneView]);
   const own = useMemo(() => content.paint?.(meshes), [content.paint, meshes]);
   const {
@@ -749,7 +739,6 @@ export function Picture<L extends string, F extends string>({
         key,
       ),
     });
-  // The picture's own chords answer while focus is in the picture, like the stage's.
   const chords: (Key & { chord: string; says: string; run: () => void })[] = [
     ...(flat
       ? [{ chord: "S" as const, label: "swap pictures", says: "swap the two pictures", run: swap }]
@@ -1016,21 +1005,17 @@ export function Picture<L extends string, F extends string>({
               ref={setPictureHost}
               data-picture=""
               data-picture-field=""
-              // Focusable, so a press in the picture gives the stage focus and its keys answer.
               tabIndex={-1}
               aria-busy={read.pending || undefined}
               data-reading={read.pending ? "pending" : undefined}
               className="relative flex size-full min-h-0 flex-col"
               onPointerDownCapture={(e) => {
-                // A gesture is the eye moving on: the landing marks and the way back go.
                 if (!(e.target as Element).closest("[data-picture-readout]")) {
                   if (landed) setLanded(null);
                   if (absent) setAbsent(null);
                 }
               }}
               onWheelCapture={(e) => {
-                // A pending native read withholds element actions, not local camera movement.
-                // The retained picture stays labelled; Scene3D separately gates picking.
                 if (landed && !(e.target as Element).closest("[data-picture-readout]"))
                   setLanded(null);
               }}

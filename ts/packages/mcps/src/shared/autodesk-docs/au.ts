@@ -47,7 +47,6 @@ type AuClass = {
   videoId?: string;
 };
 
-/** Trims one raw Contentful item (~20 KB each with link metadata) to what an agent needs. */
 function trimAuItem(raw: unknown): AuClass {
   const { fields } = itemSchema.parse(raw);
   const unit = fields.units?.[0]?.fields;
@@ -115,17 +114,11 @@ async function pageIsReady(page: BrowserPage): Promise<"ready" | "denied" | "loa
   });
 }
 
-/** Opens an AU page, passes the bot gate, and runs `use` against it. Always closes the browser. */
 async function withAuPage<T>(use: (page: BrowserPage) => Promise<T>): Promise<T> {
-  // Headless first; a page still denied or loading retries once in a visible window.
   for (const mode of ["headless", "visible"] as const) {
     const browser = await openBrowser({ mode });
     try {
       const page = await browser.page({ url: "about:blank" });
-      // kaitpw chose this deliberately (2026-11-04), knowing it sidesteps a bot block: Akamai 403s the
-      // default "HeadlessChrome" user agent, so we present the same browser as plain "Chrome". The rule
-      // against evading bot blocks is not waived anywhere else; the boundary that still holds is that
-      // this is one polite, low-rate, read-only GET of public AU search data per call.
       const ua = (await page.send("Browser.getVersion")).userAgent.replace(
         "HeadlessChrome",
         "Chrome",
@@ -135,8 +128,6 @@ async function withAuPage<T>(use: (page: BrowserPage) => Promise<T>): Promise<T>
       await page.send("Page.navigate", {
         url: `${auOrigin}/autodesk-university/search?query=revit`,
       });
-      // Poll in short evaluates: one running past ~15 s kills the page's JavaScript. 30 s per mode:
-      // a 20 s budget timed out in both modes once in the field (2026-11-04), then passed in 26 s.
       let state: Awaited<ReturnType<typeof pageIsReady>> = "loading";
       for (let attempt = 0; attempt < 60 && state === "loading"; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 500));
@@ -153,7 +144,6 @@ async function withAuPage<T>(use: (page: BrowserPage) => Promise<T>): Promise<T>
 
 type AuFetchResult = { status: number; json: unknown };
 
-/** One same-origin `_next/data` GET from inside the page; the buildId rotates per AU deploy, so read it fresh. */
 async function auData(page: BrowserPage, path: string, params: string): Promise<AuFetchResult> {
   return page.evaluate(
     async (dataPath: string, query: string) => {
@@ -180,7 +170,6 @@ async function searchAuItems(
   if (input.year) params.set("fields.year", String(input.year));
   const { status, json } = await auData(page, "search", `?${params}`);
   if (status !== 200) throw new Error(`AU search failed: HTTP ${status}`);
-  // An invalid parameter answers 200 with pageProps lacking `items`; schema parse makes that an error.
   return searchPropsSchema.parse(json).pageProps.items;
 }
 
@@ -206,7 +195,6 @@ export function fetchAuClass(url: string): Promise<string> {
       const props = classPropsSchema.safeParse(direct.json);
       if (props.success) return formatAuClass(trimAuItem(props.data.pageProps.classData));
     }
-    // Fall back to the search hit: the title is the slug minus its year suffix.
     const title = slug.replace(/-\d{4}$/, "").replace(/-/g, " ");
     const year = Number(/-(\d{4})$/.exec(slug)?.[1]);
     const items = await searchAuItems(page, { query: title, year: year || undefined });

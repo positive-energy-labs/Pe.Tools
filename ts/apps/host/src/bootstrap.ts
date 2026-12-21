@@ -23,7 +23,6 @@ const toBootstrapRefused = (error: unknown): Refused =>
     ? error
     : bootstrapRefused(error instanceof Error ? error.message : String(error));
 
-/** Derive the directory from the SDK-reported base and year. Install must confirm it via action.dest. */
 async function readBootstrapInstallation(year: string, config: SdkCliLaunchConfig, root?: string) {
   const argv = bootstrapVerifyArgv({ year, root });
   // effect-edge: island, phase 5
@@ -73,7 +72,6 @@ const preparedBootstrap = z.strictObject({
 export type BootstrapInput = z.infer<typeof bootstrapAlignmentSchema>;
 export type PreparedBootstrap = z.infer<typeof preparedBootstrap>;
 
-/** Only the composition root can direct the CLI to a disposable root. The request never supplies it. */
 export const bootstrapExecutor = (
   config: SdkCliLaunchConfig = resolveDesktopHostConfig(),
   root?: string,

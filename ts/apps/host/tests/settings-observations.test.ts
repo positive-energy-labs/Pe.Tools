@@ -49,7 +49,6 @@ test("settings discovery reads each available tier once, and first save stamps o
               Effect.sync(() => {
                 const key = at.tier + "/" + at.relPath;
                 counts.set(key, (counts.get(key) ?? 0) + 1);
-                // A second independent desktop file read would return the changed bytes.
                 if (key === "firm/Settings/ducts.json" && counts.get(key) === 1)
                   writeFileSync(path, "[]");
               }),

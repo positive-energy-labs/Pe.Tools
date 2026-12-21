@@ -1,14 +1,3 @@
-// J10 · Decide with the history in front of you, in the web. The real-host J10 world
-// (apps/host/scripts/j10-seed.ts: two syncs of local 2, a Space capture and its Pe.Space picture,
-// the crossing through the duct pinned full-blocked, Work 400 CFM / 1200 FPM, one History point,
-// Alternative A (650 CFM and a pipe) and B (900 FPM keeping the blocked pin), live moved on to 999
-// CFM, then a beam sync, an identical sync and a missed capture) is served by a real host with no
-// Revit. In headless Chromium a person opens the Timeline, reads why B was rejected, opens the
-// History point read-only, opens its crossing, sweeps it offline at the point, forks C from it,
-// compares A/B/the point/today side by side, checks what the beam sync reaches, returns to live;
-// then the host is stopped, its disposable caches wiped, restarted, and everything reads the same.
-// Every answer the page shows is checked against the Pea CLI (`pea host call`) verbatim.
-//   J10_OUT=<dir> node --import jiti/register tests/e2e/j10-timeline-web.ts [--built]
 import assert from "node:assert/strict";
 import { execFile, execFileSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -81,7 +70,6 @@ save("j10-seed.json", seed);
 const DOC = seed.document;
 const FAN_PATH = ["equipmentFlows", seed.fan, "edit", "value"];
 
-/* ── The Pea CLI, as a person's terminal runs it against this host ─────────────────────────── */
 const cliEnv = (origin: string): NodeJS.ProcessEnv => {
   const dir = join(seed.stateDir, "state", "service");
   const port = Number(new URL(origin).port);
@@ -92,7 +80,6 @@ const cliEnv = (origin: string): NodeJS.ProcessEnv => {
   return { ...env, PE_TOOLS_HOST_SERVICE_NAME: receipt.slice(0, -".json".length) };
 };
 let peaCalls = 0;
-/** The CLI's whole printed result: an HTTP route's body, or an operation's envelope. */
 async function peaResult(origin: string, key: string, request: unknown): Promise<any> {
   const file = join(root, `pea-${++peaCalls}.json`);
   writeFileSync(file, JSON.stringify(request));
@@ -106,14 +93,12 @@ async function peaResult(origin: string, key: string, request: unknown): Promise
   save(`j10-pea-${peaCalls}-${key.replace(/[^a-z.-]/gi, "_")}.json`, { request, result });
   return result;
 }
-/** An HTTP route's body, or an operation's data from its executed envelope. */
 async function pea(origin: string, key: string, request: unknown): Promise<any> {
   const result = await peaResult(origin, key, request);
   if (key.startsWith("http:")) return result;
   assert.equal(result.kind, "executed", JSON.stringify(result));
   return result.result.data;
 }
-/** Two answers to one question differ only by when they were read. */
 const timeless = (value: unknown): unknown =>
   Array.isArray(value)
     ? value.map(timeless)
@@ -133,7 +118,6 @@ const valueText = (value: unknown) =>
         ? JSON.stringify(value)
         : "empty";
 
-/* ── The page, read from its own visible copy ──────────────────────────────────────────────── */
 const evaluate = async <T>(page: BrowserPage, fn: (arg: string) => string, arg = "") =>
   JSON.parse((await page.evaluate(fn, arg)) as string) as T;
 const text = (page: BrowserPage, selector: string) =>
@@ -152,14 +136,12 @@ const attr = (page: BrowserPage, selector: string, name: string) =>
     JSON.stringify([selector, name]),
   );
 const url = (page: BrowserPage) => evaluate<string>(page, () => JSON.stringify(location.href));
-/** Each side's recorded Work leaf, as the side panel shows it. */
 const sideValue = (page: BrowserPage, route: string, path: unknown[]) =>
   attr(
     page,
     `[data-side-panel] [data-side-work="${route}"] [data-path='${JSON.stringify(path)}']`,
     "data-value",
   );
-/** Every drawn Work row of the Compare view: route, path, both cells and the difference. */
 const compareRows = (page: BrowserPage) =>
   evaluate<{ route: string; path: string; left: string; right: string; change: string }[]>(
     page,
@@ -200,7 +182,6 @@ async function boot() {
   });
   return { origin: started.origin, hostOrigin };
 }
-/** Stop the host this journey owns and wait until it is gone (nothing of it left behind). */
 async function stop() {
   const owned = host;
   host = undefined;
@@ -212,7 +193,6 @@ async function stop() {
   });
 }
 
-/** One `decision.compare` the page settled on: its exact request and answer. */
 async function settledCompare(page: BrowserPage, left: string, right: string) {
   return until(`compare ${left} | ${right}`, async () => {
     const request = await attr(page, "[data-compare-request]", "data-compare-request");
@@ -232,7 +212,6 @@ async function settledCompare(page: BrowserPage, left: string, right: string) {
       : false;
   });
 }
-/** The page's compare agrees with Pea's verbatim, value by value in the drawn cells too. */
 async function agreeWithPea(page: BrowserPage, hostOrigin: string, left: string, right: string) {
   const web = await settledCompare(page, left, right);
   const cli = await pea(hostOrigin, "decision.compare", web.request);
@@ -257,7 +236,6 @@ async function agreeWithPea(page: BrowserPage, hostOrigin: string, left: string,
       [row.left, m.left],
       [row.right, m.right],
     ] as const) {
-      // A pin or rehearsal names its verdict; a spatial side nests it in its whole answer.
       const verdict =
         value && typeof value === "object"
           ? "verdict" in value
@@ -275,10 +253,6 @@ async function agreeWithPea(page: BrowserPage, hostOrigin: string, left: string,
   }
   return { request: web.request, result: cli, rows, measures };
 }
-/**
- * Press a control once it is shown. A page that just loaded, and a menu or popover fading in, hold
- * their controls absent (unrendered, or at opacity 0) for a moment; any other refusal fails at once.
- */
 const pressShown = (page: BrowserPage, target: Parameters<typeof press>[1]) =>
   until(`${typeof target === "string" ? target : String(target.name)} shown`, async () => {
     try {
@@ -289,7 +263,6 @@ const pressShown = (page: BrowserPage, target: Parameters<typeof press>[1]) =>
       throw error;
     }
   });
-/** Open a menu and choose one of its items. */
 const choose = async (page: BrowserPage, trigger: string | RegExp, item: string | RegExp) => {
   await pressShown(page, { role: "button", name: trigger });
   await pressShown(page, { role: "menuitem", name: item });
@@ -314,7 +287,6 @@ try {
   current = opened;
   const fansLive = `${origin}/fans?place=${seed.place}`;
 
-  /* ── 1. Timeline: what Alternative B's kept evidence says, as the host says and Pea reads ── */
   await page.send("Page.navigate", { url: fansLive });
   const B = seed.alternatives.B;
   const markB = `[data-timeline="mark"][data-source="${B.id}"] button`;
@@ -344,7 +316,6 @@ try {
   });
   const events: any[] = timeline.value.events;
   const forkB = events.find((e) => e.kind === "alternative-fork" && e.target?.id === B.id);
-  // The mark's own revision: the fork is revision 0, kept with B's crossing pin.
   const peaEvidence: string[] = forkB.target.evidence.map((e: any) => e.text);
   assert.deepEqual(evidence, peaEvidence, "the mark shows the evidence Pea's Timeline reads");
   assert.ok(
@@ -353,7 +324,6 @@ try {
     ),
     "B's kept crossing is blocked by the duct",
   );
-  // What the mark's revision changed against its point, as Pea's compare says it.
   const markVsPoint = await pea(hostOrigin, "decision.compare", {
     document: DOC,
     left: { kind: "point", pointId: seed.point },
@@ -367,7 +337,6 @@ try {
   );
   if (markLines.length) for (const line of markLines) assert.ok(bWork.includes(line), bWork);
   else assert.ok(bWork.includes("Same Work as its base point"), bWork);
-  // B's latest revision carries its duct change: 1200 → 900, as Pea compares it.
   const bVsPoint = await pea(hostOrigin, "decision.compare", {
     document: DOC,
     left: { kind: "point", pointId: seed.point },
@@ -387,7 +356,6 @@ try {
     peaWork: markLines,
   };
 
-  /* ── 2. The History point, read-only: recorded Work, never live ──────────────────────────── */
   const pointMark = `[data-timeline="mark"][data-event="history-point"] a`;
   await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape" });
   await pressShown(page, pointMark);
@@ -407,7 +375,6 @@ try {
   assert.match(panelText, /read-only/);
   await shot(page, OUT, "j10-2-at-point.png");
 
-  /* ── 4. An offline question at the point: Pe.Space over the point's sealed capture ───────── */
   await pressShown(page, { role: "button", name: "Sweep this crossing offline at this point" });
   const offline = JSON.parse(
     await until<string>(
@@ -434,7 +401,6 @@ try {
   assert.equal(offline.provenance.observationId, seed.observations.obs9);
   verdict.offline = { web: timeless(offline), pea: timeless(atPoint.left.spatialAnswer) };
 
-  /* ── 5. Fork Alternative C from the point ────────────────────────────────────────────────── */
   await pressShown(page, { role: "textbox", name: "Alternative name" });
   await page.send("Input.insertText", { text: "C" });
   await pressShown(page, { role: "button", name: "Fork alternative from this point" });
@@ -446,7 +412,6 @@ try {
   assert.equal(C?.basePointId, seed.point, "C persists on the host, forked from the point");
   verdict.fork = { C: C.alternativeId };
 
-  /* ── 3. The point's crossing: the picture draws, verdict and obstruction as Pea reads them ─ */
   await pressShown(page, { role: "link", name: "Open crossing" });
   const crossing = await drawn(page);
   const pinRead = await pea(hostOrigin, "http:space.pin-read", { params: { id: seed.pin.id } });
@@ -458,7 +423,6 @@ try {
   await shot(page, OUT, "j10-3-crossing.png");
   verdict.crossing = { measurement: crossing.measurement, pea: pinRead.pin.measurement };
 
-  /* ── 6. Compare: the point vs today, A vs B (with B's crossing swept), B vs the point ────── */
   await page.send("Page.navigate", {
     url: `${origin}/fans?place=${seed.place}&target=${encodeURIComponent(DOC)}&at=${seed.point}`,
   });
@@ -480,7 +444,6 @@ try {
   await choose(page, "Offline spatial check", /^Sweep UniqueId:duct-uid-202/);
   const ab = await agreeWithPea(page, hostOrigin, altSide(A), altSide(B));
   const spatial = ab.result.diff.measurementChanges.find((m: any) => m.kind === "spatial");
-  // A spatial side is { status, gap, answer }: the whole clearance answer, timings removed.
   assert.deepEqual(
     [spatial.left.answer?.verdict, spatial.right.answer?.verdict],
     ["full-blocked", "full-blocked"],
@@ -502,7 +465,6 @@ try {
     abUrl,
   };
 
-  /* ── Sync impact: the beam sync reaches A; identical content and the missed capture said ─── */
   await pressShown(page, { role: "button", name: "Return to live" });
   await until("live Fans", async () => {
     const now = new URL(await url(page));
@@ -535,13 +497,11 @@ try {
     ["A"],
   );
   assert.ok(affected.includes(impact.affectedAlternatives[0].findings[0].reason), affected);
-  // The same sync pair for a local with no sync of this central: its alternatives never join.
   const foreign = await peaResult(hostOrigin, "document.sync.impact", {
     before: s.s1,
     after: s.s2,
     document: "doc:central-local-3",
   });
-  // Pea's envelope carries the refusal's code, not the HTTP 409 the host answered with.
   assert.deepEqual([foreign.kind, foreign.code], ["refused", "selection.document-mismatch"]);
   assert.match(foreign.reason, /doc:central-local-3 has no sync of that central/);
   await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape" });
@@ -556,14 +516,11 @@ try {
   await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape" });
   verdict.impact = { affected, gap };
 
-  /* ── 7. Live again: today's Work, with no point and no comparison in the address ─────────── */
   await openHistory(page, "live");
   assert.equal(await sideValue(page, "fans", FAN_PATH), "999", "live shows today's 999 CFM");
   verdict.live = { url: await url(page), fans: "999" };
 
-  /* ── 8. Stop, wipe every disposable cache, restart with no Revit: the same answers ───────── */
   const beforeRestart = { ab: timeless(ab.result), offline: timeless(offline), pin: pinRead };
-  // Off the app first: a dev page reloads itself when its server returns, racing the reopen below.
   await page.send("Page.navigate", { url: "about:blank" });
   await stop();
   const wiped = ["cache", "disposable", "cache.db", "cache.db-wal", "cache.db-shm"].filter((name) =>

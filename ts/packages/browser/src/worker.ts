@@ -4,7 +4,6 @@ import { BrowserError } from "./errors.ts";
 type BrowserWorker = "keeper" | "attached-guardian" | "posix-guardian";
 const workerFlag = "--pe-browser-worker";
 
-/** Both the checkout and installed runtime launch the worker with their own Node. */
 export function browserWorkerCommand(worker: BrowserWorker, configFile: string) {
   const args = [workerFlag, worker, configFile];
   const extension = import.meta.url.endsWith(".ts")
@@ -18,7 +17,6 @@ export function browserWorkerCommand(worker: BrowserWorker, configFile: string) 
   };
 }
 
-/** Return before importing a worker when this is an ordinary CLI invocation. */
 export async function dispatchBrowserWorker(args: readonly string[] = process.argv.slice(2)) {
   if (args[0] !== workerFlag) return false;
   const [, worker, configFile] = args;

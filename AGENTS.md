@@ -71,8 +71,18 @@ Treat architecture and API decisions with deep attention to Agent Experience (AX
 - Keep agent-facing work bounded, checkpointable, and honest about residual gaps.
 - Long time on task or a stalled loop is an architecture smell—especially when a fresh subagent gets stuck without implementation history. After two structural review holds on one seam, stop patching and run a zoomed-out cold read to redraw ownership.
 - Delete a data-integrity or runtime seam only when the simpler replacement preserves its behavior and proof.
-- When departing from a prior decision or philosophy, leave a short comment at the exception naming the rule, why it does not apply, and the boundary that still holds. Fix nearby comments that now contradict the code.
+- Record lasting decision changes in the owning ledger or a superseding ADR. Encode the boundary in the API, tests or a mechanical guard.
 - Optimize code for linear execution flow (LINQ, fluent APIs, extracted helpers over deep nesting), fail-fast behavior, composable systems, and wrappers around finicky Revit API behavior.
+
+### Source comments
+
+All authored C#, TS, TSX, JS, MJS and CJS files follow one allowlist, including tests, build tools and example Pods. Keep runtime behavior, types and schema descriptions in code. Use C# `[Description]` or `[property: Description]` for schema text. Delete narration, doc comments, dividers and C# regions.
+
+- Use only the scoped TS/JS directives in [the allowlist](ts/scripts/oxlint-comments.js). These cover registered `effect-edge` reasons, triple-slash references, a reasoned `@ts-expect-error` in tests or type checks, named-rule line suppressions, formatter and Vite ignores, coverage directives and `@jsxImportSource`. Keep any reason to one line and at most 160 characters.
+- A standalone `//` link may contain only an HTTPS documentation URL, a file under `docs/`, `dotnet/`, `ts/`, `build/` or `tools/`, or an ADR such as `ADR 0038`. Local files can include a line number or Markdown anchor. ADRs can include an anchor. The guard checks local targets.
+- Use `// FOOTGUN:` only for an externally imposed platform or tool trap. State what triggers it and what goes wrong. A verified link may follow.
+- Each `// TODO:` or `// SHIM:` must name a concrete condition with a calendar date (`YYYY-MM-DD`) or a verified document or ADR reference. The combined repository limit is 50. All three markers fit on one line of at most 160 characters including the prefix.
+- Only explicitly listed generator outputs are exempt. A generated banner grants no exemption. The [repo guard](ts/tests/repo-guards/src/comments.guard.test.ts) checks both languages independently of lint suppressions. Whether a platform trap is genuine remains an engineering judgment.
 
 ## Repo Operating Etiquette
 

@@ -3,9 +3,7 @@ import { type Codec } from "../page-keys.ts";
 import { textCodec } from "../route-field.ts";
 import { z } from "zod";
 
-/** Chat's sidebar can accompany any route; its list view has one shareable address. */
 const threadSearchDefault = () => pickListPill(emptyListSearch(), "scope", "all");
-/** One field object feeds both the kernel Page and address projections. */
 const sharedQuery = <S extends z.ZodType, C extends Codec<unknown>>(schema: S, codec: C) => ({
   schema,
   codec,

@@ -1,9 +1,3 @@
-/**
- * The one judge of a placement reply (Settled Decision #1, cutover Track 4). Revit performs the
- * checks and the rollback; the host decides only whether it can stand behind what Revit said about
- * the request it admitted. A reply it cannot is kept verbatim as an `incident`, never refused and
- * never dropped: the attempt happened, and what Revit claimed is evidence of that.
- */
 import { sameGeneration, type BuildReceipt } from "@pe/host-contracts/agent";
 import type { PlacementBuild } from "@pe/host-contracts/generated";
 
@@ -12,7 +6,6 @@ type Native = PlacementBuild.Res.Response;
 export type BuildBody = DistributiveOmit<BuildReceipt, "seq" | "recordedMs">;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-/** One attempt as the dispatch admitted it: provenance, the request sent, Revit's decoded reply. */
 export interface BuildAttempt {
   readonly receiptId: string;
   readonly actionReceiptId: string | null;
@@ -27,7 +20,6 @@ export interface BuildAttempt {
 const ids = (values: ReadonlyArray<number>) =>
   [...new Set(values)].sort((a, b) => a - b).join(", ") || "none";
 
-/** What the reply says about the admitted request, the document and itself. */
 function bindingReasons({ document, request, native }: BuildAttempt): string[] {
   const reasons: string[] = [];
   const check = native.targetRecheck;
@@ -46,9 +38,6 @@ function bindingReasons({ document, request, native }: BuildAttempt): string[] {
       `Revit reported ${native.placedElementIds.length} placed element ids and ${native.placedUniqueIds.length} unique ids: unpaired identities.`,
     );
   if (native.state === "refused") return reasons;
-  // A pinned generation is the draft Revit's checks read before any change, for every action; a
-  // refusal may report the live one. Only a replacing action (a Solve, or an automatic conversion
-  // that solves an intent) leaves a new draft; every other action leaves the pinned one.
   if (request.expectedGeneration != null) {
     const replacing =
       request.action === "solve" ||
@@ -88,7 +77,6 @@ function bindingReasons({ document, request, native }: BuildAttempt): string[] {
   return reasons;
 }
 
-/** Settled Decision #1: each state's postconditions, for the action and mode that produced it. */
 function decisionReason(n: Native): string | null {
   const placed = n.placedElementIds.length;
   switch (n.state) {
@@ -121,7 +109,6 @@ function decisionReason(n: Native): string | null {
   }
 }
 
-/** The receipt this attempt earns: Revit's outcome when the host can stand behind it, else an incident. */
 export function judgeBuild(attempt: BuildAttempt): BuildBody {
   const { native, ...provenance } = attempt;
   const decision = decisionReason(native);

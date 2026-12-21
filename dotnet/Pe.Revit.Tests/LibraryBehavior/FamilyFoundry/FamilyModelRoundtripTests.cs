@@ -9,7 +9,6 @@ using Newtonsoft.Json.Linq;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Native family.json acceptance through saved RFAs, with no authored state available to capture.</summary>
 [TestFixture]
 public sealed class FamilyModelRoundtripTests {
     private UIApplication _ui = null!;
@@ -53,10 +52,6 @@ public sealed class FamilyModelRoundtripTests {
         }
     }
 
-    /// <summary>
-    ///     RULING kaitpw 2026-10-06 (option A): a connector centred between planes is `at` `midway:A|B`. MakeConnectors places
-    ///     it halfway between A and B on a solid face (a duct connector needs one), capture reads the same entries back, and reapply converges with no outcome.
-    /// </summary>
     [Test]
     public void Midway_connector_roundtrips_through_make_connectors_and_capture() {
         var parsed = FamilyModelJson.Parse("""
@@ -111,7 +106,6 @@ public sealed class FamilyModelRoundtripTests {
         Document? document = null;
         try {
             document = FamilyModelBuild.Build(this._ui.Application, FamilyModelJson.Parse(json).Value!).Document;
-            // Routes send the composed authored JSON, which still contains the Prism macro.
             var operation = new ReconcileFamily(FamilyPatch.Parse("{\"patch\":" + json + "}"));
             using var processor = new Pe.Revit.FamilyFoundry.OperationProcessor(document);
             var (contexts, _) = processor.ProcessQueue(new Pe.Revit.FamilyFoundry.OperationQueue().Add(operation));

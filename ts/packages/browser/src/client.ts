@@ -366,8 +366,6 @@ export class SessionClient implements BrowserSession {
         }
       }
     } catch (error) {
-      // Caller EOF can start cleanup before its closing receipt is published or reconnect answers.
-      // A lost control socket is not a cleanup verdict; wait for the existing terminal receipt.
       const code = (error as { code?: string } | undefined)?.code;
       if (!["SessionClosed", "Disconnected", "ECONNREFUSED", "ECONNRESET"].includes(code ?? ""))
         throw error;

@@ -8,14 +8,6 @@ using System.Globalization;
 
 namespace Pe.Revit.Tests.Proofs;
 
-/// <summary>
-///     Pressure-drop campaign proofs on the user's detached 320 MB MEP fixture (env PE_PDROP_FIXTURE). Each test opens it,
-///     runs inside one TransactionGroup that is ROLLED BACK (never committed, never saved), and writes its facts as JSON
-///     under .artifacts/runs/pdrop-proofs-20261004 in a finally block so the evidence survives a failed assertion.
-///     Lifted from DuctApplier (private): the engine switch, the Not Defined then Specific Coefficient write recipe, the
-///     Coefficient field. Lifted from DuctSnapshots (private): the in-wg / fpm / cfm parameter readers. Never reads
-///     Connector.Flow: it is an access violation under network-based calculations (pdrop-w3).
-/// </summary>
 [TestFixture]
 public sealed class DuctPressureProofTests {
     private const string FixtureVariable = "PE_PDROP_FIXTURE";
@@ -41,8 +33,6 @@ public sealed class DuctPressureProofTests {
             Run(doc, "engine on", () => DuctSettings.GetDuctSettings(doc).NetworkBasedCalculations = true);
             facts["engineAfter"] = DuctSettings.GetDuctSettings(doc).NetworkBasedCalculations;
 
-            // Three through-flow taps (run 2 read a slope of 0.02426 on tap 6648809, a velocity no adjacent duct reports)
-            // plus one plain elbow as the calibration control for C x Pv on a two-port fitting.
             foreach (var tap in QualifyingTaps(doc, facts, 3)) {
                 var m = Measure(doc, tap.Id, "tap");
                 m["branch"] = DuctFacts(doc, tap.BranchId);
@@ -76,7 +66,6 @@ public sealed class DuctPressureProofTests {
         });
     }
 
-    /// <summary>Write C = 1, 2, 4 on one fitting and read Revit's loss each time: slope, intercept, linearity, plus the fitting's own facts.</summary>
     private static Dictionary<string, object?> Measure(Document doc, long id, string kind) {
         var e = (FamilyInstance)doc.GetElement(id.ToElementId());
         var m = new Dictionary<string, object?> {
@@ -114,8 +103,6 @@ public sealed class DuctPressureProofTests {
         m["linear"] = slope is { } sa && slope24 is { } sb && Math.Abs(sa - sb) <= Math.Max(0.0002, 0.02 * Math.Abs(sa));
         m["slopeVelocityFpm"] = slope is > 0 ? 4005.0 * Math.Sqrt(slope.Value) : null;
 
-        // Run 3 read the fitting parameter as C x (Pv branch + Pv main downstream) while the palette showed C x Pv branch.
-        // The sections say what the critical path actually charges: per section, the coefficient and drop for this member.
         WriteCoefficient(doc, id, 1.0);
         m["lossAtC1AgainInWg"] = LossInWg(doc, id);
         m["pressureParams"] = e.Parameters.Cast<Parameter>()
@@ -132,7 +119,6 @@ public sealed class DuctPressureProofTests {
         try { return [.. system.GetCriticalPathSectionNumbers() ?? []]; } catch (Exception) { return []; }
     }
 
-    /// <summary>Every section of every mechanical system that counts this element as a member: its flow, and the coefficient and drop it charges the element.</summary>
     private static List<Dictionary<string, object?>> SectionCharges(Document doc, long id) {
         var eid = id.ToElementId();
         var rows = new List<Dictionary<string, object?>>();
@@ -160,7 +146,6 @@ public sealed class DuctPressureProofTests {
         return rows;
     }
 
-    /// <summary>Each adjacent duct's Pv against the measured slope; the one nearest a ratio of 1 is the basis Revit used.</summary>
     private static List<Dictionary<string, object?>> Candidates(Document doc, Dictionary<string, object?> m, List<long> ductIds) {
         var slope = m["slopeInWgPerC"] as double?;
         var list = ductIds.Select(id => {
@@ -245,7 +230,6 @@ public sealed class DuctPressureProofTests {
                 facts["keptAfterFlip"] = after[keptId];
             }
 
-            // Does a flow Pe writes survive? Write 77 cfm on the target and read it back after regeneration.
             var write = new Dictionary<string, object?>();
             facts["write77"] = write;
             if (before.ContainsKey(TargetTerminal)) {
@@ -254,14 +238,12 @@ public sealed class DuctPressureProofTests {
                     write["parameterNull"] = p is null;
                     write["isReadOnly"] = p?.IsReadOnly;
                     try {
-                        // Known discrepancy, kept for the later native oracle: the label and comment say 77, but this writes 78.
                         write["setReturned"] = p?.Set(UnitUtils.ConvertToInternalUnits(78.0, UnitTypeId.CubicFeetPerMinute));
                     } catch (Exception ex) {
                         write["setThrew"] = ex.GetType().FullName + ": " + ex.Message;
                     }
                 });
                 write["after"] = TerminalFacts(doc, TargetTerminal);
-                // Is the designer's 77 destroyed or only masked? Flip the engine back and read again.
                 Run(doc, "engine off", () => DuctSettings.GetDuctSettings(doc).NetworkBasedCalculations = false);
                 write["afterFlipBack"] = TerminalFacts(doc, TargetTerminal);
                 write["keptAfterFlipBack"] = TerminalFacts(doc, (long)facts["keptId"]!);
@@ -279,13 +261,7 @@ public sealed class DuctPressureProofTests {
         Assert.That(facts.ContainsKey("lostCount") && facts.ContainsKey("write77"), Is.True, "facts were not recorded; see JSON");
     }
 
-    // ---- gate, evidence, transactions
 
-    /// <summary>
-    /// The session's active project document, or a headless-opened project document, when one is open (the attached rung: `pe-revit doc open --detach` has
-    /// already dismissed the link and hatch warning dialogs that block a raw OpenDocumentFile inside a test, FALSIFIED
-    /// 2026-10-04 on the fresh rung); otherwise the PE_PDROP_FIXTURE file, which the test then owns and closes.
-    /// </summary>
     private static (Document doc, bool owned) Fixture(UIApplication uiapp, Dictionary<string, object?> facts) {
         var active = uiapp.ActiveUIDocument?.Document
             ?? uiapp.Application.Documents.Cast<Document>().FirstOrDefault(d => !d.IsFamilyDocument && !d.IsLinked);
@@ -325,8 +301,6 @@ public sealed class DuctPressureProofTests {
             facts["closeError"] = ex.Message;
             Log.Error(ex, "pdrop {Test} close", name);
         }
-        // Facts go to the shared per-run test output folder, so any checkout can record them.
-        // A failed write is logged, never thrown: this runs in finally and must not replace the test's own failure.
         try {
             var dir = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(name);
             File.WriteAllText(Path.Combine(dir, name + ".json"), JsonConvert.SerializeObject(facts, Formatting.Indented));
@@ -335,7 +309,6 @@ public sealed class DuctPressureProofTests {
         }
     }
 
-    /// <summary>One committed transaction with a regenerate; the enclosing TransactionGroup is what gets rolled back.</summary>
     private static void Run(Document doc, string name, Action action) {
         using var tx = new Transaction(doc, "pdrop proof: " + name);
         _ = tx.Start();
@@ -356,7 +329,6 @@ public sealed class DuctPressureProofTests {
         }
     }
 
-    // ---- lifted: DuctApplier write recipe (Not Defined committed, then the server's entity, then the server)
 
     private static void WriteCoefficient(Document doc, long id, double coefficient) {
         var schema = (ExternalServiceRegistry.GetService(ExternalServices.BuiltInExternalServices.DuctFittingAndAccessoryPressureDropService)
@@ -375,7 +347,6 @@ public sealed class DuctPressureProofTests {
         });
     }
 
-    // ---- lifted: DuctSnapshots readers (parameter, converted units; 0 is a value here, absence is null)
 
     private static double? Read(Element? e, BuiltInParameter p, ForgeTypeId unit) =>
         e?.get_Parameter(p) is { HasValue: true, StorageType: StorageType.Double } param
@@ -394,7 +365,6 @@ public sealed class DuctPressureProofTests {
         ["velocityFpm"] = VelocityFpm(doc, id)
     };
 
-    // ---- tap search
 
     private sealed record Tap(long Id, long BranchId, List<long> MainIds, List<long> MainSet);
 
@@ -411,14 +381,12 @@ public sealed class DuctPressureProofTests {
         var links = Neighbours(fitting).Where(n => n.Other is MEPCurve).ToList();
         var ends = links.Where(n => n.Own.ConnectorType == ConnectorType.End).ToList();
         if (ends.Count == 0) return null;
-        // The branch is the smallest End connector that meets a duct; every other duct on the fitting is the main.
         var branch = ends.OrderBy(n => Math.Abs(n.Own.Shape == ConnectorProfileType.Round ? n.Own.Radius : n.Own.Width * n.Own.Height)).First();
         var branchId = branch.Other.Id.Value();
         var mains = links.Where(n => n.Other.Id.Value() != branchId).Select(n => n.Other.Id.Value()).Distinct().ToList();
         if (mains.Count == 0) return null;
         if (FlowCfm(doc, branchId) is not > 0 || mains.Any(m => FlowCfm(doc, m) is not > 0)) return null;
 
-        // Main set: the main duct(s) plus the ducts one pass-through hop away (a duct to duct join, or a 2-port fitting).
         var set = new HashSet<long>(mains);
         foreach (var main in mains.Select(m => doc.GetElement(m.ToElementId()))) {
             foreach (var (_, next) in Neighbours(main)) {
@@ -436,7 +404,6 @@ public sealed class DuctPressureProofTests {
         return new Tap(fitting.Id.Value(), branchId, mains, set.ToList());
     }
 
-    // ---- terminal facts
 
     private sealed record ConnectorFact(
         string ConnectorType, string? Domain, string? Direction, string? DuctSystemType, bool IsConnected,
@@ -456,7 +423,6 @@ public sealed class DuctPressureProofTests {
         }
     }
 
-    // Re-fetched by id on every call: a Regenerate invalidates element and Connector wrappers. Never reads Connector.Flow.
     private static TerminalFact TerminalFacts(Document doc, long id) {
         var e = doc.GetElement(id.ToElementId());
         var p = e?.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM);

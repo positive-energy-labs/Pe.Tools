@@ -16,10 +16,6 @@ const calcPath = z.object({
   knownInWg: z.number(),
   blockerIds: z.array(z.string()),
 });
-/**
- * One fan calc whole (the domain `Sheet`, `ducts-domain/src/sheet/types.ts`), as /ducts reads it:
- * the same wire parts the fans read publishes. The claim is the wire `FanClaim`; the brand never crosses.
- */
 export const ductsFanCalcSchema = z.object({
   engineVersion: z.literal(
     CALC_ENGINE_VERSION,

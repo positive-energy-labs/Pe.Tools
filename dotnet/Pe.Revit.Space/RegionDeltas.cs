@@ -3,9 +3,6 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Space;
 
-/// <summary>Reads each loaded source's SDK change interval since a recorded <see cref="SearchedRegion" /> as the portable
-///     <see cref="SourceChangeDelta" /> projection <see cref="SearchedRegionExtensions.Rebase" /> judges. An opaque or
-///     unreadable interval is reported incomplete, never skipped.</summary>
 internal static class RegionDeltas {
     internal static SourceChangeDelta[] Collect(World world, SearchedRegion region) {
         var partitionsByPlacement = world.Partitions.ToDictionary(p => p.Placement);

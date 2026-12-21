@@ -1,19 +1,11 @@
 using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.Space;
 
-/// <summary>
-///     One geometry walk. Medium detail (Fine when Medium misses the body), references off, over one
-///     document with one transform.
-///     Transforms are applied here and nowhere else: everything downstream is host internal feet.
-/// </summary>
 internal static class Ingest {
-    /// <summary>Managed symbol triangles for one read, keyed by native geometry identity, not family type.</summary>
     internal sealed class SymbolMeshes {
         internal readonly Dictionary<(string, string, ViewDetailLevel), (Tri[] Triangles, bool Solid)> Entries = new();
         internal int TriangleCount { get; set; }
     }
-    /// <summary>Model categories that carry no obstacle geometry but poison the world AABB.
-    /// Proven on projectA: four 3D view crop boxes stretch host X across 13,860 ft.</summary>
     private static readonly HashSet<long> Denied = [
         (long)BuiltInCategory.OST_DuctSystem,
         (long)BuiltInCategory.OST_PipingSystem,
@@ -30,29 +22,18 @@ internal static class Ingest {
         IncludeNonVisibleObjects = false,
     };
 
-    /// <summary>The retry for missing or incomplete bodies. Proven on Chadds 2026-09-26: all
-    /// 4,707 pipe fittings, 72 plumbing fixtures and 50 conduit fittings have a Solid only at Fine.</summary>
     private static readonly Options FineOpts = new() {
         DetailLevel = ViewDetailLevel.Fine,
         ComputeReferences = false,
         IncludeNonVisibleObjects = false,
     };
 
-    /// <summary>The category gate. Managed-side by design this round.
-    /// ponytail: a collector-side ElementMulticategoryFilter would skip element expansion; the
-    /// spike measured the managed skip at 2.2 s warm over 309 k elements, which the ingest can pay.</summary>
     public static bool Allowed(Element e) {
         var c = e.Category;
         return (!e.ViewSpecific || e is ImportInstance) && e is not SpatialElement
             && c is not null && c.CategoryType == CategoryType.Model && !Denied.Contains(c.Id.Value());
     }
 
-    /// <summary>
-    ///     Appends every row this element produces, tessellating straight into the partition's one
-    ///     triangle store. A solid or mesh element produces one row, or none when it has no
-    ///     geometry. A DWG import produces one row for its 3D content and one Curve2D ribbon row per
-    ///     layer, so a filter can name a layer and a Handle can report one. Returns the row count.
-    /// </summary>
     public static int Element(Element e, int source, int firstPrim, List<Tri> sink, Transform xf, List<PrimRow> rows, GeometryRead read,
         bool includeCurves = true, SceneBudget? budget = null, SymbolMeshes? symbols = null,
         GeometryLedger.SourceLedger? ledger = null) {
@@ -68,15 +49,12 @@ internal static class Ingest {
         return added;
     }
 
-    /// <summary>The solid and mesh half: one row, or null when the element tessellates to nothing.</summary>
     private static PrimRow? Faces(Element e, int source, int prim, List<Tri> sink, Transform xf, SceneBudget? budget, SymbolMeshes? symbols, GeometryRead miss, GeometryLedger.SourceLedger? ledger) {
         var start = sink.Count;
         var sawSolid = false;
         Read(e, Opts, xf, prim, sink, ref sawSolid, budget, symbols, miss, ledger);
         var box = TriangleBounds(sink, start);
         var body = sink.Count > start ? e.ElementBounds(xf) : null;
-        // A cuff is a solid too. Retry when it spans less than half the body's longest axis.
-        // Keep Medium if Fine is worse or absent.
         if (sink.Count == start ? !sawSolid : body is { } b && b.CoverageBy(box) < 0.5) {
             var fine = new List<Tri>();
             var fineSolid = false;
@@ -117,7 +95,6 @@ internal static class Ingest {
         var nativeBefore = budget?.NativeTriangles ?? 0;
         try { using (ge) {
             budget?.Check();
-            // Winding keeps native-copy parity; the caller's link transform is never corrected (SpaceSymbolGeometryProofTests).
             if (ge is not null) Walk(ge, xf, prim, sink, ref sawSolid, false, budget, symbols,
                 symbols is null ? "" : ledger?.DocumentKey ?? PeDocumentIdentity.KeyOf(e.Document).Value, o.DetailLevel, miss);
         } } catch (SceneLimitException) { throw; }
@@ -132,13 +109,8 @@ internal static class Ingest {
         }
     }
 
-    // Borrow symbol geometry and apply its instance transform once, without a native deep copy.
-    // Joined instance-specific bodies arrive as direct Solids and keep the same path.
-    // ponytail: loose curves outside a DWG import, and points, are still dropped. Only an
-    // ImportInstance raises its curves into ribbons, because only there does a layer name exist.
     private static void Walk(GeometryElement ge, Transform xf, int prim, List<Tri> outp, ref bool sawSolid, bool reverseWinding, SceneBudget? budget,
         SymbolMeshes? symbols, string document, ViewDetailLevel detail, GeometryRead miss) {
-        // Native symbol hierarchies are acyclic; unlike copied geometry, nested symbols are not flattened.
         foreach (var go in ge) {
             using (go) switch (go) {
                 case Solid s:
@@ -204,7 +176,6 @@ internal static class Ingest {
                             miss.Failed |= symbolMiss.Failed;
                             if (symbolMiss.Failed) miss.Reason = symbolMiss.Reason;
                             var value = triangles.ToArray();
-                            // A failed symbol read is not cached: the next instance of it must report the failure too.
                             if (!symbolMiss.Failed) {
                                 symbols.Entries.Add(key, (value, solid));
                                 symbols.TriangleCount += value.Length;
@@ -235,7 +206,6 @@ internal static class Ingest {
     }
 
     private static void Emit(Mesh m, Transform xf, int prim, List<Tri> outp, bool reverseWinding, SceneBudget? budget) {
-        // Revit vertices are shared by triangles. Cross the native XYZ boundary once per vertex.
         budget?.Mesh(m.NumTriangles, outp.Count);
         budget?.Native();
         var vertices = m.Vertices.Select(vertex => P(xf, vertex)).ToArray();
@@ -257,15 +227,6 @@ internal static class Ingest {
         return new Vector3((float)p.X, (float)p.Y, (float)p.Z);
     }
 
-    /// <summary>
-    ///     Raises a DWG import's 2D curves into vertical ribbons, one row per layer. Each curve is
-    ///     tessellated to a polyline and every edge becomes a quad from the curve up to the storey
-    ///     top, which is two triangles. The height is an assumption and travels with the row.
-    ///     <para>
-    ///         View-specific imports are skipped outright: those are the boneyard drafting sheets,
-    ///         which sit in a view's own coordinate space and mean nothing in the model.
-    ///     </para>
-    /// </summary>
     private static int Ribbons(
         ImportInstance ii,
         int source,
@@ -278,9 +239,6 @@ internal static class Ingest {
     ) {
         if (ii.ViewSpecific) return 0;
 
-        // Collected in the owning document's frame: GetInstanceGeometry already applies the import's
-        // own transform, and the link transform is applied once on emit. Multiplying here is the
-        // double-transform bug probe 1 hit.
         var captured = new List<CapturedCurve>();
         var failures = new List<CurveCaptureFailure>();
         var doc = ii.Document;
@@ -332,12 +290,6 @@ internal static class Ingest {
         return added;
     }
 
-    /// <summary>
-    ///     The storey band one polyline sits in: its own lowest point up to the first level strictly
-    ///     above, or ten feet when it is above the top one. Per polyline, not per import: a site plan
-    ///     holds contours at a hundred elevations and one base z for all of them ribbons most from
-    ///     the wrong floor. Takes elevations, not Levels, so the arithmetic checks without a document.
-    /// </summary>
     public static (double TopZ, double Height, double Span, string Reason) Band(
         IReadOnlyList<(double Z, string Name)> levels, IList<XYZ> poly) {
         const double Tol = 0.01;
@@ -347,7 +299,6 @@ internal static class Ingest {
             hi = Math.Max(hi, p.Z);
         }
 
-        // A polyline sits on its level, so a level at the plane is "below" and must not be the top.
         (double Z, string Name)? below = null, above = null;
         foreach (var l in levels) {
             if (l.Z <= lo + Tol) {
@@ -364,12 +315,6 @@ internal static class Ingest {
             $"storey band assumed: {below?.Name ?? "DWG plane"} to {above.Value.Name}");
     }
 
-    /// <summary>
-    ///     Every Line, Arc, PolyLine, Ellipse and NurbSpline under the import, tessellated and
-    ///     grouped by the GraphicsStyle category name, which is the DWG layer.
-    ///     ponytail: a closed polyline is taken exactly as Revit hands it over. No closing edge is
-    ///     synthesised, so a shape Revit does not close stays open and its ribbon has a seam.
-    /// </summary>
     internal sealed record CapturedCurve(
         IReadOnlyList<int> Path,
         string Layer,

@@ -1,28 +1,3 @@
-/**
- * `RehearsalOutcomes` (ADR 0075, J9): what native rehearsals learned, durable in pe.db `kv`.
- *
- * - One row per run id (the primary key refuses a second, different row for one run); an index per
- *   alternative revision in record order. Only build admission reads the placement input stored
- *   with the outcome. The bare created set stays in its own row (`trialElements`).
- * - The run first, its region after: a run is durable (its standing, its created elements) before
- *   any byte of its region is published, so a crash never loses an incident. The region attaches
- *   only to a `confirmed` run, only once the capture is stored with `origin: rehearsal` of this exact
- *   run and recipe (bytes before references). `SpaceObservations` never indexes it for real lookups,
- *   so observed reality cannot reach it by basis, model state or point. A crash between the two
- *   leaves a confirmed run without its region: asked, it answers a `missing-observation` gap.
- * - An alternative revision's recipe is pinned by its first run that opened a rehearsal group in
- *   Revit (native's digest of the recipe it ran); a run that opened nothing pins nothing. A run of
- *   another recipe on a pinned revision is still kept (an incident is never lost), but never
- *   `confirmed` for that revision, and its caller is refused `rehearsal.recipe-mismatch`.
- *   The revision's rehearsal is its newest `confirmed` run; older runs and incidents stay readable
- *   as history, never as the answer. An edited recipe is a new revision with its own runs.
- * - Native's digest covers `regionCapture`, `systemIds` and `optionCount` as well as the edits: the
- *   recipe is what was checked, so another region, other systems or another option count on one
- *   revision is another recipe (edit the alternative). The host keeps native's digest whole and
- *   never splits it.
- *
- * Portable: no Node module.
- */
 import { canonicalRouteInput, placementIntentJsonSchema } from "@pe/host-contracts/agent";
 import type { RehearsalNativeRun } from "@pe/host-contracts/generated";
 import { z } from "zod";
@@ -57,7 +32,6 @@ const NS_CREATED = "rehearsal_created";
 const NS_INCIDENT = "rehearsal_incident";
 const SEQ_KEY = "record";
 
-/** Fully specified at admission, including the native ConvertDraft default. */
 export const rehearsedPlacementSchema = z.strictObject({
   level: z.string().refine((level) => level.trim().length > 0),
   intentJson: placementIntentJsonSchema.nullable(),
@@ -69,7 +43,6 @@ interface StoredRehearsal {
   readonly placement: RehearsedPlacement | null;
 }
 
-/** A run as recorded, before the store stamps its order; its region attaches afterwards. */
 export type RehearsalRecord = Omit<
   RehearsalRun,
   "seq" | "recordedMs" | "observationId" | "savedFile"
@@ -77,23 +50,17 @@ export type RehearsalRecord = Omit<
   readonly savedFile?: SavedFileIdentity | null;
 };
 
-/** A binding contradiction incident as recorded before the store stamps its clock. */
 export type RehearsalBindingIncidentRecord = Omit<RehearsalBindingIncident, "recordedMs">;
 
-/** A kept run, and the refusal its caller gets when it ran another recipe than its revision's. */
 export interface RehearsalRecorded {
   readonly run: RehearsalRun;
   readonly mismatch: Refused | null;
 }
 
-/** Every run of one alternative revision, newest first, and the one that answers for it. */
 export interface RevisionRehearsals {
   readonly alternative: RehearsalAlternative;
-  /** The revision's pinned recipe; null before any run of it was kept. */
   readonly recipeSha256: string | null;
-  /** The newest confirmed run, unless an unreadable newer entry obscures it. */
   readonly rehearsal: RehearsalRun | null;
-  /** The answering run, or the latest known incident when none answers. */
   readonly standing: RehearsalRun | null;
   readonly runs: ReadonlyArray<RehearsalRun>;
 }
@@ -101,31 +68,21 @@ export interface RevisionRehearsals {
 export class RehearsalOutcomes extends Context.Service<
   RehearsalOutcomes,
   {
-    /**
-     * Durable once returned, with its private created set; an identical re-record answers the
-     * stored row, never a second one.
-     */
     readonly record: (
       run: RehearsalRecord,
       created: TrialElements,
       placement?: RehearsedPlacement | null,
     ) => Effect.Effect<RehearsalRecorded, Refused>;
-    /** Names a confirmed run's stored region capture; once, and only with that capture. */
     readonly attachRegion: (
       run: string,
       observationId: string,
     ) => Effect.Effect<RehearsalRun, Refused>;
     readonly get: (run: string) => Effect.Effect<Option.Option<RehearsalRun>, Refused>;
     readonly forBuild: (run: string) => Effect.Effect<Option.Option<StoredRehearsal>, Refused>;
-    /** The run's private created set, bare: only `trial.ts` reads it, to re-spell an answer. */
     readonly trialElements: (run: string) => Effect.Effect<Option.Option<TrialElements>, Refused>;
     readonly ofRevision: (
       alternative: RehearsalAlternative,
     ) => Effect.Effect<RevisionRehearsals, Refused>;
-    /**
-     * Quarantines a reply that contradicted its admitted binding without pinning or writing any
-     * rehearsal run rows; inspectable by run id or alternative revision.
-     */
     readonly recordIncident: (
       incident: RehearsalBindingIncidentRecord,
     ) => Effect.Effect<RehearsalBindingIncident, Refused>;
@@ -145,7 +102,6 @@ const unavailable = (message: string) => () => refused("rehearsal.unavailable", 
 const altKey = (alternative: RehearsalAlternative) =>
   `${alternative.id}\0${padSeq(alternative.revision)}`;
 const altHead = (alternative: RehearsalAlternative) => `${altKey(alternative)}\0`;
-/** The revision's recipe and the refusal another recipe's caller gets. */
 const recipeConflict = (
   pinned: string | null,
   run: {
@@ -161,10 +117,8 @@ const recipeConflict = (
         409,
         `Rehearsal ${run.run} ran recipe ${run.recipeSha256}; alternative ${run.alternative.id} revision ${run.alternative.revision} is pinned to recipe ${pinned}. Edit the alternative to rehearse another recipe.`,
       );
-/** A run row as stored: its region is its own row, written once the capture is stored. */
 const storedRunSchema = rehearsalRunBaseSchema
   .omit({ observationId: true })
-  // An outcome can stand as history without giving a build any placement authority.
   .extend({ placement: rehearsedPlacementSchema.nullish() })
   .superRefine(checkSavedFileInvariant);
 const storedRun = (db: CoreDb, run: string): StoredRehearsal | undefined => {
@@ -194,7 +148,6 @@ const incidentOf = (db: CoreDb, run: string): RehearsalBindingIncident | undefin
   return value === undefined ? undefined : rehearsalBindingIncidentSchema.parse(JSON.parse(value));
 };
 type NormalizedRehearsalRecord = Omit<RehearsalRun, "seq" | "recordedMs" | "observationId">;
-/** What a row claims, apart from when the store took it and the region attached later. */
 const sameRecord = (
   a: NormalizedRehearsalRecord,
   created: TrialElements,
@@ -211,14 +164,12 @@ const sameIncident = (a: RehearsalBindingIncidentRecord, b: RehearsalBindingInci
   const { recordedMs: _, ...stored } = b;
   return canonicalRouteInput(a) === canonicalRouteInput(stored);
 };
-/** Another recipe's run on a pinned revision: kept as it stood, never confirmed for it. */
 const offRecipe = (run: NormalizedRehearsalRecord, mismatch: Refused): NormalizedRehearsalRecord =>
   run.state === "confirmed" ? { ...run, state: "refused", reason: mismatch.message } : run;
 
 const makeRehearsalOutcomes = Effect.gen(function* () {
   const authority = yield* AuthorityDb;
   const observations = yield* SpaceObservations;
-  // A recorded run moves its document's Timeline (`feedDep.document`).
   const moved = yield* makeMovedFacts;
 
   const read = <A>(label: string, f: (db: CoreDb) => Sync<A>) =>
@@ -254,7 +205,6 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
             : { kind: "conflict" as const };
         const seq = Number(readKv(tx, NS_SEQ, SEQ_KEY) ?? 0) + 1;
         const row = { ...kept, seq, recordedMs };
-        // Only a run that opened a rehearsal group ran its recipe: one that opened nothing pins nothing.
         const pins = pinned === null && normalized.restoration.opened;
         tx.insert(historyKv)
           .values([
@@ -308,7 +258,6 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
   ): Effect.fn.Return<RehearsalRun, Refused> {
     const fence = yield* authority.fence.pipe(Effect.mapError(unavailable("Authority fence")));
     if (!fence.open) return yield* refused("rehearsal.fenced", 409, fence.reason);
-    // Bytes before references: the region is stored, and is this run's own trial evidence.
     const found = yield* observations.getById(observationId);
     if (Option.isNone(found))
       return yield* refused(
@@ -376,8 +325,6 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
           const run = runOf(db, value);
           return run && key === altHead(run.alternative) + padSeq(run.seq) ? run : null;
         });
-      // Discard incompatible rows from history, but stop the search for the current
-      // rehearsal at the first gap. Otherwise an older confirmation could take its place.
       const rehearsal = index.find((run) => !run || run.state === "confirmed") ?? null;
       const standing = rehearsal ?? index[0] ?? null;
       const runs = index.filter((run) => run !== null);
@@ -452,7 +399,6 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
   });
 });
 
-/** `RehearsalOutcomes` over `AuthorityDb`, binding regions through `SpaceObservations`. */
 export const rehearsalOutcomesLayer: Layer.Layer<
   RehearsalOutcomes,
   never,

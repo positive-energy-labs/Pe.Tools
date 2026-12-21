@@ -6,17 +6,6 @@ import {
   type DocumentActTarget,
 } from "@pe/host-contracts/agent";
 import type { CloudVersion } from "../src/cloud-version.ts";
-/**
- * Wave 2 Phase 2b zero-mock desktop migration witnesses:
- * 1. `readFleet` D-011 document-target forwarding and stale-fence refusal.
- * 2. `PUR-003`: `cloudVersionDownloader` wired with APS token provider over a real local HTTP server.
- * 3. `Findings`: `FindingsRuntime` (`clock` & `ids`) injected through the Host Layer (zero module globals).
- * 4. `instances`: contributed `pe-revit-cli` steps (stamping, desktop `verifyDocumentFence` fail-closed,
- *    persisted request-ID `opState` recovery, persisted request-ID `cancel`) + `Bound.held` on both
- *    `synchronize` and `discard` before journal row allocation or SDK dispatch.
- * 5. Pod member (`pod.member.write` create-only + `pod.member.save` CAS) through `HomesService.apply`:
- *    stale-CAS 409 refusal and `HomesService.undo(seq)` restoration.
- */
 import { NodeFileSystem } from "@effect/platform-node";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -352,8 +341,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
           };
         },
       };
-      // Real local HTTP transport: redirects the signed HTTPS URL onto our local HTTP test server
-      // while preserving headers so we assert bearer token NEVER leaks to storage!
       const localFetch: typeof fetch = (input, init) => {
         const raw = input instanceof URL ? input.href : String(input);
         const target = raw.startsWith("https://storage.local.test")
@@ -373,14 +360,12 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
         bytes: payload.length,
       });
       expect(readFileSync(dest)).toEqual(payload);
-      // APS bearer sent to Data Management + OSS endpoints ONLY, NEVER to signed storage URL!
       expect(seenAuth).toEqual([
         "Bearer aps-secret-token-pur003",
         "Bearer aps-secret-token-pur003",
         undefined,
       ]);
 
-      // Wrong projectGuid fails closed before any network call.
       await expect(
         download(
           source,
@@ -567,10 +552,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
         writer(humanId).pipe(Effect.provideService(RunRegistry, runRegistry)),
       );
 
-      // Build a real command using the contributed `pe-revit-cli` runner to verify:
-      // (a) unknown step recovers by persisted requestId via `journal.reconcile()`,
-      // (b) in-flight step cancels by persisted requestId via `journal.cancel()`,
-      // (c) `verifyDocumentFence` fails closed with 0 spawns when fence mismatches.
       const sdkCmd = {
         key: "instances.close",
         bind: (input: { doc: DocumentActTarget; proc: { pid: number; processStartUtc: string } }) =>
@@ -630,7 +611,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
 
       const proc = { pid: 4242, processStartUtc: "2026-12-13T00:00:00.000Z" };
 
-      // (a) Unknown outcome -> persisted requestId -> reconcile settles via contributed opState!
       let opStateReady = false;
       const origOpState = cliStep.opState;
       (cliStep as { opState: typeof origOpState }).opState = (requestId) =>
@@ -660,7 +640,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       );
       expect(afterReconcile[0]?.state).toBe("succeeded");
 
-      // (b) In-flight cancel delivers persisted stepId to `pe-revit-cli` cancel!
       mode = "block";
       const cancelId = randomUUID();
       const running = await settle(
@@ -676,7 +655,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       const finalCancelled = await settle(journal.wait(cancelId));
       expect(finalCancelled.state).toBe("cancelled");
 
-      // (c) Real `makeRevitLaunchStep` refuses mismatched fence before spawning `pe-revit`.
       let fenceCalled = 0;
       const failFenceStep = makeRevitLaunchStep(
         "pe-revit-cli",
@@ -702,7 +680,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       expect(fenceCalled).toBe(1);
       expect(fenceOut).toEqual({ kind: "refused", message: "fence mismatch" });
 
-      // Sanity check that `instancesExecutors` exposes all 10 CoreCommands with zero legacy wrapper.
       const inst = instancesExecutors({ config });
       expect(Object.keys(inst).sort()).toEqual([
         "instances.cleanup",
@@ -769,7 +746,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       };
       const podsCtx = { podsRoot: join(home, "Pods"), homesServices: services };
 
-      // 1. Create-only `writeMember` succeeds once, and refuses on second create (409).
       const v1 = '{"value":1}\n';
       const created = await settle(
         writeMember({ pod: "demo-pod", path: "settings/spec.json", content: v1 }, podsCtx).pipe(
@@ -789,7 +765,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       );
       expect(dupExit._tag).toBe("Failure");
 
-      // 2. `saveMember` with matching expectedSha256 lands v2 and stamps an undoable home_write.seq.
       const v2 = '{"value":2}\n';
       const saved = await settle(
         saveMember(
@@ -808,7 +783,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       expect(saved.sha256).not.toBe(created.sha256);
       expect(readFileSync(join(podDir, "settings", "spec.json"), "utf8")).toBe(v2);
 
-      // 3. Stale expectedSha256 refuses 409 without touching disk.
       const staleExit = await settle(
         Effect.result(
           saveMember(
@@ -831,7 +805,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       }
       expect(readFileSync(join(podDir, "settings", "spec.json"), "utf8")).toBe(v2);
 
-      // 4. `undoHome(seq)` restores exact v1 bytes!
       const log = (await homeWriteLog(services)).filter(
         (r) => r.at.relPath === "Pods/demo-pod/settings/spec.json",
       );
@@ -960,7 +933,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     const ctx = await settle(Layer.build(coreLayer).pipe(Scope.provide(scope)));
     try {
       const fleetSvc = Context.get(ctx, RevitFleet);
-      // Wait for real RevitFleet to ingest the initial roster & document frame.
       for (let i = 0; i < 40; i++) {
         const r = await settle(fleetSvc.roster);
         if (r.documents.length >= 2) break;
@@ -1005,7 +977,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
         workspace,
       });
 
-      // 1. Cross-document binding: Doc A WorkHandle targeting Doc B MUST refuse `work.target`!
       const crossDocExit = await settle(
         Effect.result(
           journal
@@ -1021,7 +992,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
         expect(crossDocExit.failure.problem).toBe("work.target");
       }
 
-      // File-bound WorkHandle targeting Doc B MUST also refuse `work.target`!
       const fileHandle = {
         key: {
           binding: "file" as const,
@@ -1044,7 +1014,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
         expect(fileExit.failure.problem).toBe("work.target");
       }
 
-      // 2. Malformed / mismatched-length PLAN_LEAF response refuses cleanly (`sheet.plan-invalid`), never 500 Defect.
       planMalformed = true;
       const malformedExit = await settle(
         Effect.result(
@@ -1062,7 +1031,6 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       }
       planMalformed = false;
 
-      // 3. Valid plan -> apply on Doc A confirms & retires the staged draft cell via op-attempt!
       const planReceipt = await settle(
         journal
           .execute(cmds["sheet.plan"]!, { work: handleA }, by, {
@@ -1290,7 +1258,6 @@ process.exit(1);
         unsaved: "discard",
       };
 
-      // (a) Present dirty document -> held (`action.held`) with EXACTLY 1 `doc list` call (no double call!).
       const heldExit = await settle(
         Effect.result(
           journal
@@ -1305,7 +1272,6 @@ process.exit(1);
       const callsPresent = readFileSync(countLog, "utf8").trim().split("\n").filter(Boolean);
       expect(callsPresent).toHaveLength(1);
 
-      // (b) Missing opening in `doc list` -> fails closed (NEVER admits discarding an unread document!).
       writeFileSync(modeFile, "missing");
       const missingExit = await settle(
         Effect.result(
@@ -1329,7 +1295,6 @@ process.exit(1);
     cleanup.push(dir);
     const scope = Scope.makeUnsafe();
 
-    // Part A: `instances.restart` with `expectSession === null` (two steps: `.adopt` -> `instances.restart`).
     const fakeBin = join(dir, "bin");
     mkdirSync(fakeBin, { recursive: true });
     const procStart = "2026-12-13T10:00:00.000Z";
@@ -1457,7 +1422,6 @@ process.exit(1);
       cancel: () => Effect.void,
     };
 
-    // Part B: `gatewayExecutor("scripting.execute")` with `pod.json` `for` probes (two steps: `revit.detail.elements` -> `scripting.execute`).
     const nativeSteps: Array<{ key: string; requestId: string }> = [];
     let probeOutcome: "unknown" | "succeeded" = "unknown";
     const transportLayer = await makeTestTransportLayer({
@@ -1524,7 +1488,6 @@ process.exit(1);
         writer(humanIdentity).pipe(Effect.provideService(RunRegistry, runRegistry)),
       );
 
-      // (A) instances.restart adopt unknown -> reconcile settles adopt & moves row out of unknown!
       const inst = instancesExecutors({ config });
       const parkedInst = await settle(
         journal
@@ -1553,7 +1516,6 @@ process.exit(1);
       expect(settledInst?.state).toBe("incomplete");
       expect(settledInst?.steps[0]?.state).toBe("succeeded");
 
-      // (B) gateway scripting.execute probe unknown -> reconcile settles probe & moves row out of unknown!
       const scriptCmd = gatewayExecutor(
         "scripting.execute",
         fleetSvc,
@@ -1673,7 +1635,6 @@ process.exit(1);
       };
       const initialSha = createHash("sha256").update(initialBytes).digest("hex");
 
-      // Adopt basis and stage an edit.
       const pub = await workspace.publish(
         key,
         "settings",
@@ -1694,7 +1655,6 @@ process.exit(1);
       const view = await workspace.view(key, "settings");
       const handle = { key, revision: view!.revision };
 
-      // Wrap workspace with a Layer-style adapter whose `publish` always conflicts to exercise the post-confirm race!
       let publishAttempts = 0;
       const conflictingWorkspace = {
         view: (...args: Parameters<RouteWorkspace["view"]>) => workspace.view(...args),
@@ -1767,7 +1727,6 @@ process.exit(1);
         writer(humanIdentity).pipe(Effect.provideService(RunRegistry, runRegistry)),
       );
 
-      // (1) Unknown key via bindCommandRuntime.execute -> typed 404 Refused (command.unknown), NOT a 500 Defect!
       const runtime = bindCommandRuntime(
         journal,
         fleet,
@@ -1803,7 +1762,6 @@ process.exit(1);
         expect(unknownExit.failure.problem).toBe("command.unknown");
       }
 
-      // (2) gatewayExecutor("pod.member.compose") refuses at bind (never admits an unimplemented local handler).
       const composeCmd = gatewayExecutor(
         "pod.member.compose",
         fleet,
@@ -1823,7 +1781,6 @@ process.exit(1);
         expect(composeExit.failure.message).toMatch(/no declared external effect adapter/);
       }
 
-      // (3) settingsGatewayLocal forwards expectedPath to writeSettingTier and refuses mismatched path (409).
       const local = settingsGatewayLocal(
         async () => undefined,
         ctx as unknown as Context.Context<HomesServices>,
@@ -1896,7 +1853,6 @@ process.exit(1);
         ...overrides,
       }) as unknown as ActionReceipt;
 
-    // 1. In-flight/unknown `instances.open` (no `result`, only `step.input` persisted) folds as `reconciling`!
     const runningOpen = baseReceipt({
       id: acqId,
       key: "instances.open",
@@ -1918,7 +1874,6 @@ process.exit(1);
     expect(reconciling!.files).toEqual(files);
     expect(reconciling!.baseline).toEqual(baseline);
 
-    // 2. Completed `instances.open` folds as `held` with exact process, document, files, and baseline!
     const completedOpen = baseReceipt({
       id: acqId,
       key: "instances.open",
@@ -1956,7 +1911,6 @@ process.exit(1);
     expect(held!.files).toEqual(files);
     expect(held!.baseline).toEqual(baseline);
 
-    // 3. `instances.save` (save-as with `artifactOf` + `step.input.process`) advances keyEpoch and records artifact!
     const savedArtifact = { path: "C:\\out\\copy.rvt", sha256: "b".repeat(64), bytes: 2048 };
     const saveAsReceipt = baseReceipt({
       id: "act-save-as-1",
@@ -1983,7 +1937,6 @@ process.exit(1);
     expect(afterSave!.document?.act).toEqual(saveAsAct);
     expect(afterSave!.artifacts).toEqual([savedArtifact]);
 
-    // 4. `instances.handover` populates handover & advances fence using `step.input.process`, and `instances.cleanup` releases!
     const handoverAct: DocumentActTarget = {
       key: documentKeySchema.parse("doc-tower-v3"),
       fence: { incarnationId: "inc-acq", openId: "open-acq", keyEpoch: 3 },
@@ -2072,7 +2025,6 @@ process.exit(1);
           },
         }),
       );
-      // Fails closed inside `verifyDesktopDocumentFence` (NOT "verification is required" and NOT spawning pe-revit).
       expect(outcome.kind).toBe("refused");
       if (outcome.kind === "refused") {
         expect(outcome.message).not.toMatch(/verification is required/);

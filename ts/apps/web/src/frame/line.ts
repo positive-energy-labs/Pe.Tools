@@ -46,8 +46,6 @@ export function chordOf(
   return key === "." ? "desk" : key === "l" ? "link" : null;
 }
 
-/** The move an event makes, whatever sent it (a press, a key, a mark): the find's own move when
- *  the find opens or closes. The desk's moves are the desk's (`frame/desk`). */
 export function lineMove(state: LineState, event: LineEvent): { move: Move } | null {
   const next = line(state, event);
   return (state.find !== null) !== (next.find !== null) ? { move: "find" } : null;

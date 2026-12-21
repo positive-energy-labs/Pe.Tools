@@ -39,7 +39,6 @@ export function shortenWait(record: Admission, at: string): Admission {
   };
 }
 
-// Both the apply reply and journal carry snapshots of the same request.
 function legStage(name: z.infer<typeof leg>["name"]): number {
   switch (name) {
     case "download":
@@ -59,7 +58,7 @@ function legStage(name: z.infer<typeof leg>["name"]): number {
     case "successor":
     case "restore":
     case "timings":
-      return 6; // Restoration and successor health are observed independently.
+      return 6;
     case "done":
       return 7;
   }
@@ -111,7 +110,6 @@ const verdicts = {
 };
 
 function recordedVerdict(entry: ReceiptLeg) {
-  // Keep each lookup coupled to the schema for that leg.
   switch (entry.name) {
     case "admission":
       return verdicts.admission[entry.status];
@@ -148,7 +146,6 @@ export function settledState(record: Admission) {
   return status === "pending" || status === "handoff" ? null : status;
 }
 
-/** Interpret the complete pinned SDK snapshot once, before projecting it to any surface. */
 export function interpretUpdate(record: Admission): UpdateOutcome {
   const receipt = record.receipt;
   const details = evidence(record);
@@ -209,7 +206,6 @@ function evidence(record: Admission): UpdateEvidence {
     ]),
   ];
   const reopenVerdicts = sources.map((source) => legVerdict(last("reopen", source)));
-  // A missing stop leg does not say whether Revit exited independently.
   const closure = record.revits.map(({ pid, label }) => ({
     session: label,
     verdict:
@@ -382,7 +378,6 @@ export function announceSettlements(
     ...(state?.previous ?? []).map(({ record }) => record),
   ];
   const prior = new Map(records(before).map((record) => [record.requestId, settledState(record)]));
-  // Loading after a restart can replay a fact. Receipt export deduplicates by request ID.
   for (const record of records(after)) {
     const status = settledState(record);
     if (status && status !== prior.get(record.requestId)) fact(settledFact(record, status));

@@ -19,7 +19,6 @@ public sealed class SaveVariant : PeScriptContainer
         var roots = Interventions.Roots(doc, candidate);
         var closure = Interventions.Preview(doc, roots, budget);
         var closureParts = ClosureReceipts.Write(Artifacts, "variant-closure-part", closure, budget, 0);
-        // Checkpoint intent before a permanent effect. External SDK custody owns reopening a fresh seed for each variant.
         Artifacts.WriteJson("variant-plan.json", new { provenance, candidate, closureCount = closure.Count,
             maxClosureElements = ProfilerSettings.MaxClosureElements, closureParts, destination = ProfilerSettings.VariantPath, limits = Profiler.Limits });
         using (var t = new Transaction(doc, "Profiler save variant")) {
@@ -30,10 +29,8 @@ public sealed class SaveVariant : PeScriptContainer
             budget.Check();
             if (t.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Deletion did not commit.");
         }
-        // SaveAs after transaction closes. A save failure leaves only the explicitly acknowledged copy modified.
         using (var options = new SaveAsOptions { OverwriteExistingFile = false }) {
             if (doc.IsWorkshared) {
-                // A detached copy retains its worksets and becomes a new central at the distinct destination.
                 using (var worksharing = new WorksharingSaveAsOptions { SaveAsCentral = true }) {
                     options.SetWorksharingOptions(worksharing);
                     doc.SaveAs(ProfilerSettings.VariantPath, options);

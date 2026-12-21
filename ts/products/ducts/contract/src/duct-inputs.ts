@@ -40,20 +40,13 @@ export const elementSubjectRecord = <T extends z.ZodType>(value: T) =>
     error: (issue) => (issue.code === "invalid_key" ? elementSubjectMessage : undefined),
   });
 
-/** Resolved engine inputs expose the winning Work layer and its revision (ADR 0028). */
 export const DUCT_INPUT_SOURCES = [...VALUE_SOURCES, "none"] as const;
-/**
- * A resolved input is the kernel resolution itself (`ValueResolution`, work-value.ts): the wire schema
- * is the kernel's schema, so neither can admit a shape the other refuses (P-041).
- */
 export type Resolved<T> = ValueResolution<T>;
-/** A value some tier always states (a criterion, a typed table): only the kernel's valid member. */
 const stated = validValueSchema;
 export type Stated<T> = Extract<Resolved<T>, { status: "valid" }>;
 const num = z.number().finite();
 const nonneg = num.nonnegative();
 const sided = <T extends z.ZodType>(value: T) => z.strictObject({ supply: value, return: value });
-/** Declare a criterion once. Work, home settings, edits and the priced sheet share its domain. */
 function scalar<const D extends Extract<Domain, { kind: "number" | "enum" }>>(
   domain: D,
   initial: DomainValue<D>,
@@ -128,11 +121,9 @@ export type DuctsCriteriaValues = z.infer<typeof ductsCriteriaValuesSchema>;
 export const DUCTS_DEFAULT_CRITERIA = column("initial");
 export const ductsCriteriaLayerSchema = z.strictObject(column("layer"));
 export type DuctsCriteriaLayer = z.infer<typeof ductsCriteriaLayerSchema>;
-/** A null edit removes just that criterion or side. */
 export const ductsCriteriaEditsSchema = z.strictObject(column("edit"));
 const resolvedCriteria = z.strictObject(column("resolved"));
 
-/** One Work cell per value, retaining each side's independent source (ADR 0030). */
 type CellName<K extends Key> = Criteria[K] extends { names: infer N extends Record<Side, string> }
   ? N[Side]
   : K;
@@ -168,7 +159,6 @@ type CriteriaSchema =
   | typeof ductsCriteriaLayerSchema
   | typeof ductsCriteriaValuesSchema
   | typeof resolvedCriteria;
-/** Reassemble a typed layer from flat cell names. Omitted sides stay absent. */
 export function collectCriteria<S extends CriteriaSchema>(
   schema: S,
   read: (
@@ -202,13 +192,11 @@ type CriteriaWork = Partial<
 >;
 export const criteriaLayer = (cells: CriteriaWork) =>
   collectCriteria(ductsCriteriaLayerSchema, (cell) => cells[cell]?.edit?.value);
-/** A staged value without a host-stamped author resolves invalid. */
 export function criteriaMeta(cells: CriteriaWork, work = "duct-systems") {
   const meta: Partial<
     Record<DuctsCriteriaCell, { by: Author; ref: string } | { invalid: string; ref: string }>
   > = {};
   for (const cell of cellNames) {
-    // An unreadable stored criterion keeps its marker, so the resolver holds it invalid instead of falling to the firm value (P-040).
     const invalid = cells[cell]?.invalid;
     if (invalid) {
       meta[cell] = { invalid, ref: `work:${work}/${cell}` };
@@ -219,7 +207,6 @@ export function criteriaMeta(cells: CriteriaWork, work = "duct-systems") {
   }
   return meta;
 }
-/** The cell a criterion (and side) is staged in. */
 export const criteriaCellOf = (key: string, side?: string) =>
   cellNames.find((name) => {
     const [criterion, at] = DUCTS_CRITERIA_CELLS[name].layer;
@@ -245,41 +232,23 @@ export const ductsInputsSchema = z.strictObject({
     z.strictObject({
       kind: resolved(z.enum(DUCT_UNIT_KINDS)),
       role: resolved(unitRole),
-      /** The unit's own design flow; null reads as the sum of the terminals it serves (never an input). */
       cfm: resolved(nonneg),
       esp: resolved(nonneg),
     }),
   ),
-  /** An accessory, inline equipment, or a fitting a person priced by hand; null when nothing states a drop. */
   components: z.record(z.string(), z.strictObject({ drop: resolved(nonneg) })),
   rulings: z.strictObject({ joins: z.array(joinRulingSchema), ends: z.array(endRulingSchema) }),
   criteria: resolvedCriteria,
-  /** A loss-rule key's ASHRAE table where a person swapped it (Work `rules`). */
   tables: z.record(z.string(), stated(z.string().min(1))),
-  /**
-   * A fitting family no rule matches, priced as the rule a person assigned (Work `ruleAssignments`).
-   * Read only where no rule's own match prices the fitting; a matched fitting keeps its rule.
-   */
   assignments: z.record(z.string(), stated(z.string().min(1))),
-  /**
-   * A typed drop on one path through a proposed fitting (a heal's tee, tap or transition), keyed
-   * `proposed:<pair>><toward>` (toward: the main element the branch path continues into, or
-   * `straight`). A fallback where no table prices that path; never one number for both paths.
-   */
   fittingDrops: z.record(z.string(), stated(nonneg)),
 });
 export type DuctsInputs = z.infer<typeof ductsInputsSchema>;
-/** Plain decision inputs, without source or revision metadata. */
 export const criteriaValues = (criteria: DuctsInputs["criteria"]) =>
   collectCriteria(ductsCriteriaValuesSchema, (_, { layer: [key, side] }) => {
     const at = criteria[key];
     return ("supply" in at ? at[side!] : at).value;
   });
-/**
- * A home tier's ducts file: `Settings/ducts.json` in the firm home or in a project home (ADR 0037
- * rule 8). It states any subset of the criteria; a criterion it leaves out falls to the next tier,
- * then to the engine default. `written` is the write door's stamp: who last wrote the file, and when.
- */
 export const ductsFirmSchema = z.strictObject({
   version: z.string().min(1).optional(),
   criteria: ductsCriteriaLayerSchema.optional(),
@@ -299,29 +268,21 @@ export const ductsFirmSchema = z.strictObject({
   written: settingWrittenSchema.optional(),
 });
 export type DuctsFirmFile = z.infer<typeof ductsFirmSchema>;
-/**
- * The base layer the engine resolves under Work: every criterion, with the
- * tier that served each cell. A cell absent from `served` came from the firm file.
- */
 export const ductsBaseSchema = z.strictObject({
   version: z.string().min(1),
   criteria: ductsCriteriaValuesSchema,
   served: z.record(z.string(), z.enum(["project", "firm", "default"])).optional(),
 });
 export type DuctsFirm = z.infer<typeof ductsBaseSchema>;
-/** /duct-systems' edit door admits that route's own Work cells. */
 export const ductsCalcEditsSchema = z.strictObject({
-  /** Keyed by JSON.stringify([family, type]); one ruling fixes every instance of the type. */
   kinds: z
     .record(z.string(), z.strictObject({ kind: z.enum(DUCT_UNIT_KINDS) }).nullable())
     .optional(),
   criteria: ductsCriteriaEditsSchema.optional(),
   tables: z.record(z.string(), z.strictObject({ table: z.string().min(1) }).nullable()).optional(),
-  /** Keyed by fitting family; one rule prices every fitting of the family no rule matches (Work `ruleAssignments`). */
   assignments: z
     .record(z.string().min(1), z.strictObject({ rule: z.string().min(1) }).nullable())
     .optional(),
-  /** Keyed like `inputs.fittingDrops`; written to Work `assumptions` as `component-drop:<key>`. */
   fittingDrops: z
     .record(z.string().regex(/^proposed:/), z.strictObject({ inWg: nonneg }).nullable())
     .optional(),
@@ -338,7 +299,6 @@ export const ductsCalcEditsSchema = z.strictObject({
     .optional(),
 });
 export type DuctsCalcEdits = z.infer<typeof ductsCalcEditsSchema>;
-/** A closure or reading the engine took on its own: shown, never parsed. */
 export const calcNoteSchema = z.strictObject({
   kind: z.enum([
     "direction",

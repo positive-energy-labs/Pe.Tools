@@ -1,5 +1,4 @@
 import { runsOf, runTo } from "@pe/ducts-domain/calc-runs";
-/** Picture findings share domain identity and numbering with the inbox. */
 import { useMemo } from "react";
 
 import { healFindings } from "@pe/ducts-domain/heal";
@@ -14,7 +13,6 @@ import type { LossesWork } from "../../work.ts";
 import { fmtFt } from "./bar.tsx";
 import { Prose } from "./words.tsx";
 
-/** Cumulative effective length from the fan to each element, in equivalent feet, along priced paths. */
 function cumulativeOf(priced: Priced | null): Map<number, number> {
   const out = new Map<number, number>();
   if (!priced) return out;
@@ -28,7 +26,6 @@ function cumulativeOf(priced: Priced | null): Map<number, number> {
   return out;
 }
 
-/** The rulings and labels over `scene`, numbered in reading order. */
 export function useMarks({
   snapshot,
   priced,
@@ -87,7 +84,6 @@ export function useMarks({
     );
   }, [priced, heal, snapshot, work.doc, drawn, issueScope, annotated]);
 
-  // A subject's legs carry their totals; a group scene has none, so each terminal carries its path's.
   const labels = useMemo<Label[]>(
     () =>
       sub

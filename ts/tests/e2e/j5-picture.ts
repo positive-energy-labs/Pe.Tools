@@ -1,8 +1,3 @@
-// J5 · One picture: open a dated picture, orbit, cut, pick a crossing, hide the obstruction (view
-// state only), pin it, restart host and browser, reopen the pin identically, then lose the scene
-// bytes and see the gap named. Real host (checkout or `--built` p3), real headless Chromium, trusted
-// CDP input; the observation is seeded through the host's own Space ingest (`apps/host/scripts/j5-seed.ts`).
-//   J5_SCENE=<chadds-rv7.psc1> J5_OUT=<dir> node --import jiti/register tests/e2e/j5-picture.ts [--built]
 import assert from "node:assert/strict";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -44,7 +39,6 @@ const env: NodeJS.ProcessEnv = {
   PE_TOOLS_SHARED_ROOT: join(root, "firm"),
   LOCALAPPDATA: join(root, "local"),
   APPDATA: join(root, "appdata"),
-  // The seed and the host are one `--no-revit` checkout host: same service name, same pe.db.
   PE_DEV_NO_REVIT: "1",
 };
 for (const key of [
@@ -58,7 +52,6 @@ for (const key of [
 for (const dir of ["state", "home", "firm"]) mkdirSync(join(root, dir), { recursive: true });
 const hostDir = new URL("../../apps/host/", import.meta.url);
 
-/* ── Seed: one retained observation, through the host's ingest ─────────────────────────────── */
 const seed = JSON.parse(
   execFileSync(process.execPath, ["--import", "jiti/register", "scripts/j5-seed.ts", SCENE], {
     cwd: fileURLToPath(hostDir),
@@ -72,7 +65,6 @@ log(`seed observation ${seed.observationId} scene ${seed.scene}`);
 const startHost = () => startOwnedHost(hostDir, env, built);
 const openPage = (origin: string, profile: string) => openOwnedPage(origin, join(root, profile));
 const shot = (page: BrowserPage, name: string) => shotTo(page, OUT, name);
-/** The scene's own element boxes (PSC1 metadata), host feet: where a person would aim. */
 const sceneBytes = readFileSync(SCENE);
 const sceneMeta = JSON.parse(
   sceneBytes.subarray(8, 8 + sceneBytes.readUInt32LE(4)).toString("utf8"),
@@ -93,7 +85,6 @@ let browser: BrowserSession | undefined;
 let current: { page: BrowserPage; errors: string[] } | undefined;
 const verdict: Record<string, unknown> = { built, seed };
 try {
-  /* ── 1. Open, orbit, cut, pick, hide, pin ───────────────────────────────────────────────── */
   let started = await startHost();
   host = started.host;
   let opened = await openPage(started.origin, "browser-1");
@@ -131,7 +122,6 @@ try {
   assert.match(String(s.scene ?? ""), /^[0-9a-f]{64}$/);
   assert.equal(s.instances, 1, "the frame mounts the crossing once");
   log(`opened in ${verdict.openMs} ms; omissions ${JSON.stringify(s.omissions)}`);
-  // Missing sources are visible omissions from the start.
   assert.equal((s.omissions as unknown[]).length, 3, "three unloaded links are named omissions");
   await shot(page, "j5-1-open.png");
 
@@ -149,7 +139,6 @@ try {
   );
   log(`orbited: ${JSON.stringify(s.camera)}`);
 
-  // Pick RV-7 (the subject) where the picture draws it.
   const rv7 = sceneMeta.elements.find(
     (e) => !e.handle.linkInstanceUniqueId && `UniqueId:${e.handle.uniqueId}` === RV7,
   )!;
@@ -157,13 +146,11 @@ try {
   s = await pickSubject();
   log(`picked subject ${s.subject}`);
 
-  // Cut a box around the subject: what the person sees is now the subject's neighbourhood.
   await press(page, { role: "radio", name: "box", within: `${SEEN} [aria-label="Section"]` });
   s = await until("a section", async () => ((await read(page)).section ? read(page) : false));
   assert.equal((s.section as { kind: string }).kind, "box");
   await shot(page, "j5-2-cut.png");
 
-  // The second pick: the nearest host neighbour inside the cut.
   const cut = (s.section as { kind: "box"; bounds: Box }).bounds;
   const inside = (b: Box) =>
     b.maxX >= cut.minX &&
@@ -180,7 +167,6 @@ try {
         Math.hypot(...middle(b.bounds).map((v, i) => v - middle(rv7.bounds)[i]!)),
     )
     .map((e) => e.bounds);
-  // It must land outside the subject and meet an element on the way, so hiding has something to hide.
   const outside = (p: number[]) =>
     p[0]! < rv7.bounds.minX - 0.01 ||
     p[0]! > rv7.bounds.maxX + 0.01 ||
@@ -217,7 +203,6 @@ try {
   log(`crossing ${JSON.stringify(s.path)} measured ${JSON.stringify(measured)}`);
   await shot(page, "j5-3-picked.png");
 
-  // Hide the obstruction: view state only; the measurement cannot move.
   await press(page, { role: "button", name: "Hide obstruction", within: SEEN });
   const hidden = await until(
     "the obstruction hidden",
@@ -242,7 +227,6 @@ try {
   const pinId = new URL(pinned.url).searchParams.get("pin")!;
   assert.match(pinId, /^[0-9a-f-]{36}$/);
   assert.deepEqual(pinned.gaps, [], "every retained input present");
-  // The pinned view replaced the open one: the old WebGL context is released and detached.
   const gl = pinned.gl.slice(0, glBefore);
   assert.ok(
     gl.length > 0 && gl.every((g) => g.lost && !g.attached),
@@ -268,7 +252,6 @@ try {
   await shot(page, "j5-5-pinned.png");
   log(`pinned ${pinId}`);
 
-  /* ── 2. Restart host and browser; reopen the pin ────────────────────────────────────────── */
   await browser.close();
   browser = undefined;
   await stopOwned(host);
@@ -292,7 +275,6 @@ try {
   verdict.reopenedIdentical = true;
   await shot(page, "j5-6-reopened.png");
 
-  /* ── 3. Lose the scene bytes: the gap is named, nothing reads as clear ──────────────────── */
   await browser.close();
   browser = undefined;
   await stopOwned(host);

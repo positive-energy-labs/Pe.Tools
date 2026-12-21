@@ -8,8 +8,6 @@ export async function searchWrapper(
   max: number,
   types: ReadonlyArray<(typeof SearchResultTypes)[number]> = SearchResultTypes,
 ): Promise<SearchResult[]> {
-  // Local-first: the doc XML shipped with the user's Revit install, BM25-indexed.
-  // Web search is the fallback for machines without a matching install.
   const local = searchLocalDocs(query, year, max, types);
   if (local) return local;
 
@@ -53,9 +51,6 @@ function sortByType(results: SearchResult[]): SearchResult[] {
   });
 }
 
-/**
- * Searches Revit API documentation using the rvtdocs.com search endpoint
- */
 async function searchRvtDocsCom(
   query: string,
   year: number,
@@ -88,10 +83,6 @@ async function searchRvtDocsCom(
   }
 }
 
-/**
- * Searches Revit API documentation using the www.revitapidocs.com search endpoint
- * This is necessary to keep because it makes "Properties" and "Methods" pages available
- */
 async function searchRevitApiDocsCom(
   query: string,
   year: number,
@@ -99,7 +90,6 @@ async function searchRevitApiDocsCom(
   types: ReadonlyArray<(typeof SearchResultTypes)[number]> = SearchResultTypes,
 ): Promise<SearchResult[]> {
   try {
-    // Construct the search URL with current timestamp
     const timestamp = Date.now();
     const searchUrl = `https://ac.cnstrc.com/autocomplete/${encodeURIComponent(
       query,
@@ -107,7 +97,6 @@ async function searchRevitApiDocsCom(
       query,
     )}&autocomplete_key=key_yyAC1mb0cTgZTwSo&c=ciojs-2.1233.4&num_results=${maxResults}&i=d705c917-8e5a-491f-8bc4-9b43e78de48c&s=10&_dt=${timestamp}`;
 
-    // Make the search request
     const response = await fetch(searchUrl);
     if (!response.ok) {
       throw new Error(`Search request failed: ${response.status} ${response.statusText}`);

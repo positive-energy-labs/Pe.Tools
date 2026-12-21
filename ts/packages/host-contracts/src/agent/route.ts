@@ -19,7 +19,6 @@ const field = <S extends z.ZodType, const R extends FieldRole>(
 declare const localFieldScope: unique symbol;
 type LocalFieldScope = { readonly [localFieldScope]: true };
 
-/** A query or subject whose value can be carried independently of the model. */
 export function localField<S extends z.ZodType, const R extends "query" | "subject">(
   schema: S,
   initial: z.input<S>,
@@ -49,7 +48,6 @@ export type ScopedPageField = ReturnType<typeof field> &
 type Member<T> = T extends readonly (infer Item)[] ? Item : NonNullable<T>;
 const wholeRoster = () => ({});
 
-/** A model query comes with the document reading that establishes its members. */
 export function targetField<S extends z.ZodType, I extends { target: DocumentKey }, D>(
   schema: S,
   initial: z.input<S>,
@@ -69,17 +67,11 @@ export function targetField<S extends z.ZodType, I extends { target: DocumentKey
   };
 }
 
-/** A model subject uses the route's existing subject roster. */
 export const targetSubject = (schema: ReturnType<typeof subjectSchema>) => ({
   ...field(schema, { kind: "ids", ids: [] }, "subject"),
   target: "subject" as const,
 });
 
-/**
- * The kernel's picture pose as Page fields (ADR 0035 rule 1). Each default is the contract schema's own
- * (`picturePoseSchemas`): nothing here states one. `route()` puts `picturePose` on the Page of every route
- * that declares `picture`; a route spreads it into `fields` only to read the pose in its own typed context.
- */
 const poseFields = (s: typeof picturePoseSchemas) => ({
   contextRadiusFt: field(s.contextRadiusFt, s.contextRadiusFt.parse(undefined), "pose"),
   sceneView: field(s.sceneView, s.sceneView.parse(undefined), "pose"),
@@ -91,7 +83,6 @@ const poseFields = (s: typeof picturePoseSchemas) => ({
 });
 export const picturePose = poseFields(picturePoseSchemas);
 
-/** Mechanical Page policy; names and their product meaning remain at the call site. */
 export const listFields = <const P extends string>(prefix: P) =>
   ({
     [`${prefix}Search`]: searchField(),

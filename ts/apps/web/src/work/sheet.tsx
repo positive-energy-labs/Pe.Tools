@@ -21,20 +21,12 @@ import { Button, Empty } from "@pe/ui/write";
 import { workCellAt, type WorkDoor } from "./cell-handle";
 import type { WorkOutcome } from "./use-work";
 
-/**
- * Plain `<Sheet>` over `useWork()` (ADR 0067, Contract 3) on `@pe/ui/grid` (ADR 0070 decision 2).
- * Its cells are strictly the ones the Host computed and Pea reads too (Seam 4). This file adds
- * only what the slot's callbacks say beside a cell (label, unit, choices, the layer's ref and
- * refusal) and stages through the Work cell handle. A setting cell reads here and is changed at
- * its home.
- */
 export interface SheetProps {
   readonly slot: SheetSlot;
   readonly work: WorkDoor | null;
   readonly read?: unknown;
   readonly search?: Record<string, unknown>;
   readonly readOnly?: string | null;
-  /** Where a setting cell is changed, when this sheet already sits in Settings. */
   readonly settingLock?: string;
   readonly onWorkOutcome?: (outcome: WorkOutcome) => void;
 }
@@ -46,9 +38,7 @@ interface Row {
   readonly label: string;
   readonly unit?: string;
   readonly ref?: string;
-  /** The read cannot stage this row now, and why. */
   readonly refusal?: string;
-  /** A one-field object draws as that field. */
   readonly field?: string;
   readonly numeric: boolean;
   readonly choices: readonly Choice[];
@@ -84,10 +74,8 @@ function drawRow(slot: SheetSlot, cell: StateCellData, read: unknown): Row {
   };
 }
 
-/** A cell value as the text the grid edits: the field's value for a one-field object. */
 const cellText = (row: Row, value: unknown) =>
   textOf(row.field && typeof value === "object" && value ? Reflect.get(value, row.field) : value);
-/** Typed or picked text as the cell's value. Blank, or the choice that holds null, clears the stage. */
 const cellValue = (row: Row, text: string): unknown => {
   const choice = row.choices.find((c) => c.key === text);
   const value = choice
@@ -99,12 +87,10 @@ const cellValue = (row: Row, text: string): unknown => {
         : text;
   return value == null ? null : row.field ? { [row.field]: value } : value;
 };
-/** A dotted binding names its existing nested Work cell, without a second writable copy. */
 const bindingPath = ({ binding, row }: StateCellData): [string, ...string[]] => {
   const [first = binding, ...rest] = binding.split(".");
   return [first, ...rest, ...(row === undefined ? [] : [row])];
 };
-/** Provenance in words: who or what served the value, what the model holds beneath a stage, and a read that is not fresh. */
 const sourceWords = ({ cell, ref }: Row, model: string) =>
   [
     cell.source === "none" ? "no value" : ref ? `${cell.source} ${ref}` : cell.source,
@@ -126,7 +112,6 @@ const COLUMNS: readonly GridColumn<Row>[] = [
   { key: "source", label: "source", width: 144, editable: false },
 ];
 
-/** Choice cells pick from list's collection inside the grid's own popover. */
 function Choices(p: { label: string; choices: readonly Choice[]; choose: (text: string) => void }) {
   const of = useCollection({
     nodes: p.choices.map((item) => ({ key: item.key, item })),
@@ -154,7 +139,6 @@ export function Sheet({
   const [typedOnly, setTypedOnly] = useState(false);
   const [refusal, setRefusal] = useState<GridRefusal | null>(null);
 
-  // The Host's cells are the sole answer; a served cell this slot does not declare has nothing to draw.
   const served = useMemo(() => servedCells(read) ?? [], [read]);
   const all = served
     .filter((cell) => cell.binding in slot.bindings)
@@ -172,7 +156,6 @@ export function Sheet({
       onOutcome: onWorkOutcome,
       draft: slot.draft === true,
     });
-  /** Why the row cannot be typed into: the read's refusal, the setting's own home, then the Work's. */
   const lockOf = (row: Row) =>
     row.refusal ??
     (row.cell.home.at === "setting"
@@ -198,8 +181,6 @@ export function Sheet({
       stagedBy: by,
       editable: !lock,
       hint: lock ?? (by && `Staged by ${by === "pea" ? "Pea" : "you"}`),
-      // The one alarm: the model moved beneath what Pe last wrote. A stage that merely differs
-      // from the model, or a read with no receipt, is told in the source words and never alarms.
       drift:
         cell.drift.modelDrift === true
           ? { value: model || "blank", ...(cell.home.at === "store" ? { holder: "Store" } : {}) }
@@ -210,7 +191,6 @@ export function Sheet({
     };
   };
 
-  /** A whole edit (one cell, a paste, a fill) is one Work apply, one undo step and one refusal. */
   const commit = async (edits: readonly GridCellEdit[]) => {
     const refused: Omit<GridRefusal, "id">[] = [];
     const no = (edit: GridCellEdit, reason: string) =>
@@ -220,7 +200,6 @@ export function Sheet({
       const door = row && handle(row);
       if (!door) return [];
       const value = cellValue(row, edit.value);
-      // The domain decodes before anything is sent; null clears the stage.
       const parsed =
         value === null ? null : schemaOf(slot.bindings[row.cell.binding]!.domain).safeParse(value);
       if (door.refusal) no(edit, door.refusal);
@@ -289,7 +268,6 @@ export function Sheet({
         <Grid
           ariaLabel="Sheet cells"
           className="max-w-full"
-          // The head, the rows and the frame: the sheet is as tall as its cells until the pane scrolls it.
           height={`min(${30 + shown.length * 24}px, 70dvh)`}
           columns={COLUMNS}
           rows={shown}

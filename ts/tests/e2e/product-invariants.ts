@@ -33,7 +33,6 @@ export async function verifyProductRoutes(
               const region = document.querySelector(pane);
               if (!region) return false;
               if (!needsProject) return Boolean(region.getBoundingClientRect().width);
-              // Linux has no Revit document. The route must mount its pane behind the visible gate.
               return Boolean(
                 region.closest("[inert]") &&
                 document.body.innerText.includes("Open a Revit document to use this tool."),
@@ -177,11 +176,6 @@ async function openSettingsSection(page: BrowserPage, label: string): Promise<vo
   }, label);
 }
 
-/**
- * D-009 & D-008: Live Chromium `EventSource` `/feed?peRuntimeService=...` receives HTTP 200 (zero
- * 403s), and `POST /pe/reads/value` `{ read: "host.resource", args: { kind: "inventory" } }`
- * returns HTTP 200, decodes through `bridgeSessionsListSchema`, and yields zero decode failures.
- */
 export async function verifyFeedAndHostInventory(options: {
   readonly page: BrowserPage;
   readonly runtimeService: string;
@@ -242,10 +236,6 @@ export async function verifyFeedAndHostInventory(options: {
   );
 }
 
-/**
- * Invariant 1: `POST /actions/cancel` reaches the host, directly or through the dev proxy.
- * It fails closed with `401 context.missing` anonymously and reaches `actionCancel` with context.
- */
 export async function verifyActionCancel(
   origin: string,
   page: BrowserPage,
@@ -287,7 +277,6 @@ export async function verifyActionCancel(
   console.log("  [ok] 1. POST /actions/cancel: anon 401 context.missing, auth 404 action.unknown");
 }
 
-/** Invariant 2: Bare `/find` outside WebView2 fires 0 `/pe/*`, `/feed*`, or `/actions*` requests. */
 export async function verifyBareFindSilent(browser: BrowserSession, origin: string): Promise<void> {
   await withPage(browser, async (findPage, exceptions) => {
     const urls: string[] = [];
@@ -331,10 +320,6 @@ export async function verifyBareFindSilent(browser: BrowserSession, origin: stri
   });
 }
 
-/**
- * Invariant 3: `themeBoot` inline `<head>` parity with `setTheme`/`useTheme`, plus WebView2
- * auto-yield without `?shell` and opt-in honoring with `?shell`.
- */
 export async function verifyThemeBootAndWebViewYield(
   browser: BrowserSession,
   origin: string,
@@ -368,7 +353,6 @@ export async function verifyThemeBootAndWebViewYield(
           assert.deepEqual(exceptions, [], "browser threw during theme check");
           const s = await themePage.evaluate(() => {
             const place = new URLSearchParams(location.search).get("place");
-            // A reload can already have a Place in the URL while the Desk is still loading it.
             const bound =
               place &&
               document.querySelector(
@@ -528,10 +512,6 @@ async function editAndStageFirmDucts(
   );
 }
 
-/**
- * Invariant 4: `/settings` firm tier first-save (`0.09`), overwrite (`0.1`), and real conflict
- * save (`409`) that surfaces the conflict cleanly while preserving the external disk edit (`0.15`).
- */
 export async function verifySettingsFirmAndConflictSave(options: {
   readonly page: BrowserPage;
   readonly browserInput: ReturnType<typeof gestures>;
@@ -600,7 +580,6 @@ export async function verifySettingsFirmAndConflictSave(options: {
     assert.equal(disk.designFriction, friction);
   }
 
-  // Real conflict save (409): externally edit disk to 0.15 while editor holds basis 0.1.
   await writeFile(ductsPath, `${JSON.stringify({ designFriction: 0.15 }, null, 2)}\n`, "utf8");
   await editAndStageFirmDucts(page, browserInput, exceptions, { designFriction: 0.12 });
   const actionsBefore = actionResponses.length;
@@ -650,7 +629,6 @@ export async function verifySettingsFirmAndConflictSave(options: {
   );
 }
 
-/** Invariant 5: Two-tab Place cross-window persistence (`pe.db`) & close without resurrection. */
 export async function verifyTwoTabPlacePersistenceAndClose(options: {
   readonly browser: BrowserSession;
   readonly origin: string;
@@ -719,7 +697,6 @@ export async function verifyTwoTabPlacePersistenceAndClose(options: {
       20_000,
     );
 
-    // Open a neighbour Place (/ops) so both tabs move onto it when settingsPlaceId closes.
     const openedOps = await fetchJsonInPage(tab1, "/pe/places", runtimeService, {
       method: "PUT",
       body: {
@@ -793,13 +770,6 @@ export async function verifyTwoTabPlacePersistenceAndClose(options: {
   });
 }
 
-/**
- * Invariant 6: Live History `?at=` read-only view (recorded Work never leaks live Work, `Recorded ...`
- * banner + `409 history.read-only` write fence), non-redundant H1/H2/H3 guards (cross-document 409,
- * cross-route 409, anonymous/non-local 403 `history.local-only`), in-page SPA retained-Place
- * isolation (N1), `"Compare to now"` (the `/compare` route, recorded point vs live), `"Restore"`,
- * and `"Live"` return.
- */
 export async function verifyLiveHistoryCompareAndRestore(options: {
   readonly browser: BrowserSession;
   readonly origin: string;
@@ -846,7 +816,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     return body.revision!;
   };
 
-  // Seed two distinct documents: Doc A (rev 1) and Doc B (rev 1 -> checkpoint pointB -> rev 2).
   const revA1 = await applyEdit(docA, (await readWork(docA)).revision, "docA-v1", "Seed Doc A");
   const revB1 = await applyEdit(
     docB,
@@ -921,9 +890,7 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
                     : null,
               });
             }
-          } catch {
-            // Ignore invalid URLs.
-          }
+          } catch {}
         }
       }
     });
@@ -956,8 +923,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
       );
     };
 
-    // Witness A (I-005 cross-document + cross-route + non-local H1/H2/H3 refusals):
-    // Open Doc B's checkpoint against Doc A's target and verify Restore is withheld in UI.
     const mismatchUrl =
       `${origin}/takeoffs?at=${encodeURIComponent(pointB)}` +
       `&target=${encodeURIComponent(docA)}&atInstance=${encodeURIComponent(instance)}`;
@@ -991,7 +956,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
       15_000,
     );
 
-    // H1 witness (cross-document mismatch): forged Restore write against Doc A carrying pointB -> 409.
     const forgedCrossDoc = await fetchJsonInPage(historyPage, applyUrlOf(docA), runtimeService, {
       method: "POST",
       body: {
@@ -1013,7 +977,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     );
     assert.match(forgedCrossDoc.text, /selection\.document-mismatch/);
 
-    // H2 witness (same document, wrong route): forged Restore write against `fans` (no Work in pointB) -> 409.
     const forgedWrongRoute = await fetchJsonInPage(
       historyPage,
       applyUrlOf(docB, "fans"),
@@ -1038,8 +1001,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     );
     assert.match(forgedWrongRoute.text, /history\.unavailable/);
 
-    // H3 witness (localHistory enforcement): anonymous loopback GET on matching pointB/docB/takeoffs
-    // passes door-permission `read` and MUST fail closed at `localHistory` with 403 history.local-only.
     const anonHistoryCases: ReadonlyArray<Readonly<Record<string, string>>> = [
       { "x-pe-history-point": pointB },
       { "x-pe-history-point": pointB, "x-pe-history-restore": pointB },
@@ -1060,7 +1021,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
       assert.match(anonHistoryText, /history\.local-only/);
     }
 
-    // Every ordinary write carrying x-pe-history-point must fail closed with 409 history.read-only.
     for (const [targetUrl, body] of [
       ["/pe/history", { kind: "captured", document: docB }],
       [
@@ -1085,13 +1045,9 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
       assert.match(fenced.text, /history\.read-only/);
     }
 
-    // Independent readback: neither Doc A nor Doc B changed after mismatch & fenced probes.
     assert.deepEqual(await readWork(docA), { revision: revA1, value: "docA-v1" });
     assert.deepEqual(await readWork(docB), { revision: revB2, value: "docB-live-v2" });
 
-    // Witness B (N1 SPA retained-Place isolation + Recorded-vs-Live Work + Compare-now + Restore):
-    // 1. Open the persisted `/takeoffs` Place bound to Doc A so `usePlace("takeoffs")` populates
-    //    `held.current = { id: docAPlaceId, route: "takeoffs", document: docA }`.
     seenWorkGetUrls.length = 0;
     const docAPlaceUrl = `${origin}/takeoffs?place=${encodeURIComponent(docAPlaceId)}`;
     await navigateFullAndWaitHistoryBtn(docAPlaceUrl, "live /takeoffs Place bound to Doc A");
@@ -1111,9 +1067,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
       20_000,
     );
 
-    // 2. Stamp window marker and perform an IN-PAGE SPA navigation (ZERO page reload!) to
-    //    `/takeoffs?at=<pointB>&target=<docB>&atInstance=takeoffs-main`. Under mutant N1
-    //    (`const row = held.current`), retained `held.current` would force `document = docA`!
     seenWorkGetUrls.length = 0;
     const matchPath =
       `/takeoffs?at=${encodeURIComponent(pointB)}` +
@@ -1127,7 +1080,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     }, matchPath);
     assert.equal(spaStamped, matchPath);
 
-    // Wait for SPA transition to fetch Doc B's checkpoint Work with `x-pe-history-point: pointB`.
     await wait(
       async () => {
         assert.deepEqual(historyExceptions, [], "browser threw during SPA ?at= navigation");
@@ -1143,14 +1095,11 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
       "SPA navigation to ?at=pointB&target=docB fetched checkpoint Work for Doc B",
       20_000,
     );
-    // Prove ZERO page reload occurred during the Doc A -> ?at=pointB&target=docB transition!
     const stillSameDoc = await historyPage.evaluate(
       () => (window as unknown as Record<string, unknown>).__peSameDocument === "n1-spa-no-reload",
     );
     assert.equal(stillSameDoc, true, "Expected in-page SPA navigation without full reload");
 
-    // 3. Recorded-vs-Live Work proof: while live Doc B is rev 2 ("docB-live-v2"), `work.get` under
-    //    `x-pe-history-point: pointB` MUST return checkpoint rev 1 ("docB-checkpoint-v1"), NEVER live!
     const recordedWorkRes = await fetchJsonInPage(historyPage, readUrlOf(docB), runtimeService, {
       extraHeaders: { "x-pe-history-point": pointB },
     });
@@ -1165,7 +1114,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
       "docB-checkpoint-v1",
       "Recorded ?at= work.get must NEVER leak live Work",
     );
-    // Confirm explicit Restore opt-in (`x-pe-history-restore: pointB`) returns live revision for CAS.
     const liveOptInRes = await fetchJsonInPage(historyPage, readUrlOf(docB), runtimeService, {
       extraHeaders: {
         "x-pe-history-point": pointB,
@@ -1176,7 +1124,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     const liveOptInView = JSON.parse(liveOptInRes.text) as { revision: number };
     assert.equal(liveOptInView.revision, revB2);
 
-    // 4. Open History popover: kills N1 if retained `held.current` (Doc A) overrode `document`!
     await click("History");
     const recordedBanner = await wait(
       async () => {
@@ -1203,8 +1150,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     );
     assert.match(recordedBanner, /^Recorded /);
 
-    // 5. Compare to now opens the dedicated Compare route for Doc B: the recorded point on the left,
-    //    live on the right, both resolved by ONE host `decision.compare` and drawn side by side.
     const atPointHref = await historyPage.evaluate(() => location.pathname + location.search);
     await click("Compare to now");
     const compared = await wait(
@@ -1263,8 +1208,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
       "Doc A's Work must never appear in Doc B's comparison",
     );
 
-    // The person's own browser Back returns to the recorded point; its History popover holds
-    // Restore and Return to live.
     const visited = await historyPage.send("Page.getNavigationHistory");
     const previous = visited.entries[visited.currentIndex - 1];
     assert.ok(previous, "Compare must have been reached by a navigation from the History point");
@@ -1313,7 +1256,6 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     );
     assert.equal(restored.value, "docB-checkpoint-v1");
     assert.ok(restored.revision > revB2);
-    // Independent readback: Doc A must remain completely untouched after Doc B's Restore!
     assert.deepEqual(
       await readWork(docA),
       { revision: revA1, value: "docA-v1" },

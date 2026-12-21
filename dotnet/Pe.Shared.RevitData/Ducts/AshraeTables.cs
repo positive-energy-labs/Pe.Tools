@@ -1,35 +1,33 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using AshraeSlice = System.Collections.Generic.IReadOnlyList<System.Collections.Generic.IReadOnlyList<double>?>;
 
 namespace Pe.Shared.RevitData.Ducts;
 
-// The `ducts.tables` contract: ASHRAE Duct Fitting Database grids read verbatim from the .tbl text files Revit
-// ships. The web looks C up from these; Revit's own ASHRAE route computes zero on this machine (pressure-drop ledger).
 
-/// <summary>The table ids to read, as ASHRAE names them ("CD3-2", "SD5-9"); case does not matter.</summary>
+[Description("The table ids to read, as ASHRAE names them (\"CD3-2\", \"SD5-9\"); case does not matter.")]
 public sealed record DuctTablesRequest(IReadOnlyList<string> Ids);
 
-/// <summary>
-///     Tables keyed by upper-case id, then by result key (Co, Cb, Cs; a block printed twice gets "#2").
-///     A table Revit ships as "No table" has no results. Missing names ids with no file in Folder. Unsupported maps
-///     an id to why it was not parsed: a row whose value count does not match its axes (a triangular two-axis table,
-///     a value Revit's file prints past its row); a wrong grid is worse than none.
-/// </summary>
+[Description(
+    "Tables keyed by upper-case id, then by result key (Co, Cb, Cs; a block printed twice gets \"#2\").\n" +
+    "A table Revit ships as \"No table\" has no results. Missing names ids with no file in Folder. Unsupported maps\n" +
+    "an id to why it was not parsed: a row whose value count does not match its axes (a triangular two-axis table,\n" +
+    "a value Revit's file prints past its row); a wrong grid is worse than none.\n            ")]
 public sealed record DuctTablesData(
     string Folder,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, AshraeGrid>> Tables,
     IReadOnlyList<string> Missing,
     IReadOnlyDictionary<string, string> Unsupported);
 
-/// <summary>
-///     One coefficient grid; the wire shape the web's loss-grid.ts reads. With Z present (a three-axis table such as
-///     ER5-1's As/Ac by Ab/Ac by Qb/Qc), Grid is (number[] | null)[][]: one slice per Z, in it one row per Y, one column
-///     per X. Y is every inner value any slice prints, and a row is null where its slice prints none (ER5-1 has no
-///     Ab/Ac 0.25 row at As/Ac 0.5; ED5-4 states Ab2/Ac only up to Ab1/Ac). Z is the table's first (outer) column, Y
-///     its second. With Y present and Z absent, Grid is number[][]: one row per Y, one column per X. With Y absent, Grid
-///     is number[] over X; a constant ("Co= 0.12") is one value with X empty. Grid is typed object because the wire is
-///     a union; Slices, Rows and Values build it.
-/// </summary>
+[Description(
+    "One coefficient grid; the wire shape the web's loss-grid.ts reads. With Z present (a three-axis table such as\n" +
+    "ER5-1's As/Ac by Ab/Ac by Qb/Qc), Grid is (number[] | null)[][]: one slice per Z, in it one row per Y, one column\n" +
+    "per X. Y is every inner value any slice prints, and a row is null where its slice prints none (ER5-1 has no\n" +
+    "Ab/Ac 0.25 row at As/Ac 0.5; ED5-4 states Ab2/Ac only up to Ab1/Ac). Z is the table's first (outer) column, Y\n" +
+    "its second. With Y present and Z absent, Grid is number[][]: one row per Y, one column per X. With Y absent, Grid\n" +
+    "is number[] over X; a constant (\"Co= 0.12\") is one value with X empty. Grid is typed object because the wire is\n" +
+    "a union; Slices, Rows and Values build it.\n            ")]
 public sealed record AshraeGrid(
     string Title,
     string XLabel,
@@ -40,19 +38,17 @@ public sealed record AshraeGrid(
     string? ZLabel = null,
     IReadOnlyList<double>? Z = null) {
     public static AshraeGrid Slices(string title, string xLabel, IReadOnlyList<double> x, string yLabel, IReadOnlyList<double> y,
-        string zLabel, IReadOnlyList<double> z, IReadOnlyList<IReadOnlyList<IReadOnlyList<double>?>> slices) =>
-        new(title, xLabel, x, yLabel, y, slices, zLabel, z);
+        string zLabel, IReadOnlyList<double> z, IReadOnlyList<AshraeSlice> slicesByZ) =>
+        new(title, xLabel, x, yLabel, y, slicesByZ, zLabel, z);
 
     public static AshraeGrid Rows(string title, string xLabel, IReadOnlyList<double> x, string? yLabel, IReadOnlyList<double> y,
-        IReadOnlyList<IReadOnlyList<double>> rows) => new(title, xLabel, x, yLabel, y, rows);
+        IReadOnlyList<IReadOnlyList<double>> rowsByY) => new(title, xLabel, x, yLabel, y, rowsByY);
 
     public static AshraeGrid Values(string title, string xLabel, IReadOnlyList<double> x, IReadOnlyList<double> values) =>
         new(title, xLabel, x, null, null, values);
 }
 
-/// <summary>Reads and parses Revit's shipped ASHRAE .tbl files. Revit-free.</summary>
 public static class AshraeTables {
-    /// <summary>Where Revit 2025 and 2026 install the tables (x86 Common Files, shared across years).</summary>
     public static string DefaultFolder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86),
         "Autodesk Shared", "Revit Shared", "Ashrae");
@@ -62,10 +58,8 @@ public static class AshraeTables {
     private static readonly Regex ResultKeyTail = new(@"(?:^|\s)(C[a-z]\d?)\s*$", RegexOptions.Compiled);
     private static readonly Regex TitleLine = new(@"^\s*[A-Z]{2}\d+-\d+\s", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex FlowLabel = new(@"^Q([a-z]\d?)/Qc$", RegexOptions.Compiled);
-    // Fixed-width columns run together when a value fills its field ("-1240736-10230.46", "0.80-1244608" in ED5-1/2/3).
+    // FOOTGUN: Revit ED5-3.tbl joins negatives to preceding columns and prints O.O1 and - 3873, so whitespace splitting alone shifts the grid.
     private static readonly Regex RunTogether = new(@"(?<=[\d.])(?=-\d)", RegexOptions.Compiled);
-    // Two typing slips in Revit's ED5-3.tbl, repaired because each reads one way only: "O.O1" (letter O) for 0.01 and
-    // "- 3873" for -3873. Anything else that is not a number still refuses its row.
     private static readonly Regex LetterO = new(@"^-?[0-9O]*\.[0-9O]+$", RegexOptions.Compiled);
 
     public static DuctTablesData Read(string folder, IReadOnlyList<string> ids) {
@@ -92,14 +86,10 @@ public static class AshraeTables {
 
     private static readonly System.Text.Encoding Latin1 = System.Text.Encoding.GetEncoding(28591);
 
-    /// <summary>Parses one .tbl file's text into its result grids; FormatException names a shape it will not guess at.</summary>
     public static IReadOnlyDictionary<string, AshraeGrid> Parse(string text) {
         var results = new Dictionary<string, AshraeGrid>(StringComparer.Ordinal);
         var blocks = Regex.Split(text.Replace("\r\n", "\n"), @"\n\s*=+\s*(?:\n|$)");
         foreach (var block in blocks) {
-            // A comment line (') is the file's revision or a branch note, never data: drop the line, keep the block
-            // (ER5-10's Cs block opens with "'  For the other branch, ..."). The title is the line naming the table id;
-            // a note printed above it (ER5-9's Cs block) is not the title.
             var lines = block.Split('\n')
                 .Where(l => l.Trim().Length > 0 && l.Trim().Trim('#', ' ').Length > 0)
                 .Where(l => !l.TrimStart().StartsWith("'", StringComparison.Ordinal))
@@ -125,10 +115,8 @@ public static class AshraeTables {
             var parts = lines[i].Split(["->"], StringSplitOptions.None);
             var x = Numbers(parts[1]).ToList();
             var xLabel = parts[0].Trim();
-            // A block with no result line names its result by its flow axis (ER5-9's second block: Qs/Qc is Cs).
             var key = named ?? (FlowLabel.Match(xLabel) is { Success: true } f ? "C" + f.Groups[1].Value : "Co");
             var j = i + 1;
-            // A one-row result under an arrow header ("Qs/Qc-> ..." then "Cs 0.0 33200. ..."): 1-D over X.
             if (j < lines.Count && ResultRow.Match(lines[j]) is { Success: true } one) {
                 var values = Numbers(one.Groups[2].Value).ToList();
                 if (values.Count != x.Count) throw new FormatException($"{one.Groups[1].Value}: {values.Count} values for {x.Count} columns");
@@ -138,7 +126,6 @@ public static class AshraeTables {
             }
             string? yLabel = null;
             if (j < lines.Count && !StartsNumeric(lines[j])) yLabel = lines[j++].Trim();
-            // Two labels over the rows ("As/Ac    Ab/Ac") and a first row with both: a three-axis table.
             var labels = yLabel?.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries) ?? [];
             if (labels.Length == 2 && j < lines.Count && Numbers(lines[j]).Count() == x.Count + 2) {
                 var (slices, next) = ThreeD(title, xLabel, x, labels[0], labels[1], lines, j, key);
@@ -160,13 +147,6 @@ public static class AshraeTables {
         }
     }
 
-    /// <summary>
-    ///     A three-axis block from its first data row at <paramref name="start" />: the columns are right-aligned, so a
-    ///     row whose first number ends in the outer column ("0.50  0.50  -6313. ...") starts a Z slice and one ending in
-    ///     the inner column ("0.1  -19386 ...") is the next Y in that slice, and a row with no values (ED5-4's "0.1"
-    ///     alone) is a combination the table does not state. A row whose value count does not match X refuses the table
-    ///     (ED5-5 prints the next row's Y at the end of a row). Returns the grid and the index of the line after it.
-    /// </summary>
     private static (AshraeGrid, int) ThreeD(string title, string xLabel, IReadOnlyList<double> x, string zLabel, string yLabel,
         List<string> lines, int start, string key) {
         var first = lines[start].TrimEnd();
@@ -176,8 +156,6 @@ public static class AshraeTables {
         double? z = null;
         var j = start;
         for (; j < lines.Count; j++) {
-            // The block ends at the next result's header; any other line that is not a clean row refuses the table
-            // rather than dropping the slices after it.
             if (lines[j].Contains("->") || ResultKeyTail.IsMatch(lines[j]) && !Numbers(lines[j]).Any()) break;
             var tokens = Tokens(lines[j]).ToList();
             if (tokens.FirstOrDefault(t => !Number.IsMatch(t)) is { } bad)
@@ -200,7 +178,7 @@ public static class AshraeTables {
         var zs = rows.Select(r => r.Z).Distinct().ToList();
         var ys = rows.Select(r => r.Y).Distinct().OrderBy(v => v).ToList();
         if (!Ascending(zs)) throw new FormatException($"{key}: {zLabel} does not ascend");
-        var slices = new List<IReadOnlyList<IReadOnlyList<double>?>>();
+        var slices = new List<AshraeSlice>();
         foreach (var zv in zs) {
             var slice = rows.Where(r => r.Z == zv).ToList();
             if (!Ascending(slice.Select(r => r.Y).ToList()))
@@ -213,7 +191,6 @@ public static class AshraeTables {
 
     private static bool Ascending(IReadOnlyList<double> values) => values.Zip(values.Skip(1), (a, b) => a < b).All(up => up);
 
-    /// <summary>The column just past the first whitespace-delimited token at or after <paramref name="from" />.</summary>
     private static int EndOfToken(string line, int from) {
         var i = from;
         while (i < line.Length && char.IsWhiteSpace(line[i])) i++;

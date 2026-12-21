@@ -13,7 +13,6 @@ import {
 import { type PictureCaptures, PictureStoreFull } from "./captures-route.ts";
 import type { HostOperationKey, OpResponseOf } from "@pe/host-contracts/operation-types";
 
-/** One operation-owned asset projection, before public response delivery. */
 export const projectNativeOutput = (
   pictures: PictureCaptures,
   key: string,
@@ -83,7 +82,6 @@ export const nativeOutputLayer = (pictures: PictureCaptures) =>
       const raw = yield* RevitRead;
       return RevitRead.of({
         documents: raw.documents,
-        // A host-owned native answers its owning op, which projects it; no picture rides it.
         owned: raw.owned,
         native: (key, args) =>
           Effect.gen(function* () {

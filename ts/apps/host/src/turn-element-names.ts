@@ -28,7 +28,6 @@ export type TurnElementNamesObservation = z.infer<typeof turnElementNamesObserva
 
 const TURN_ELEMENT_NAMES_OPERATION = "revit.detail.elements";
 
-/** Dispatch this read to the exact evidenced lifetime. Fail closed on closure or replacement. */
 export type TurnElementNamesNativeRead<E, R> = (
   operation: typeof TURN_ELEMENT_NAMES_OPERATION,
   request: RevitDetailElements.Req.Request,
@@ -52,7 +51,6 @@ const nativeNamesSchema = z.object({
     .array(z.object({ code: z.string(), severity: z.enum(["Info", "Warning", "Error"]) }))
     .max(TURN_ELEMENT_NAMES_LIMIT),
 });
-// Join by key and exact opening.
 const targetKey = (target: DocumentActTarget) =>
   JSON.stringify([
     target.key,
@@ -60,7 +58,6 @@ const targetKey = (target: DocumentActTarget) =>
     target.fence.openId,
     target.fence.keyEpoch,
   ]);
-/** Resolve each ID only within the exact lifetimes evidenced for this turn. */
 const readTurnElementNames = Effect.fn("TurnElementNames.resolve")(function* <E, R>(
   snapshot: TurnElementNamesSnapshot,
   request: TurnElementNamesRequest,
@@ -108,7 +105,6 @@ const readTurnElementNames = Effect.fn("TurnElementNames.resolve")(function* <E,
         ),
       { concurrency: 8 },
     );
-    // A failed document cannot prove absence. Do not turn a partial census into a unique hit.
     if (batches.some((batch) => batch === null)) unresolved("read-unavailable");
     else
       for (const elementId of ids) {
@@ -141,7 +137,6 @@ const readTurnElementNames = Effect.fn("TurnElementNames.resolve")(function* <E,
   });
 });
 
-/** Only this caller's admitted turn and confirmed document actions/reads can name a lifetime. */
 export const readJournalTurnElementNames = Effect.fn("TurnElementNames.read")(function* <E, R>(
   input: TurnElementNamesRequest,
   readNative: TurnElementNamesNativeRead<E, R>,

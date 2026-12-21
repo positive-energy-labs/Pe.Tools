@@ -5,7 +5,6 @@ import type { WorkDoor, WorkOutcome } from "./use-work";
 
 export type { WorkDoor } from "./use-work";
 
-/** A cell's read/write handle over `useWork()`; `cellProps` draws it with write's `Cell`. */
 export interface PlainCellHandle {
   readonly value: {
     readonly edit?: { readonly value?: unknown; readonly by?: "human" | "pea" };
@@ -17,7 +16,6 @@ export interface PlainCellHandle {
     history?: { label?: string },
   ): Promise<{ code: string; message: string } | null>;
   clear(history?: { label?: string }): Promise<{ code: string; message: string } | null>;
-  /** What staging `change.value` (or clearing the stage) sends, for a caller applying many cells as one edit. */
   editOf(change: { readonly value: unknown } | "clear"): {
     readonly patches: readonly RouteStatePatch[];
     readonly label: string;
@@ -33,11 +31,6 @@ function readAt(doc: unknown, path: readonly string[]): Record<string, unknown> 
   return cursor && typeof cursor === "object" ? (cursor as Record<string, unknown>) : {};
 }
 
-/**
- * Adapt `useWork()` into a cell handle at `path`. Writes go directly through `work.apply` with
- * `expectedRevision`; stale refusals return `{ code: "stale_revision", message }` and `useWork`
- * reloads the snapshot automatically.
- */
 export function workCellAt(
   work: WorkDoor,
   path: readonly [string, ...string[]],
@@ -97,7 +90,6 @@ export function workCellAt(
   };
 }
 
-/** The handle as write's `Cell` reads it: decodes against the domain first; null clears the edit. */
 export const cellProps = (handle: PlainCellHandle, decode: z.ZodType) => ({
   staged: handle.value.edit?.value !== undefined ? (handle.value.edit.by ?? "human") : undefined,
   locked: handle.refusal,

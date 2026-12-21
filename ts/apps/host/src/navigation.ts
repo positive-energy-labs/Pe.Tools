@@ -28,14 +28,9 @@ export interface NavigationSources {
   subscribe?(notify: () => void): () => void;
 }
 
-/**
- * Work records that could not be read this host session. The read that finds one removes it from
- * the census, so its chat keeps saying so from here until the host restarts.
- */
 const unreadWork = new Set<string>();
 function rememberUnread(id: string) {
   unreadWork.add(id);
-  // ponytail: a bounded memory; the Desk's notice is the durable record.
   const [oldest] = unreadWork;
   if (unreadWork.size > 500 && oldest !== undefined) unreadWork.delete(oldest);
 }
@@ -52,7 +47,6 @@ function logGaps(gaps: readonly string[]) {
   if (line) console.warn(`Work discovery is incomplete: ${line}.`);
 }
 
-/** Joins existing Work to remembered connections. No body read, carry-over, or native authority. */
 export async function readThreadWork(
   workspace: RouteWorkspace,
   sources?: NavigationSources,
@@ -65,10 +59,7 @@ export async function readThreadWork(
   const census = workResult.status === "fulfilled" ? workResult.value : null;
   const contexts = contextResult.status === "fulfilled" ? contextResult.value : null;
   const documents = documentResult.status === "fulfilled" ? documentResult.value : null;
-  // A chat's own gaps are drawn on its row (`gaps`); the rest, which no chat owns and a person
-  // cannot act on, goes to the host log once per change.
   for (const work of census?.works ?? []) if (work.state === "unreadable") rememberUnread(work.id);
-  // A file that does not parse names no Work; its name is the store's address for a linked one.
   const unreadable = census?.unreadable ?? 0;
   logGaps(
     [
@@ -118,7 +109,6 @@ export async function readThreadWork(
       }),
     })),
   };
-  // The batch shares the normal Reading frame limit; an oversized row cannot blank every row.
   let remaining = READING_MAX_FRAME_BYTES - 8192;
   snapshot.threads = snapshot.threads.filter((thread) => {
     const bytes = Buffer.byteLength(JSON.stringify(thread));
@@ -159,7 +149,6 @@ function destination(scope: WorkKey, state: string) {
 const context = (scope: WorkKey) =>
   scope.binding === "document" ? scope.target : `${scope.file.home}/${scope.file.path}`;
 
-/** Work summaries read the workspace census directly. */
 export async function readWorkCensus(workspace: RouteWorkspace) {
   const census = await workspace.instances();
   if (!census.available) throw Error("Persisted Work discovery is unavailable");

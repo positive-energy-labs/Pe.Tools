@@ -1,11 +1,3 @@
-/**
- * Proximity inference, deterministic: a small gap joins, a wide one does not, a branch end landing
- * on a duct's face (a side, off-center or shared, or an end a cap closes) taps it, one alongside
- * does not, a edit ignore verdict withholds the inference, and an inference that closes a ring
- * is also a loop finding. Ends of different air classifications never join without a edit
- * connect verdict, an end anywhere inside a duct's body taps it, and every inference is a finding
- * a person clears (kaitpw 2026-10-19). Points are model feet; the tolerance is inches.
- */
 import { designOf } from "./test-design.ts";
 import { expect, it } from "vite-plus/test";
 import { type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
@@ -56,7 +48,6 @@ const duct = (id: number, a: number[], b: number[], groupId = "g1"): Segment => 
   connectors: [conn(1, a), conn(2, b)],
   uniqueId: `6d52156a-3876-4d76-b641-341454252f26-${id.toString(16).padStart(8, "0")}`,
 });
-/** A rectangular duct `w` x `h` in. */
 const rect = (id: number, a: number[], b: number[], w: number, h: number, groupId = "g1") => {
   const s = duct(id, a, b, groupId);
   const sized = { shape: "rectangular" as const, size: `${w}x${h}`, widthIn: w, heightIn: h };
@@ -77,7 +68,6 @@ const link = (a: Segment, ia: number, b: Segment, ib: number) => {
     target: { elementId: a.id, connector: ia },
   };
 };
-/** A snapshot of ducts only, with an open-end issue per open connector and one group per groupId. */
 const snap = (segments: Segment[], nodes: Node[] = []): Capture<DuctSnapshot> => {
   const issues = segments.flatMap((s) =>
     s.connectors
@@ -129,11 +119,48 @@ const staging = (id: string, verdict: "ignore" | "connect"): DuctsDesign =>
   });
 const ignoring = (id: string) => staging(id, "ignore");
 
+it.each([
+  [2.6, 1.6],
+  [2.99, 1.99],
+  [3.01, null],
+] as const)(
+  "Project A duct 14122436 sits %s inches from the connector behind cap 14107111",
+  (gap, air) => {
+    const end = [gap * IN, 0, 0];
+    const open = duct(14122436, [-5, 0, 0], [0, 0, 0]);
+    const host = duct(14106988, end, [5, 0, 0]);
+    host.connectors[0]!.peer = { kind: "element", target: { elementId: 14107111, connector: 1 } };
+    const cap: Node = {
+      uniqueId: "cap-14107111",
+      id: 14107111,
+      kind: "cap",
+      category: "Duct Fittings",
+      family: "Cap",
+      type: "Round",
+      point: end,
+      groupId: host.groupId,
+      systemName: host.systemName,
+      classification: host.classification,
+      connectors: [
+        {
+          ...conn(1, end),
+          peer: { kind: "element", target: { elementId: host.id, connector: 1 } },
+        },
+      ],
+      facts: [],
+    };
+    const { taps } = inferJoints(snap([open, host], [cap]));
+    if (air === null) expect(taps).toHaveLength(0);
+    else {
+      expect(taps).toHaveLength(1);
+      expect(taps[0]!.gapIn).toBeCloseTo(air, 8);
+    }
+  },
+);
+
 it.each([6311356, 7320242])(
   "an opened Chadds side port with a captured facing joins terminal %s without an axis",
   (terminalId) => {
-    // Geometry from Pe.Tools-sheet/.artifacts/tmp/netstage-census/chadds-snapshot-health.before.json:
-    // SA 27 terminal 6311356:1 and duct 7320241:3, opened here. The second id reverses pair order.
     const point = [335.7205, 643.7165, -5.1667];
     const main: Segment = rect(7320241, [335.4553, 643.9817, -5.1667], point, 8, 4, "g6311356");
     const port: Connector = {
@@ -241,7 +268,6 @@ it("reports opposed overlapping mouths too, as captured in Chadds SA 44", () => 
   expect(inferred.joints).toEqual([]);
   expect(inferred.findings.filter((f) => f.kind === "missed-join")).toHaveLength(1);
 });
-/** `s` carried as return air, its ports too. */
 const returnAir = <T extends Segment>(s: T): T => ({
   ...s,
   classification: "Return Air",
@@ -275,13 +301,11 @@ it("a 0.4 in gap joins the two open ends and merges their groups", () => {
     kind: "element",
     target: { elementId: 1, connector: 2 },
   });
-  // An absorbed group's issue ids stay as read: a verdict cell is keyed on the id as read.
   expect(snapshot.issues.map((i) => i.id)).toEqual(["open-end:1:1", "open-end:2:2"]);
   expect(snapshot.groups.map((g) => [g.id, g.elementCount, g.issueIds])).toEqual([
     ["g1", 2, ["open-end:1:1", "open-end:2:2"]],
   ]);
   expect(groupTree(snapshot, "g1").parent.get(2)).toBe(1);
-  // The input is untouched.
   expect(before.segments[0]!.connectors[1]!.peer).toEqual({ kind: "vacant" });
   expect(before.groups).toHaveLength(2);
 });
@@ -362,7 +386,6 @@ it("an inferred joint that closes a ring is also a loop-by-inference finding", (
       b: "4:2",
       kind: "joined-by-proximity",
       gapIn: expect.closeTo(0.4, 6),
-      // The ends meet square, not facing: accepted, not a near miss.
       grade: "stretched",
     },
   ]);
@@ -373,9 +396,7 @@ it("an inferred joint that closes a ring is also a loop-by-inference finding", (
   expect(groupTree(snapshot, "g1").backEdges).toHaveLength(1);
 });
 
-// A 30x30 plenum along +x; its side faces sit 15 in off the centerline.
 const plenum = () => rect(1, [0, 0, 0], [10, 0, 0], 30, 30, "g1");
-/** A 10 in branch ending `gapIn` off the plenum's +y side at x, z ft, running away along +y. */
 const onSide = (id: number, x: number, z: number, gapIn: number) => {
   const y = (15 + gapIn) * IN;
   const d = duct(id, [x, y, z], [x, y + 5, z], `g${id}`);
@@ -402,12 +423,10 @@ it("open ends of different classifications 0.4 in apart warn and stay open; a co
   ]);
   const joined = tolerate(before, staging(id, "connect"));
   expect(joined.joints.map((j) => j.id)).toEqual([id]);
-  // Joined against the evidence by a person: anomalous, its note naming the repair.
   expect(joined.findings[0]).toMatchObject({ id, kind: "joined-by-proximity", grade: "anomalous" });
   expect(joined.findings[0]!.note).toBe(
     "6″ duct (SA 1) and 6″ duct (RA 1) are joined across air classifications by a person's connect verdict. Fix: put both on one system in Revit.",
   );
-  // An ignore verdict on the warning silences it.
   expect(inferJoints(before, 1, ignoring(id)).findings).toEqual([]);
 });
 
@@ -425,7 +444,6 @@ it("every inference is a finding a person clears; a near miss assumes nothing", 
   ]);
 });
 
-/** A two-port 6 in round damper centred at `at` along x, its ports 0.06 in apart and both open (Project A 13568060). */
 const damper = (id: number, at: number[], facing = false): Node => {
   const half = 0.03 * IN;
   const port = (index: number, dx: number) => ({
@@ -450,7 +468,6 @@ const damper = (id: number, at: number[], facing = false): Node => {
   };
 };
 
-/** C# finds inline parts (DuctHealth.Inline, ducts LEDGER 2026-10-29); the route only splices what it found. */
 const inlineSnap = (segments: Segment[], nodes: Node[]) => {
   const s = snap(segments, nodes);
   return toCapture({ ...s, issues: withHealth(s).issues });
@@ -489,14 +506,11 @@ it("a damper C# finds inside a duct's body is spliced inline on it", () => {
       { id, between: [1, 9], grade: "stretched", ruled: false },
       { id, between: [9, -1], grade: "stretched", ruled: false },
     ]);
-    // The host is cut where the damper sits; its far half is virtual segment -1, carrying the
-    // host's far end (still joined to duct 3) and the rest of its length.
     const [cut, far] = [
       snapshot.segments.find((s) => s.id === 1)!,
       snapshot.segments.find((s) => s.id === -1)!,
     ];
     expect(cut.lengthFt + far.lengthFt).toBeCloseTo(10 - 0.06 * IN, 9);
-    // The far half has its own identity; it never copies the host's UniqueId.
     expect(far.uniqueId).toBe(`inference:${id}:far`);
     expect(cut.uniqueId).toBe(host.uniqueId);
     expect(cut.polyline.at(-1)![0]).toBeCloseTo(4 - 0.03 * IN, 9);
@@ -525,7 +539,6 @@ it("a damper C# finds inside a duct's body is spliced inline on it", () => {
 });
 
 it("an inline part is a person-ruled warning an ignore verdict withholds; without C#'s record nothing is inline", () => {
-  // Which parts are inline (connected, across the run, outside the body) is C#'s: DuctHealthTests.
   const host = () => duct(1, [0, 0, 0], [10, 0, 0], "g1");
   const findings = survey(inlineSnap([host()], [damper(9, [4, 0, 0])]), null).findings;
   expect(findings.find((f) => f.id === "proximity:9|1")).toMatchObject({

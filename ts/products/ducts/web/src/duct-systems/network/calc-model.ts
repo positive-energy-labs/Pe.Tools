@@ -1,4 +1,3 @@
-/** The /ducts tree, read off the fan calcs alone (spike B, landed at the phase-3 cutover). */
 import type { FanPortRef } from "@pe/ducts-contract/fans/fan-calc";
 import { rowOf, type Calc as Calc } from "@pe/ducts-domain/calc-runs";
 import { splitOf } from "@pe/ducts-domain/duct-systems/loss-split";
@@ -8,7 +7,6 @@ import type { TreeNode } from "./model.ts";
 
 export interface CalcTreeNode extends TreeNode {
   fan: FanPortRef | null;
-  /** Known arithmetic is separate from a complete pressure claim. */
   knownInWg: number | null;
   blockerIds: string[];
   health: DuctSnapshot["issues"];
@@ -22,7 +20,6 @@ const legOf = (sheet: Calc, id: string) => {
   return leg;
 };
 
-/** A path with every leg priced and no blocker: its known loss is its whole loss. */
 const wholeOf = (sheet: Calc, path: Calc["paths"][number]) =>
   !path.blockerIds.length && path.legIds.every((id) => legOf(sheet, id).lossInWg != null);
 
@@ -50,14 +47,6 @@ const node = (
   ...props,
 });
 
-/**
- * All sheets must describe the same network observation and resolved design. Acquisition and
- * freshness fencing belong to the read graph, not this projection. [] means a complete empty
- * roster, never a pending or failed roster read.
- *
- * Shared paths stay under each fan, keyed by fan port + side + path index. No ownership or
- * system-wide scalar is invented. A fan's pressure is claimed only on its own full sheet.
- */
 export function buildCalcTree(
   snapshot: DuctSnapshot,
   sheets: readonly Calc[],
@@ -95,7 +84,6 @@ export function buildCalcTree(
           );
         if (!relevant.length && !group.rootIds.includes(sheet.fan.unitId)) return [];
         fans.add(fanKey);
-        // The fan's worst whole run wears the mark; `paths` is ranked worst first per side.
         const worst = relevant
           .filter(({ path }) => wholeOf(sheet, path))
           .reduce<number | null>(
@@ -106,7 +94,6 @@ export function buildCalcTree(
             null,
           );
         const paths = relevant.map(({ path, index }) => {
-          // Do not clip a path to group/system members and then label its subtotal a fan pressure.
           const key = `${group.id}/f${fanKey}/${path.side}/p${index}`;
           let known = 0;
           let knownFt = 0;
@@ -202,7 +189,6 @@ export function buildCalcTree(
           }),
         ];
       });
-      // Even a fanless network and branches no sheet reaches remain inspectable and healable.
       const unwalked = [...ids]
         .filter((id) => !reached.has(id))
         .map((id) =>
@@ -225,7 +211,6 @@ export function buildCalcTree(
           : fans.size > 1
             ? "Shared network; read pressure per fan"
             : null,
-        // A group is a navigation scope. Both supply and return can cross its boundary.
         children: [
           ...runs,
           ...(unwalked.length
@@ -244,7 +229,6 @@ export function buildCalcTree(
     });
 }
 
-/** Every run row of these trees: a group's fan calcs sit between it and their runs. */
 export const runNodesOf = (trees: readonly TreeNode[]): TreeNode[] =>
   trees.flatMap((tree) =>
     tree.children.flatMap((fan) => fan.children.filter((n) => n.kind === "run")),

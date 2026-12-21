@@ -19,17 +19,11 @@ import {
 } from "./revit-discovery.ts";
 
 export interface DesktopRevitTransportOptions {
-  /** Desktop host configuration used for session selector metadata and default SDK discovery. */
   readonly config?: RevitDiscoveryConfig;
-  /** Explicit discovery effect override (takes precedence over `SdkBridgeDiscovery` and default discovery). */
   readonly discover?: Effect.Effect<SdkBridgeDiscoveryResult, unknown>;
-  /** Override discovery polling interval (default 5 seconds). */
   readonly pollInterval?: Duration.Input;
-  /** Override HTTP exchange timeout (default 7 seconds). */
   readonly exchangeTimeout?: Duration.Input;
-  /** Override SSE silence timeout (default 25 seconds). */
   readonly eventsSilenceTimeout?: Duration.Input;
-  /** Override fetch implementation (defaults to global `fetch`). */
   readonly fetchImpl?: typeof fetch;
 }
 
@@ -68,11 +62,6 @@ function toSessionRef(
   };
 }
 
-/**
- * Scoped desktop `RevitTransport` Layer wrapping `SdkBridgeDiscovery` and the loopback HTTP/SSE wire.
- * Endpoint ports and private tokens remain strictly inside the adapter closure.
- * `exchange` never queues and never retries so `POST /op/:id/cancel` runs concurrently with `POST /op/run`.
- */
 export function desktopRevitTransportLayer(
   options: DesktopRevitTransportOptions = {},
 ): Layer.Layer<RevitTransport> {
@@ -91,7 +80,6 @@ export function desktopRevitTransportLayer(
         overrideDiscovery ??
         (config ? makeSdkBridgeDiscovery(config, fetchImpl) : EMPTY_SDK_DISCOVERY);
 
-      // Private per-instance endpoint registry (port + token never leave this closure).
       const endpoints = new Map<string, SdkBridgeSession>();
       const currentRoster = yield* Ref.make<RevitRoster>({ sessions: [], complete: false });
       const rosterPubSub = yield* PubSub.sliding<RevitRoster>(16);
@@ -230,7 +218,6 @@ export function desktopRevitTransportLayer(
                   : Stream.fail(new TransportLost({ sessionId, sent: "uncertain", cause })),
               ),
             );
-            // A clean SSE stream end is also a transport loss (ADR 0072).
             return Stream.concat(
               decoded,
               Stream.fail(new TransportLost({ sessionId, sent: "uncertain" })),

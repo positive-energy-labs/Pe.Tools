@@ -16,11 +16,9 @@ internal static class RoomsRunTraces
 
     internal const string OriginalUnavailable = "original not on this machine";
     internal static readonly AsyncLocal<string?> RootOverride = new();
-    // Resolved, never created: a read asks for this path too. Each writer creates the folder it writes.
     internal static string Root => RootOverride.Value
         ?? Pe.Shared.Product.ProductRuntimeLayout.Current.State.ResolveModuleStatePath(TraceDirectory);
 
-    // Create-only evidence. Its digest in a committed region row is the authority to read it.
     internal static string KeepOriginal(string root, string document, string json)
     {
         var bytes = new UTF8Encoding(false, true).GetBytes(json);
@@ -76,7 +74,6 @@ internal static class RoomsRunTraces
             || !Guid.TryParseExact(committed.Attempt, "N", out _))
             return [];
         var folder = Folder(root, document, view, runId);
-        // A read never moves a file. A committed attempt whose publish failed is read where it lies.
         var destination = new[] { committed.Attempt, PendingPrefix + committed.Attempt }
             .Select(name => Path.Combine(folder, name)).FirstOrDefault(Directory.Exists);
         if (destination == null) return [];
@@ -87,10 +84,6 @@ internal static class RoomsRunTraces
     private static List<FileInfo> Files(string folder) => new DirectoryInfo(folder)
         .EnumerateFiles("*.json").OrderBy(file => file.Name, StringComparer.Ordinal).ToList();
 
-    /// <summary>
-    ///     Moves each committed attempt out of its pending name. A read never does this, so a publish that failed
-    ///     after its commit is finished by the next operation that writes traces.
-    /// </summary>
     internal static void PublishCommitted(string root, string document, IEnumerable<RoomsTraceRun> committed)
     {
         foreach (var run in committed)

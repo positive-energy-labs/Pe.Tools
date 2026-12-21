@@ -1,28 +1,18 @@
-/**
- * A connector's end face as a closed outline, and what of one face overhangs another. The drawing
- * of a join in 3D and the grader read the same section (`sectionOf`, `proximity.ts`), so what the
- * picture paints as overhung is what the proximity rule measured. Pure; points are model feet.
- */
 import { sectionOf, type Sized } from "./proximity.ts";
 
 export interface Outline {
   center: number[];
-  /** The face's outward axis, a unit vector. */
   normal: number[];
-  /** The closed loop's corners in order; a round section is a polygon of `ROUND_SIDES`. */
   points: number[][];
-  /** The section's frame: unit axes and half sizes along them (a round one's `w` and `h` are its radius). */
   x: number[];
   y: number[];
   w: number;
   h: number;
-  /** True for a round section; the corners are then a polygon approximating the circle. */
   round: boolean;
 }
 export type Edge = [number[], number[]];
 
 const ROUND_SIDES = 24;
-/** Along an edge, clipped lengths under this (ft, about 0.001 in) are coincident, not overhung. */
 const EPS = 1e-4;
 const sub = (p: number[], q: number[]) => p.map((v, k) => v - q[k]!);
 const add = (p: number[], q: number[], by = 1) => p.map((v, k) => v + q[k]! * by);
@@ -37,12 +27,7 @@ const unit = (p: number[]) => {
   return n < 1e-9 ? null : p.map((v) => v / n);
 };
 
-/**
- * The face of a connector at `center` facing `axis`, rolled by `roll` (its `widthAxis`), or null
- * when it states no size.
- * ponytail: a rectangle with no known roll on a vertical run (`sectionOf` returns a band) is drawn
- * as its width x height on an arbitrary roll; a round one is a polygon at its radius.
- */
+// TODO: 2026-12-21 Resolve roll before using vertical rectangular faces with unknown rotation for exact clearance.
 export function outlineOf(
   sized: Sized,
   center: number[],
@@ -79,14 +64,9 @@ const rectHalves = (s: Sized, band: { outer: number }): [number, number] => {
   return w && h ? [w, h] : [band.outer, band.outer];
 };
 
-/** An outline's edges, each a pair of corners. */
 export const edgesOf = (o: Outline): Edge[] =>
   o.points.map((p, i) => [p, o.points[(i + 1) % o.points.length]!]);
 
-/**
- * The parts of `a`'s edges that lie outside `b` once `b` is laid flat in `a`'s plane: the overhang
- * of `a` over `b`. Cyrus-Beck against `b`'s convex outline; an edge on `b`'s boundary is inside.
- */
 export function overhang(a: Outline, b: Outline): Edge[] {
   const flat = b.points.map((p) =>
     sub(

@@ -1,4 +1,3 @@
-/** Settings shares the host’s update evidence and result copy with the root banner. */
 import type { Machine, Reading, UpdateTimingReport } from "@pe/host-contracts/agent";
 import { useEffect, useState } from "react";
 
@@ -43,7 +42,6 @@ function useUpdateOp() {
   return { busy, error, run };
 }
 
-/** The automatic-update off switch: one instrument, drawn in the Update group and on its card. */
 export function AutomaticUpdates({
   reading,
   fixture,
@@ -162,7 +160,6 @@ export function UpdateResultLine({
         }
         text={installation}
       />
-      {/* The host's reason may come unpunctuated; every line here is a sentence. */}
       {evidence.reason && evidence.reason !== installation ? (
         <p>{/[.!?]$/.test(evidence.reason) ? evidence.reason : `${evidence.reason}.`}</p>
       ) : null}
@@ -241,7 +238,6 @@ export function UpdateGroup({
 }: {
   reading: Reading<Machine>;
   fixture: boolean;
-  /** A recheck is in flight somewhere this group cannot see (a specimen draws it). */
   checking?: boolean;
 }) {
   const machine = machineOf(reading);
@@ -280,7 +276,6 @@ export function UpdateGroup({
     status.state === "failed" ||
     status.state === "result"
   ) {
-    // Nothing waits on this person: up to date, unread, a check in flight, or a failure to read.
     const plan = machine.update.plan;
     return (
       <div className="flex flex-col gap-1" aria-label={`update ${status.state}`}>
@@ -288,7 +283,6 @@ export function UpdateGroup({
           {status.state === "checking" ? (
             <OutcomeLine kind="busy" text="Checking for updates…" />
           ) : status.state === "failed" ? (
-            // An apply's reason is the receipt's own line below; a check has no receipt to say it.
             status.during === "check" ? (
               <OutcomeLine kind="error" text="Update information is unavailable." />
             ) : null

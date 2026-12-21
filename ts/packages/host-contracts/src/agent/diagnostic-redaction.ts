@@ -12,7 +12,6 @@ export function boundDiagnosticText(text: string, limit = fieldLimit): string {
   return text.slice(0, end).trimEnd() + cut;
 }
 
-// Mirrors the credential value matchers in tools/diagnostics/Export-Privacy.ps1.
 const credentialName =
   /secret|token|key|passw(?:or)?d|credential|auth(?!or(?!iz))|cookie|passphrase|hostcontext|pecontext|pepageload|sharedaccesssignature/i;
 const isCredentialName = (name: string) => credentialName.test(name.replace(/[._-]/g, ""));
@@ -55,9 +54,7 @@ function redactKnownValues(text: string, knownValues: Iterable<string>, encoded 
     try {
       const uri = encodeURIComponent(value);
       text = text.replaceAll(encodeURIComponent(uri), redacted).replaceAll(uri, redacted);
-    } catch {
-      // An unpaired surrogate has no URI representation. The literal was already masked.
-    }
+    } catch {}
     if (encoded) {
       const bytes = new TextEncoder().encode(value);
       const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
@@ -65,8 +62,6 @@ function redactKnownValues(text: string, knownValues: Iterable<string>, encoded 
       const forms = [packed, packed.replace(/=+$/, "")];
       for (const form of forms.flatMap((part) => [part, base64url(part)]))
         text = text.replaceAll(form, redacted);
-      // An enclosing base64 value may start the secret after one or two bytes of a group.
-      // Match the complete interior groups, then mask the adjacent characters sharing its bytes.
       for (const prefix of [0, 1, 2]) {
         const aligned = btoa("\0".repeat(prefix) + binary);
         const end = Math.floor((prefix + binary.length) / 3) * 4;
@@ -135,7 +130,6 @@ function maskLogRecord(text: string, known: readonly string[]) {
       !text.slice(quoted.index + quoted[0].length, match.index).trim() &&
       isCredentialName(quoted[0].slice(1, -1));
     result += redactDiagnosticText(text.slice(offset, start), known);
-    // A bare JSON number is indivisible, even when it contains a registered value.
     result += credentialField || known.includes(number) ? JSON.stringify(redacted) : number;
     offset = start + number.length;
   }
@@ -178,7 +172,6 @@ export function redactDiagnosticText(
     }
     return encoded;
   });
-  // Mask well-formed quoted pairs before decoding escaped text embedded in a provider message.
   const masked = redactValues(text, knownValues);
   const decoded = masked.replace(/\\u([0-9a-f]{4})|\\(["/])/gi, (_, code, character) =>
     code ? String.fromCharCode(Number.parseInt(code, 16)) : character,
@@ -198,7 +191,6 @@ export const redactDiagnosticLines = (text: string) => {
   return redacted;
 };
 
-/** A stdio write can end in the middle of a credential. Commit only complete, bounded lines. */
 export function diagnosticLineWriter(write: (line: string) => void) {
   let pending = "";
   let pendingSecrets = new Set<string>();
@@ -246,7 +238,6 @@ export function diagnosticLineWriter(write: (line: string) => void) {
         privateKey = undefined;
       } else if (++privateKey.lines === 64) {
         write(privateKey.masked + ending);
-        // Keep dropping the body after the bound until the matching END arrives.
         privateKey.masked = "";
       }
       return;
@@ -273,9 +264,7 @@ export function diagnosticLineWriter(write: (line: string) => void) {
       for (const value of known) pendingSecrets.add(value);
       const newline = text.indexOf("\n", offset);
       const end = newline === -1 ? text.length : newline;
-      // Marker scanning keeps its own small tail and sees bytes beyond the text cap.
       scanMarkers(text.slice(offset, end));
-      // Retain one character beyond the limit so the redactor can identify a cut token.
       pending += text.slice(offset, Math.min(end, offset + fieldLimit + 1 - pending.length));
       if (newline === -1) return;
       finish("\n");
@@ -286,7 +275,6 @@ export function diagnosticLineWriter(write: (line: string) => void) {
     push(chunk: string) {
       const known = diagnosticSecrets.current();
       for (const value of heldSecrets) known.add(value);
-      // Find incomplete matches in the raw text before replacing any overlapping shorter value.
       const text = held + chunk;
       let end = text.length;
       for (const value of known) {

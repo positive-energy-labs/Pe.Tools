@@ -2,10 +2,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Shared.Tests;
 
-/// <summary>
-///     One Yes/No reader (F-J3-5b, authority ruling msg-authority-domains-bool-plan.md): yes/no/true/false in any case, and 0/1, read as
-///     Yes/No; anything else refuses by parameter and value. A Yes/No cell is written and captured as "Yes"/"No".
-/// </summary>
 public sealed class FamilyYesNoTests {
     [TestCase("Yes", true)] [TestCase("No", false)] [TestCase("yes", true)] [TestCase(" NO ", false)]
     [TestCase("true", true)] [TestCase("FALSE", false)] [TestCase("1", true)] [TestCase("0", false)]
@@ -19,7 +15,6 @@ public sealed class FamilyYesNoTests {
 
     private const string Header = """{"name":"x","category":"GenericModels","template":"Generic Model","placement":"OneLevelBased"}""";
 
-    // Both a family Yes/No parameter (dataType) and a shared one (sharedSpecId, how capture records it).
     private const string Model = """
         {"family":HEADER,
          "parameters":{"Show":{"dataType":"YesNo"},

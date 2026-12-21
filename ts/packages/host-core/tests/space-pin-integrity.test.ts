@@ -1,8 +1,3 @@
-/**
- * Review d2ed3fdf9 counterexamples CE1–CE5 (`ev/review-lp-engine-contract.counterexamples.ts`),
- * kept as permanent pins over the real `:memory:` harness. Imports only symbols that also existed at
- * the reviewed base, so the same file proves red there and green here.
- */
 import { spaceElementKey, spacePinInputSchema } from "@pe/host-contracts/agent";
 import { Effect, Layer } from "effect";
 import { expect } from "vite-plus/test";
@@ -30,9 +25,7 @@ effectTest("CE1 a caller can never assert a full verdict; only the host derives 
         measurement: { verdict: "full-blocked", method: "x", valueFt: 0 },
       }).success,
     ).toBe(false);
-    // Even past the schema (a direct caller), the host stores no caller full verdict.
     expect((yield* Effect.flip(pinned(asserted))).status).toBeGreaterThanOrEqual(400);
-    // A request for a host verdict with no engine answer refuses; it never weakens to the caller's word.
     const derive = {
       ...body,
       measurement: {
@@ -41,7 +34,6 @@ effectTest("CE1 a caller can never assert a full verdict; only the host derives 
       },
     };
     expect(spacePinInputSchema.safeParse(derive).success).toBe(true);
-    // The caller names the swept profile only: no filter or launchElement narrows the engine's world, no key rides along.
     const launchSubject = {
       documentKey: KEY,
       placement: PLACED.placement,
@@ -73,7 +65,6 @@ effectTest("CE1 a caller can never assert a full verdict; only the host derives 
       false,
     );
     expect((yield* Effect.flip(pinned(spacePinInputSchema.parse(derive)))).status).toBe(503);
-    // A sample stays a sample, marked as the caller's.
     const sampled = yield* pinned(spacePinInputSchema.parse(body));
     expect(sampled.measurement).toEqual({
       by: "caller",
@@ -174,8 +165,6 @@ effectTest("CE5 a caller omission for another document or of count 0 refuses", (
       (yield* Effect.flip(pinned(spacePinInputSchema.parse({ ...body, omissions: [other] }))))
         .status,
     ).toBe(409);
-    // The decoder refuses what Pe.Space's coverage gap cannot be: a count outside positive Int32,
-    // a fractional or string count, an inverted box. Past it (a direct caller), save still refuses.
     const gap = { placement: PLACED.placement, reason: "deferred", count: 1 };
     for (const omission of [
       { ...gap, count: 0 },
@@ -225,7 +214,6 @@ effectTest(
       const scene = psc1({});
       const record = yield* observe({ scene });
       const body = pinBody(record.observationId, sha256Hex(scene));
-      // Bypass Zod to prove deriveVerdict itself never forwards caller filter/launchElement.
       const smuggled = {
         ...body,
         measurement: {

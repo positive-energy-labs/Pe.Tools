@@ -1,8 +1,3 @@
-/**
- * The orbit viewport (a Page key) and the three camera it stands for. World is host feet, z up.
- * yaw: degrees about world z of the camera's bearing from the pivot, 0 = from +X (east), 90 = from
- * +Y (north). elev: degrees above the horizon, 90 = plan. zoom: 1 = the scene bounds fill the view.
- */
 import type { Bounds, SceneInstance, SceneMeshes } from "./types.ts";
 import { Quaternion, Vector3, type Camera } from "three";
 import { LOOK } from "./grounds.ts";
@@ -14,8 +9,6 @@ export type { OrbitLook, OrbitViewport };
 type Vec3 = [number, number, number];
 type XYZ = { x: number; y: number; z: number };
 
-/** OrbitControls turns about its look target. Translate that turn to the selected pivot, keeping
- * the same camera orientation. Merely changing the pivot never calls this or moves the picture. */
 export function rotateAbout(
   camera: Camera,
   target: Vector3,
@@ -30,11 +23,9 @@ export function rotateAbout(
   camera.updateMatrixWorld();
 }
 
-/** Vertical field of view of the one perspective camera, in degrees. */
 export const ORBIT_FOV = 45;
 const RAD = Math.PI / 180;
 export const HALF_FOV_TAN = Math.tan((ORBIT_FOV / 2) * RAD);
-// three's lookAt with z up degenerates looking straight down; plan stops just short and reads back as 90.
 const ELEV_LIMIT = 89.9;
 
 export const center = (b: Bounds): Vec3 => [
@@ -45,12 +36,10 @@ export const center = (b: Bounds): Vec3 => [
 
 export type CameraBounds = {
   center: Vec3;
-  /** Perspective eye-to-subject-centre radius, or the parallel picture's longest full extent. */
   reach: number;
   pan: Bounds;
 };
 
-/** A subject's diagonal and box centre do not change when captured context gets larger. */
 export function cameraBounds(
   subject: Bounds,
   zoomOutFactor: number,
@@ -79,7 +68,6 @@ export function cameraBounds(
   };
 }
 
-/** Keep the bearing and clamp the orbit ray against the sphere around the subject, not the pivot. */
 export function boundOrbit(
   v: OrbitViewport,
   scene: Bounds,
@@ -98,7 +86,6 @@ export function boundOrbit(
   } else {
     const c = new Vector3(...limits.center);
     const q = p.clone().sub(c);
-    // A pivot outside the eye's sphere can have no positive orbit-ray intersection.
     const inside = limits.reach * (1 - 1e-9);
     if (q.lengthSq() > inside * inside) p.copy(c).add(q.setLength(inside));
     const pose = toCamera({ ...v, zoom: 1, pivot: [0, 0, 0] }, scene);
@@ -111,7 +98,6 @@ export function boundOrbit(
   return zoom === v.zoom && pivot.every((n, i) => n === v.pivot[i]) ? v : { ...v, zoom, pivot };
 }
 
-/** Start a new subject's return at the current view; shrink these limits smoothly to its own. */
 export function boundsIncludingView(
   limits: CameraBounds,
   v: OrbitViewport,
@@ -155,7 +141,6 @@ export function mixCameraBounds(from: CameraBounds, to: CameraBounds, t: number)
   };
 }
 
-/** A busy frame delays the return instead of skipping the travel that locates the new subject. */
 export function cameraReturnProgress(
   clock: { elapsed: number; last: number | null },
   at: number,
@@ -166,7 +151,6 @@ export function cameraReturnProgress(
   return Math.min(1, clock.elapsed / duration);
 }
 
-/** Fit the bounds' sphere inside the smaller field of view, including portrait panes. */
 export function fitDistance(b: Bounds, aspect = 1) {
   const radius = Math.max(Math.hypot(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ) / 2, 0.5);
   const half = Math.atan(HALF_FOV_TAN * Math.min(1, Math.max(aspect, 0.001)));
@@ -188,7 +172,6 @@ export function toCamera(v: OrbitViewport, bounds: Bounds): { position: Vec3; ta
   };
 }
 
-/** Read the viewport back from OrbitControls (or anything shaped like it), in world coordinates. */
 export function fromControls(
   controls: {
     object: { position: XYZ; zoom?: number; isOrthographicCamera?: boolean };
@@ -215,23 +198,17 @@ export function fromControls(
   };
 }
 
-/** A named look over the pose the picture shows: pivot and zoom kept, a look without a yaw keeps it. */
 export const applyLook = (look: OrbitLook, pose: OrbitViewport): OrbitViewport => {
   const turn: { yaw?: number; elev: number } = orbitLooks[look];
   return { ...pose, yaw: turn.yaw ?? pose.yaw, elev: turn.elev };
 };
 
-/**
- * `target` filling the view, seen from `from`. Zoom is measured against `scene`, the bounds the
- * camera is built on (`toCamera`), so a frame of a few elements inside a larger capture is close.
- */
 export function frame(
   scene: Bounds,
   target: Bounds = scene,
   from: Pick<OrbitViewport, "yaw" | "elev" | "projection"> = {
     yaw: LOOK.read().camera.yaw,
     elev: LOOK.read().camera.elev,
-    // kaitpw 2026-10-26: perspective is the default projection wherever a picture starts.
     projection: "perspective",
   },
   aspect = 1,
@@ -285,10 +262,6 @@ export function frame(
   };
 }
 
-/**
- * The same view slid in its own screen plane so whatever sat at the centre sits `dx` px right and
- * `dy` px down of it on a picture `heightPx` tall: orientation and zoom kept, only the target moves.
- */
 export function shiftOnScreen(
   v: OrbitViewport,
   scene: Bounds,
@@ -309,7 +282,6 @@ export function shiftOnScreen(
   };
 }
 
-/** The box around world points; null for none. */
 export function boundsOfPoints(points: Iterable<readonly number[]>): Bounds | null {
   const b = {
     minX: Infinity,
@@ -330,7 +302,6 @@ export function boundsOfPoints(points: Iterable<readonly number[]>): Bounds | nu
   return Number.isFinite(b.minX) ? b : null;
 }
 
-/** The exact box around admitted instances, reusing their immutable vertex bounds; null for none. */
 export function boundsOfInstances(
   meshes: SceneMeshes,
   keep: (instance: SceneInstance) => boolean,

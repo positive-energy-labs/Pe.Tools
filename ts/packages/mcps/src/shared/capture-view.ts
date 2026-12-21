@@ -94,11 +94,6 @@ const captureInputSchema = captureViewInputSchema
 
 type RevitViewImageData = NativeReadOutput<"revit.context.view-image">;
 
-/**
- * One-hop "let me see Revit": export a view through the host, which keeps it as a capture. The
- * tool delivers the kept PNG as MCP image content beside its URL and receipt id. Every surface
- * links the same `/captures/<sha>.png`; only that returned capture is fetched from the bound host.
- */
 export function createCaptureViewTool(
   createHostRpcCaller: (
     host: PeaToolHost,
@@ -122,7 +117,6 @@ export function createCaptureViewTool(
         marginPercent: input.marginPercent,
         pixelSize: input.pixelSize,
       };
-      // A focus commits a temporary crop (SessionWrite -> Host Do); no focus is a plain read (/call).
       let data: RevitViewImageData;
       let headerCapture: { id: string; url: string } | undefined;
       if (input.focus) {
@@ -149,7 +143,6 @@ export function createCaptureViewTool(
           : "";
       if (data.refused)
         return { text: `capture_view refused: ${exclusions}.${restoreWarning}`, isError: true };
-      // The read names its capture in headers; the focused command carries it on its result.
       const capture = headerCapture ?? data?.capture;
       if (!capture)
         return { text: "capture_view: the host answered without keeping a capture", isError: true };

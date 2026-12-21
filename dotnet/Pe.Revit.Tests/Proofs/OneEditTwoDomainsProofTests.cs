@@ -11,10 +11,6 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     J3: one SDK edit, two domain explanations. Space and Families read the same SDK history from the same basis and
-///     must cite the same <see cref="DocumentChangeSpan" /> for it.
-/// </summary>
 public sealed class OneEditTwoDomainsProofTests {
     private static readonly RouteRequest Request = new(
         Corridor: [1000, 1000, 0.5, 1040, 1030, 14.5],
@@ -32,7 +28,6 @@ public sealed class OneEditTwoDomainsProofTests {
             var filter = new LoadedFamiliesFilter { FamilyNames = [symbol.Family.Name] };
             double[][] straight = [Request.From.Point, Request.To.Point];
 
-            // Both domains read at one basis, and neither read moves it.
             var basis = PeDocumentIdentity.Observe(doc);
             var authored = LoadedFamiliesReadTests.ReadAuthored(doc, filter);
             var reading = LoadedFamiliesReadTests.Matrix(doc, filter, authored);
@@ -40,7 +35,6 @@ public sealed class OneEditTwoDomainsProofTests {
             Assert.That(PeDocumentIdentity.Observe(doc), Is.EqualTo(basis), "Reading families or routing must not move the basis.");
             Assert.That(empty.Certified.Single().Polyline, Is.EqualTo(straight));
 
-            // 1. Place a family instance inside the empty route.
             FamilyInstance entrant = null!;
             Edit(doc, "J3 entrant", () => entrant = doc.Create.NewFamilyInstance(new XYZ(1019, 1013, 5), symbol, StructuralType.NonStructural));
             var afterEntrant = PeDocumentIdentity.Observe(doc).ToWire();
@@ -62,14 +56,11 @@ public sealed class OneEditTwoDomainsProofTests {
                     "A non-MEP GenericModel entrant invalidates the route without invalidating Ducts.");
                 Assert.That(ductsAfterEntrant.Span, Is.EqualTo(counts.Span), "Ducts must cite the exact same span.");
             });
-            // Counts keeps every authored record: the records extracted before the edit (what the shadow still serves)
-            // recount to a fresh read. The prior reading's own records are Matrix output, never authored input (mk-j3-1).
             var recounted = LoadedFamiliesReadTests.Matrix(doc, filter, authored);
             var fresh = LoadedFamiliesReadTests.FreshRead(doc, filter);
             Assert.That(Json(recounted), Is.EqualTo(Json(fresh)), "Counts over the prior authored records must equal a fresh read.");
             Assert.That(fresh.Families.Single().PlacedInstanceCount, Is.EqualTo(reading.Families.Single().PlacedInstanceCount + 1));
 
-            // 2. An edit outside Reach that no family reads: Space reuses its region, Families is unaffected.
             var settled = PeDocumentIdentity.Observe(doc);
             Edit(doc, "J3 unrelated", () => Box(doc, 2000, 2000, 0));
             var afterUnrelated = PeDocumentIdentity.Observe(doc).ToWire();
@@ -88,10 +79,6 @@ public sealed class OneEditTwoDomainsProofTests {
         } finally { doc.Close(false); }
     }
 
-    /// <summary>
-    ///     Backlog mk-w2-2: a deleted FamilySymbol id never matches the shadow's family-keyed records. Whether the shadow
-    ///     then serves a stale type list depends on Revit also listing the Family as Modified; this drive decides it.
-    /// </summary>
     [Test]
     public void DeletingATypeLeavesNoStaleShadowRecord(UIApplication uiApplication) {
         using var tracker = new DocumentTracker(uiApplication);
@@ -125,7 +112,6 @@ public sealed class OneEditTwoDomainsProofTests {
         } finally { RevitFamilyFixtureHarness.CloseDocument(doc); }
     }
 
-    /// <summary>The host's progressive read in process: Prepare, Extract and the final Matrix all over the in-session shadow.</summary>
     private static LoadedFamiliesMatrixData Progressive(Document doc, LoadedFamiliesFilter filter) {
         var shadow = DocShadow.For(doc);
         var records = doc.PrepareFamilyRead(filter, shadow).Source!.Families

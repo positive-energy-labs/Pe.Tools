@@ -20,8 +20,6 @@ public sealed record SettingsOptionsDependency(
     SettingsOptionsDependencyScope Scope
 );
 
-// Single source of truth for a field's options source: the runtime descriptor is also the
-// x-options payload every schema writer emits and the descriptor the field-options read returns.
 public sealed record SettingsValueDomainDescriptor(
     string Key,
     SettingsOptionsMode Mode,
@@ -34,6 +32,5 @@ public sealed record SettingsValueDomainDescriptor(
         Converters = [new StringEnumConverter()]
     });
 
-    /// <summary>The x-options node: `{ key, mode, allowsCustomValue, dependsOn, requiredRuntimeMode }`.</summary>
     public JObject ToOptionsPayload() => JObject.FromObject(this, Serializer);
 }

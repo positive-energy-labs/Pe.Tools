@@ -36,7 +36,6 @@ public sealed class NativeProposalTests {
             Assert.That(native.Disposition, Is.EqualTo(Disposition.Accepted));
             Assert.That(native.Holes, Has.Count.EqualTo(1));
             Assert.That(Polygon(native).SymmetricDifference(expectedNative).Area, Is.Zero);
-            // A locked room's edge is a person's wall, so the hole it rings is a room, not an empty enclosure.
             Assert.That(Polygon(rest.Single(r => r.Disposition == Disposition.Accepted)).SymmetricDifference(courtyard).Area, Is.Zero);
             Assert.That(held.Select(r => r.Reason), Is.EquivalentTo(new[] { Reasons.TooNarrow, Reasons.ZoneEdgeOnly }));
             Assert.That(UnaryUnionOp.Union(held.Select(r => (Geometry)Polygon(r)).ToList())
@@ -94,8 +93,6 @@ public sealed class NativeProposalTests {
 
     [Test]
     public void The_rails_verb_adopts_every_architect_room_at_the_recorded_blob_area() {
-        // Project C (project-c): TakeoffAtlas.Partition adopts architect Rooms. `answer` is the blob solver's recorded
-        // answer; heights are faked, adoption is geometry. An architect room comes back at its own area, as a locked one.
         var directory = PrivateFixtures.Dir("project-c/partition/live");
         JToken Load(string name) {
             using var gzip = new GZipStream(File.OpenRead(Path.Combine(directory, name + ".json.gz")), CompressionMode.Decompress);
@@ -118,7 +115,6 @@ public sealed class NativeProposalTests {
     private static PartitionAnswer Run(double[][] zone, IReadOnlyList<RoomProposal> proposals,
         double? floor = 0, double? ceiling = 9) {
         var queries = new List<(double X, double Y)>();
-        // Explicit unit-domain evidence: a floor at 0 and ceiling at 9, never a live-capture claim.
         ProbeAnswer Probe(double x, double y) {
             queries.Add((x, y));
             var handle = new Handle("unit-domain", 1, "unit-hit", null, "unit", PrimKind.Solid);

@@ -29,13 +29,11 @@ import {
 import { sha256Hex } from "../sha256.ts";
 import { acceptsReportedOpening } from "./wire.ts";
 
-/** Authoritative document freshness token from Revit's open fence + `DocumentChanged` revision. */
 export function documentFreshnessVersion(doc: FleetDocument): string {
   const { incarnationId, openId, keyEpoch } = doc.act.fence;
   return `doc:${incarnationId}:${openId}:${keyEpoch}:${doc.changeRevision}`;
 }
 
-/** Authoritative session freshness token for session-only reads with no document target. */
 export function sessionFreshnessVersion(session: RevitSessionRef): string {
   return `session:${session.sessionId}:${session.process.instanceId}:${session.process.id}:${session.process.startUtcUnixMs}`;
 }
@@ -43,7 +41,6 @@ export function sessionFreshnessVersion(session: RevitSessionRef): string {
 const refused = (problem: string, message: string, status = 409) =>
   new Refused({ problem, message, status });
 
-/** Intersect selectors on a single snapshot. Only internal reads may opt into the sole session. */
 export function resolveRoster(
   roster: FleetRoster,
   scope: HostSessionScope,
@@ -75,8 +72,6 @@ export function resolveRoster(
     );
     if (!candidates.length)
       return refused("document-closed", "No connected Revit session holds the requested document");
-    // A lookup can name a precise opening. Dispatch must reject a duplicate key before
-    // using the fence to check that the unique candidate is still the admitted opening.
     if (policy !== "lookup" && candidates.length > 1)
       return refused("ambiguous", "More than one open Revit document holds this document key.");
     const matches = documentFence
@@ -116,7 +111,6 @@ function scopeOf(target: ExecutionTarget): HostSessionScope {
   }
 }
 
-/** Command leaves supply their own cancellation id. Public reads carry the caller into the intent. */
 export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
   fleet: RevitFleet["Service"],
   scope: HostSessionScope,
@@ -130,7 +124,6 @@ export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
   if (resolved instanceof Refused) return yield* resolved;
   const { sessionId, document, session } = resolved;
   const target = document?.act ?? null;
-  // Stamp before dispatch. A racing DocumentChanged must never label revision N as N+1.
   const version = document ? documentFreshnessVersion(document) : sessionFreshnessVersion(session);
   const body = input ?? {};
   const intentSha = sha256Hex(
@@ -178,10 +171,6 @@ export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
   return { body: result.result, version };
 });
 
-/**
- * Read-only face of `RevitFleet`, the sole Revit door inside `ReadR`.
- * Every call records its canonical `FeedDep` into `FeedDeps` before reading.
- */
 export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.effect(
   RevitRead,
   Effect.gen(function* () {
@@ -198,7 +187,6 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
       key: K,
       args: RevitReadArgs<K>,
     ): Effect.fn.Return<NativeValue<K>, Refused, FeedDeps | RequestIdentity> {
-      // The type excludes these; a door that widened its key with a cast is still refused by name.
       if (isHostOwnedNative(key))
         return yield* new Refused({
           problem: "native.host-owned",

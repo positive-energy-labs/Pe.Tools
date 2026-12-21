@@ -8,7 +8,6 @@ export const primitiveKey = (p: ScenePrimitive) =>
       ? `round:${p.run.radialSegments}:${p.run.radialOverdrawFraction}`
       : `oval:${p.run.widthFt! / p.run.heightFt!}:${p.run.radialSegments}:${p.run.radialOverdrawFraction}`;
 
-/** Templates are owned by the stage that copies them into its batch, never a global cache. */
 export function primitiveTemplate(p: ScenePrimitive): THREE.BufferGeometry {
   if (primitiveKey(p) === "box") return new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
   if (p.kind === "run" && p.run.shape === "round")
@@ -23,7 +22,6 @@ export function primitiveTemplate(p: ScenePrimitive): THREE.BufferGeometry {
   const run = (p as Extract<ScenePrimitive, { kind: "run" }>).run;
   const w = run.widthFt!,
     h = run.heightFt!;
-  // Flat oval: two semicircles joined by straight sides. The profile is normalized to width/height.
   const radius = (Math.min(w, h) / 2) * (1 + run.radialOverdrawFraction),
     offset = Math.abs(w - h) / 2;
   const ring: { x: number; y: number; nx: number; ny: number }[] = [];
@@ -102,7 +100,6 @@ export function primitiveMatrix(p: ScenePrimitive, origin = new THREE.Vector3())
     .setPosition(start.add(end).multiplyScalar(0.5).sub(origin));
 }
 
-/** Temporary world triangles for clipping, marks and sampling only; the main draw stays instanced. */
 export function instancePositions(meshes: SceneMeshes, instance: SceneInstance): Float32Array {
   if (!instance.primitive)
     return meshes.positions.subarray(
@@ -117,7 +114,6 @@ export function instancePositions(meshes: SceneMeshes, instance: SceneInstance):
   return positions;
 }
 
-/** Proxy edges are derived only while drawing visible lines; no edge soup per context row. */
 export function primitiveEdges(p: ScenePrimitive, angle: number): Float32Array {
   if (primitiveKey(p) === "box") {
     const matrix = primitiveMatrix(p),

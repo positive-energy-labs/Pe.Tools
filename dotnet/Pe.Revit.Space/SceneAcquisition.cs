@@ -2,8 +2,6 @@ using System.Threading;
 
 namespace Pe.Revit.Space;
 
-/// <summary>Private state between bridge calls. Only managed data may cross a hold. A native document,
-/// element, transform, collector or callback would outlive the Revit API context that supplied it.</summary>
 internal sealed class SceneAcquisition {
     internal sealed record Source(string DocumentKey, long? LinkInstanceId, Partition.SceneData Data);
     internal Dictionary<Placement, Source> Sources { get; } = [];
@@ -61,8 +59,6 @@ internal sealed class SceneAcquisition {
 }
 
 internal static partial class SpaceAcquisitionStore {
-    // Only a yielded read has a ticket. Taking it removes it before doing any work, so a replay,
-    // a failed validation or a racing retry cannot publish the same operation twice.
     private sealed record PendingRead(SceneAcquisition Plan, SpaceStaging Staging, Timer Expiry);
     private static readonly Dictionary<string, PendingRead> Pending = new(StringComparer.Ordinal);
 
@@ -70,7 +66,6 @@ internal static partial class SpaceAcquisitionStore {
         var token = Guid.NewGuid().ToString("N");
         lock (Sync) {
             if (Pending.Count >= 8) throw new InvalidOperationException("Too many unfinished scene reads.");
-            // A stopped client can disappear between calls. Never pin its geometry or staging indefinitely.
             var expiry = new Timer(_ => Discard(token), null, TimeSpan.FromMinutes(1), Timeout.InfiniteTimeSpan);
             Pending.Add(token, new PendingRead(plan, staging, expiry));
         }

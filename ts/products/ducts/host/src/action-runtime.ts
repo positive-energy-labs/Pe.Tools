@@ -102,7 +102,6 @@ export interface DuctAction {
   };
 }
 
-/** plan seals (Read), rehearse rolls back (TransactRead, never seal authority), apply commits. */
 type Phase = "plan" | "rehearse" | "apply";
 const ductsRoute = ductSystems.tool.work.route,
   fansRoute = fansTool.work.route;
@@ -123,7 +122,6 @@ const rulingsDoor: Pick<DuctAction, "snapshot" | "derive" | "entry"> = {
         .writes.some((w) => w.outcome === "refused")
         ? "refused"
         : null,
-    // The rulings land with the store write, so its outcome retires every cell sent.
     retires: (_input, value, _subjects, cells) => {
       const { previewOnly, writes } = nativeResponseSchema("ducts.apply").parse(value);
       return !previewOnly &&
@@ -154,7 +152,6 @@ export function ductActionBody(
         const { rehearsalPlan } = action.entry;
         if (!rehearsalPlan) throw Error(`No plan declared for ${key}`);
         const plan = ductActionBody(action, owner)(rehearsalPlan, "seal")(deps);
-        // Rehearsals execute the same prepared plan in a rolled-back native transaction.
         return defineCommand(
           { key, input: entry.input as z.ZodType<unknown> },
           {
@@ -247,9 +244,6 @@ export function ductActionBody(
                 via: null,
               })
               .pipe(Effect.map((answer) => nativeResponseSchema(key).parse(answer.body)));
-          // Every snapshot this proposal decides from, in order: the slot roster, the action's snapshot and every read
-          // `derive` makes (continuations). The write carries all of their native evidence, so no decision read is
-          // dropped, and none is replaced by a later read.
           const decisionReads: DuctSnapshot[] = [];
           const recorded = <S extends DuctSnapshot>(snapshot: S): S => {
             decisionReads.push(snapshot);
@@ -289,8 +283,6 @@ export function ductActionBody(
             deps,
             appliedAt,
           });
-          // Native code measures each element the write touches and refuses before writing one that differs from
-          // these reads (DuctWritePreflight).
           const expect = yield* productTry("ducts.expect", () => ductWriteExpect(decisionReads));
           const request = z.record(z.string(), z.unknown()).parse({ ...p.input, expect });
           const cells = (p.cells ?? []).map(([field, subject]): [string, string] => [

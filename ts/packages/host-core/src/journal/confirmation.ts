@@ -1,4 +1,3 @@
-/** Internal bind-scoped ConfirmationToken registry (not exported from `@pe/host-core`). */
 import type { ConfirmationToken, RetirementCellSpec } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import { canonicalJson } from "./json.ts";

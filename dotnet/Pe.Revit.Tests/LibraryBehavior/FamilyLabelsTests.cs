@@ -3,11 +3,6 @@ using Pe.Revit.Rfa;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     The Revit entry to the .rfa label reader: a tag family loaded into a project, read through EditFamily → SaveAs → read,
-///     with built-in names from this Revit's <c>BuiltInParameter</c> enum. The byte-level segments are pinned deterministically in
-///     Pe.Shared.Tests (RfaLabelsTests); this proves the loaded-family path and the enum names.
-/// </summary>
 [TestFixture]
 public sealed class FamilyLabelsTests {
     private UIApplication _ui = null!;
@@ -40,10 +35,6 @@ public sealed class FamilyLabelsTests {
         }
     }
 
-    /// <summary>
-    ///     The project-file route and its guard: the saved file's BasicFileInfo identity equals Document.GetDocumentVersion, the
-    ///     file read equals the per-family EditFamily read (same label ids), and an unsaved change sends the read per family.
-    /// </summary>
     [Test]
     public void Project_file_read_agrees_with_EditFamily_and_falls_back_when_modified() {
         var app = this._ui.Application;

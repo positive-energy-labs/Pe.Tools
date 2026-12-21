@@ -12,7 +12,6 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-// The native guardian's job is the shape `vp run` gives a task: KILL_ON_JOB_CLOSE and no breakaway.
 test.skipIf(process.platform !== "win32")(
   "a session launch survives the job of the process that launched it",
   async () => {
@@ -44,7 +43,6 @@ test.skipIf(process.platform !== "win32")(
       });
     expect(id).not.toBe("");
     await new Promise((done) => setTimeout(done, 1000));
-    // Terminates every process still in the launcher's job.
     await launcher.stop();
     const session = await connectBrowser(id, { home });
     try {

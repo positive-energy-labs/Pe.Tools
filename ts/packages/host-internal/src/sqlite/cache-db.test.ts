@@ -59,7 +59,6 @@ describe("cache.db", () => {
           .all();
         expect(after).toEqual([]);
 
-        // Rebuildable kv table (e.g. Family Foundry read timings) lives in cache.db (NORMAL sync).
         db.db
           .insert(cacheKv)
           .values({ ns: "families", key: "read-costs", value: JSON.stringify({ startupMs: 5000 }) })
@@ -86,7 +85,6 @@ describe("cache.db", () => {
           Effect.sync(() => rmSync(d, { recursive: true, force: true })),
         );
 
-        // Case 1: Pre-existing cache.db with old 0001+0002+0003 migrations and NO `kv` table.
         const stalePath = join(dir, "stale-migrations.db");
         const seed = new DatabaseSync(stalePath);
         seed.exec(`
@@ -122,7 +120,6 @@ describe("cache.db", () => {
           recreated.close();
         }
 
-        // Reopening the now-current cache.db preserves the stored read-costs row without wiping.
         const reopened = openCacheDbSync(stalePath);
         try {
           expect(
@@ -141,7 +138,6 @@ describe("cache.db", () => {
           reopened.close();
         }
 
-        // Case 2: Pre-existing cache.db with only `0001_cache_db_initial` recorded (old SQL, no `kv`).
         const reusedIdPath = join(dir, "stale-reused-id.db");
         const seedReused = new DatabaseSync(reusedIdPath);
         seedReused.exec(`

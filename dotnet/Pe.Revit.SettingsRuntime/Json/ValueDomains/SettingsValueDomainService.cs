@@ -4,7 +4,6 @@ using Pe.Shared.StorageRuntime.Capabilities;
 namespace Pe.Revit.SettingsRuntime.Json.ValueDomains;
 
 public static class SettingsValueDomainService {
-    /// <summary>Reads one value domain by key alone; null when no domain is registered for the key.</summary>
     public static FieldOptionsData? Read(string key, ValueDomainExecutionContext context) {
         if (!SettingsValueDomainRegistry.Shared.TryCreate(key, out var domain))
             return null;

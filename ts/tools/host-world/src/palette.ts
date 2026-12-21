@@ -1,8 +1,3 @@
-/**
- * 3D palette resolved at runtime from the house tokens in @pe/ui's ground.css (single SoT).
- * Monotone neutral architecture; colour is spent ONLY where meaning changes (I3):
- * host = commit blue, pea = Pea green, caution = staged/queued/refused, done = committed, alarm = fault.
- */
 export interface ThemePalette {
   bg: number;
   desk: number;
@@ -22,7 +17,6 @@ export interface ThemePalette {
   dark: boolean;
 }
 
-// Each slot is a CSS expression over ground tokens; masses are small mixes so 3D lighting keeps them legible.
 const SLOTS: Record<Exclude<keyof ThemePalette, "dark">, string> = {
   bg: "var(--page)",
   desk: "color-mix(in srgb, var(--desk) 70%, var(--page))",
@@ -43,7 +37,6 @@ const SLOTS: Record<Exclude<keyof ThemePalette, "dark">, string> = {
 
 let probe: HTMLElement | null = null;
 
-/** Computed colours arrive as `rgb(r, g, b)` or, for color-mix in srgb, `color(srgb r g b)` with 0..1 channels. */
 function resolveColor(expr: string): number {
   probe ??= document.body.appendChild(Object.assign(document.createElement("i"), { hidden: true }));
   probe.style.color = expr;
@@ -54,7 +47,6 @@ function resolveColor(expr: string): number {
   return (r << 16) | (g << 8) | b;
 }
 
-/** Reads the palette for the document's current color-scheme; call after toggling it. */
 export function getPalette(dark: boolean): ThemePalette {
   const out = { dark } as ThemePalette;
   for (const [k, expr] of Object.entries(SLOTS))

@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { contextFetch } from "@pe/runtime/context";
 import { defaultReadImageMaxBytes, type ReadImageResult } from "./read-image.ts";
 
-/** Fetch only a content-addressed PNG from the bound host, and check its bytes before delivery. */
 export async function deliverCapturePng(
   hostBaseUrl: string,
   capture: { url: string; byteSize: number },

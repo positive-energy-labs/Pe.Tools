@@ -1,11 +1,3 @@
-/**
- * The desktop door onto `@pe/host-core`'s `HomesService` (ADR 0072 seam 5), the one way Settings
- * and Pod member saves, their undo and Aperture's file-first save reach a home. The core lands
- * blob, then the `home_write` row, then the file through the desktop `ContentStore` (temp file,
- * fsync, rename: on a first save too), and retracts the row when the file step fails. This module
- * only turns the app's `(tier, home root, file)` into a logical address and runs the core's
- * effects; nothing it records names an OS path.
- */
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Caller } from "@pe/host-contracts/agent";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
@@ -35,7 +27,6 @@ import { desktopContentStoreLayer } from "./local/content-store.ts";
 
 export { homeFileKind, homeIdOf } from "./home-file-kind.ts";
 
-/** A file the app found by OS path: the home it sits in, and the pointer that found a project home. */
 export interface HomeFileAt {
   readonly tier: HomeTier;
   readonly root: string;
@@ -55,10 +46,6 @@ const fromContent = (error: ContentError) =>
         `The home refused: ${error.code}.`,
       );
 
-/**
- * The logical address of a file under a home root, checked against the home the `ContentStore`
- * resolves now: a root that moved since the caller read it writes nothing.
- */
 const resolveHomeAddress = (
   { tier, root, path, pointer }: HomeFileAt,
   content: ContentStore["Service"],
@@ -87,7 +74,6 @@ const resolveHomeAddress = (
 export const addressOf = (file: HomeFileAt) =>
   Effect.flatMap(ContentStore, (content) => resolveHomeAddress(file, content));
 
-/** List regular files under a home directory via `ContentStore.list` (empty array when absent/empty). */
 export const listHomeDir = (
   services: Context.Context<HomesServices>,
   dir: HomeFileAt,
@@ -109,10 +95,6 @@ export type HomeOutcome<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly refused: Refused };
 
-/**
- * Runs one Homes effect against the booted host's single `@pe/host-core` service context under the
- * caller's real `RequestIdentity` (zero module globals, zero second `desktopHostLayer`, P-030/P-070).
- */
 export async function runHomes<A>(
   services: Context.Context<HomesServices>,
   identity: RequestIdentityValue,
@@ -128,7 +110,6 @@ export async function runHomes<A>(
   throw Cause.squash(exit.cause);
 }
 
-/** One file write or deletion (`bytes: null`) in a `HomesService.apply` batch. */
 export interface HomeFileEdit {
   readonly file: HomeFileAt;
   readonly bytes: Uint8Array | string | null;
@@ -149,7 +130,6 @@ const toHomeEdit = (
     }),
   );
 
-/** Save or delete (`bytes: null`) one file through `HomesService.apply` under the caller's real `RequestIdentity`. */
 export const applyHome = async (
   services: Context.Context<HomesServices>,
   file: HomeFileAt,
@@ -161,7 +141,6 @@ export const applyHome = async (
   return res.ok ? { ok: true, value: res.value[0]! } : res;
 };
 
-/** Apply file writes/deletions atomically through one `HomesService.apply` batch with `home_write.seq` history. */
 export const applyHomeEdits = (
   services: Context.Context<HomesServices>,
   edits: readonly HomeFileEdit[],
@@ -181,7 +160,6 @@ export const applyHomeEdits = (
     }),
   );
 
-/** Reuse the booted host's `HomesServices` or build a scoped real one for standalone callers/tests. */
 export async function withHomesServices<A>(
   provided: Context.Context<HomesServices> | undefined,
   machine: StateRoot,
@@ -215,7 +193,6 @@ export async function withHomesServices<A>(
   );
 }
 
-/** File first: save, then `then`; a failing `then` undoes the save and says what was restored. */
 export const applyHomeThen = <A>(
   services: Context.Context<HomesServices>,
   file: HomeFileAt,
@@ -240,7 +217,6 @@ export const applyHomeThen = <A>(
     }),
   );
 
-/** Undo write `seq` under the caller's real `RequestIdentity`. */
 export const undoHome = (
   services: Context.Context<HomesServices>,
   seq: number,
@@ -255,13 +231,11 @@ export const undoHome = (
     }),
   );
 
-/** One `home_write` row as the Timeline shows it. */
 export type HomeWriteRecord = HomeWrite & {
   readonly by: Caller;
   readonly undoOfSeq: number | null;
 };
 
-/** Every applied home write in `seq` order, with its author. */
 export const homeWriteLog = (
   services: Context.Context<AuthorityDb>,
 ): Promise<readonly HomeWriteRecord[]> =>

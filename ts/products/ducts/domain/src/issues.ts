@@ -11,8 +11,6 @@ export const ISSUE_BLOCKS: Record<IssueKind, Blocks> = {
   "default-flex-roughness": "budgetable",
   stub: "none",
   "implausible-size": "none",
-  // The route splices it in series (proximity.ts tolerate, sheet/walk.ts graphOf); its drop is a
-  // `no-component-drop` of its own when unstated.
   inline: "none",
   "air-type-change": "none",
   "high-velocity": "none",

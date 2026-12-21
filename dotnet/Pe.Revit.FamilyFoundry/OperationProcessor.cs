@@ -8,13 +8,6 @@ using Pe.Revit.Failures;
 
 namespace Pe.Revit.FamilyFoundry;
 
-/// <summary>
-///     Processor for executing operations on families.
-///     Handles document and family selection, execution, and result aggregation.
-/// </summary>
-/// <param name="executionOptions">The execution options for the processor. If null, default options will be used.</param>
-/// <param name="visitOptions">Runtime transaction ownership and optional document parking for family visits.</param>
-/// <param name="doc">The document to process.</param>
 public class OperationProcessor(
     Document doc,
     ExecutionOptions? executionOptions = null,
@@ -24,9 +17,6 @@ public class OperationProcessor(
     private readonly FamilyVisitOptions _visitOpts = visitOptions ?? new FamilyVisitOptions();
     private ProcessingResultBuilder? _artifactWriter;
 
-    /// <summary>
-    ///     A function to select families in the Document. If the document is a family document, this will not be called
-    /// </summary>
     private Func<List<Family>?> _documentFamilySelector = () => null;
 
     private bool _openArtifactsOnFinish;
@@ -49,7 +39,6 @@ public class OperationProcessor(
         return this;
     }
 
-    // TODO: make this also return an operationLog?
     public OperationProcessor WithPerFamilyCallback(Action<FamilyProcessingContext> callback) {
         this._perFamilyCallback =
             context => {
@@ -69,10 +58,6 @@ public class OperationProcessor(
         return this;
     }
 
-    /// <summary>
-    ///     Execute a configured processor with full initialization and document handling.
-    ///     Returns FamilyProcessingContext with pre- / post-snapshots when a collector is provided.
-    /// </summary>
     public (List<FamilyProcessingContext> contexts, double totalMs) ProcessQueue(
         OperationQueue queue,
         SnapshotCapturePipeline? collectorQueue = null,
@@ -80,7 +65,6 @@ public class OperationProcessor(
         LoadAndSaveOptions? loadAndSaveOptions = null) {
         var totalSw = Stopwatch.StartNew();
 
-        // Disable collectors if requested in execution options
         if (!this._exOpts.EnableCollectors) collectorQueue = null;
 
         var contexts = this.OpenDoc.IsFamilyDocument
@@ -91,11 +75,6 @@ public class OperationProcessor(
         return (contexts, totalSw.Elapsed.TotalMilliseconds);
     }
 
-    /// <summary>
-    ///     Project path: one <see cref="FamilyVisit" /> per selected family. The visit owns EditFamily, the
-    ///     transaction discipline, LoadFamily and the post-verify; the
-    ///     processor contributes the snapshots, the operation funcs, and the save paths.
-    /// </summary>
     private List<FamilyProcessingContext> ProcessNormalDocument(
         OperationQueue queue,
         SnapshotCapturePipeline? collectorQueue,
@@ -226,7 +205,6 @@ public class OperationProcessor(
                 out var context);
         var (_, error) = context.OperationLogs;
         CompleteReconciliation(queue, error is null && visitResult?.Verified == true && !visitResult.Diagnostics.Any(d => d.IsError), visitResult?.Diagnostics);
-        // Note: No Close() call - we don't close the active family document
         this.WriteArtifacts(context);
         this._perFamilyCallback?.Invoke(context);
         return [context];
@@ -241,7 +219,6 @@ public class OperationProcessor(
         foreach (var operation in queue.Operations.OfType<Reconcile.ReconcileFamily>()) operation.Complete(committed, diagnostics);
     }
 
-    /// <summary>The queue's `run.failures`: one policy across every ReconcileFamily in it, conflicts refused.</summary>
     private static FamilyFailurePolicy FailurePolicyOf(OperationQueue queue) =>
         FamilyFailurePolicy.Merge(queue.Operations.OfType<Reconcile.ReconcileFamily>().Select(o => o.FailurePolicy));
 
@@ -276,7 +253,6 @@ public class OperationProcessor(
                 Path.Combine(outputFolderPath, "processor-trace.log"),
                 $"{DateTime.UtcNow:O} family={familyName} stage={stage}{Environment.NewLine}");
         } catch {
-            // Do not let diagnostic breadcrumbs change processor behavior.
         }
     }
 

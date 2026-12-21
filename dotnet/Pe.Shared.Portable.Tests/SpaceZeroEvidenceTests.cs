@@ -5,15 +5,6 @@ using Pe.Space;
 
 namespace Pe.Shared.Portable.Tests;
 
-/// <summary>
-///     Portable proofs for zero-evidence spatial replay (<see cref="SpaceReplayRequest.Snapshot" /> is null):
-///     1) Every box-able question kind returns <see cref="SpaceReplayStatus.Gap" /> with
-///        <see cref="SpaceReplayGapKind.OutsideReach" /> and the exact same <see cref="SpaceReplayGap.NeededBox" />
-///        that a non-covering snapshot's <see cref="SpaceReplayGapKind.OutsideReach" /> gap names.
-///     2) Missing evidence never implies clearance: zero-evidence replay always returns <see cref="SpaceReplayStatus.Gap" />.
-///     3) Questions that cannot name a box without evidence (focus-element scenes) return a box-less gap with an explanation.
-///     4) Invalid/unsupported questions and malformed zero-evidence requests fail closed with box-less gaps.
-/// </summary>
 [TestFixture]
 public sealed class SpaceZeroEvidenceTests {
     private static readonly Placement HostPlacement = new("host-doc", null);
@@ -241,7 +232,6 @@ public sealed class SpaceZeroEvidenceTests {
         Assert.That(resp.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
         Assert.That(resp.Gap.NeededBox, Is.EqualTo(new Aabb(0, 0, 6.5, 32, 20, 8.5)));
 
-        // Wrong schema version still fails closed with InvalidSnapshot.
         var badVersion = SpaceReplay.Execute(
             new SpaceReplayRequest(99, null, parsed.Question),
             new Dictionary<string, byte[]>());
@@ -249,7 +239,6 @@ public sealed class SpaceZeroEvidenceTests {
         Assert.That(badVersion.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot));
         Assert.That(badVersion.Gap.NeededBox, Is.Null);
 
-        // Chunks supplied without a snapshot fail closed with InvalidSnapshot.
         var strayChunk = SpaceReplay.Execute(
             parsed,
             new Dictionary<string, byte[]> { [new string('a', 64)] = [1, 2, 3] });
@@ -301,7 +290,6 @@ public sealed class SpaceZeroEvidenceTests {
             Assert.That(withEvidenceGap.Gap.NeededBox, Is.EqualTo(needed),
                 $"{name}: with-evidence and zero-evidence NeededBox must match");
 
-            // Capturing exactly NeededBox must cover the question so re-asking answers, not another gap.
             var captured = BuildSnapshotWithReach(needed, $"obs-captured-{name}");
             var reasked = SpaceReplay.Execute(
                 new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, captured, question),

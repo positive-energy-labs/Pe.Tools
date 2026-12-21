@@ -7,8 +7,6 @@ import { HotkeyCommand } from "#/components/lang/hotkey-command";
 import { deliverFeedback, sendFeedback, type FeedbackReceipt } from "#/host/feedback";
 import "./feedback-picker.css";
 
-// Pick one element, write a note, send it with a cropped picture through the host, which keeps it
-// first and hands it to PostHog second. A kept note that did not deliver says so and can retry.
 type Grab = typeof import("react-grab/primitives");
 type Rect = { x: number; y: number; width: number; height: number };
 type Picked = {
@@ -19,17 +17,14 @@ type Picked = {
 
 const PAD = 20;
 const NOTE_LABEL = "feedback note";
-/** Chrome the picture leaves out; the pick mark stays in so the crop shows what was meant. */
 const CHROME = "data-feedback-chrome";
 const START_FEEDBACK = "pe:start-feedback";
 const NOTE = "pe-feedback-note";
 
-/** Use the one picker from a tutorial or a message's own feedback control. */
 export function startFeedback(element?: Element) {
   window.dispatchEvent(new CustomEvent(START_FEEDBACK, { detail: element }));
 }
 
-/** The picker: idle it draws nothing; the frame's line holds its cancel while picking. */
 export function FeedbackPicker() {
   const grab = useRef<Grab | null>(null);
   const capture = useRef(0);
@@ -62,7 +57,6 @@ export function FeedbackPicker() {
     setError(null);
   };
 
-  // A refusal keeps the popover and the typed note; a kept, undelivered note keeps its receipt.
   const run = (work: () => Promise<FeedbackReceipt>) => {
     if (inflight.current) return;
     const attempt = capture.current;
@@ -98,7 +92,6 @@ export function FeedbackPicker() {
         component: context.componentName,
         components: context.stack.map((f) => f.functionName).filter((n): n is string => !!n),
         html: context.htmlPreview.slice(0, 4000),
-        // react-grab's bounds carry borderRadius; the contract's rect is strict (four numbers).
         rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
         viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
         picture: picture.dataUrl,
@@ -126,7 +119,6 @@ export function FeedbackPicker() {
             "ts/apps/web/src/components/feedback-picker.tsx: fallback after failure",
             error,
           );
-          /* The regular picker remains available when direct capture fails. */
         });
     };
     window.addEventListener(START_FEEDBACK, start);
@@ -136,7 +128,6 @@ export function FeedbackPicker() {
     };
   }, []);
 
-  // Bound only while picking: idle, it would sit beside the route's own Escape on the document.
   useKeys([{ chord: "Escape", label: "cancel feedback", run: close }], undefined, {
     enabled: picking && !captured,
   });
@@ -162,7 +153,6 @@ export function FeedbackPicker() {
       const el = at(e);
       if (!el || !grab.current) return;
       const g = grab.current;
-      // ponytail: no freeze() — it halts every React update, including this popover.
       void g
         .getElementContext(el)
         .then((context) => setCaptured({ element: el, rect: g.getElementBounds(el), context }));
@@ -271,7 +261,6 @@ export function FeedbackPicker() {
   );
 }
 
-/** Rasterize the page with the pick mark, crop to it plus padding, encode WebP. */
 async function snapshot(rect: Rect) {
   const { domToCanvas } = await import("modern-screenshot");
   const scale = Math.min(devicePixelRatio, 2);
@@ -296,7 +285,6 @@ async function snapshot(rect: Rect) {
     .getContext("2d")!
     .drawImage(page, x * scale, y * scale, w * scale, h * scale, 0, 0, out.width, out.height);
   const dataUrl = out.toDataURL("image/webp", 0.8);
-  // Matches the host's ANALYTICS_PAYLOAD_BUDGET; the note still sends without its picture.
   if (dataUrl.length > 256 * 1024) throw new Error(`picture too large (${dataUrl.length} chars)`);
   return dataUrl;
 }

@@ -1,8 +1,3 @@
-/**
- * J5 · The sync importer trusts Revit's receipt only as far as the bytes prove it, and one bad spool
- * file never stalls another sync. Zero mocks: real spool folder, real `pe.db`, real CAS, restarts as
- * fresh host lifetimes over the same files (`sync-spool-fixtures.ts`).
- */
 import { sha256Hex } from "@pe/host-core";
 import { createCasStore } from "@pe/host-internal/cas";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,11 +19,9 @@ import {
   wall,
 } from "./sync-spool-fixtures.ts";
 
-/** Sorts before every `randomUUID()` the fixtures mint, so it is scanned first. */
 const FIRST = "00000000-0000-4000-8000-000000000001";
 const at = "2026-12-16T10:00:00.000Z";
 
-/** The capture outcome Revit writes for these exact bytes (C# `SyncDigestStore`). */
 const receiptOf = (bytes: Uint8Array, digest: ElementVersionDigest) => ({
   outcome: "captured",
   scope: digest.scope,
@@ -38,7 +31,6 @@ const receiptOf = (bytes: Uint8Array, digest: ElementVersionDigest) => ({
   rows: digest.rows.length,
   collectMs: 12,
 });
-/** One occurrence whose digest file holds `bytes` and whose capture file says `capture`. */
 const spoolWith = (root: string, revision: number, bytes: Uint8Array, capture: object) => {
   const id = spool(root, { at, after: basis(revision), capture: null });
   writeFileSync(join(root, `${id}.digest.json.gz`), bytes);
@@ -56,7 +48,6 @@ test("bytes that contradict Revit's receipt are a dated failed capture and never
   const cas = createCasStore(root);
   const digest = digestOf([wall(0)], 7);
   const bytes = gzipSync(JSON.stringify(digest));
-  // One bit of the gzip header's mtime: same length, same decoded inventory, different SHA-256.
   const flipped = Uint8Array.from(bytes);
   flipped[4]! ^= 0x01;
   expect([flipped.byteLength, contentIdOf(decodeDigest(flipped))]).toEqual([
@@ -66,7 +57,6 @@ test("bytes that contradict Revit's receipt are a dated failed capture and never
   expect(sha256Hex(flipped)).not.toBe(sha256Hex(bytes));
   const altered = spoolWith(spoolRoot, 4, flipped, receiptOf(bytes, digest));
 
-  // Decoded identity that is not the occurrence's After document or Source.
   const foreignSource = { ...digest, source: "doc:another-central" };
   const foreignBytes = gzipSync(JSON.stringify(foreignSource));
   const otherSource = spoolWith(spoolRoot, 5, foreignBytes, receiptOf(foreignBytes, foreignSource));
@@ -74,14 +64,12 @@ test("bytes that contradict Revit's receipt are a dated failed capture and never
   const keyBytes = gzipSync(JSON.stringify(foreignKey));
   const otherKey = spoolWith(spoolRoot, 6, keyBytes, receiptOf(keyBytes, foreignKey));
 
-  // Outcome and digest fields that disagree with each other.
   const { contentId: _, ...noContentId } = receiptOf(bytes, digest);
   const unnamed = spoolWith(spoolRoot, 7, bytes, noContentId);
   const skippedWithBytes = spoolWith(spoolRoot, 8, bytes, {
     ...receiptOf(bytes, digest),
     outcome: "skipped",
   });
-  // The control: Revit's exact receipt for the exact bytes still retains its capture.
   const honest = spoolWith(spoolRoot, 9, bytes, receiptOf(bytes, digest));
 
   const report = await lifetime(root, importSyncSpool(spoolRoot));
@@ -124,11 +112,9 @@ test("malformed occurrence JSON first in the spool is set aside; later syncs imp
   const report = await lifetime(root, importSyncSpool(spoolRoot));
   expect(report.imported).toEqual([valid]);
   expect(report.rejected).toEqual([{ file: bad, reason: expect.stringMatching(/JSON/) }]);
-  // Preserved for the operator, out of the top level Revit counts against its admission cap.
   expect(readdirSync(spoolRoot)).toEqual(["rejected"]);
   expect(existsSync(join(spoolRoot, "rejected", bad))).toBe(true);
 
-  // A restarted host: the set-aside file never stalls the next sync.
   const later = spool(spoolRoot, { at, after: basis(5), digest: digestOf([wall(3)], 8) });
   const again = await lifetime(root, importSyncSpool(spoolRoot));
   expect([again.imported, again.rejected]).toEqual([[later], []]);
@@ -147,7 +133,6 @@ test("malformed capture JSON commits that sync as failed without a blob; the nex
   const report = await lifetime(root, importSyncSpool(spoolRoot));
   expect(report.imported).toEqual([broken, valid]);
   expect(readdirSync(spoolRoot)).toEqual([]);
-  // Restarted: both rows stand, the failure dated by its own sync, and nothing imports twice.
   expect((await lifetime(root, importSyncSpool(spoolRoot))).imported).toEqual([]);
   const failed = await rowOf(root, broken);
   expect([failed.capture.outcome, failed.capture.reason, failed.capture.blob]).toEqual([
@@ -161,7 +146,6 @@ test("malformed capture JSON commits that sync as failed without a blob; the nex
 
 test("an I/O failure is not malformed JSON: the file stays in place, unimported, and reads on a later scan", async () => {
   const { root, spoolRoot } = fresh();
-  // A directory where Revit's file should be: reading it fails with EISDIR, not a parse error.
   const blocked = `${FIRST}.sync.json`;
   mkdirSync(join(spoolRoot, blocked), { recursive: true });
   const capturePending = spool(spoolRoot, { at, after: basis(3), capture: null });
@@ -181,7 +165,6 @@ test("an I/O failure is not malformed JSON: the file stays in place, unimported,
   expect(existsSync(join(spoolRoot, `${capturePending}.sync.json`))).toBe(true);
   expect((await lifetime(root, listSyncOccurrences(local1))).map((r) => r.id)).toEqual([valid]);
 
-  // The fault clears; the next scan imports the sync it held back, with its real capture.
   rmSync(join(spoolRoot, blocked), { recursive: true });
   rmSync(join(spoolRoot, `${capturePending}.capture.json`), { recursive: true });
   writeFileSync(
@@ -200,17 +183,13 @@ test("FE #2: every malformed occurrence shape ahead of a valid sync is set aside
   mkdirSync(spoolRoot, { recursive: true });
   const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
   const occurrence = (n: string) => join(spoolRoot, `${n}.sync.json`);
-  // 1. Truncated JSON whose capture and digest already landed beside it.
   writeFileSync(occurrence(id(1)), '{"id": "trunc');
   landCapture(spoolRoot, id(1), digestOf([wall(0)], 3));
   const siblingBytes = readFileSync(join(spoolRoot, `${id(1)}.digest.json.gz`));
-  // 2. JSON, but not an occurrence.
   writeFileSync(occurrence(id(2)), JSON.stringify({ id: id(2), schema: "pe.sync-occurrence/1" }));
-  // 3. A whole occurrence filed under another id's name.
   spool(spoolRoot, { at, after: basis(4), id: id(3), digest: digestOf([wall(1)], 4) });
   const misnamed = JSON.parse(readFileSync(occurrence(id(3)), "utf8"));
   writeFileSync(occurrence(id(3)), JSON.stringify({ ...misnamed, id: id(9) }));
-  // 4. An occurrence dated with no instant at all.
   spool(spoolRoot, { at: "yesterday", after: basis(5), id: id(4), digest: digestOf([wall(2)], 5) });
   const valid = spool(spoolRoot, { at, after: basis(6), digest: digestOf([wall(3)], 6) });
 
@@ -230,13 +209,11 @@ test("FE #2: every malformed occurrence shape ahead of a valid sync is set aside
   expect(reasons[id(2)]).toMatch(/Not a sync occurrence/);
   expect(reasons[id(3)]).toBe(`The file is named ${id(3)}; the occurrence is ${id(9)}.`);
   expect(reasons[id(4)]).toMatch(/Not a sync occurrence/);
-  // Zero orphans at the top level; nothing set aside reached the CAS.
   expect(readdirSync(spoolRoot)).toEqual(["rejected"]);
   expect(readdirSync(join(spoolRoot, "rejected")).sort()).toEqual(setAside);
   expect(cas.has(sha256Hex(siblingBytes))).toBe(false);
   expect((await lifetime(root, listSyncOccurrences(local1))).map((r) => r.id)).toEqual([valid]);
 
-  // A sibling that lands after its occurrence was set aside joins it; the next scan adds no row.
   landCapture(spoolRoot, id(1), digestOf([wall(0)], 3));
   const late = await lifetime(root, importSyncSpool(spoolRoot));
   expect([late.imported, late.rejected.map((r) => r.file).sort()]).toEqual([
@@ -251,7 +228,6 @@ const stemOfFile = (file: string) => file.slice(0, file.indexOf("."));
 
 test("F1: a malformed name never claims a valid sync's files; only the offending file is set aside", async () => {
   const { root, spoolRoot } = fresh();
-  // Each malformed name sorts ahead of the valid triple it shares a UUID prefix with.
   const valid = spool(spoolRoot, {
     at,
     after: basis(4),
@@ -279,7 +255,6 @@ test("F1: a malformed name never claims a valid sync's files; only the offending
 
 test("F2: a cleanup fault after commit is reported per file and never stops the next valid sync", async () => {
   const { root, spoolRoot } = fresh();
-  // A failed capture names no digest, so nothing reads the directory squatting on its digest name.
   const squatted = spool(spoolRoot, { at, after: basis(4), id: FIRST, capture: "abandoned" });
   const dir = join(spoolRoot, `${squatted}.digest.json.gz`);
   mkdirSync(join(dir, "inner"), { recursive: true });
@@ -289,11 +264,9 @@ test("F2: a cleanup fault after commit is reported per file and never stops the 
   expect(report.imported).toEqual([squatted, valid]);
   expect(report.unreadable.map((u) => u.file)).toEqual([`${squatted}.digest.json.gz`]);
   expect(report.unreadable[0]!.reason).toMatch(/could not be removed.*EISDIR/);
-  // Never deleted recursively: the directory and its contents stay for the operator.
   expect(existsSync(join(dir, "inner"))).toBe(true);
   expect(readdirSync(spoolRoot)).toEqual([`${squatted}.digest.json.gz`]);
 
-  // The committed orphan path retries the same cleanup and still never throws.
   const again = await lifetime(root, importSyncSpool(spoolRoot));
   expect([again.imported, again.unreadable.map((u) => u.file)]).toEqual([
     [],

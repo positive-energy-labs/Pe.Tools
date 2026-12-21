@@ -15,14 +15,12 @@ const folderFor = (pod: string, podsRoot?: string, pointer?: string | null) =>
   // effect-edge: island, phase 5
   Effect.runPromise(podFolder(pod, { podsRoot, pointer }).pipe(Effect.provide(NodeServices.layer)));
 
-/** Assets and sidecars are served from the selected pod, without a parse cache or API key. */
 export async function familySpecAsset(
   url: URL,
   podsRoot?: string,
   pointer?: string | null,
 ): Promise<Response> {
   try {
-    // Normalized before the prefix test: `settings/family/../../x` names another Pod file.
     const path = posix.normalize((url.searchParams.get("path") ?? "").replaceAll("\\", "/"));
     if (!path.startsWith(FAMILY_MEMBER_DIR)) throw Error("Expected a family spec asset");
     const file = safePath(

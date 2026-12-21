@@ -1,9 +1,3 @@
-/**
- * Gate 3 two-instance real `:memory:` SQLite proof for Wave 2 Phase 1:
- * `defineCommand`, `defineWorkWrite`, runtime-unforgeable confirmation tokens, single-use preview
- * claims, concurrent double-apply refusal, newer-edit survival, partial confirmed retirement on
- * cancel & crash recovery (ADR 0050 / Shape E-B), Stop between steps, and two-instance isolation.
- */
 import { Context, Deferred, Effect, Exit, Fiber, Layer } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
@@ -338,7 +332,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           bindGate,
         });
 
-        // Preview runs without claiming a receipt or retiring Work.
         const preview = yield* asWrite(
           host,
           human,
@@ -354,7 +347,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(preview.claims).toEqual([]);
         expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1, b: 2, c: 3 } });
 
-        // Concurrent double-apply on the exact same preview: one claims and runs, the other is refused 409.
         const apply1 = yield* Effect.forkChild(
           asWrite(
             host,
@@ -395,12 +387,10 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(["action.claimed", "action.receipt-consumed"]).toContain(loser.failure.problem);
         expect(loser.failure.status).toBe(409);
 
-        // Admission ID was NEVER rewritten to preview ID; previewRef stayed separate.
         const applyBinds = seenBind.filter((b) => b.admissionId !== "prev-1");
         expect(applyBinds.every((b) => b.previewRef === "prev-1")).toBe(true);
         expect(applyBinds.map((b) => b.admissionId).sort()).toEqual(["apply-1", "apply-2"]);
 
-        // Single-use preview: a third apply against the spent preview is refused `action.receipt-consumed`.
         const reseeded = yield* asWrite(
           host,
           human,
@@ -434,7 +424,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
       const host = yield* bootHost("single-use");
       const journal = Context.get(host.ctx, ActionJournal);
       const seeded = yield* seedCells(host, { a: 1 });
-      // Do not confirm token so Work revision stays 1 while apply still dispatched and succeeded.
       const pair = makeBatchPair({ overrideTokens: () => [] });
       yield* asWrite(
         host,
@@ -487,7 +476,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         const journal = Context.get(host.ctx, ActionJournal);
         const seeded = yield* seedCells(host, { a: 1, b: 2 });
         const pair = makeBatchPair({
-          // Attempt to smuggle a forged plain object, shallow clone, null-proto clone, and structuredClone!
           overrideTokens: (minted) => {
             const first = minted[0]!;
             const real = first.token;
@@ -541,7 +529,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           ),
         );
         expect(applied.state).toBe("succeeded");
-        // All forged tokens were rejected: zero cells retired!
         expect(applied.retirements).toEqual([]);
         expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1, b: 2 } });
       }),
@@ -579,7 +566,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           ),
         );
         yield* Deferred.await(holdA.started);
-        // Edit `b` after bind while leaf `a` is in flight: `b` MUST survive retirement!
         yield* asWrite(
           host,
           human,
@@ -631,7 +617,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
             { id: "pc-apply", target: docTarget, wait: false },
           ),
         );
-        // Leaves a & b succeeded with verified evidence; pause before leaf c and cancel!
         yield* Deferred.await(pause.reached);
         yield* asWrite(host, human)((by) => journal.cancel("pc-apply", by));
         yield* Deferred.succeed(pause.resume, undefined);
@@ -652,7 +637,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
             ],
           },
         ]);
-        // Exactly 2 retired (`a`, `b`); unconfirmed leaf `c` remains intact!
         expect((yield* readCells(host)).doc).toEqual({ cells: { c: 3 } });
       }),
   );
@@ -691,8 +675,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
             { id: "cr-prev", target: docTarget },
           ),
         );
-        // Leaf `a` succeeds cleanly; leaf `b` runs in Revit but its reply is lost (open in SQLite);
-        // run pauses/crashes before leaf `c` or `finish` ever run!
         yield* asWrite(
           booted,
           human,
@@ -705,12 +687,9 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           ),
         );
         yield* Deferred.await(pause.reached);
-        // Verify cells are NOT yet retired before crash.
         expect((yield* readCells(booted)).doc).toEqual({ cells: { a: 1, b: 2, c: 3 } });
 
-        // Simulate abrupt host crash & restart on the same SQLite DB (in-memory tokens are GONE!).
         const recovered = yield* restart(booted);
-        // Before reconcile: leaf `c` is still open/unknown, so nothing has retired yet.
         expect((yield* readCells(recovered)).doc).toEqual({ cells: { a: 1, b: 2, c: 3 } });
         yield* Context.get(recovered.ctx, ActionJournal).reconcile();
         const [after] = yield* as(
@@ -728,7 +707,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
             ],
           },
         ]);
-        // Only the 2 durably confirmed & evidenced leaves (`a`, `b`) retired; unconfirmed `c` stayed staged!
         expect((yield* readCells(recovered)).doc).toEqual({ cells: { c: 3 } });
         const rows = yield* attempts(recovered, "cr-apply");
         expect(rows.map((r) => [r.id, r.state])).toEqual([
@@ -818,7 +796,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
             { id: "shared-prev-id", target: docTarget },
           ),
         );
-        // Host B cannot see Host A's preview receipt!
         expect(
           yield* refusal(
             asWrite(
@@ -848,7 +825,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         );
         expect(doneA.state).toBe("succeeded");
         expect((yield* readCells(hostA)).doc).toEqual({ cells: {} });
-        // Host B's Work is untouched, and Host A's token (valueHash for 10) cannot retire Host B's cell (value 20)!
         expect((yield* readCells(hostB)).doc).toEqual({ cells: { a: 20 } });
         const pairB = makeBatchPair({
           overrideTokens: (minted) =>
@@ -935,7 +911,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
             },
           );
 
-        // Case A: handler omits confirmedTokens and sends 0 attempts.
         const noTokens = yield* asWrite(
           host,
           human,
@@ -950,7 +925,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(yield* attempts(host, "ze-apply-1")).toEqual([]);
         expect((yield* readCells(host)).doc).toEqual({ cells: { withStep: 1, withoutStep: 2 } });
 
-        // Case B: handler returns genuine tokens (one with stepId, one without) yet still sent 0 attempts.
         const withTokens = yield* asWrite(
           host,
           human,
@@ -1051,7 +1025,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         for (const v of Object.values(capturedToken as unknown as Record<string, unknown>)) {
           expect(typeof v).not.toBe("function");
         }
-        // Copies (even null-prototype copies) are rejected at runtime.
         const nullProtoClone = Object.assign(Object.create(null), capturedToken);
         expect(isConfirmationToken(capturedToken)).toBe(true);
         expect(isConfirmationToken({ ...capturedToken })).toBe(false);
@@ -1067,7 +1040,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         const seeded = yield* seedCells(host, { a: 1 });
         const pair = makeBatchPair({ stepIdPrefix: "pi" });
 
-        // Two distinct succeeded previews for the same Work revision.
         const p1 = yield* asWrite(
           host,
           human,
@@ -1093,7 +1065,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(p1.state).toBe("succeeded");
         expect(p2.state).toBe("succeeded");
 
-        // Apply preview 1 under actionId `pi-apply`.
         const first = yield* asWrite(
           host,
           human,
@@ -1108,7 +1079,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(first.state).toBe("succeeded");
         expect(host.sent).toEqual(["pi:a"]);
 
-        // Resubmitting SAME actionId with SAME previewRef replays the first receipt cleanly.
         const sameReplay = yield* asWrite(
           host,
           human,
@@ -1123,7 +1093,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(sameReplay.id).toBe("pi-apply");
         expect(sameReplay.state).toBe("succeeded");
 
-        // Resubmitting SAME actionId with DIFFERENT explicit previewRef MUST refuse action.id-reused!
         const reusedProblem = yield* refusal(
           asWrite(
             host,
@@ -1138,7 +1107,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           ),
         );
         expect(reusedProblem).toBe("action.id-reused");
-        // Zero second dispatch!
         expect(host.sent).toEqual(["pi:a"]);
       }),
   );
@@ -1213,7 +1181,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           },
         };
 
-        // Historical pre-admission home_write (seq 1) must NEVER satisfy a later command!
         const historical = yield* asWrite(
           host,
           human,
@@ -1265,7 +1232,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
             },
           );
 
-        // 1. Pre-admission historical seq rejected (`retirement.unproven`), Work untouched.
         yield* putFileWork(firmKey, { k: "firm-v1" });
         const histReceipt = yield* asWrite(
           host,
@@ -1285,7 +1251,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           fields: { x: { k: "firm-v1" } },
         });
 
-        // 2. Real firm Settings/ducts.json write retires firm Work cleanly.
         let firmWriteSeq = 0;
         let firmWriteSha: string | null = null;
         const firmOk = yield* asWrite(
@@ -1315,7 +1280,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(firmOk.state).toBe("succeeded");
         expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({ fields: {} });
 
-        // 3. Single-spend: a second command citing the SAME already-claimed home_write.seq is rejected!
         yield* asWrite(
           host,
           human,
@@ -1344,7 +1308,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           fields: { x: { k: "firm-v2" } },
         });
 
-        // 4. Pod settings file write (`Pods/p1/settings/a.json`) retires `pod:p1` Work cleanly.
         yield* putFileWork(podKey, { p: 1 });
         const podOk = yield* asWrite(
           host,
@@ -1366,7 +1329,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(podOk.state).toBe("succeeded");
         expect((yield* as(host, human)(workRead.get(podKey))).doc).toEqual({ fields: {} });
 
-        // 5. Project A write retires Project A Work, while Project A's home_write CANNOT retire Project B Work (same relPath)!
         yield* putFileWork(projAKey, { p: "A" });
         yield* putFileWork(projBKey, { p: "B" });
         const crossProj = yield* asWrite(
@@ -1411,7 +1373,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(projAOk.state).toBe("succeeded");
         expect((yield* as(host, human)(workRead.get(projAKey))).doc).toEqual({ fields: {} });
 
-        // 6. Rolled-back (`undone_by_seq !== null`) and cross-file writes are rejected!
         const undoneReceipt = yield* asWrite(
           host,
           human,
@@ -1457,7 +1418,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         );
         expect(crossFileReceipt.state).toBe("failed");
 
-        // 7. Document-bound Work can NEVER cite a home-write!
         const docSeed = yield* seedCells(host, { a: 1 });
         const docHomeWriteCmd = defineWorkWrite<
           Record<string, never>,
@@ -1538,7 +1498,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(yield* attempts(host, "no-evidence")).toEqual([]);
         expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1 } });
 
-        // `step.confirm` with nonexistent stepId refuses `retirement.unproven`!
         let confirmProblem: string | undefined;
         const badStepCmd = defineWorkWrite<
           Record<string, never>,
@@ -1602,7 +1561,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           valueHash: valueHashOf(1),
         });
 
-        // (a) Synchronous throw inside bind() revokes stashed mintConfirmation immediately.
         let stashedSync: ((c: ReturnType<typeof sampleCell>) => ConfirmationToken) | undefined;
         const syncThrowCmd = defineWorkWrite<Record<string, never>, Record<string, never>>(
           { key: "revoke.sync" },
@@ -1620,7 +1578,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(Exit.isFailure(syncExit)).toBe(true);
         expect(() => stashedSync!(sampleCell())).toThrow(/revoked after bind/i);
 
-        // (b) Effect.fail inside bind() revokes stashed mintConfirmation.
         let stashedFail: ((c: ReturnType<typeof sampleCell>) => ConfirmationToken) | undefined;
         const failCmd = defineWorkWrite<Record<string, never>, Record<string, never>>(
           { key: "revoke.fail" },
@@ -1641,7 +1598,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         ).toBe("bind.failed");
         expect(() => stashedFail!(sampleCell())).toThrow(/revoked after bind/i);
 
-        // (c) Fiber interruption mid-bind revokes stashed mintConfirmation.
         let stashedInt: ((c: ReturnType<typeof sampleCell>) => ConfirmationToken) | undefined;
         const started = yield* Deferred.make<void>();
         const neverDone = yield* Deferred.make<void>();
@@ -1665,7 +1621,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         yield* Fiber.interrupt(fib);
         expect(() => stashedInt!(sampleCell())).toThrow(/revoked after bind/i);
 
-        // (d) Normal completion revokes mintConfirmation + deep immutability of caller inputs & token!
         let stashedOk: ((c: ReturnType<typeof sampleCell>) => ConfirmationToken) | undefined;
         let mintedFileToken: ConfirmationToken | undefined;
         const mutPath = ["cells", "a"];
@@ -1695,7 +1650,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
                   path: ["fields", "x"],
                   valueHash: valueHashOf("v"),
                 });
-                // Mutate caller-owned objects AFTER minting!
                 mutPath[1] = "b";
                 mutPath.push("extra");
                 (mutFileWork.file as { path: string }).path = "Settings/widened.json";
@@ -1723,9 +1677,7 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         )((by) => journal.execute(immutCmd, {}, by, { id: "rev-ok" }));
         expect(okDone.state).toBe("succeeded");
         expect(() => stashedOk!(sampleCell())).toThrow(/revoked after bind/i);
-        // Only original `["cells", "a"]` retired; mutated `b` stayed intact!
         expect((yield* readCells(host)).doc).toEqual({ cells: { b: 2 } });
-        // Token and nested work.file / path are deeply frozen and throw TypeError on mutation!
         expect(mintedFileToken!.work).toEqual({
           binding: "file",
           route: "settings",
@@ -1738,7 +1690,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           (mintedFileToken!.work as { file: { path: string } }).file.path = "tamper";
         }).toThrow(TypeError);
 
-        // Cross-bind token smuggling via step.confirm refuses `retirement.invalid-token`!
         let smuggleProblem: string | undefined;
         const smuggleCmd = defineWorkWrite<Record<string, never>, Record<string, never>>(
           { key: "smuggle.cross-bind" },
@@ -1791,7 +1742,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
     "15. Loop-Breaker Falsifiers 5b/5c/5d: leaf-3 failure retires 2/3; crash between leaf-2 confirm & leaf-3 dispatch retires 2/3; crash before any confirm (G13) retires 0/3",
     () =>
       Effect.gen(function* () {
-        // 5b. Leaf 3 fails in Revit -> settles `incomplete`, retires exact 2/3 (`a`, `b`), keeps `c` staged.
         const hostFail = yield* bootHost("leaf3-fail");
         const seedFail = yield* seedCells(hostFail, { a: 1, b: 2, c: 3 });
         const failGate = yield* hostFail.controls.revit.holdOp("f3:c");
@@ -1822,7 +1772,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(failRes.state).toBe("incomplete");
         expect((yield* readCells(hostFail)).doc).toEqual({ cells: { c: 3 } });
 
-        // 5c. Crash between leaf-2 confirm and leaf-3 dispatch (no open step) -> retires exact 2/3 (`a`, `b`), keeps `c` staged.
         const hostMid = yield* bootHost("crash-mid-batch");
         const seedMid = yield* seedCells(hostMid, { a: 1, b: 2, c: 3 });
         const pauseMid = {
@@ -1857,7 +1806,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         yield* Context.get(recMid.ctx, ActionJournal).reconcile();
         expect((yield* readCells(recMid)).doc).toEqual({ cells: { c: 3 } });
 
-        // 5d. Crash before ANY step.confirm (G13) -> settles `retirements: "unrecorded"`, retires 0/3!
         const hostG13 = yield* bootHost("crash-g13");
         const seedG13 = yield* seedCells(hostG13, { a: 1, b: 2, c: 3 });
         const pauseG13 = {
@@ -1939,7 +1887,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
               }),
             run: (prepared, step) =>
               Effect.gen(function* () {
-                // Record a real nonempty succeeded op_attempt on this command first.
                 const real = yield* step.native({
                   key: "families.edit",
                   sessionId: SESSION,
@@ -1950,7 +1897,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
                 expect(real.stepId).toBe("nonempty-step-1");
                 expect(real.outcome.kind).toBe("succeeded");
 
-                // Empty and whitespace stepIds MUST be rejected by step.confirm (never drop op_attempt.id!).
                 for (const badId of ["", "   "]) {
                   const res = yield* Effect.result(
                     step.confirm([
@@ -1961,7 +1907,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
                   if (res._tag === "Failure") observedErrors.push(res.failure.problem);
                 }
 
-                // Returning blank/whitespace stepIds via confirmedTokens must also retire 0 cells.
                 return {
                   result: { ok: true },
                   confirmedTokens: [
@@ -2012,7 +1957,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           relPath: "Settings/ducts.json",
         };
 
-        // Seed staged file Work ("staged-X") for firm Settings/ducts.json.
         const seeded = yield* asWrite(
           host,
           human,
@@ -2024,7 +1968,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           ),
         );
 
-        // A bound write with no token confirmation cannot use an independent same-author home write.
         let concurrentWrite: { readonly seq: number; readonly sha256: string | null } | undefined;
         const zeroWriteCmd = defineWorkWrite<Record<string, never>, null>(
           { key: "settings.zero-write" },
@@ -2073,8 +2016,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           fields: { x: { edit: { value: "staged-X" } } },
         });
 
-        // 2. Positive contrast: defineWorkWrite that runs HomesService.apply and confirms its exact
-        //    home-write evidence retires the cell and claims that seq single-spend.
         let ownedSeq = 0;
         let ownedSha: string | null = null;
         const owningWrite = defineWorkWrite(
@@ -2129,7 +2070,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(Array.isArray(ownedReceipt.retirements) && ownedReceipt.retirements.length).toBe(1);
         expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({ fields: { x: {} } });
 
-        // 3. Reusing that already-claimed seq on a later command is refused (`retirement.unproven`).
         const afterOwned = yield* as(host, human)(workRead.get(firmKey));
         const reseeded = yield* asWrite(
           host,

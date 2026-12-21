@@ -1,30 +1,3 @@
-// Read-only /duct-systems journey (formerly /ducts). PowerShell, from the verification checkout.
-// $models is the main checkout's .artifacts/revit/detached; $walden is the absolute Walden 2192
-// .rvt path. $first and $second are two distinct populated names from that opening's native roster.
-// Run one case per job. Independently census placements before the journey, read back after it,
-// and always run python tools/acceptance.py teardown <run> in the job's finally block.
-// Chadds: require Global IFC a3643175-9ff5-4f73-baca-db291ec038b8-00906e89.
-// python tools/acceptance.py setup mk-ch --web --year 2025 --all-addins --model "$models/MEP_Chadds_Clone_Aug_11_R25_local_20261028.rvt"
-// python tools/acceptance.py run mk-ch -- node tools/space-proof/picture.ts journey mk-ch "SA 7" "EX 7"
-// Cleremont: require six placements including four rotated.
-// python tools/acceptance.py setup mk-cl --web --year 2025 --all-addins --model "$models/MEP_Brodie_Cleremont_Ross_R25_local_20261028.rvt"
-// python tools/acceptance.py run mk-cl -- node tools/space-proof/picture.ts journey mk-cl "SA 19" "SA 2"
-// Walden: expect incomplete coverage.
-// python tools/acceptance.py setup mk-wa --web --year 2026 --detach --model "$walden"
-// python tools/acceptance.py run mk-wa -- node tools/space-proof/picture.ts journey mk-wa "$first" "$second"
-// journey <run> <system> <other> [comma-separated steps]  (one copied model, ev/picture/)
-// single|journey <origin> <target.json> <system> <outDir> [other] [steps]   target: {kind:"document",key:string}
-// compare <before-pictures.json> <after-pictures.json>   Positive deltas mean slower/more.
-// PICTURE_WITNESS=<host element id> makes `pick` click only that native witness (never an issue marker) and record
-// its scene row as the step's `subject`; tools/space-proof/j0_check.py prints the J0 commands that set it.
-// PICTURE_PHASES=1 turns the production `?scenePerf` marks on through a page shim, keeps each step's clock, CDP timing,
-// `scene.work` and the page's scene:* marks and Resource Timing in the receipt (step.phases). PICTURE_TRACE=1 (needs
-// PHASES) also writes <system>-<step>.trace.json; the V8 sampler slows the page, so never trace a timing run.
-// node tools/space-proof/picture-phases.ts <pictures.json> [host.log] prints one phase row per step.
-// PICTURE_SWITCHES=<n> (journeys ending switch,return) keeps alternating return/switch until n subject changes in all
-// (crusade row M1-d: five switches); repeated steps write <system>-<step>-<i>.png. PICTURE_MEMORY=1 records, after each
-// settle and a forced GC, the page's JS heap and DOM counts (CDP Performance.getMetrics) plus Runtime.getHeapUsage
-// (usedSize, totalSize, embedderHeapUsedSize, backingStorageSize = ArrayBuffer stores) as step.memory.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as poll } from "node:timers/promises";
@@ -72,10 +45,8 @@ if (target.kind !== "document" || typeof target.key !== "string" || !target.key 
     (steps.includes("switch") && (!other || system === other)) || (steps.includes("return") && !steps.includes("switch")))
   throw Error("Expected document target, system, output and ordered subset starting with overview; switch needs a second system");
 const viewport = { width: 2560, height: 1440 };
-/** Step 1's nearby radius, and the radius step's wider one (feet). */
 const RADIUS = { first: 10, wide: 12 } as const;
 const workload = { target, system, other, steps, viewport };
-// The tool lives outside the TS workspace. Resolve its public exports from the workspace.
 const workspace = createRequire(new URL("../../ts/package.json", import.meta.url));
 const { routeAddress, subjectCode } = workspace("@pe/host-contracts/agent");
 const url = origin + routeAddress("duct-systems").link({
@@ -91,22 +62,13 @@ const memory = process.env.PICTURE_MEMORY === "1";
 const switches = process.env.PICTURE_SWITCHES ? Number(process.env.PICTURE_SWITCHES) : null;
 if (switches !== null && !(Number.isSafeInteger(switches) && switches >= 2 && steps.at(-1) === "return"))
   throw Error("PICTURE_SWITCHES needs an integer >= 2 and a journey ending switch,return");
-// The validated subset, then alternating return/switch until `switches` subject changes (switch and return each count).
 const plan = switches === null ? steps : [...steps, ...Array.from({ length: Math.max(0, switches - 2) },
   (_, i) => i % 2 === 0 ? "switch" : "return")];
 if (trace && !phases) throw Error("PICTURE_TRACE=1 needs PICTURE_PHASES=1");
-// Without PICTURE_PHASES the receipt keeps its earlier shape, so its timings compare with earlier runs.
 const receipt = { workload, url, commit: run?.commit, witness, startedUtc: new Date().toISOString(), complete: false,
   ...(phases ? { phases: { trace } } : {}), ...(switches !== null ? { plan } : {}), steps: [] as unknown[] };
 await mkdir(out, { recursive: true });
 
-// apps/web/src/routes/duct-systems.tsx:44,208,255 + packages/ui/src/pane/pane.tsx:32,88.
-// scene/picture/picture.tsx:813-815,874,911,1003-1008; scene/renderer.ts:223-229;
-// scene/scene3d.tsx:445-465,644-648; web-kernel/src/revit/element-target.ts:18.
-// scene/section-controls.tsx:77,93,149; scene/picture/detail.tsx:23; ui/src/write/button.tsx:48-50,86.
-// scene/readout.tsx:52; scene/minimap.tsx:173-174; frame/line-slots.tsx:157-164,286.
-// products/ducts/web/src/duct-systems/screen/screen.tsx:337,811,821,839,846; ui/src/list/scroll.tsx:15 + list.tsx:74,137,188-190,215 + screen/bar.tsx:340, screen/screen.tsx:543.
-// ui/src/overlay/floater.tsx:97-104 folds this body behind a native popover trigger.
 const sel = {
   context: '[aria-label="section and context"]',
   pane: '[data-teach="e-picture"]', canvas: '[data-model-picture] canvas[aria-label^="3D model."]',
@@ -139,7 +101,6 @@ function observe(s: typeof sel, name: string, key: string) {
     radius: pane?.querySelector<HTMLInputElement>(s.radius)?.value ?? null,
     north: pane?.querySelector('[data-orbit-look="N"]')?.getAttribute("transform") ?? null,
     cut: pane?.querySelector(s.cut)?.getAttribute("aria-pressed") === "true",
-    // What the selection readout names, so a pick is checked against the hit it clicked.
     picked: ((): Readout | null => {
       const r = pane?.querySelector<HTMLElement>('[data-picture-readout="selection"]');
       if (!r) return null;
@@ -201,7 +162,6 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
       if (i === 100) throw Error("Clear systems did not take effect");
       await poll(100);
     }
-    // Scroll the virtual list. Filtering writes another Place patch and changes the workload.
     for (let i = 0; i < 200; i++) {
       if (await page.evaluate((q: string, n: string, scroll: string, first: boolean) => {
         const rows = [...document.querySelectorAll<HTMLElement>(q)];
@@ -216,9 +176,6 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
         row.click();
         return true;
       }, sel.rows, name, sel.scroll, i === 0)) {
-        // The radius step left the context wide. Narrow it back to step 1's radius as soon as the
-        // switched-to picture shows its controls, so `return` repeats step 1's exact scene request
-        // and really tests warm reuse (checkpoint-j1 §1); the switch absorbs the wide request.
         for (let j = 0; ; j++) {
           const radius = await page.evaluate((q: string) => document.querySelector<HTMLInputElement>(q)?.value ?? null, sel.radius);
           if (radius === String(RADIUS.first)) return;
@@ -233,8 +190,7 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
   }
   const box = last!.canvas!;
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
-  // Chromium reads `button` on a move as a held button (pointermove buttons 1 even with buttons 0),
-  // and Scene3D's pointerMove treats a held move as a drag, never a hover. A hover holds nothing.
+  // FOOTGUN: Including button in a Chromium pointer move can set buttons to 1 despite buttons: 0, turning a hover into a drag.
   const mouse = (type: "mousePressed" | "mouseReleased" | "mouseMoved", x: number, y: number, buttons = 0) =>
     page.send("Input.dispatchMouseEvent", { type, x, y, buttons, clickCount: 1,
       button: type === "mouseMoved" && !buttons ? "none" : "left" });
@@ -243,15 +199,6 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
     for (let i = 1; i <= 8; i++) await mouse("mouseMoved", x + i * 16, y + i * 4, 1);
     return mouse("mouseReleased", x + 128, y + 32);
   }
-  // Probe the renderer's real hover hit before clicking, never the surrounding furniture.
-  // Scene3D's hover (scene3d.tsx aim) declares the element on the canvas. Where the displayed read
-  // supplies its references, as every Work route with attention does (duct-systems included), it
-  // writes data-revit-refs only, never data-revit-ids (observation.tsx observedElements). A ref
-  // with a null elementId marks a linked element or one the read never captured; scene-target.ts
-  // still appends the host element's own { elementId, uniqueId }. Real system ducts/fittings also
-  // frequently carry an issue marker (data-issue), whose click (picture.tsx pickMark) still selects
-  // and populates [data-picture-readout="selection"]. Prefer a clean non-issue captured member, and
-  // fall back to a hovered host issue marker when no clean captured member falls under the 300 probes.
   const outcomes: Record<string, number> = {};
   const samples: Record<string, unknown> = {};
   let issueFallback: { px: number; py: number; hit: string; issue: string } | null = null;
@@ -296,9 +243,6 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
   };
 
   if (witness !== null) {
-    // Frame the natively chosen witness through the real "go to a subject" control (and clear any
-    // active plane cut that could slice it away), then clear selection so the final pick comes
-    // solely from a real mouse hover and click on the WebGL canvas.
     if (last?.cut) await context(() => click(sel.cut));
     await click(`${sel.pane} ${sel.goTo}`);
     const searchSel = `${sel.goToPopover} input[type="search"]`;
@@ -319,7 +263,6 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
       }, sel.goToPopover, `e${witness}`);
     }
     if (!jumped) throw Error(`Go-to option e${witness} did not appear for witness ${witness}`);
-    // Wait for jumpTo fly-to animation to settle, then clear selection before real canvas clicking.
     let steadyNorth: string | null = null;
     let steady = 0;
     for (let i = 0; i < 60; i++) {
@@ -336,8 +279,6 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
       if (!await page.evaluate((p: string) => !!document.querySelector(`${p} [data-picture-readout="selection"]`), sel.pane)) break;
       await poll(50);
     }
-    // Spiral outward from the framed canvas centre; if context occludes the default angle, orbit
-    // around the framed witness and re-probe the centre.
     const centerGrid = (rx: number, ry: number, steps: number) => {
       const pts: [number, number][] = [[x, y]];
       for (let r = 1; r <= steps; r++) {
@@ -385,8 +326,6 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
   throw Error(`No captured member under the probe points: ${JSON.stringify({ outcomes, samples })}`);
 }
 
-// Inspect compositor output, since the renderer (renderer.ts:211,746) discards its WebGL
-// buffer after submitting each frame. Ignore labels and overlays by hit-testing the sample.
 async function painted(page: BrowserPage, data: string, clip: { x: number; y: number }) {
   await page.evaluate((png: string) => {
     const w = window as Window & { proofPixels?: OffscreenCanvasRenderingContext2D | null };
@@ -422,8 +361,6 @@ async function painted(page: BrowserPage, data: string, clip: { x: number; y: nu
   throw Error("Screenshot decode did not finish");
 }
 
-// Page-side: this document's scene:* marks (renderer.ts, scene3d.tsx, scene-cache.ts) and scene/read Resource Timing as
-// epoch ms, then cleared so the next drain holds only what followed. Per-frame marks keep their first three, last and count.
 function drainPerf() {
   const epoch = (t: number) => Math.round((performance.timeOrigin + t) * 10) / 10;
   const marks = performance.getEntriesByType("mark").filter(m => m.name.startsWith("scene:")) as PerformanceMark[];
@@ -438,7 +375,6 @@ function drainPerf() {
   performance.clearResourceTimings();
   return { marks: kept.map(m => ({ name: m.name, at: epoch(m.startTime), detail: m.detail })), frames, resources };
 }
-// Browser-wide trace (worker thread included) through the page session; read back as a stream.
 async function endTrace(page: BrowserPage, file: string) {
   const complete = new Promise<string>((ok, fail) => {
     const stop = page.subscribe(({ method, params }) => {
@@ -468,7 +404,6 @@ try {
   await page.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1, mobile: false });
   await page.send("Page.addScriptToEvaluateOnNewDocument", {
     source: "window.proofFrame=0; requestAnimationFrame(function tick(){window.proofFrame++;requestAnimationFrame(tick)})" +
-      // The overview rewrites the URL and drops a `&scenePerf` param (routes/__root.tsx), so answer the gate here.
       (phases ? ";performance.setResourceTimingBufferSize(1e5);(h=>{URLSearchParams.prototype.has=function(n,...a){" +
         "return n===\"scenePerf\"||h.call(this,n,...a)}})(URLSearchParams.prototype.has)" : ""),
   });
@@ -481,7 +416,6 @@ try {
   try {
     if (memory) await page.send("Performance.enable");
     for (const [index, step] of plan.entries()) {
-      // What the previous step's picture did after it settled (its post-settle tail).
       if (previous) previous.tail = await drain();
       const start = performance.now(), from = net.calls.length;
       const clock = phases ? { startedEpochMs: Date.now(), startMs: net.elapsed() } : null;
@@ -516,8 +450,6 @@ try {
             stable = "";
             continue;
           }
-          // A pick passes only when the readout names the hit it clicked, never on NaN or on mere
-          // presence; a switch or return must not carry the old selection (checkpoint-j1 §3b).
           if (step === "pick") {
             const pickAction = action as { hit?: unknown; issue?: string | null };
             const wrong = pickedIdentity(last.picked, hitIds(String(pickAction.hit ?? "")), pickAction.issue);
@@ -557,8 +489,6 @@ try {
           .then(({ metrics }: { metrics: { name: string; value: number }[] }) => Object.fromEntries(metrics
             .filter(m => ["JSHeapUsedSize", "JSHeapTotalSize", "Nodes", "Documents", "JSEventListeners"].includes(m.name))
             .map(m => [m.name, m.value])))
-          // JSHeapUsedSize leaves out ArrayBuffer backing stores, which hold the decoded and prepared scenes;
-          // Runtime.getHeapUsage reports them as backingStorageSize (embedderHeapUsedSize: Blink's own heap).
           .then(async metrics => ({ ...metrics, ...await page.send("Runtime.getHeapUsage") }))
           .catch(error => String(error)) : null;
         if (heap) (receipt.steps.at(-1) as Record<string, unknown>).memory = heap;

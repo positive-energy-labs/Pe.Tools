@@ -15,7 +15,6 @@ export type CoverageGap = {
 export type Encounter = {
   fan: FanRef;
   host: FanRef;
-  /** Disclosed when multiple foreign roster fans tie at the minimum hop distance (in roster order). */
   tiedHosts?: readonly FanRef[];
   elementId: number;
   connector: number;

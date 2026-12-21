@@ -10,7 +10,6 @@ public static class HorizontalSlice {
     public static bool OverlapsXy(Aabb box, Aabb clip) =>
         box.MinX <= clip.MaxX && box.MaxX >= clip.MinX && box.MinY <= clip.MaxY && box.MaxY >= clip.MinY;
 
-    /// <summary>The plan clip rejects whole elements. A surviving piece retains its full XY extent.</summary>
     public static List<double[]>? Pieces<T>(T[] triangles, int start, int end, Aabb bounds, double z0, double z1,
         Aabb? xyClip = null) where T : struct, ITriangle {
         if (z1 < z0) (z0, z1) = (z1, z0);
@@ -21,9 +20,6 @@ public static class HorizontalSlice {
         return pieces;
     }
 
-    /// <summary>Clip to the horizontal band and drop Z, retaining the cut vertices.
-    /// A vertical wall may project to a line or a floating-point sliver at either precision.
-    /// Only empty or single-point projections disappear.</summary>
     public static double[]? ClipToSlab(Triangle3 t, double z0, double z1) {
         if (z1 < z0) (z0, z1) = (z1, z0);
         if (Math.Max(t.A.Z, Math.Max(t.B.Z, t.C.Z)) < z0 || Math.Min(t.A.Z, Math.Min(t.B.Z, t.C.Z)) > z1) return null;
@@ -51,8 +47,6 @@ public static class HorizontalSlice {
         return ring;
     }
 
-    /// <summary>Sutherland-Hodgman against one horizontal plane, in place. Returns the new count;
-    /// a triangle cut by two planes never exceeds five points, and the buffer holds eight.</summary>
     private static int ClipPlane(Span<Vec3> poly, int count, double z, bool keepAbove, bool packed) {
         if (packed) z = (float)z;
         Span<Vec3> outp = stackalloc Vec3[8];
@@ -75,8 +69,6 @@ public static class HorizontalSlice {
     }
 
     private static Vec3 Lerp(Vec3 a, Vec3 b, double z, bool packed) {
-        // Main09: changing a captured wall's interpolation grid can turn its projected
-        // line into a polygon under translation. Keep the original arithmetic at both cuts.
         if (packed) {
             var fraction = ((float)z - (float)a.Z) / ((float)b.Z - (float)a.Z);
             return new Vec3((float)a.X + ((float)b.X - (float)a.X) * fraction,

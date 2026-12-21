@@ -40,8 +40,6 @@ import {
   type SdkOpRead,
 } from "./sdk-cli-step.ts";
 
-/* ── 1. RhvacRunner (Windows 32-bit Jet / PowerShell lane) ───────────────────────────────── */
-
 function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
   if (error instanceof RhvacError) return error;
   const status = error instanceof LocalOpError ? error.statusCode : undefined;
@@ -62,7 +60,6 @@ function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
   return new RhvacError({ op, code: "failed", message });
 }
 
-/** Desktop `RhvacRunner` Layer executing the real desktop RHVAC runner (`./rhvac-runner.ts`). */
 export function desktopRhvacRunnerLayer(roots: RhvacRoots): Layer.Layer<RhvacRunner> {
   return Layer.succeed(
     RhvacRunner,
@@ -99,8 +96,6 @@ export function desktopRhvacRunnerLayer(roots: RhvacRoots): Layer.Layer<RhvacRun
   );
 }
 
-/* ── 2. RevitLaunchStep (`pe-revit` CLI StepContribution) ────────────────────────────────── */
-
 const revitCliStepInput = z.object({
   argv: z.array(z.string()).min(1),
   limit: z.enum(["2 minutes", "15 minutes"]).optional(),
@@ -111,14 +106,12 @@ const revitCliStepInput = z.object({
 });
 
 export interface RevitCliStepOptions {
-  /** Pre-send exact-process/document fence checked immediately before spawning `pe-revit`. */
   readonly verifyDocumentFence?: (
     process: { readonly pid: number; readonly processStartUtc: string },
     document: DocumentActTarget,
   ) => Effect.Effect<void, { readonly message: string }>;
 }
 
-/** Map the canonical `sdk-dispatch.ts` envelope classification into a portable `AttemptOutcome`. */
 export function classifyRevitCliReply(
   rawArgv: readonly string[],
   args: readonly string[],
@@ -137,17 +130,12 @@ export function classifyRevitCliReply(
   if (c.kind === "refused") return { kind: "refused", message: c.message };
   if (c.kind === "unknown")
     return { kind: "unknown", dispatched: c.dispatched, message: c.message };
-  // A blocked queue admitted nothing; the journal has no wedge to act on (the rehearsal worker does).
   if (c.kind === "wedged") return { kind: "unknown", dispatched: false, message: c.message };
   return c.outcome === "cancelled"
     ? { kind: "cancelled" }
     : { kind: "failed", status: c.status, message: c.message, payload: c.payload };
 }
 
-/**
- * Delegate `pe-revit op result` recovery classification to the canonical `sdk-cli-step.ts` owner.
- * An op abandoned while still running stays uncertain for the journal: it may yet finish.
- */
 export const classifyRevitCliOpState = (
   requestId: string,
   envelope: SdkEnvelopeShape<SdkOpRead>,
@@ -157,7 +145,6 @@ export const classifyRevitCliOpState = (
   return c.kind === "gone" ? { kind: "failed", status: 410, message: c.message } : c;
 };
 
-/** Build the desktop `StepContribution` for `pe-revit` CLI steps (dispatch, opState recovery, cancel). */
 export function makeRevitLaunchStep(
   kind = "pe-revit-cli",
   config?: SdkCliLaunchConfig,
@@ -228,7 +215,6 @@ export function makeRevitLaunchStep(
   return { kind, dispatch, opState, cancel };
 }
 
-/** Local RHVAC calls have no external request-id lookup. An interrupted send remains uncertain. */
 const rhvacStep = (runner: RhvacRunner["Service"]): StepContribution => ({
   kind: "rhvac",
   dispatch: ({ key, input }) => {
@@ -277,7 +263,6 @@ export {
   type SpaceRunnerCommand,
 } from "./space-runner.ts";
 
-/** Convenience `HostContributions` Layer bundling desktop steps, and optional routes. */
 export function desktopContributionsLayer(
   options: DesktopContributionsOptions,
 ): Layer.Layer<HostContributions, never, RhvacRunner> {

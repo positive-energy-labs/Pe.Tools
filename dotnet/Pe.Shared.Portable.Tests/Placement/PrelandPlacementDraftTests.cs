@@ -4,17 +4,6 @@ using Pe.Shared.RevitData.Placement;
 
 namespace Pe.Shared.Portable.Tests.PlacementBuild;
 
-/// <summary>
-///     Pre-landing findings on Placement drafts, against the production decisions Revit-side gathering feeds:
-///     <c>owner-preland-1</c> — a replacing call (Solve, automatic conversion with an intent, a verbs draft) never
-///     deletes a converted, unkept increment the designer edited, or one it cannot prove unchanged, while an unchanged
-///     increment stays replaceable (Settled Decision #1); and a pinned generation binds with or without an intent.
-///     <c>owner-preland-3</c> — a build pinned to a rehearsed draft (generation and content digest) refuses any other
-///     draft: a re-solve (new generation) or an edit under the same generation (new content).
-///     <c>preland-astra-01</c> — one absence rule for an intent (#1), Keep bound to the draft it was converted from (#2),
-///     a replacing action's checked generation apart from the one it made (#3), and Comments or a same-size duct type
-///     swap read as designer edits (#4).
-/// </summary>
 public sealed class PrelandPlacementDraftTests {
     private const string Duct = "duct-321", Elbow = "elbow-322", Branch = "duct-323";
     private const string G1 = "6f1a3e0c-1d2b-4c5e-8f90-a1b2c3d4e5f6", G2 = "0b9e7d6c-5a4f-4e3d-9c2b-1a0f9e8d7c6b";
@@ -34,7 +23,6 @@ public sealed class PrelandPlacementDraftTests {
         PlacementJoint.Of(Duct, Elbow), PlacementJoint.Of(Elbow, Branch), PlacementJoint.Of(Branch, "terminal-55")
     ];
 
-    /// <summary>A converted increment exactly as conversion left it.</summary>
     private static readonly PlacementDraftSnapshot Unchanged = new(
         Converted: true,
         IdentityIntact: true,
@@ -57,21 +45,17 @@ public sealed class PrelandPlacementDraftTests {
         return refused;
     }
 
-    /// <summary>The pin refused, saying why: a null reason is the request admitted against another draft.</summary>
     private static void Mismatch(string? reason, string because) {
         Assert.That(reason, Is.Not.Null, "the pin admitted a draft it does not name");
         Assert.That(reason, Does.Contain(because));
     }
 
-    // ── owner-preland-1 ───────────────────────────────────────────────────────────────────────────────────────────
 
     [Test]
     public void owner_preland_1_an_unchanged_converted_increment_and_any_placeholder_draft_stay_replaceable() {
         Assert.That(PlacementDraftRules.MayReplace(Unchanged), Is.InstanceOf<PlacementReplaceDecision.Replace>());
-        // Placeholders are draggable by design: a dragged placeholder draft is replaced by the next solve.
         var placeholders = new PlacementDraftSnapshot(false, true, [Duct], null, [new(Fingerprint(Duct), [5, 5, 9, 25, 5, 9])], null, []);
         Assert.That(PlacementDraftRules.MayReplace(placeholders), Is.InstanceOf<PlacementReplaceDecision.Replace>());
-        // No record at all: nothing to replace.
         Assert.That(PlacementDraftRules.MayReplace(new PlacementDraftSnapshot(false, true, [], null, [], null, [])),
             Is.InstanceOf<PlacementReplaceDecision.Replace>());
     }
@@ -95,18 +79,14 @@ public sealed class PrelandPlacementDraftTests {
 
     [Test]
     public void owner_preland_1_a_reconnected_member_refuses_replacement_naming_it() {
-        // The designer joined their own duct to the converted trunk's free end.
         Refused(Unchanged with { PresentJoints = [..Joints, PlacementJoint.Of(Duct, "designer-duct-900")] },
             PlacementFailureKind.DraftEdited, Duct);
-        // The designer disconnected the branch from its terminal.
         Refused(Unchanged with { PresentJoints = Joints.Take(2).ToArray() }, PlacementFailureKind.DraftEdited, Branch);
     }
 
     [Test]
     public void owner_preland_1_an_increment_that_cannot_be_proven_unchanged_refuses_replacement() {
-        // Identity drifted outside the members (a target terminal, the level or the system changed).
         Refused(Unchanged with { IdentityIntact = false }, PlacementFailureKind.StaleDraft);
-        // Conversion recorded no member or joint evidence to compare against.
         Refused(Unchanged with { Recorded = null }, PlacementFailureKind.StaleDraft);
         Refused(Unchanged with { RecordedJoints = null }, PlacementFailureKind.StaleDraft);
     }
@@ -119,7 +99,6 @@ public sealed class PrelandPlacementDraftTests {
         var automatic = solve with { Action = PlacementBuildAction.Convert, Mode = PlacementBuildMode.Automatic };
         Mismatch(PlacementDraftRules.Pin(automatic, new PlacementDraftIdentity(G2, "content-g2"), null), "generation mismatch");
         Assert.That(PlacementDraftRules.Pin(solve, new PlacementDraftIdentity(G1, "content-g1"), null), Is.Null);
-        // An unpinned request pins nothing.
         Assert.That(PlacementDraftRules.Pin(solve with { ExpectedGeneration = null }, new PlacementDraftIdentity(G2, "content-g2"), null), Is.Null);
     }
 
@@ -131,7 +110,6 @@ public sealed class PrelandPlacementDraftTests {
             Is.EqualTo(fingerprint));
     }
 
-    // ── owner-preland-3 ───────────────────────────────────────────────────────────────────────────────────────────
 
     private static readonly PlacementBuildRequest RehearsedConvert = new(PlacementBuildAction.Convert, "Level 1",
         ExpectedGeneration: G1, ExpectedDraftDigest: "content-g1");
@@ -170,7 +148,6 @@ public sealed class PrelandPlacementDraftTests {
         Assert.That(PlacementDraftDigest.Content(binding with { Generation = Guid.Parse(G2) }, Geometry(0)),
             Is.Not.EqualTo(asSolved), "a re-solve is new content");
     }
-    // ── preland-astra-01 ──────────────────────────────────────────────────────────────────────────────────────────
 
     [TestCase("")]
     [TestCase("  ")]
@@ -193,22 +170,15 @@ public sealed class PrelandPlacementDraftTests {
     private static readonly PlacementBuildRequest RehearsedKeep = new(PlacementBuildAction.Keep, "Level 1",
         ExpectedGeneration: G1, ExpectedDraftDigest: "content-g1");
 
-    /// <summary>The converted increment under generation G1: its own content is never the placeholders' content.</summary>
     private static readonly PlacementDraftIdentity ConvertedG1 = new(G1, "converted-content-g1");
 
     [Test]
     public void preland_astra_2_keep_citing_a_rehearsal_keeps_only_an_increment_converted_from_the_rehearsed_draft() {
-        // Rehearse A, drag a placeholder (same generation), convert without citing the run, Keep citing A: refused.
         Mismatch(PlacementDraftRules.Pin(RehearsedKeep, ConvertedG1, convertedFrom: "content-g1-dragged"), "converted from other content");
-        // An increment that recorded no lineage cannot prove which draft it came from.
         Mismatch(PlacementDraftRules.Pin(RehearsedKeep, ConvertedG1, convertedFrom: null), "lineage unproven");
-        // Converted from exactly the rehearsed draft: admitted, though its own content is not the placeholders'.
         Assert.That(PlacementDraftRules.Pin(RehearsedKeep, ConvertedG1, convertedFrom: "content-g1"), Is.Null);
-        // A re-solve is still refused by generation.
         Mismatch(PlacementDraftRules.Pin(RehearsedKeep, new PlacementDraftIdentity(G2, "converted-content-g2"), "content-g1"), "generation mismatch");
-        // Keep citing no rehearsal pins no content.
         Assert.That(PlacementDraftRules.Pin(RehearsedKeep with { ExpectedDraftDigest = null }, ConvertedG1, null), Is.Null);
-        // Convert still binds the live placeholders, not a lineage.
         Mismatch(PlacementDraftRules.Pin(RehearsedConvert, ConvertedG1, convertedFrom: "content-g1"), "content");
     }
 
@@ -237,7 +207,6 @@ public sealed class PrelandPlacementDraftTests {
     [TestCase("\t\n")]
     [TestCase("draft-1")]
     [TestCase("{6f1a3e0c-1d2b-4c5e-8f90-a1b2c3d4e5f6}")]
-    // .NET's "D" parse admits a signed or hex-prefixed first group; the host's canonicalGeneration does not.
     [TestCase("+f1a3e0c-1d2b-4c5e-8f90-a1b2c3d4e5f6")]
     [TestCase("0x1a3e0c-1d2b-4c5e-8f90-a1b2c3d4e5f6")]
     public void preland_astra_3_a_blank_or_non_guid_pin_is_refused_never_read_as_unpinned(string pin) {
@@ -261,7 +230,6 @@ public sealed class PrelandPlacementDraftTests {
         var edited = Refused(With(0, new(Fingerprint(Duct, comments: "designer: keep this run"), Recorded[0].Geometry)) with { IdentityIntact = false },
             PlacementFailureKind.DraftEdited, Duct);
         Assert.That(edited.Reason, Does.Contain("re-commented"));
-        // A fitting's Comments are the designer's too.
         Assert.That(Refused(With(1, new(Fingerprint(Elbow, duct: false, comments: "hold"), Recorded[1].Geometry)) with { IdentityIntact = false },
             PlacementFailureKind.DraftEdited, Elbow).Reason, Does.Contain("re-commented"));
     }
@@ -284,7 +252,6 @@ public sealed class PrelandPlacementDraftTests {
         Assert.That(PlacementDraftDigest.Compute(Edit(0, Fingerprint(Duct, comments: "designer note"))), Is.Not.EqualTo(asConverted), "duct Comments");
         Assert.That(PlacementDraftDigest.Compute(Edit(1, Fingerprint(Elbow, duct: false, comments: "designer note"))), Is.Not.EqualTo(asConverted), "fitting Comments");
         Assert.That(PlacementDraftDigest.Compute(Edit(2, Fingerprint(Branch, type: "duct-type-rect-smooth"))), Is.Not.EqualTo(asConverted), "duct type");
-        // Keep decides on the record digest: an edit it moves is refused, the increment left recorded and replaceable.
         var keep = PlacementKeepRules.Decide(new PlacementKeepEvidence([Duct, Elbow, Branch], [Duct, Elbow, Branch], IdentityIntact: false, [], Joints, Joints,
             [new PlacementClearanceReading("trunk", PlacementClearanceVerdict.Clear)]));
         Assert.That(keep, Is.InstanceOf<PlacementKeepDecision.Refused>());

@@ -15,19 +15,16 @@ import { createWorkJournal, type WorkJournal } from "./work-journal.ts";
 
 type TimelineRow = z.infer<typeof timelineRowSchema>;
 
-/** One Work as the host holds it: its key, its current value and its retained acks, oldest first. */
 export interface TimelineWork {
   readonly key: WorkKey;
   readonly snapshot: { revision: number; doc: unknown } | null;
   readonly acks: readonly WorkWriteAck[];
 }
-/** The step one source would take for a caller, when it was last moved, and why it is refused. */
 export interface TimelineCandidate {
   readonly ref: StepRef;
   readonly at: number;
   readonly refusal: string | null;
 }
-/** What one source contributes: its rows oldest first, and the caller's next step each way. */
 export interface TimelinePart {
   readonly rows: readonly TimelineRow[];
   readonly undo: TimelineCandidate | null;
@@ -42,17 +39,11 @@ export const sameStep = (a: StepRef, b: StepRef): boolean =>
 const pathLabel = (ack: WorkWriteAck) =>
   ack.patches[0]?.path.length ? `Edit ${ack.patches[0].path.join(".")}` : "Edit Work";
 
-/**
- * The host's journal for one Work: its acks replayed, then every receipt recorded, so the journal's
- * own barrier rule runs (a step a successful Revit write consumed cannot be stepped back).
- */
 export function timelineJournal(
   work: TimelineWork,
   receipts: readonly ActionStatus[],
 ): WorkJournal {
   const journal = createWorkJournal(work.key);
-  // An ack stored without a stamp sorts first. The journal would otherwise read the clock, and the
-  // same history would then project differently on each read.
   for (const ack of work.acks) journal.accept({ ...ack, replay: true });
   if (work.snapshot) journal.observe(work.snapshot);
   for (const receipt of receipts)
@@ -71,7 +62,6 @@ export function timelineJournal(
   return journal;
 }
 
-/** Pure projection of the Works' journals for one caller. Undo is per author on every Work. */
 export function projectWorks(
   works: readonly TimelineWork[],
   receipts: readonly ActionStatus[],
@@ -126,7 +116,6 @@ export function projectWorks(
       const receipt = step.barrier?.receiptId;
       candidates[direction].push({
         ref: { work: work.key, revision: transition.revision, label: step.label },
-        // The step's last move, so a redo takes the most recently undone step across Works.
         at: state.moves.findLast((move) => move.press === step.press)?.at ?? step.at,
         refusal: step.superseded
           ? `${step.superseded.message}; ${direction} would overwrite it`
@@ -167,10 +156,6 @@ export function projectWorks(
 const rowTime = (row: TimelineRow) =>
   typeof row.at === "number" ? row.at : Date.parse(row.at) || 0;
 
-/**
- * One Timeline from every source: rows in host order, and the one next step across all of them.
- * A refused step is not offered: `undo` is null and `refusal.undo` says why.
- */
 export function mergeTimeline(parts: readonly TimelinePart[]): {
   timeline: WorkTimeline;
   undo: { source: number; candidate: TimelineCandidate } | null;
@@ -189,7 +174,6 @@ export function mergeTimeline(parts: readonly TimelinePart[]): {
     pick && !pick.candidate.refusal ? pick.candidate.ref : null;
   return {
     timeline: {
-      // Array.prototype.sort is stable: rows that share a time keep their source order.
       rows: parts.flatMap((part) => part.rows).sort((a, b) => rowTime(a) - rowTime(b)),
       undo: offered(undo),
       redo: offered(redo),

@@ -2,7 +2,6 @@ using Pe.Shared.StorageRuntime.Documents;
 
 namespace Pe.Shared.StorageRuntime.Modules;
 
-/// <summary>A settings library: its module name and the roots its `$schema` URLs name.</summary>
 public sealed record StructuralSettingsModuleDescriptor(
     string ModuleKey,
     IReadOnlyList<SettingsRootDescriptor> Roots

@@ -1,8 +1,3 @@
-/**
- * ONE FIND, shared by the frame's find (find.tsx) and the bare `/find` page Pe.App pre-warms in its
- * overlay (frozen wire, one-surface-20261208). It keeps every bit of state in memory: the overlay
- * drops `pe.op` from any URL but exactly `/find`.
- */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 import {
@@ -17,7 +12,6 @@ import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { previousOf, useResourceReading } from "#/host/environment-state";
 import { findOp, findPage, runOp, type FindOp, type FindTarget } from "./run-op";
 
-/** One Find's four Revit groups; a facet chip is the address's one `group` pill. */
 const FACETS = ["Commands", "Views", "Families", "Elements"] as const;
 const groups = [
   "Waiting on you",
@@ -37,9 +31,7 @@ export type FindRow = {
   title: string;
   sub?: string | null;
   aside?: string;
-  /** A state mark drawn where `aside` would be. */
   mark?: ReactNode;
-  /** Words the fuzzy match reads beside the title. */
   words?: string;
   near?: number;
   refusal?: string | null;
@@ -48,10 +40,6 @@ type Item = FindRow | { key: string; head: string };
 const isHead = (item: Item): item is { key: string; head: string } => "head" in item;
 const facetOf = (query: ListSearch) => query.pills.find((pill) => pill.field === "group")?.value;
 
-/**
- * The bare `/find` page Pe.App pre-warms in its overlay (frozen wire, one-surface-20261208). All
- * state stays in memory: the overlay drops `pe.op` from any URL but exactly `/find`.
- */
 const findShow = z.object({
   kind: z.literal("pe.find.show"),
   seq: z.number(),
@@ -87,24 +75,16 @@ export function BareFind() {
         query={query}
         onQuery={setQuery}
         onEscape={() => findPage()?.postMessage({ kind: "pe.focus-return" })}
-        // In Revit the overlay already closed on admission; a browser tab stays.
         onDone={() => {}}
       />
     </main>
   );
 }
 
-/**
- * ONE FIND: the palette over the caller's rows plus Revit's Commands, Views, Families and Elements,
- * in groups, matched fuzzily (list's palette mode). An empty query shows recent views; a facet chip
- * narrows to its group. Enter runs the top row; a Revit row runs its verb through `runOp`, and a
- * refusal stays on the sheet. The address is the host-contracts/agent list search.
- */
 export function OneFind(props: {
   label: string;
   target: FindTarget | null;
   rows?: readonly FindRow[];
-  /** Bumped on every show: selects the field and clears the last refusal. */
   show: number;
   query: ListSearch;
   onQuery: (query: ListSearch) => void;
@@ -150,7 +130,6 @@ export function OneFind(props: {
     ...(text || facet ? [...revit.commands, ...(revit.snapshot?.rows ?? [])] : revit.recent),
     ...revit.elements,
   ].toSorted((a, b) => (b.near ?? 0) - (a.near ?? 0));
-  // A pasted link's row stands alone; every other row sits under its group's head.
   const nodes: Node<Item>[] = [
     ...rows
       .filter((row) => !groups.includes(row.group))
@@ -183,7 +162,6 @@ export function OneFind(props: {
   const of = useCollection<Item>({
     nodes,
     mode: "fuzzy",
-    // A head never matches by its own label, so the groups keep their order.
     text: (item) => (isHead(item) ? "" : `${item.title} ${item.words ?? ""}`),
     fields: [
       { id: "group", label: "Group", of: (item) => (isHead(item) ? item.head : item.group) },
@@ -200,7 +178,6 @@ export function OneFind(props: {
     <div
       ref={box}
       className="flex min-h-0 flex-col"
-      // The rows let Escape through; a facet chip holding focus closes the same way.
       onKeyDown={(event) => event.key === "Escape" && !event.defaultPrevented && props.onEscape()}
     >
       <Palette
@@ -246,11 +223,6 @@ export function OneFind(props: {
   );
 }
 
-/**
- * Revit's rows for one document: the catalog snapshot cached for the document's open lifetime
- * across mount/unmount so reopening browser Find avoids repeat catalog fetches (W1-P1), recent views on
- * every show, elements per query. Without a document there are none.
- */
 type FindNotice = { kind: "refused" | "error"; message: string };
 type SnapshotRows = {
   scope: string;
@@ -335,7 +307,6 @@ function useRevitRows(
   useEffect(() => {
     if (!scope || !key || !searchElements || (text.length < 2 && !/^\d$/.test(text))) return;
     let current = true;
-    // A pause between keys sends one search, not one per key.
     const timer = setTimeout(() => {
       void readElements({ key, session, fence: null }, text).then(
         (rows) => current && setElements({ scope, show, text, rows }),
@@ -359,7 +330,6 @@ function useRevitRows(
   };
 }
 
-/** An effect body that can tell whether it is still current; its cleanup retires it. */
 function guarded(run: (live: () => boolean) => unknown) {
   let on = true;
   run(() => on);
@@ -409,11 +379,6 @@ async function readSnapshot(scope: string, target: FindTarget): Promise<Snapshot
   };
 }
 
-/**
- * Revit's ribbon commands from the host's capability catalogue, the same rows Pea finds. The host
- * reads Revit's internal command list under the catalogue's own provenance (D-015); the browser
- * never calls it directly, so `/call` refusing an internal op never reaches this lane.
- */
 function useRevitCommands(key: string | undefined, session: string | null) {
   const reading = useResourceReading<CapabilityCatalog>(
     key ? { kind: "capabilities", doc: key, ...(session ? { session } : {}) } : null,
@@ -432,10 +397,8 @@ function useRevitCommands(key: string | undefined, session: string | null) {
   return { rows, notice };
 }
 
-/** A `revit:<commandId>` capability row as One Find's Commands row. */
 function commandRow(row: Capability): FindRow {
   const commandId = row.key.slice("revit:".length);
-  // The projection's `finds` is the ribbon path then the shortcut; the path is already `sub`.
   const shortcut = row.finds?.find((word) => word !== row.description);
   return {
     key: `command:${commandId}`,
@@ -474,7 +437,6 @@ async function readElements(target: FindTarget, text: string) {
             group: "Elements",
             title: label,
             sub: handle.categoryName,
-            // The resolver matched on more than the label; the query it answered keeps the row.
             words: text,
             op: findOp("revit.context.navigate", { elementIds: [handle.elementId] }),
           },

@@ -50,15 +50,10 @@ const refuse = (
   agentHint: `${error}. ${hint}`,
 });
 
-/**
- * F-J1-7: a written cell must name a type loaded in the Work's scope, for either author.
- * Clearing a cell needs no Revit read, so an invalid key can always be withdrawn.
- */
 export function familiesAdmission(run: RunAdmission): RouteWriteAdmission {
   async function loadedFamilies(target: DocumentKey | null, scope: AppliedFilter) {
     if (!target)
       throw new CatalogError("document-unavailable", "this Families Work names no document");
-    // Count and fence the same opening, even if a session changes during admission.
     const roster = await run(Effect.flatMap(RevitFleet, (fleet) => fleet.roster));
     const open = roster.documents.filter(
       (doc) =>
@@ -95,14 +90,10 @@ export function familiesAdmission(run: RunAdmission): RouteWriteAdmission {
   }
 
   return async (doc, patches, { scope, prior }) => {
-    // Families Work is document Work: the key schema refuses a file route anywhere else.
     if (scope.binding !== "document") throw Error("Families Work binds a document");
     const work = scope;
     const parsed = familiesRouteState.schema.parse(doc);
     const { cells } = parsed;
-    // F-J1-10: a staged scope a write changes names only families loaded under its own categories
-    // and placement; an unknown name refuses by name. M13-1: only when this write changes it, so a
-    // stale scope never blocks its own correction.
     const was = familiesRouteState.schema.parse(prior).scope;
     const written = parsed.scope.edit;
     const scopes =
@@ -140,7 +131,6 @@ export function familiesAdmission(run: RunAdmission): RouteWriteAdmission {
     );
     const staged = [...touched].filter((key) => cells[key]?.edit != null);
     if (!staged.length) return null;
-    // M13-2: a cell belongs to the staged scope.
     const keyed = stagedFilter(parsed);
     if (!keyed)
       return refuse("no-scope", "Stage a scope before staging cells", "Nothing was written.");
@@ -155,7 +145,6 @@ export function familiesAdmission(run: RunAdmission): RouteWriteAdmission {
         catalogParts(error),
       );
     }
-    // ponytail: a same-name pair unions its types here; plan refuses that name as ambiguous.
     const types = new Map<string, Set<string>>();
     for (const family of families) {
       const known = types.get(family.familyName) ?? new Set<string>();

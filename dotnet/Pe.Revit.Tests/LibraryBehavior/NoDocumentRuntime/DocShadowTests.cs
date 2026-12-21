@@ -35,7 +35,6 @@ public sealed class DocShadowTests {
         shadow.Store(Record(1));
         shadow.Store(Record(2));
 
-        // id 99 is a symbol of family 1
         shadow.Apply(Delta(modified: [99]), _ => new DeltaImpact(1, false, false));
 
         Assert.That(shadow.TryGet(1, out _), Is.False);
@@ -109,7 +108,6 @@ public sealed class DocShadowTests {
         var shadow = new DocShadow();
         shadow.Store(Record(1));
 
-        // A level rename, material or units holder: project values move, the family document does not.
         shadow.Apply(Delta(modified: [7]), _ => DeltaImpact.Unlisted);
 
         Assert.That(shadow.TryGet(1, out _), Is.True);
@@ -126,7 +124,6 @@ public sealed class DocShadowTests {
     }
 }
 
-/// <summary>The verdict rule over a synthetic SDK interval: opacity first, then the element table's impacts.</summary>
 [TestFixture]
 public sealed class FamiliesRelevanceClassifyTests {
     private static readonly DocumentBasis Since = new(new("file"), new("central"), new("session", "open", 0), 1);

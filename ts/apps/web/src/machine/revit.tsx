@@ -1,4 +1,3 @@
-/** Runtime census and repair controls. Open owns document selection and binding. */
 import type { Machine, MachineSession } from "@pe/host-contracts/agent";
 import { Button, OutcomeLine } from "@pe/ui/write";
 import { PidChip, useLifecycle } from "./lifecycle";
@@ -42,7 +41,6 @@ function SessionHealth({ session, refusal }: { session: MachineSession; refusal:
         </p>
       )}
       {execution && <p className="text-ink-2">{execution}</p>}
-      {/* The outcome's row is held at rest, so a landing outcome moves nothing below it. */}
       <div className="min-h-row">{strip}</div>
     </section>
   );

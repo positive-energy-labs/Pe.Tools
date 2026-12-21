@@ -18,7 +18,6 @@ const step = z.object({
   exitCode: z.number().int().nullable(),
   argument: z.null(),
 });
-// The pinned SDK projects the journal's stop and reopen arguments into separate fields.
 export const leg = z.union([
   step.extend({ name: z.literal("admission"), status: z.literal("refused") }),
   step.extend({ name: z.literal("download"), status: z.enum(["ok", "failed"]) }),
@@ -54,7 +53,6 @@ const receiptSchema = z.object({
   reopen: z.array(z.string()),
   restartYears: z.array(z.number().int()),
   legs: z.array(leg),
-  // beta.210: the stub's identity lets the SDK read a lost stub as abandoned; older receipts lack it.
   stub: processIdentity.nullable(),
   outcome: sdkReceipt.outcome,
   timings: sdkReceipt.timings,
@@ -84,7 +82,6 @@ const planSchema: z.ZodType<MachineUpdatePlan> = z.object({
   revits: machineUpdatePlanSchema.shape.revits,
 });
 
-/** Validate without projecting: all confirmed SDK fields survive unchanged. */
 function assertUpdatePlan(value: unknown): asserts value is MachineUpdatePlan {
   const plan = planSchema.parse(value);
   if (plan.available && !isOfferedUpdate(plan))
@@ -118,16 +115,11 @@ const admissionSchema = z.object({
   bannerShownAtUtc: z.iso.datetime().nullable(),
   receipt: receiptSchema.nullable(),
   receiptError: z.string().nullable(),
-  /** The version this request installs, read from the plan it was admitted against. */
   candidate: z.string().nullable(),
-  /** The installed version the plan was checked against. */
   fromVersion: z.string().nullable(),
   source: updateSourceSchema,
-  /** Recovery can verify SDK phases without knowing who admitted the update or when. */
   sdkOnly: z.literal(true).optional(),
-  /** A confirmed failure before the SDK could create an operation receipt. */
   launchFailure: z.string().nullable(),
-  /** When an earlier record at this path was discarded; every later record carries it forward. */
   discardedAtUtc: z.string().nullable(),
 });
 export type Admission = z.infer<typeof admissionSchema>;
@@ -144,7 +136,6 @@ const updateHistory = {
   pausedVersion: z.string().nullable().optional(),
   previous: z.array(historyEntry).optional(),
 };
-/** A discard watermark prevents replay of a plan this host did not check. */
 const discardedSchema = z.strictObject({ discardedAtUtc: z.string(), ...updateHistory });
 const storedAdmissionSchema = admissionSchema.extend(updateHistory).refine(validAdmission);
 export type StoredUpdate = z.infer<typeof storedAdmissionSchema> | z.infer<typeof discardedSchema>;
@@ -155,8 +146,6 @@ export const updateAdmissionKind = stateKind<StoredUpdate, [name?: string]>({
   segments: (name: string = "host-update.json") => [name],
 });
 
-// Rejected host bytes can only address an SDK lookup. No status, history or
-// admission metadata from them participates in the result.
 const lookupSchema = z.object({ requestId: z.uuid(), planId: z.uuid() });
 export function rejectedUpdateLookup(file: ReturnType<typeof updateAdmissionKind.in>) {
   const read = readState(

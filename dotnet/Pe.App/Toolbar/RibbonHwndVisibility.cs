@@ -7,12 +7,7 @@ using System.Windows.Threading;
 
 namespace Pe.App.Toolbar;
 
-// Revit's ribbon (AdWindows PanelListScrollViewer.OnScrollChanged) hides every HwndHost whose rect is not inside the
-// panel scroller, but builds both rects from a screen-pixel origin plus a DIP size. Above 100% display scale the
-// scroller's rect shrinks while host origins do not, so every strip window reads "outside" and is Hidden for good.
-// This re-runs Revit's own containment rule in one unit (DIPs, scroller coordinates) whenever Revit sets Hidden, and
-// after each layout pass (a tab shown again keeps the Hidden it got while off screen, so no value change fires). A
-// strip really scrolled out of the panel stays hidden and one inside it shows.
+// FOOTGUN: Above 100% scaling, AdWindows mixes DIPs and pixels and permanently hides visible strip windows as out of bounds.
 internal sealed class RibbonHwndVisibility : IDisposable {
     private static readonly DependencyPropertyDescriptor Visibility =
         DependencyPropertyDescriptor.FromProperty(UIElement.VisibilityProperty, typeof(UIElement));
@@ -33,7 +28,6 @@ internal sealed class RibbonHwndVisibility : IDisposable {
         if (host.IsLoaded) this.ObserveLayout(host);
     }
 
-    // The ribbon's own HwndHost for `window` lives in the ribbon's visual tree, not ours; find it by its child window.
     internal static RibbonHwndVisibility? Adopt(DependencyObject ribbon, nint window, Action onPresentationChanged,
         Action onDetached) =>
         Descendants(ribbon).OfType<HwndHost>().FirstOrDefault(host => host.Handle == window) is { } host
@@ -47,7 +41,7 @@ internal sealed class RibbonHwndVisibility : IDisposable {
         this._onPresentationChanged();
         if (args.NewSource is not null) return;
         var host = (HwndHost)sender;
-        // WPF parks a detached host's HWND. Let the source-change notification finish before retiring it.
+        // FOOTGUN: WPF parks a detached host's HWND during a source change. Retiring it mid-notification races that move.
         _ = host.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
             if (!this._disposed && PresentationSource.FromVisual(host) is null) this._onDetached();
         });
@@ -78,9 +72,6 @@ internal sealed class RibbonHwndVisibility : IDisposable {
         host.LayoutUpdated -= this.OnVisibilityChanged;
     }
 
-    // A hosted window paints its own background (black when unset); match the ribbon panel it sits in, in either theme.
-    // The nearest opaque brush is the one drawn behind the strip: in Revit's dark theme that is a panel border's
-    // gradient, while the panel control further up keeps a light solid brush that the gradient covers.
     internal Brush? PanelBackground() {
         if (!this._host.TryGetTarget(out var host)) return null;
         for (DependencyObject? node = host; node is not null; node = VisualTreeHelper.GetParent(node)) {
@@ -98,7 +89,7 @@ internal sealed class RibbonHwndVisibility : IDisposable {
     internal static bool IsInside(UIElement element, ScrollViewer viewport) {
         var bounds = element.TransformToAncestor(viewport).TransformBounds(new Rect(element.RenderSize));
         var view = new Rect(viewport.RenderSize);
-        view.Inflate(0.5, 0.5); // layout rounding
+        view.Inflate(0.5, 0.5);
         return view.Contains(bounds);
     }
 

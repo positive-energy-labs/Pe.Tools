@@ -1,13 +1,3 @@
-/**
- * Test-only: C#'s model health for the sheet's synthetic snapshots (ducts LEDGER 2026-10-29: C#
- * owns model health, so a synthetic graph gets its open ends' neighbourhoods from the C# producer,
- * never from TypeScript geometry). Each synthetic graph (nodes, segments, tolerances) is keyed by
- * a hash; `fixtures/synthetic-health.json` holds what `DuctHealth.Assess` returned for it.
- * To add or change one: run the TypeScript tests with PE_WRITE_FIXTURES=1 (they record each
- * unknown graph to `fixtures/synthetic-health-inputs.json`), then run dotnet
- * `DuctHealthTests.Synthetic_sheet_health` with PE_WRITE_FIXTURES=1 through `pe-revit test`, and
- * re-run the TypeScript tests.
- */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -20,7 +10,6 @@ type Health = Pick<DuctSnapshot, "issues" | "tolerances">;
 type Input = {
   nodes: readonly unknown[];
   segments: readonly unknown[];
-  /** Search-bound overrides only; C# owns the default candidate box. */
   tolerances?: { candidateBoxIn?: number };
 };
 
@@ -32,7 +21,6 @@ const fnv = (text: string) => {
 const read = <T>(file: string): Record<string, T> =>
   existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, T>) : {};
 
-/** `s` with the C# producer's issues and tolerances for its graph. */
 export function withHealth<T extends Pick<DuctSnapshot, "nodes" | "segments">>(
   s: T,
   tolerances?: Input["tolerances"],

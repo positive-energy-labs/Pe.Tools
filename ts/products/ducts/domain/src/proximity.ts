@@ -1,40 +1,3 @@
-/**
- * Tolerance over repair (pressure-drop ledger, 2026-10-16): a gap or a near-miss tap that a
- * person would otherwise heal in Revit becomes a recorded graph assumption. `inferJoints` finds
- * them; `tolerate` rewrites the snapshot as if they were real reciprocal joints, so
- * `groupTree` and the fan walk need no notion of inference. Points are model
- * feet (DuctContracts.cs); `tolIn` is inches. A edit `ignore` verdict on a finding id withholds
- * that one inference. Nothing here is stored and nothing reaches Revit.
- * A duct landing on a duct's side and a duct landing on an end cap are one rule (kaitpw
- * 2026-10-19), and so is a duct landing on an open connector's mouth off its centre (Project A SA 19
- * duct 8750451 under grille 8747668): each duct is a solid, its polyline swept by its
- * cross-section, closed at an end an end cap closes, and each open connector is a face its size
- * wide; an open connector whose point is near a face, whose axis points into it, and whose point
- * lies within the face's outline, lands there. Centering is not required and any number of
- * connectors may land on one face. A duct end anywhere inside a duct's body, pointing across it,
- * taps it at its nearest point along it, however deep (kaitpw 2026-10-19: Project A 7266368 on
- * 14342882 is a real join); the body is part of the solid, not only its surface.
- * An inference is never correct, only likely (kaitpw 2026-10-19): every joint and tap is a
- * warning a person rules on. Ends whose air classifications differ (supply, return, exhaust)
- * never join silently: the would-be join is a `near-miss-across-classifications` warning, and a
- * edit `connect` verdict on its id joins it anyway.
- * An accessory or fitting lying inside one duct's body, aligned with it, neither end connected
- * (Project A damper 13568060 inside duct 11275610), is inline on that duct (kaitpw 2026-10-19):
- * C# finds it (the snapshot's `inline` health record, DuctHealth.cs, ducts LEDGER 2026-10-29) and
- * `tolerate` splices it into the duct where it sits, so its loss prices, and it is a warning too.
- * The joint, tap, collar, reversed-terminal and missed-join rules below still measure here: the
- * network stage's detectors kept by kaitpw's ruling of 2026-10-29 (census: none lies on a fan sheet
- * path), owed to C# in the ducts LEDGER line "Model health, network stage".
- * A connector faces the way the snapshot's `facing` (Revit's BasisZ) says, and a rectangular one
- * is rolled the way its `widthAxis` says; older snapshots without them fall back to geometry.
- * Inference may compute, never conclude (kaitpw 2026-10-19): every join carries a `grade` measured
- * from its geometry (`DUCT_INFERENCE_GRADES`); near-miss and stretched joins are bridged and final (ruling 5,
- * `bins.ts`), and a path resting on an anomalous one is provisional
- * (`losses.ts`), and only a person's edit `connect` (confirm) or `ignore` (break) rules on
- * it; a Pea suggestion never does. A terminal whose open connector sits in a duct's open end but
- * faces the wrong way (a stand-in family; Project A grilles 10922066, 10922068 in their plenums) joins
- * that end anyway, always `anomalous`, its note naming the reversed connector and the repair.
- */
 import { subjectName } from "./words.ts";
 import { elementLabeler } from "./element-label.ts";
 import type { DuctInferenceGrade } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
@@ -50,7 +13,6 @@ type Element = Node | Segment;
 type Group = DuctSnapshot["groups"][number];
 
 export interface InferredJoint {
-  /** The finding id that rules on it. */
   id: string;
   a: string;
   b: string;
@@ -59,33 +21,23 @@ export interface InferredJoint {
   grade: DuctInferenceGrade;
 }
 export interface InferredTap {
-  /** The finding id that rules on it. */
   id: string;
   a: string;
   segment: number;
   kind: "tap-by-proximity";
   gapIn: number;
-  /** Along the segment's polyline from its first point, ft; a capped end's is 0 or its length. */
   at: number;
-  /** Where the tap sits on the segment's centerline, ft. */
   point: number[];
   grade: DuctInferenceGrade;
 }
-/** An accessory or fitting spliced inline on the duct whose body holds both its open ports. */
 export interface InferredInline {
-  /** The finding id that rules on it. */
   id: string;
   node: number;
   segment: number;
   kind: "inline-by-inference";
-  /** The node's port keys, the one facing the segment's first polyline point first. */
   ports: [string, string];
   grade: DuctInferenceGrade;
 }
-/**
- * The finding kinds a person rules on as inferred: a joint, tap or inline part made, one refused
- * across classifications, or an element left out of the working phase (`phases.ts`).
- */
 export const INFERRED_KINDS = new Set([
   "joined-by-proximity",
   "tap-by-proximity",
@@ -105,9 +57,7 @@ export interface ProximityFinding {
     | "out-of-phase";
   elementIds: number[];
   note: string;
-  /** A join's grade; null on a finding that joins nothing (a refused near miss, a loop, out of phase). */
   grade: DuctInferenceGrade | null;
-  /** Advisory only: the two open connector keys and their centre-to-centre gap. */
   connectors?: [string, string];
   gapIn?: number;
 }
@@ -131,7 +81,6 @@ const unit = (p: number[]) => {
   const n = Math.hypot(...p);
   return n < 1e-9 ? null : p.map((v) => v / n);
 };
-/** An air classification as connectors spell it (`SupplyAir`); null when none or undefined. */
 const classOf = (v: string | null | undefined) => {
   const c = v?.replace(/\s+/g, "");
   return c && !c.startsWith("Undefined") ? c : null;
@@ -140,42 +89,17 @@ const segmentClass = (s: Segment) =>
   s.connectors.map((c) => classOf(c.classification)).find((c) => c != null) ??
   classOf(s.classification);
 
-/**
- * ponytail: tuned by one case (Project A 14122436 short of cap 14107111, 1.6 in of air to the cap
- * face). Move to a ruled per-document value if more models disagree.
- */
 export const FACE_TOL_IN = 2;
-/** First guess: recalibrate against the model-wide gap histogram before widening this search. */
 export const MISSED_JOIN_MAX_IN = 12;
-/** ponytail: one measured cap (Project A 14107111's face sits 1.0 in outboard of the duct end); caps carry no size in the snapshot. */
 export const CAP_THICKNESS_IN = 1;
-/** The least cosine between a landing connector's outward axis and the face's inward normal. */
 const AXIS_COS = 0.7;
-/** The most |cos| between an end's axis and a duct's run for the end, inside it, to point across it. */
 const ACROSS_COS = Math.sqrt(1 - AXIS_COS ** 2);
-/** The least |cos| between a reversed terminal's axis and its duct end's (about 18 degrees); C#'s DuctHealth.AlongCos is the inline rule's. */
 const ALONG_COS = 0.95;
-/**
- * Grade bounds (pressure-drop ledger, 2026-10-19). An open-to-open join is a `near-miss` within
- * `NEAR_MISS_GAP_IN`, its connectors facing each other (cos below `-NEAR_MISS_OPPOSED_COS`) and
- * centred within `NEAR_MISS_CENTRED_IN` of each other's axis; a part's (not a duct's) port deeper
- * than `THROUGH_IN` inside a duct's body is placed through it, `anomalous`.
- * ponytail: tuned on Project A 2026-10-19 (grille 8747668 on duct 8750451 sits 2.0 in off-centre and
- * must read stretched); move to ruled per-document values if more models disagree.
- */
 export const NEAR_MISS_GAP_IN = 1;
 export const NEAR_MISS_CENTRED_IN = 0.5;
 export const NEAR_MISS_OPPOSED_COS = 0.9;
 export const THROUGH_IN = 1;
 
-/**
- * A cross-section on an axis `u`, ft, from a segment's or a connector's size. A rectangle whose
- * roll is known (`roll`, its connector's `widthAxis`) has half-sides `w` along `x` and `h` along
- * `y`; otherwise a band `inner..outer` from the centerline.
- * ponytail: snapshots before `widthAxis` carry no rect roll; there a non-vertical rect is taken in
- * Revit's default roll (width horizontal), and a vertical one (or an oval) as the round-equivalent
- * band from its half-short-side to its half-diagonal, so any roll lands.
- */
 export type Section =
   | { w: number; h: number; x: number[]; y: number[] }
   | { inner: number; outer: number };
@@ -201,14 +125,6 @@ export function sectionOf(s: Sized, u: number[], roll: number[] | null = null): 
   return { w, h, x, y };
 }
 
-/**
- * An open connector's outward axis: the snapshot's `facing` (Revit's BasisZ). A segment's side
- * (`curve`) port has none.
- * ponytail: snapshots before `facing` carry no connector frame, so it derives from geometry: a
- * segment's end reads its polyline; a node's port points from the node's point, or, when the
- * node's point is that port (a transition's insertion), away from its other ports. A one-port node
- * whose port is its insertion point (Project A grilles 10922066, 10922068) derives none.
- */
 export function axisOf(e: Element, c: Element["connectors"][number]): number[] | null {
   if (c.kind === "curve" && "polyline" in e) return null;
   const facing = c.facing?.length === 3 ? unit(c.facing) : null;
@@ -227,25 +143,16 @@ export function axisOf(e: Element, c: Element["connectors"][number]): number[] |
   return unit(sub(c.point, mid));
 }
 
-/** An open connector: its key, element, index, point and outward axis (null when none derives). */
 interface Port {
   k: string;
   id: number;
   index: number;
   point: number[];
   axis: number[] | null;
-  /** Whether `axis` is the snapshot's captured `facing`, not derived from geometry. */
   captured: boolean;
-  /** Its air classification; null when it states none. */
   cls: string | null;
 }
-/** Where a landing joins: a tap on a segment's centerline, or the open port whose face it is. */
 type Onto = { segment: Segment; at: number; point: number[] } | { port: Port };
-/**
- * A face something can land on, owned by element `owner`. A `side` is one polyline piece of a
- * segment swept by its section; a planar face (a capped segment end, an open connector's mouth)
- * is a plane through `origin` facing out along `normal`, bounded by `section`.
- */
 type Face =
   | {
       label: "side";
@@ -269,11 +176,9 @@ type Face =
     };
 type Side = Extract<Face, { label: "side" }>;
 
-/** A rectangular segment's roll: the first of its connectors that states a `widthAxis`. */
 export const rollOf = (s: Segment) =>
   s.connectors.find((c) => c.widthAxis?.length === 3)?.widthAxis ?? null;
 
-/** Each segment's sides: one per polyline piece, swept by its section. */
 export function sidesOf(segments: readonly Segment[]): Side[] {
   const sides: Side[] = [];
   for (const s of segments) {
@@ -301,20 +206,16 @@ export function sidesOf(segments: readonly Segment[]): Side[] {
   return sides;
 }
 
-/** A capped segment end's face: the cap counted as the segment's, its face `CAP_THICKNESS_IN` outboard of `end`. */
 export interface CapFace {
   owner: number;
   segment: Segment;
-  /** The segment's end the cap closes, ft. */
   end: number[];
-  /** Along the segment's polyline from its first point, ft. */
   at: number;
   origin: number[];
   normal: number[];
   section: Section;
 }
 
-/** Every end an end cap closes; `facesOf` and the 3D findings drawing share it. */
 export function capFacesOf(snapshot: DuctSnapshot): CapFace[] {
   const byId = new Map(snapshot.segments.map((s) => [s.id, s]));
   const out: CapFace[] = [];
@@ -344,10 +245,6 @@ export function capFacesOf(snapshot: DuctSnapshot): CapFace[] {
   return out;
 }
 
-/**
- * Every face in the snapshot: each segment's sides, each end an end cap closes (the cap counted
- * as the segment's, its face `CAP_THICKNESS_IN` outboard), and each open connector's mouth.
- */
 function facesOf(snapshot: DuctSnapshot, open: readonly Port[]): Face[] {
   const faces: Face[] = sidesOf(snapshot.segments);
   for (const f of capFacesOf(snapshot))
@@ -380,11 +277,6 @@ function facesOf(snapshot: DuctSnapshot, open: readonly Port[]): Face[] {
   return faces;
 }
 
-/**
- * Where `p` sits against a side: `t` along its piece, `d` out of its surface, ft (negative inside,
- * 0 within a band), and the inward normal it would land along (null inside); null off the piece's
- * run, or beyond a rectangle's corner.
- */
 export function depth(face: Side, p: number[]) {
   const { section } = face;
   const t = dot(sub(p, face.a), face.u);
@@ -408,13 +300,6 @@ export function depth(face: Side, p: number[]) {
   return { t, d, normal };
 }
 
-/**
- * How `p` (outward `axis`) lands on `face`: the signed distance out of it, ft (negative is
- * inside), and where it joins; null when it points away or lies outside the face's outline.
- * Inside a duct's body an end lands however deep, so one on the centerline taps too, when it
- * points across the run or along it away from the run's nearer end (an overlap coming in through
- * that end); outside or on the surface its axis must point into the face.
- */
 function land(face: Face, p: number[], axis: number[]): { d: number; onto: Onto } | null {
   const { section } = face;
   if (face.label === "side") {
@@ -439,17 +324,12 @@ function land(face: Face, p: number[], axis: number[]): { d: number; onto: Onto 
   return within ? { d, onto: face.onto } : null;
 }
 
-/**
- * The edit verdict on a finding id, if any: `ignore` withholds it, `connect` confirms it (and
- * joins it across classifications). Staged only: a suggestion is Pea's and never rules.
- */
 export const verdictOf = (work: DuctsDesign | null, id: string) => {
   const value = work?.assumptions[id]?.edit?.value;
   return value?.kind === "verdict" ? value.verdict : null;
 };
 const differ = (a: string | null, b: string | null) => a != null && b != null && a !== b;
 
-/** Union-find over the reciprocal joints; equipment is an attachment, never a path, as in `groupTree`. */
 function components(elements: Element[], equipment: ReadonlySet<number>) {
   const up = new Map<number, number>();
   const find = (x: number): number => {
@@ -477,18 +357,6 @@ function components(elements: Element[], equipment: ReadonlySet<number>) {
   return { find, union };
 }
 
-/**
- * Joints and taps the model implies. (a) Two open connectors within `tolIn` inches join, nearest
- * pair first, each port once; shape compatibility is not required. (b) An open connector left
- * over that lands on a face within `FACE_TOL_IN` (or anywhere inside a duct's body), nearest face
- * first, joins what owns it: a duct's side or an end a cap closes (the cap counted as the duct's)
- * is tapped where it lands; an open connector's mouth (terminal, equipment, duct, fitting) is
- * joined, off-centre or not, and several ends may land on one face. Either way, ends whose
- * classifications differ do not join without a edit `connect` verdict: each such near miss is a
- * `near-miss-across-classifications` finding, and (b) goes on to the next face whose classes agree.
- * Each inference is a finding; one that joins two elements already in one component is also a
- * `loop-by-inference`.
- */
 export const topologyRulingsKey = (work: DuctsDesign | null) =>
   JSON.stringify(
     Object.entries(work?.assumptions ?? {})
@@ -537,17 +405,11 @@ function infer(
   );
   const { find, union } = components(elements, equipment);
   const byId = new Map(elements.map((e) => [e.id, e]));
-  /** A person's name for an element (elementLabeler, never its id) and its system. */
   const label = elementLabeler(snapshot);
   const named = (id: number) => {
     const system = byId.get(id)?.systemName;
     return system ? `${label(id)} (${system})` : label(id);
   };
-  /**
-   * An open-to-open join's grade: `anomalous` across classes (a person's connect) or with both
-   * captured facings pointing one way (one connector reversed); `near-miss` when sub-inch, of one
-   * classification, opposed and centred; else `stretched`.
-   */
   const gradeJoint = (p: Port, q: Port, crossing: boolean): DuctInferenceGrade => {
     if (
       crossing ||
@@ -563,7 +425,6 @@ function infer(
       ? "near-miss"
       : "stretched";
   };
-  /** An anomalous join's sentence: what is wrong, and its repair. */
   const anomaly = (crossing: boolean, a: number, b: number) =>
     crossing
       ? `${named(a)} and ${named(b)} are joined across air classifications by a person's connect verdict. Fix: put both on one system in Revit.`
@@ -590,7 +451,6 @@ function infer(
       });
     union(a, b);
   };
-  // (0) C#'s inline parts (a two-port part inside one straight duct's body, ports open and along
   const portOf = new Map(open.map((p) => [p.k, p]));
   for (const issue of snapshot.issues) {
     const host = issue.kind === "inline" ? issue.inline : null;
@@ -621,7 +481,6 @@ function infer(
     closes(id, n.id, host.segmentId);
   }
   const pairs: { a: (typeof open)[number]; b: (typeof open)[number]; d: number }[] = [];
-  // Each end's box is `tol` either way in a grid of `tol` cells: its own cell's list holds every
   const near = cells(
     open.map((p) => [p.point.map((v) => v - tol), p.point.map((v) => v + tol)] as const),
     tol || 1,
@@ -667,7 +526,6 @@ function infer(
     open.filter((p) => !inline.some((x) => x.ports.includes(p.k))),
   );
   const faceTol = FACE_TOL_IN / 12;
-  // Each face's box: its centerline piece or origin, out by its section's reach (w + h bounds a
   const faceAt = cells(
     faces.map((f) => {
       const ends = f.label === "side" ? [f.a, add(f.a, f.u, f.len)] : [f.origin];
@@ -702,7 +560,6 @@ function infer(
         : `proximity:${p.k}|${face.owner}`;
       const verdict = verdictOf(work, id);
       const crossing = differ(p.cls, face.cls);
-      // An ignored join withholds this end; an ignored near miss only silences its warning.
       if (verdict === "ignore") {
         if (crossing) continue;
         break;
@@ -735,7 +592,6 @@ function infer(
         break;
       }
       const { segment, at, point } = onto;
-      // A part's port deep in a duct's body was placed through it, not at its end.
       const through = !("polyline" in byId.get(p.id)!) && -gapIn > THROUGH_IN;
       const grade: DuctInferenceGrade = crossing || through ? "anomalous" : "stretched";
       taps.push({
@@ -763,7 +619,6 @@ function infer(
       break;
     }
   }
-  // (c) A terminal whose open connector lies in a duct's body or within `FACE_TOL_IN` of its open
   const ends = open.filter((q) => q.axis && "polyline" in byId.get(q.id)!);
   for (const p of open) {
     const e = byId.get(p.id)!;
@@ -819,7 +674,6 @@ function infer(
     });
     closes(id, p.id, s.id);
   }
-  // Inspect the mouths left open after inference. These findings never enter `joints` or `used`.
   const mouths = faces.filter(
     (f): f is Extract<Face, { origin: number[] }> =>
       f.label === "connector face" && "port" in f.onto && !used.has(f.onto.port.k),
@@ -832,7 +686,6 @@ function infer(
       const gapIn = dist(a.origin, b.origin) * 12;
       if (gapIn <= Math.max(FACE_TOL_IN, tolIn) || gapIn > MISSED_JOIN_MAX_IN) continue;
       if (dot(a.normal, b.normal) > -NEAR_MISS_OPPOSED_COS) continue;
-      // Chadds SA 44's opposed mouths overlap: captured normals point away along their separation.
       const ab = land(a, b.origin, b.normal),
         ba = land(b, a.origin, a.normal);
       if (!ab || !ba) continue;
@@ -851,27 +704,13 @@ function infer(
   return { joints, taps, inline, findings };
 }
 
-/**
- * Two element ids in the tolerated snapshot only inference `id` joins: a joint's two elements, a
- * tap's virtual fitting and its branch, or an inline part and either half of its host. A path
- * stepping between them rests on that inference.
- */
 export interface InferredLink {
   id: string;
   between: readonly [number, number];
   grade: DuctInferenceGrade;
-  /** A person edit `connect` on it: confirmed, so it no longer makes a path provisional. */
   ruled: boolean;
 }
 
-/**
- * The snapshot with every inference applied as a real joint: reciprocal `connectedTo` links, one
- * virtual `Tap` fitting (negative id) hung off a new `curve` connector per inferred tap, each
- * inline part spliced into its host (the host cut where the part sits, its far half a virtual
- * segment with a negative id carrying the host's far end, side ports and flow), the consumed
- * `open-end` issues dropped, and the groups it bridged merged into one (the one with equipment,
- * else the lower id). The input is never mutated.
- */
 export function tolerate(
   snapshot: Capture<DuctSnapshot>,
   work: DuctsDesign | null = null,
@@ -950,7 +789,6 @@ export function tolerate(
   for (const j of inference.joints) {
     let b = j.b;
     if (consumed.has(b)) {
-      // Several ends landing on one connector's face: each later one joins a copy of that port.
       const owner = byId.get(parse(b).elementId)!;
       const index = Math.max(-1, ...owner.connectors.map((c) => c.index)) + 1;
       owner.connectors.push({ ...port(b), index, peer: { kind: "vacant" } });
@@ -1007,7 +845,6 @@ export function tolerate(
         },
       ],
       facts: [],
-      // A proposed tap has no native owner and never mints an element Work cell.
       uniqueId: `inference:${t.id}`,
     };
     nodes.push(tap);
@@ -1026,7 +863,6 @@ export function tolerate(
     const along = (p: number[]) => Math.max(0, Math.min(len, dot(sub(p, a), u)));
     const [first, second] = x.ports.map(port);
     const [cut, resume] = [along(first!.point), along(second!.point)];
-    // The far half keeps the end nearer `b` and every side port past the cut.
     const far = main.connectors.filter((c) =>
       c.kind === "end" ? dist(c.point, b) < dist(c.point, a) : along(c.point) > cut,
     );
@@ -1043,8 +879,6 @@ export function tolerate(
     const rest: Segment = {
       ...main,
       id,
-      // Its own identity, like the inferred tap's: a copy of the host's UniqueId made the graph
-      // report duplicate identities and applied the host's Work cells to both halves.
       uniqueId: `inference:${x.id}:far`,
       polyline: [add(a, u, resume), b],
       lengthFt: (main.lengthFt * (len - resume)) / len,
@@ -1074,7 +908,6 @@ export function tolerate(
   });
   const regroup = <T extends { groupId?: string | null }>(e: T): T =>
     e.groupId == null ? e : { ...e, groupId: canon(e.groupId) };
-  // A joint drawn here answers the open end on each port it consumed.
   const answered = (issue: DuctSnapshot["issues"][number]) =>
     issue.kind === "open-end" &&
     issue.connector != null &&

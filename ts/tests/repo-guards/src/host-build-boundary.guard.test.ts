@@ -1,4 +1,3 @@
-/** Walk runtime imports from both builds, including Vite globs and lazy routes. */
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -51,8 +50,6 @@ const runtimeImports = (source: ts.SourceFile) => {
       ts.isStringLiteral(node.arguments[0])
     )
       imports.push(node.arguments[0].text);
-    // Vite's `import.meta.glob` is an edge too (route/registry.ts reaches every route.ts this way):
-    // each match is imported by its relative path.
     else if (
       ts.isCallExpression(node) &&
       node.expression.getText(source) === "import.meta.glob" &&
@@ -67,7 +64,6 @@ const runtimeImports = (source: ts.SourceFile) => {
   return imports;
 };
 
-/** Every repo module the build reaches from `entries`, with each forbidden edge `file: specifier`. */
 function closure(
   entries: string[],
   compiler: ts.CompilerOptions,
@@ -89,7 +85,6 @@ function closure(
       const target = ts.resolveModuleName(specifier, file, compiler, ts.sys).resolvedModule
         ?.resolvedFileName;
       const resolved = target && slash(ts.sys.realpath?.(target) ?? target);
-      // Even a deleted file or a non-TS asset still has a destination across the boundary.
       const destination =
         resolved ??
         (specifier.startsWith(".") ? slash(resolve(dirname(file), specifier)) : undefined);
@@ -104,7 +99,6 @@ function closure(
         walk(resolved);
     }
   };
-  // A renamed entry must fail here: walking nothing would report a clean build.
   for (const entry of entries) {
     if (!existsSync(entry))
       throw Error(`Build entry is missing: ${slash(entry).slice(root.length + 1)}`);
@@ -156,7 +150,6 @@ test("the web build reaches its plain file routes and no host module", { timeout
     "apps/web/src/routes/ops.tsx",
     "apps/web/src/work/feed.ts",
   ];
-  // Vite resolves a client build under the `browser` export condition (@pe/runtime/context's browser twin).
   const { seen, offenders } = closure(
     entries,
     { ...options("apps/web"), customConditions: ["browser"] },

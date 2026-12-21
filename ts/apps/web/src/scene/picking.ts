@@ -1,4 +1,3 @@
-/** Picking uses the same packed vertices and visibility as the picture. */
 import * as THREE from "three";
 import type { SceneRenderer } from "./renderer";
 import type { Pick, SceneInstance } from "@pe/web-kernel/scene/types";
@@ -9,9 +8,6 @@ const CLICK_PX = 5;
 export const isClick = (down: { x: number; y: number }, up: { clientX: number; clientY: number }) =>
   Math.hypot(up.clientX - down.x, up.clientY - down.y) <= CLICK_PX;
 
-/** The renderer's unindexed batch shares primitive geometry through instance transforms. Unlike the general
- * BatchedMesh raycast, this needs no normals, UVs, all-hit array or sort: only the nearest kept hit.
- * Read its packed geometry so origin rebasing has exactly the same float32 rounding as drawing. */
 function createMeshPicker(
   batch: THREE.BatchedMesh,
   byId: readonly SceneInstance[],
@@ -43,7 +39,6 @@ function createMeshPicker(
   const edge = new THREE.Vector3(),
     normal = new THREE.Vector3(),
     toWorld = new THREE.Matrix4();
-  /** The met triangle's world normal, turned to face the ray (the side the viewer sees). */
   const facing = (matrix: THREE.Matrix4, direction: THREE.Vector3): [number, number, number] => {
     toWorld.multiplyMatrices(batch.matrixWorld, matrix);
     const [wa, wb, wc] = [a, b, c].map((v) => v.clone().applyMatrix4(toWorld)) as [
@@ -94,7 +89,6 @@ function createMeshPicker(
   };
 }
 
-/** Pass ownership must not change inspection's subject-first, nearest-within-tier rule. */
 export function createFacePicker(
   batches: FaceBatches,
   priority: (instance: SceneInstance) => number,
@@ -124,7 +118,6 @@ export function createFacePicker(
 
 const ray = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
-/** The nearest visible element that survives the caller's section cuts. */
 export function pickAt(
   r: SceneRenderer,
   at: { clientX: number; clientY: number },
@@ -140,9 +133,6 @@ export function pickAt(
   return r.pick(ray.ray, clip);
 }
 
-/** The context pane is pickable only where the picture draws it: glass mode, inside the far edge,
- * and at or above the pass's discard threshold (`veil.ts` discards context alpha below 0.004).
- * Creases in lines mode are never a surface the pointer can meet. Same rule as the shader. */
 const CONTEXT_DRAW_ALPHA = 0.004;
 export function contextPickable(
   mode: string,

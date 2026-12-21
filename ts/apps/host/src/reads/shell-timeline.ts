@@ -38,16 +38,8 @@ import { readPromise } from "./read-promise.ts";
 
 import { receiptHold } from "../runs.ts";
 
-/** Immutable causal identity, minted before the harness receives a prompt. */
 type RunRef = z.infer<typeof callerRunRefSchema>;
 
-/**
- * Moves with this document's lifecycle and receipts, and with `shell`: the host publishes it for
- * every shell-log fact and Pea session change (`publishFeedSources`). A Work write moves it too,
- * and its fact names only that Work: the Timeline cannot name every Work at a document from its
- * args (Wave 2 owes that dep). Its design owners (History seal, alternatives, pins, rehearsals) and
- * imported syncs publish `feedDep.document` for each document key it consults, moved keys included.
- */
 export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
   defineRead({
     key: SHELL_TIMELINE_READ,
@@ -85,7 +77,6 @@ function receiptMatchesDocument(
     (action.target.kind === "document" && action.target.key === document) ||
     heldRefusal?.identity.documentKey === document ||
     resultHeld?.heldDetails?.documents.some(({ documentKey }) => documentKey === document) ||
-    // The SDK session target does not include a document key. A committed save reply does.
     (action.target.kind === "sdk-session" &&
       action.key === "instances.save" &&
       action.steps.some(
@@ -98,7 +89,6 @@ function receiptMatchesDocument(
   );
 }
 
-/** Refresh only for facts this Timeline projects. */
 export function shellTimelineLogFact(
   { event }: HostFactEntry,
   document: DocumentKey | null = null,
@@ -131,17 +121,12 @@ type PeaSession = {
 
 const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
 
-/**
- * One imported sync with the Space observations taken at exactly its `After` basis, and whether its
- * capture can be served now (the same answer `document.sync.compare` gives).
- */
 export interface TimelineSync {
   readonly occurrence: SyncOccurrence;
   readonly observations: ReadonlyArray<string>;
   readonly capture: CaptureState;
 }
 
-/** Outcome, synchronizer and content against the previous servable capture, or the gap. */
 function syncLabel({ occurrence: o, capture }: TimelineSync, previous: SyncOccurrence | undefined) {
   const content =
     capture === "none"
@@ -171,7 +156,6 @@ function syncDetail({ occurrence: o, capture }: TimelineSync) {
 
 type Pin = z.output<typeof spacePinSchema>;
 type Revision = Extract<ShellTimelineTarget, { kind: "alternative" }>;
-/** The document's design record, read from durable History, alternatives, pins and rehearsals. */
 export interface TimelineDesign {
   readonly points: ReadonlyArray<{
     readonly point: HistoryPoint;
@@ -180,7 +164,6 @@ export interface TimelineDesign {
   }>;
   readonly alternatives: ReadonlyArray<{
     readonly summary: AlternativeSummary;
-    /** Each event's own revision (the fork's 0 and every adopted one): its pins and evidence. */
     readonly revisions: ReadonlyMap<number, Pick<Revision, "pins" | "evidence">>;
   }>;
   readonly pins: ReadonlyArray<Pin>;
@@ -196,12 +179,6 @@ const verdictOf = (pin: Pin) =>
       }`
     : `${pin.measurement.verdict} (sampled by the caller, ${pin.measurement.valueFt} ft)`;
 
-/**
- * Every History point, alternative and crossing pin of these documents, from their owners in pe.db
- * and durable blobs: never Revit, never the disposable cache. Each alternative event carries what
- * its own revision kept: a crossing it observed blocked, an input that cannot be read, its standing
- * rehearsal. None of that is a rejection, and a later revision never rewrites an earlier event.
- */
 export const timelineDesign = Effect.fn("Shell.timelineDesign")(function* (
   documents: ReadonlyArray<DocumentKey>,
 ) {
@@ -381,10 +358,8 @@ export function projectShellTimeline(
         observations: [...observations],
       },
     });
-    // Only a capture that can be served is a baseline: a lost one never decides "same content".
     if (sync.capture === "retained") previous = occurrence;
   }
-  /** Runs a receipt on this document names. Joined by id, never by time. */
   const receiptRuns = new Set<string>();
   for (const ack of writes) {
     if (
@@ -476,7 +451,6 @@ export function projectShellTimeline(
   }
   for (const { view, stale } of sessions) {
     for (const [index, run] of view.runs.entries()) {
-      // A queued run has no start, so it has no span yet.
       if (!run.startedAt || !receiptRuns.has(runKey(run.ref))) continue;
       events.push({
         kind: "pea-run",
@@ -495,6 +469,5 @@ export function projectShellTimeline(
     }
   }
 
-  // Owner replay order breaks equal timestamps, including distinct revisions of the same item.
   return { events: events.sort((left, right) => left.at - right.at).slice(-SHELL_TIMELINE_LIMIT) };
 }

@@ -1,6 +1,5 @@
 import { writeSealSchema } from "@pe/host-contracts/agent/write-intent";
 import { z } from "zod";
-/** Portable `defineCommand`, `defineWorkWrite`, and seal/preview helpers on `@pe/host-core`'s `Command<I, P>`. Zero Node imports. */
 import { Effect } from "effect";
 
 import type * as A from "@pe/host-contracts/agent";
@@ -45,7 +44,6 @@ export function defineCommand<I, P = unknown>(
   };
 }
 
-/** Single-bind Work-write command with deeply frozen, runtime-unforgeable confirmation tokens. */
 export function defineWorkWrite<I = unknown, P = unknown>(
   contract: CommandContract<I>,
   handlers: {
@@ -155,7 +153,6 @@ export function documentMarkOf(doc: S.FleetDocument): A.DocumentMark {
   };
 }
 
-/** The one mark equivalence: every field of the SDK basis, plus the connection that witnessed it. */
 export const sameDocumentMark = (a: A.DocumentMark | undefined, b: A.DocumentMark) =>
   a?.key === b.key &&
   a.source === b.source &&

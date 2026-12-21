@@ -1,9 +1,3 @@
-/**
- * J5 · Stored sync occurrences: what `importSyncSpool` (`sync-handoff.ts`, the one ingest owner) committed
- * to `pe.db` (`kv` `sync_occ`, indexed per document) and the durable `BlobStore`. Everything here reads
- * host storage only, never the spool and never Revit: the Timeline's sync rows, the compare of two
- * occurrences by ID, and a missed or unreadable capture as a dated gap.
- */
 import { documentBasisSchema, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import {
   AuthorityDb,
@@ -40,7 +34,6 @@ export const outcomeSchema = z.enum(["captured", "no-change", "skipped", "failed
 const syncOccurrenceSchema = z.strictObject({
   id: z.uuid(),
   document: documentKeySchema,
-  /** ISO-8601 UTC instant the sync finished, as Revit stamped it. Display only; join by id or basis. */
   at: z.string(),
   before: documentBasisSchema,
   after: documentBasisSchema,
@@ -73,8 +66,6 @@ export const recordOf = (db: CoreDb, id: string) => {
   return row ? syncOccurrenceSchema.parse(JSON.parse(row.value)) : undefined;
 };
 
-/** The UUID-keyed occurrence is authoritative even when its publication has expired.
- * Import normalizes Revit time to ISO UTC. No fact sequence or import date scopes this read. */
 export function datedSyncs(db: CoreDb, fromMs: number, toMs: number) {
   const rows = db
     .select({ id: kv.key, value: kv.value })
@@ -88,8 +79,6 @@ export function datedSyncs(db: CoreDb, fromMs: number, toMs: number) {
     try {
       const record = syncOccurrenceSchema.parse(JSON.parse(value));
       const at = Date.parse(record.at);
-      // Only a normalized Revit instant can be placed. Date.parse accepts ambiguous
-      // date fragments as well. Count incompatible records across the whole store.
       if (record.id !== id || !Number.isSafeInteger(at) || new Date(at).toISOString() !== record.at)
         skippedSyncs++;
       else if (at >= fromMs && at < toMs) occurrences.push({ record, at });
@@ -100,7 +89,6 @@ export function datedSyncs(db: CoreDb, fromMs: number, toMs: number) {
   return { occurrences, skippedSyncs };
 }
 
-/** Every imported sync of one document, oldest first. */
 export const listSyncOccurrences = Effect.fn("SyncHandoff.list")(function* (document: DocumentKey) {
   const authority = yield* AuthorityDb;
   return yield* authority
@@ -130,12 +118,6 @@ const getSyncOccurrence = Effect.fn("SyncHandoff.get")(function* (id: string) {
     );
 });
 
-/**
- * Whether a sync's capture can be served now: `retained` (bytes in the durable `BlobStore`, verified on
- * read), `none` (Revit retained nothing), or the retained bytes are `missing` or `corrupt`. The one
- * answer the Timeline and every compare share, so a lost blob is never "changed content" in one and a
- * gap in the other.
- */
 export type CaptureState = "retained" | "none" | "missing" | "corrupt";
 const captureOf = Effect.fn("SyncHandoff.capture")(function* (record: SyncOccurrence) {
   if (!record.capture.blob) return { state: "none" as const, bytes: null };
@@ -154,7 +136,6 @@ const captureOf = Effect.fn("SyncHandoff.capture")(function* (record: SyncOccurr
       ? { state: "corrupt" as const, bytes: null }
       : { state: "retained" as const, bytes: read };
 });
-/** Why a sync has no capture to compare, in its own words. */
 export const captureGapReason = (
   record: SyncOccurrence,
   state: Exclude<CaptureState, "retained">,
@@ -163,11 +144,6 @@ export const captureGapReason = (
     ? `This sync retained no capture (${record.capture.outcome}${record.capture.reason ? `: ${record.capture.reason}` : ""}).`
     : `The retained capture bytes are ${state}.`;
 
-/**
- * The Timeline's sync rows for these document keys, each joined to the Space observations taken at
- * exactly its `After` basis (all four fields, `SpaceObservations.getByBasis`) and with its capture's
- * state now. Never joined by time.
- */
 export const timelineSyncs = Effect.fn("SyncHandoff.timeline")(function* (
   documents: ReadonlyArray<DocumentKey>,
 ) {
@@ -187,7 +163,6 @@ export const timelineSyncs = Effect.fn("SyncHandoff.timeline")(function* (
   );
 });
 
-/** A side of a compare that has no verified capture: dated by its own sync, never replaced by another. */
 interface SyncCompareGap {
   readonly occurrenceId: string;
   readonly at: string | null;
@@ -203,11 +178,6 @@ export type SyncCompareResult =
     }
   | { readonly status: "gap"; readonly gaps: ReadonlyArray<SyncCompareGap> };
 
-/**
- * Compare two sync captures by occurrence ID, from host storage only (zero Revit calls). A side whose
- * capture was not retained or whose bytes are missing or corrupt is a dated gap; syncs of two Sources
- * (two central models) and mixed scopes refuse.
- */
 export const compareSyncOccurrences = Effect.fn("SyncHandoff.compare")(function* (
   beforeId: string,
   afterId: string,
@@ -218,8 +188,6 @@ export const compareSyncOccurrences = Effect.fn("SyncHandoff.compare")(function*
     [beforeId, yield* getSyncOccurrence(beforeId)],
     [afterId, yield* getSyncOccurrence(afterId)],
   ] as const;
-  // Unique IDs join only inside one model: two locals of one central share its Source; an unrelated
-  // document's identical IDs are not the same elements.
   const [first, second] = records.flatMap(([, found]) =>
     Option.isSome(found) ? [found.value] : [],
   );
@@ -250,7 +218,6 @@ export const compareSyncOccurrences = Effect.fn("SyncHandoff.compare")(function*
   }
   if (gaps.length) return { status: "gap", gaps };
   const [before, after] = sides as [(typeof sides)[0], (typeof sides)[0]];
-  // Two locals of one central have different document keys; the diff joins by unique ID only.
   try {
     return {
       status: "compared",

@@ -4,7 +4,6 @@ import { emits, files, http, local } from "./bodies.ts";
 import { readings } from "./readings.ts";
 import { roomWrite, roomsSheet } from "./rooms.ts";
 import { takeoffWrite, takeoffSync, type Deps } from "./takeoffs.ts";
-/** The host half of both routes: one body per declared reading and command. */
 export const host = implement<typeof product, Deps>(product, {
   readings,
   commands: {

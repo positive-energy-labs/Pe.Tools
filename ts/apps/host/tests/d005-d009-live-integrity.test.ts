@@ -8,38 +8,6 @@ import {
 } from "@pe/host-contracts/contracts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-/**
- * Zero-mock live-integrity witnesses for Wave 5 Priority-0 regressions D-005 through D-009:
- * - D-005: Pea MCP `POST /pe/mcp` -> `pe_do` (`op:scripting.execute`, no pre-filled `documentFence`)
- *   resolves the target document through the caller-bound in-process Host `Do`
- *   with zero loopback `127.0.0.1` HTTP calls (observed on Undici’s request channel),
- *   dispatches to `FakeRevitTransport`,
- *   records a `succeeded` receipt in `pe.db` with `caller.kind === "pea"` and exact `thread:turn`,
- *   and refuses a read-only `client`-initiated Pea turn.
- * - D-006: `ActionJournal` `stepRunner` ownership through `toCoreCommand`:
- *   (1) Live `POST /actions/cancel` AND `RunRegistry.stop` (Pea turn) abort an in-flight Revit
- *       mutation by delivering `POST /op/<requestId>/cancel` for the exact in-flight `requestId`
- *       to `FakeRevitTransport`, preventing the mutation from landing, persisting `op_attempt`,
- *       and settling `cancelled` with `steps.length >= 1`.
- *   (2) Succeeded document-writing desktop command records `steps.length >= 1` (`kind: "native"`)
- *       and automatically triggers an `afterWrite` `CheckpointHistory` point (`reason.kind === "write"`).
- * - D-007: (a) `RevitRead.native` returns a real deterministic non-null observation `version` so
- *   `POST /pe/reads/value` `fans.calc` succeeds `200` (never failing with "Ducts read did not return
- *   an observation version"); (b) `deps.nativeRead` is wired into desktop `CommandDependencies` so
- *   `sheet.plan` and `sheet.apply` preparation invoke `nativeRead.read` cleanly against
- *   `FakeRevitTransport` (never failing with "Ducts preparation requires the root native Read capability").
- * - D-008: `POST /pe/reads/value` `{ read: "host.resource", args: { kind: "inventory" } }` decodes
- *   cleanly through `Schema.decodeUnknownSync(bridgeSessionsListSchema)` (the exact decoder
- *   `environment-state.ts` uses) with `sessions.length === 1`, `connected === true`, and exact
- *   `openDocuments` key, title, and fence.
- * - D-009: Browser-shaped `GET /feed?peRuntimeService=<service>` (with `Origin`, NO
- *   `x-pe-runtime-service` header) returns `200 text/event-stream` and delivers an initial SSE frame;
- *   missing `peRuntimeService` refuses `403 runtime.owner-missing`; wrong `peRuntimeService` refuses
- *   `403 runtime.owner-mismatch`.
- * - D-015: the capability catalogue reads Revit's `Internal = true` command list with
- *   `via: "route:capabilities.find"` past a gate that mirrors `OpCallGate.Require`, while a direct
- *   `POST /call` for the same op sends no `via` and is refused.
- */
 import { NodeHttpServer } from "@effect/platform-node";
 import {
   actionReceiptSchema,
@@ -100,7 +68,6 @@ import { mintContext, retireContext } from "../src/page-identity.ts";
 import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
 
-/** A local person's admitted identity, as the door mints it per request. */
 const localWriter = (runs: RunRegistry["Service"]) =>
   settle(
     writer({
@@ -139,7 +106,6 @@ const jsonReply = (payload: unknown, status = 200): TestWireReply => ({
   body: encoder.encode(JSON.stringify(payload)),
 });
 
-/** Send the test request over Node HTTP so Undici diagnostics observe the host alone. */
 function rawHttp(
   url: string,
   options: {
@@ -185,7 +151,6 @@ function rawHttp(
   });
 }
 
-/** Open an SSE stream via raw Node HTTP, resolve on headers + first data/comment chunk, then abort cleanly. */
 function probeSse(
   url: string,
   headers: Record<string, string>,
@@ -371,7 +336,6 @@ async function bootLiveHost(options: {
     } as unknown as ServiceHostHandle),
   );
 
-  // Wait until FakeRevitTransport roster & document snapshot are observed by RevitFleet.
   const fleet = Context.get(serviceContext, RevitFleet);
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline) {
@@ -428,15 +392,10 @@ async function bootLiveHost(options: {
       if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
       else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
       closeSharedPeDb(dbPath);
-      // makeIsolatedTempDir owns directory removal after the file releases its shared handles.
     },
   };
 }
 
-/**
- * What a real `ducts.snapshot.roster` answers for a walk-shaped snapshot (`DuctSnapshots` roster branch): units and
- * terminals, no segments, and evidence that measured no element (its opening only).
- */
 const rosterOf = <T extends typeof ductSliceSnapshot>(walk: T) => ({
   ...walk,
   nodes: walk.nodes.filter((node) => node.kind === "equipment" || node.kind === "terminal"),
@@ -537,7 +496,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       };
       mkdirSync(join(host.userHome, "Revit"), { recursive: true });
       writeFileSync(join(host.userHome, "Revit", "recents.json"), JSON.stringify([recent]));
-      // PUR-035: the graph was built at port zero. Both scoped readings must use its services.
       const response = await rawHttp(
         `${host.baseUrl}/pe/capabilities?${new URLSearchParams({ session: SESSION_ID, target: DOC_KEY })}`,
         {
@@ -572,7 +530,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         };
       };
 
-      // 1. Initialize owner Pea MCP session.
       const init = await mcpCall("pea-owner-bearer", {
         jsonrpc: "2.0",
         id: 1,
@@ -586,7 +543,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(init.status).toBe(200);
       expect(init.sessionId).toBeTruthy();
 
-      // 2. Call `pe_do` for `op:scripting.execute` without `documentFence` so Host `Do` resolves the target in-process.
       const doRes = await mcpCall(
         "pea-owner-bearer",
         {
@@ -616,13 +572,10 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const parsedTool = JSON.parse(toolResult.content[0]!.text) as { ok: boolean; key: string };
       expect(parsedTool.ok).toBe(true);
 
-      // Assert ZERO loopback HTTP calls occurred!
       expect(loopbackFetches).toEqual([]);
-      // Assert Revit transport actually received `scripting.execute`!
       expect(dispatchedOps.length).toBe(1);
       expect(dispatchedOps[0]!.key).toBe("scripting.execute");
 
-      // Inspect pe.db directly: must hold a succeeded receipt with caller.kind === "pea" and exact thread:turn!
       const inspect = openPeDb(host.dbPath);
       try {
         const rows = inspect.raw
@@ -648,7 +601,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         inspect.close();
       }
 
-      // 3. Read-only `client`-initiated Pea turn MUST still be refused!
       const clientInit = await mcpCall("pea-client-bearer", {
         jsonrpc: "2.0",
         id: 10,
@@ -686,7 +638,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         content: Array<{ text: string }>;
       };
       const clientText = clientTool.content[0]!.text;
-      // Either MCP marks it `isError: true` or returns `{ ok: false }` — either way, read-only refusal!
       const refusedClient =
         clientTool.isError === true ||
         (() => {
@@ -697,7 +648,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           }
         })();
       expect(refusedClient).toBe(true);
-      // Still ONLY 1 dispatched op (the client turn never reached Revit!).
       expect(dispatchedOps.length).toBe(1);
       expect(loopbackFetches).toEqual([]);
     } finally {
@@ -722,7 +672,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
 
     const host = await bootLiveHost({
       exchange: (_sessionId, request) => {
-        // Handle POST /op/<requestId>/cancel immediately!
         const cancelMatch = /^\/op\/([^/]+)\/cancel$/.exec(request.path);
         if (cancelMatch) {
           const id = decodeURIComponent(cancelMatch[1]!);
@@ -803,7 +752,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
 
-      // ── Witness 6A-1: Live POST /actions/cancel aborts in-flight Revit mutation ──
       const cancelActionId = randomUUID();
       const admitRes = await rawHttp(`${host.baseUrl}/actions`, {
         method: "POST",
@@ -817,11 +765,8 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       });
       expect(admitRes.status).toBe(202);
 
-      // Wait until the Revit transport actually receives the in-flight op.
       const inFlightReqId1 = await waitFirst;
 
-      // Verify `op_attempt` in pe.db ALREADY has the dispatched row with exact requestId!
-      // Open read-only via `node:sqlite` so inspecting mid-flight does not trigger boot recovery.
       const inspectMid = new DatabaseSync(host.dbPath, { readOnly: true });
       try {
         const attempt = inspectMid
@@ -848,7 +793,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         inspectMid.close();
       }
 
-      // Send POST /actions/cancel while in-flight -> MUST signal Revit cancel(inFlightReqId1)!
       const cancelRes = await rawHttp(`${host.baseUrl}/actions/cancel`, {
         method: "POST",
         headers: apiHeaders,
@@ -864,7 +808,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(settled1.steps[0]!.id).toBe(inFlightReqId1);
       expect(settled1.steps[0]!.state).toBe("cancelled");
 
-      // ── Witness 6A-2: RunRegistry.stop for a Pea turn aborts in-flight Revit mutation ──
       const peaRun = { thread: "thr-stop-d006", turn: "turn-stop-1" };
       await settle(host.runs.open(peaRun, [], false));
       const peaActionId = randomUUID();
@@ -906,7 +849,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(settled2.steps[0]!.id).toBe(inFlightReqId2);
       expect(settled2.steps[0]!.state).toBe("cancelled");
 
-      // ── Witness 6B: Succeeded document write triggers automatic afterWrite CheckpointHistory ──
       const beforePoints = await settle(host.history.list(DOC_KEY));
       const writeActionId = randomUUID();
       const writeRes = await rawHttp(`${host.baseUrl}/actions`, {
@@ -926,7 +868,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(settledWrite.steps[0]!.kind).toBe("native");
       expect(settledWrite.steps[0]!.state).toBe("succeeded");
 
-      // Wait briefly for the forked `recordAfterWrite` fiber to seal the checkpoint in SQLite.
       let afterPoints = await settle(host.history.list(DOC_KEY));
       const historyDeadline = Date.now() + 3_000;
       while (
@@ -1003,7 +944,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
 
     const humanContext = mintContext({ kind: "human", via: "local" });
     try {
-      // ── Witness 7A: RevitRead.native produces an authoritative document-freshness observation version (stable on unchanged document, changes on DocumentChanged) AND fans.calc succeeds 200 ──
       const { RequestIdentity: CoreRequestIdentity } = await import("@pe/host-core");
       const readTablesDirect = () =>
         settle(
@@ -1028,10 +968,8 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(v1!.length).toBeGreaterThan(0);
       expect(v1).toBe(v2);
       tablesFolder = "/ashrae-v2";
-      // Volatile response payload changes at the same changeRevision keep the exact document version (D-010).
       expect((await readTablesDirect()).version).toBe(v1);
       tablesFolder = "/ashrae";
-      // Real DocumentChanged SSE frame bumping changeRevision immediately advances the observation version.
       await host.emitDocumentChanged(2);
       const v3 = (await readTablesDirect()).version;
       expect(typeof v3).toBe("string");
@@ -1042,8 +980,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
-      // First fetch roster (`fan: "all"`), then open a specific fan from the roster so `price(...)`
-      // (`fan-calc.ts:157-168`) invokes `ducts.snapshot.walk` + `ducts.tables` and verifies `.version`!
       const rosterRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -1081,7 +1017,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(nativeReadsSeen).toContain("ducts.snapshot.walk");
       expect(nativeReadsSeen).toContain("ducts.tables");
 
-      // ── Witness 7B: sheet.plan invokes wired deps.nativeRead cleanly (never "requires the root native Read capability") ──
       nativeReadsSeen.length = 0;
       const ws = host.readRuntime.workspace!;
       const by = await localWriter(host.runs);
@@ -1107,7 +1042,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           },
         }),
       });
-      // Must NEVER fail with "Ducts preparation requires the root native Read capability"!
       expect(planRes.text).not.toContain(
         "Ducts preparation requires the root native Read capability",
       );
@@ -1120,13 +1054,11 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           "Ducts preparation requires the root native Read capability",
         );
       }
-      // Prove `deps.nativeRead.read` actually reached FakeRevitTransport during preparation!
       expect(
         nativeReadsSeen.includes("ducts.snapshot.roster") ||
           nativeReadsSeen.includes("ducts.snapshot.walk"),
       ).toBe(true);
 
-      // Also exercise `sheet.apply` prepare path if `sheet.plan` succeeded!
       if (planReceipt?.state === "succeeded") {
         nativeReadsSeen.length = 0;
         const applyId = randomUUID();
@@ -1206,7 +1138,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(res.status).toBe(200);
       const envelope = JSON.parse(res.text) as { value: unknown };
 
-      // Decode directly through the EXACT schema `web/src/host/environment-state.ts:42` uses!
       const decoded = Schema.decodeUnknownSync(bridgeSessionsListSchema)(envelope.value);
       expect(decoded.sessions.length).toBe(1);
       expect(decoded.sessions[0]!.connected).toBe(true);
@@ -1246,7 +1177,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         accept: "text/event-stream",
       };
 
-      // 1. Valid browser EventSource request with `?peRuntimeService=<serviceName>` and NO header -> 200 SSE!
       const okSse = await probeSse(
         `${host.baseUrl}/feed?${HOST_RUNTIME_SERVICE_QUERY}=${encodeURIComponent(host.serviceName)}`,
         browserHeaders,
@@ -1255,7 +1185,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(okSse.contentType).toContain("text/event-stream");
       expect(okSse.firstChunk.length).toBeGreaterThan(0);
 
-      // 2. Missing `?peRuntimeService=` and no header with browser Origin -> 403 runtime.owner-missing!
       const missingRes = await rawHttp(`${host.baseUrl}/feed`, {
         method: "GET",
         headers: browserHeaders,
@@ -1265,7 +1194,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         "runtime.owner-missing",
       );
 
-      // 3. Wrong `?peRuntimeService=wrong` with browser Origin -> 403 runtime.owner-mismatch!
       const wrongRes = await rawHttp(
         `${host.baseUrl}/feed?${HOST_RUNTIME_SERVICE_QUERY}=wrong-service`,
         {
@@ -1299,8 +1227,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
 
         if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster") {
           walkCalls += 1;
-          // Mirror real Revit 2026: every live walk carries a fresh wall-clock `document.readAt`,
-          // varying `document.elapsedMs` / `walk.elapsedMs`, AND unstable `segments`/`nodes`/`issues` order!
           const volatileSnapshot = structuredClone(baseSnapshot);
           volatileSnapshot.document.readAt = new Date(
             1_765_500_000_000 + walkCalls * 1_337,
@@ -1354,7 +1280,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
             ),
         );
 
-      // ── Witness 10A: Volatile-field stability (kills naive body-hashing) ──
       const w1 = await readWalkDirect();
       const w2 = await readWalkDirect();
       expect(w1.body.document.readAt).not.toBe(w2.body.document.readAt);
@@ -1370,7 +1295,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
 
-      // Fetch roster to pick a real fan subject.
       const rosterRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -1387,8 +1311,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         sub: { port: fanRow.portIndex },
       });
 
-      // Drive real single-fan `fans.calc` (openFan -> fanOverview + fanInputs + fanElements + fanCalcBreakdown)
-      // while EVERY consecutive `ducts.snapshot.walk` mutates readAt/elapsedMs/array order!
       const walksBefore = walkCalls;
       const openRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
@@ -1400,7 +1322,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       });
       expect(openRes.status).toBe(200);
       expect(openRes.text).not.toContain("Stale sheet basis");
-      // Prove multiple volatile `ducts.snapshot.walk` calls actually ran inside openFan!
       expect(walkCalls - walksBefore).toBeGreaterThanOrEqual(4);
 
       const openJson = JSON.parse(openRes.text) as {
@@ -1420,7 +1341,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(openJson.value.open!.elements.basis).toBe(overviewBasis);
       expect(openJson.value.open!.calcBreakdown.basis).toBe(overviewBasis);
 
-      // A separate detail read carrying `overviewBasis` on the SAME unchanged document (despite new readAt/order) succeeds 200!
       const sameRevDetailRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -1438,7 +1358,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       });
       expect(sameRevDetailRes.status).toBe(200);
 
-      // ── Witness 10B: Document-change invalidation (kills constant/static version) ──
       await host.emitDocumentChanged(2);
       const w3 = await readWalkDirect();
       expect(w3.version).toBe(
@@ -1446,7 +1365,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       );
       expect(w3.version).not.toBe(w1.version);
 
-      // A detail read carrying the pre-change `overviewBasis` MUST now honestly fail "Stale sheet basis"!
       const staleDetailRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -1512,7 +1430,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         if (opKey === "ducts.apply.plan") {
           planDispatches.push({ key: opKey, target: body.target ?? null });
           planExpects.push((body.body ?? body.request)?.expect);
-          // Strict guard mirroring real Revit 2026: refuse ducts.apply.plan if fence.openId is missing!
           if (!body.target?.fence?.openId) {
             return jsonReply(
               {
@@ -1556,8 +1473,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
 
-      // Seed both sibling Work docs and stage one rule table edit on `duct-systems` so `sheet.plan`
-      // has real work to plan (`nothingToWrite: false`) and MUST dispatch `ducts.apply.plan`!
       const ws = host.readRuntime.workspace!;
       const by = await localWriter(host.runs);
       const fansWorkKey = bindWork("fans", DOC_KEY);
@@ -1604,16 +1519,12 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(settled.steps.length).toBeGreaterThanOrEqual(1);
       expect(settled.steps[0]!.key).toBe("ducts.apply.plan");
 
-      // This read seals the plan, so it must target the basis (revision and source) used for review.
       expect(planDispatches).toEqual([
         {
           key: "ducts.apply.plan",
           target: { key: DOC_KEY, fence: DOC_FENCE, changeRevision: 1, source: DOC_KEY },
         },
       ]);
-      // The write carries the native evidence of every read its proposal decided from, verbatim. This store-only
-      // ruling decides from the slot roster and the roster snapshot, so the one roster answer is sent for each read.
-      // Native code, not the host, judges it; this witnesses forwarding only.
       const roster = rosterOf(ductsSnapshot).evidence;
       expect(planExpects).toEqual([{ reads: [roster, roster] }]);
     } finally {
@@ -1643,7 +1554,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         const hasViaKey = Object.hasOwn(body, "via");
         const via = body.via;
 
-        // Mirror Revit's `OpCallGate.Require(op.Definition, via, body)` for Internal == true ops!
         if (opKey === "ducts.apply" || opKey === "revit.detail.parameter-values") {
           internalDispatches.push({ key: opKey, hasViaKey, via });
           if (typeof via !== "string" || via.trim().length === 0) {
@@ -1717,7 +1627,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
 
-      // Stage one rule table edit on `duct-systems` so `sheet.plan` + `sheet.apply` dispatch `ducts.apply`!
       const ws = host.readRuntime.workspace!;
       const by = await localWriter(host.runs);
       const fansWorkKey = bindWork("fans", DOC_KEY);
@@ -1742,7 +1651,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const ductsViewed = await ws.view(ductsWorkKey, "duct-systems");
       expect(ductsViewed).not.toBeNull();
 
-      // 1. Run `sheet.plan`, then `sheet.apply` -> `ducts.apply` MUST carry `via: "sheet.apply"` and succeed!
       const planId = randomUUID();
       const planRes = await rawHttp(`${host.baseUrl}/actions`, {
         method: "POST",
@@ -1781,7 +1689,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         { key: "ducts.apply", hasViaKey: true, via: "sheet.apply" },
       ]);
 
-      // 2. Direct `POST /call` for `ducts.apply` MUST be refused (raw mutation retired on `/call`, never forges `via`).
       const directApplyCall = await rawHttp(`${host.baseUrl}/call`, {
         method: "POST",
         headers: {
@@ -1794,8 +1701,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(directApplyCall.status).toBe(409);
       expect(internalDispatches).toHaveLength(1);
 
-      // 3. Direct `POST /call` for an Internal == true Read op (`revit.detail.parameter-values`) MUST
-      //    omit `via` on the wire so Revit's `OpCallGate.Require` refuses it with 400!
       const directInternalRead = await rawHttp(`${host.baseUrl}/call`, {
         method: "POST",
         headers: {
@@ -1892,7 +1797,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         expect(receipt).toMatchObject([{ priorSha256: tier.sha256 }]);
       };
 
-      // 1. Read initial revisions for `duct-systems` and `fans` Work via HTTP.
       const getDucts0 = await rawHttp(
         `${host.baseUrl}/pe/route-state/duct-systems?target=${encodeURIComponent(DOC_KEY)}`,
         { method: "GET", headers: apiHeaders },
@@ -1907,8 +1811,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(getFans0.status).toBe(200);
       const initialFans = JSON.parse(getFans0.text) as { revision: number };
 
-      // 2. Stage real Work via `POST /pe/route-state/duct-systems/apply?target=<DOC_KEY>` and
-      //    `POST /pe/route-state/fans/apply?target=<DOC_KEY>` (writes the bare docs into pe.db).
       const applyDuctsRes = await rawHttp(
         `${host.baseUrl}/pe/route-state/duct-systems/apply?target=${encodeURIComponent(DOC_KEY)}`,
         {
@@ -1963,7 +1865,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(stagedFans.ok).toBe(true);
       expect(stagedFans.revision).toBe(initialFans.revision + 1);
 
-      // Prove pe.db stores the bare route doc, with the route's schema stamp in its own column.
       const inspectDb = new DatabaseSync(host.dbPath, { readOnly: true });
       try {
         for (const [kind, expectedRev] of [
@@ -2022,7 +1923,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       await writeFirmSetting(0.11);
       await expectStaleAfterSettingChange(held, "firm");
 
-      // Edit existing files on disk to exercise the project and user directory watchers.
       writeFileSync(
         join(host.projectHome, "Settings", "ducts.json"),
         JSON.stringify({ designFriction: 0.21 }),
@@ -2053,7 +1953,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           failure: { problem: "home.denied", status: 403 },
         });
 
-        // The Settings screen needs the first Machine census frame from this host.
         await expect
           .poll(
             async () =>
@@ -2083,9 +1982,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         await expectStaleAfterSettingChange(screen, "firm");
       }
       seenRosterLabelParams.length = 0;
-      // 3. Call real `POST /pe/reads/value` `fans.roster` (invokes `ductsCoreReads.designLayers` -> `WorkRead` -> `ductsDocumentSchema.parse`).
-      //    MUST return HTTP 200 (zero 500 `Unrecognized keys: "version", "schemaVersion", "revision", "doc"`)
-      //    AND reflect the staged `ratedEsp` (1.75 in-wg) in the returned roster!
       const rosterRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -2106,7 +2002,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(fanRow!.ratedEspInWg).toBe(1.75);
 
       expect(seenRosterLabelParams).toEqual(["PE_Equipment_Mark"]);
-      // 4. Also call `ducts.overview` to verify `ductsCoreReads.designLayers` feeds staged `labelParameter`!
       seenRosterLabelParams.length = 0;
       const overviewRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
@@ -2139,7 +2034,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         const requestId = String(body.requestId ?? randomUUID());
         if (opKey === "revit.read.commands.list") {
           commandListDispatches.push({ hasViaKey: Object.hasOwn(body, "via"), via: body.via });
-          // Mirror Revit's `OpCallGate.Require`: `Internal = true` (RevitDataRequestService.cs).
           if (typeof body.via !== "string" || body.via.trim().length === 0)
             return jsonReply(
               {
@@ -2182,8 +2076,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
 
-      // (a) Direct `POST /call` names no derived command: `via` never crosses the wire, so the gate
-      //     refuses it. No browser or Pea caller can reach the internal list around the catalogue.
       const direct = await rawHttp(`${host.baseUrl}/call`, {
         method: "POST",
         headers: {
@@ -2199,8 +2091,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       );
       expect(commandListDispatches).toEqual([{ hasViaKey: false, via: undefined }]);
 
-      // (b) The catalogue door One Find and Pea's find read (`host.resource` `capabilities` for one
-      //     open document) sends the route's provenance, passes the gate, and projects the rows.
       const res = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -2256,7 +2146,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
       ),
     };
-    // `ducts.apply` waits on this gate when one is set, so a write can land mid-run.
     let applyGate: Promise<void> | null = null;
     let applyReached = () => {};
     const host = await bootLiveHost({
@@ -2316,7 +2205,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       thread: peaRun.thread,
       run: peaRun,
     } as const;
-    // The host holds one live context credential at a time: each request mints its caller's own.
     const send = async (
       caller: typeof human | typeof pea,
       url: string,
@@ -2430,7 +2318,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect((await ws.start(bindWork("fans", DOC_KEY), {}, by, randomUUID())).ok).toBe(true);
       expect((await ws.start(ductsKey, {}, by, randomUUID())).ok).toBe(true);
 
-      // 1. The person stages two rule tables in one edit, and the Sheet plans them.
       const staged = await stage(human, "press-w5-stage", [
         { path: A, value: { value: { table: "CD3-21" } } },
         { path: B, value: { value: { table: "CD3-9" } } },
@@ -2438,7 +2325,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const planId = await sheetAction("sheet.plan", staged);
       expect((await settle(host.journal.wait(planId))).state).toBe("succeeded");
 
-      // 2. sheet.apply binds at `staged`; while Revit holds the write, Pea edits B past `consumedAt`.
       let release = () => {};
       applyGate = new Promise<void>((resolve) => (release = resolve));
       const reached = new Promise<void>((resolve) => (applyReached = resolve));
@@ -2452,12 +2338,10 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const settled = await settle(host.journal.wait(applyId));
       expect(settled.state, JSON.stringify(settled)).toBe("succeeded");
 
-      // (a) The receipt names what the run confirmed it consumed: never "none".
       expect(settled.retirements).toEqual([
         { work: ductsKey, route: "duct-systems", paths: [A, B] },
       ]);
 
-      // (b) The consumed rung is gone; the edit made after consumption survives.
       const after = await current();
       expect(after.doc.rules?.["elbow-round-smooth"]?.edit ?? null).toBeNull();
       expect(after.doc.rules?.["elbow-rect-smooth"]?.edit?.value).toEqual({ table: "CD3-12" });
@@ -2466,12 +2350,10 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(retire.record.receipt).toBe(applyId);
       expect(retire.record.changes.map((change) => change.path)).toEqual([A]);
 
-      // (c) The consumed edit carries the receipt, and the person's undo of it is refused.
       const stagedEdit = rows.find((row) => row.record.press === "press-w5-stage")!;
       expect(stagedEdit.revision).toBe(staged);
       expect(stagedEdit.record.consumedBy).toBe(applyId);
       expect(stagedEdit.record.actor.kind).toBe("human");
-      // (e) Pea's own write is stamped with Pea as the actor, its thread included.
       const laterEdit = rows.find((row) => row.record.press === "press-w5-later")!;
       expect(laterEdit.record.actor).toMatchObject({ kind: "pea", thread: peaRun.thread });
       expect(laterEdit.record.consumedBy).toBeUndefined();
@@ -2494,8 +2376,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(undo.text).toMatch(/applied|consumed/i);
       expect((await current()).revision).toBe(after.revision);
 
-      // (d) A settle transaction that fails retires nothing and records nothing: the receipt stays
-      //     as its last step left it, and Work keeps every cell and every edit.
       const restaged = await stage(human, "press-w5-restage", [
         { path: A, value: { value: { table: "CD3-21" } } },
       ]);
@@ -2507,14 +2387,12 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const arrived = new Promise<void>((resolve) => (applyReached = resolve));
       const abortedId = await sheetAction("sheet.apply", restaged);
       await arrived;
-      // Armed only once Revit holds the write: the next retire insert, in the settle, fails.
       db.exec(`CREATE TRIGGER w5_abort_retire BEFORE INSERT ON work_edit
         WHEN json_extract(NEW.record_json, '$.kind') = 'retire'
         BEGIN SELECT RAISE(ABORT, 'w5: injected settle failure'); END`);
       let armed = true;
       try {
         resume();
-        // The step settles in its own transaction; the settle that follows it fails whole.
         const landed = (row: ReturnType<typeof storedReceipt>) =>
           row?.receipt.steps.some(
             (step) => step.key === "ducts.apply" && step.state === "succeeded",
@@ -2533,8 +2411,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         expect((await current()).doc.rules?.["elbow-round-smooth"]?.edit?.value).toEqual({
           table: "CD3-21",
         });
-        // The settle already ran and failed, rather than not having run yet: with the fault gone,
-        // nothing retries it in this process, so the row and Work stay exactly as they were.
         db.exec("DROP TRIGGER w5_abort_retire");
         armed = false;
         await new Promise((r) => setTimeout(r, 500));
@@ -2587,7 +2463,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       });
       if (!staged.ok) throw Error(`staging refused: ${JSON.stringify(staged)}`);
 
-      // 1. Another Work already holds the destination for one route: nothing moves, for any route.
       expect((await ws.start(bindWork("duct-systems", OTHER), {}, by, randomUUID())).ok).toBe(true);
       const before = rows();
       let published = 0;
@@ -2605,7 +2480,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(rows()).toBe(before);
       expect(published).toBe(0);
 
-      // 2. A free destination: every route's Work moves with its edits; each source is left vacant.
       const history = (await ws.view(ducts, "duct-systems"))!.history!.acks;
       await ws.applyDocumentLineage(
         [{ id: "lin-free#1", from: DOC_KEY, to: THIRD }],

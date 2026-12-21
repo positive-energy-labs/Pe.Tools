@@ -46,7 +46,6 @@ async function read<S extends z.ZodType>(path: string, schema: S): Promise<z.inf
   }
 }
 
-/** Timings can arrive after a terminal step. Read the request and its witnesses on demand. */
 export async function readUpdateTimings(receipt: UpdateReceipt | null, serviceFile?: string) {
   if (
     !receipt ||
@@ -121,7 +120,6 @@ export async function readUpdateTimings(receipt: UpdateReceipt | null, serviceFi
 }
 
 type UsageCounters = Extract<ReceiptFact, { kind: "usage" }>["counters"];
-/** Measured update phases the field cares about, by the SDK's phase name. */
 const updatePhaseCounters = {
   download: "downloadMs",
   "handoff-wait": "handoffWaitMs",
@@ -149,7 +147,6 @@ const installerCounters = {
 
 export type UpdateTimingsReader = (receipt: Receipt) => ReturnType<typeof readUpdateTimings>;
 
-/** Journal windows include staging and concurrent recovery. Never sum them with subphases. */
 function journalWindows(legs: Receipt["legs"]) {
   const download = legs.find((leg) => leg.name === "download" && leg.status === "ok");
   const handoff = legs.find((leg) => leg.name === "handoff");
@@ -174,7 +171,6 @@ function journalWindows(legs: Receipt["legs"]) {
     handoffToHostReadyMs: between(handoff?.observedAtUtc, ready?.observedAtUtc),
     installWallMs: between(start?.observedAtUtc, result?.observedAtUtc),
     installResultToDoneMs: between(result?.observedAtUtc, done?.observedAtUtc),
-    // The SDK can relaunch Revit itself after the install result. Never infer who opened it.
     ...(handoff && result && observedRevitStart(handoff.observedAtUtc, result.observedAtUtc)
       ? { revitStartBeforeInstallResult: true as const }
       : {}),
@@ -190,12 +186,9 @@ export async function updateDurations(
   let saved = null;
   try {
     if (receipt && readTimings) saved = await readTimings(receipt);
-  } catch {
-    // An unavailable witness must never suppress the outcome or the journal's own timings.
-  }
+  } catch {}
   const published = receipt?.timings;
   for (const [phase, key] of Object.entries(updatePhaseCounters)) {
-    // A sidecar and its receipt repeat the same measurements. Use one source per phase.
     const rows = saved?.timings.some((row) => row.phase === phase && row.status === "measured")
       ? saved.timings
       : published?.phases;
@@ -232,7 +225,6 @@ export async function updateDurations(
       durations.length !== rows?.filter((row) => row.phase === phase).length
     )
       continue;
-    // Sequential restore calls measure individual waits. Add-in observations share a host epoch.
     const total =
       phase === "revit-add-in-ready"
         ? durations.reduce((a, b) => Math.max(a, b))
@@ -254,8 +246,6 @@ export async function updateDurations(
   };
 }
 
-/** Keep one outcome per request. A measured phase can prove an overrun even
- * when a restarted host has no admission timestamp. It cannot prove a fast update. */
 export function updateDiagnostic(
   state: Extract<UpdateFact, { kind: "settled" }>["state"],
   counters: UsageCounters,

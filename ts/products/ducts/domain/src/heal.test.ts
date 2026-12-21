@@ -1,4 +1,3 @@
-/** Deterministic heal proposals. Points are model feet. */
 import { designOf } from "./test-design.ts";
 import { expect, it } from "vite-plus/test";
 
@@ -115,7 +114,6 @@ const healPlan = (s: DuctSnapshot, work?: Parameters<typeof rawHealPlan>[1]) =>
 const items = (s: DuctSnapshot) => healPlan(s).groups.flatMap((g) => g.items);
 
 it("caps a dangling duct end, and only that end", () => {
-  // 10 and 11 meet at x=10 ft (coincident); 10's far end dangles; 11's far end dangles too.
   const s = snap([duct(10, [0, 0, 0], [10, 0, 0]), duct(11, [10, 0, 0], [20, 0, 0])]);
   const plan = healPlan(s);
   const caps = items(s).filter((i) => i.kind === "cap");
@@ -151,8 +149,6 @@ it.each([
 );
 
 it("never pairs two ends Revit already connects through a bend; each is a cap", () => {
-  // A 1 in stub (20) and a riser (21) joined by an elbow, all one Revit group: their loose ends
-  // are 28 in apart, which once read as a gap to close.
   const g = { groupId: "g20" };
   const s = snap([
     duct(20, [0, 0, 0], [0, 0, IN], g),
@@ -175,9 +171,7 @@ it("connects coincident same-size ends, covering the inferred join and both open
   const join = items(s).find((i) => i.kind === "join")!;
   expect(join).toMatchObject({ how: "connect", end: "10:1", other: "11:0", gapIn: 0 });
   expect(join.covers).toEqual([proximityId("11:0", "10:1"), "open-end:10:1", "open-end:11:0"]);
-  // Groups are the page's: the inferred join already bridged g11 into g10.
   expect(healPlan(s).groups.map((g) => g.group)).toEqual(["g10"]);
-  // Ends past the route's bridging tolerance stay in their own groups; a join between them is listed under both.
   const apart = toCapture(
     snap([duct(10, [0, 0, 0], [10, 0, 0]), duct(11, [10 + 2.5 * IN, 0, 0], [20, 0, 0])]),
   );
@@ -272,8 +266,6 @@ it("never caps an end Revit gives a flow: the air leaves there (Chadds EX 1 1162
 });
 
 it("never caps an end facing a vacant opposed port within the 3 in heal limit outside the read (Chadds RA 37, live 2026-10-30)", () => {
-  // 14517389:0 faced 14548688:1 at 0.012 in; 14663504:0 and 14663546:0 faced 14663834:1 and
-  // 14663850:1 at 2.25 in. The partners sat outside the per-system read, so only C#'s `near` knew.
   const s = snap([duct(10, [0, 0, 0], [10, 0, 0]), duct(11, [20, 0, 0], [30, 0, 0])]);
   const near = (gapIn: number, elementId: number) => ({
     ports: [

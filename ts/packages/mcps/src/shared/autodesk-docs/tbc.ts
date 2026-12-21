@@ -23,7 +23,6 @@ function parseTbcIndex(html: string): TbcPost[] {
 
 const tokens = (text: string): string[] => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 
-/** Title-only ranking: a token scores 2 as a whole word, 1 as a substring; every token must hit; ties go to newer posts. */
 function rankTbc(posts: TbcPost[], query: string, max: number): TbcPost[] {
   const wanted = tokens(query);
   if (wanted.length === 0) return [];

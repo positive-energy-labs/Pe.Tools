@@ -14,17 +14,14 @@ using System.Text;
 
 namespace Pe.Revit.Scripting.Pods;
 
-/// <summary>One file in a pod. `Schema` is the member's `$schema` when it parses as a JSON object that declares one.</summary>
 public sealed record PodMember(string Path, string Sha256, string? Schema);
 
-/// <summary>A pod gated on manifest structure and entrypoint source only. Members are listed either way, never validated here.</summary>
 public abstract record PodPreparation(
     string Folder,
     IReadOnlyList<PodMember> Members,
     IReadOnlyList<ScriptDiagnostic> Diagnostics
 );
 
-/// <summary>Manifest and entrypoints passed; any diagnostics are warnings.</summary>
 public sealed record PreparedPod(
     string Folder,
     PodManifest Manifest,
@@ -34,7 +31,6 @@ public sealed record PreparedPod(
     public IReadOnlyList<PodContribution> Contributions { get; init; } = [];
 }
 
-/// <summary>The manifest or an entrypoint failed; the error diagnostics say which.</summary>
 public sealed record RefusedPod(
     string Folder,
     IReadOnlyList<PodMember> Members,
@@ -45,14 +41,12 @@ public sealed record RefusedPod(
         .Select(diagnostic => $"{diagnostic.Source}: {diagnostic.Message}"));
 }
 
-/// <summary>One member composed on request: its composed JSON (null on error), its own diagnostics, and consumed fragments.</summary>
 public sealed record PodMemberComposition(
     string? Composed,
     PodCapturedSource Source,
     IReadOnlyList<ScriptDiagnostic> Diagnostics,
     IReadOnlyList<PodConsumedDependency> Dependencies
 ) {
-    /// <summary>The consumed bytes as wire data: what a run keeps and what the bridge returns.</summary>
     public PodComposedSource ToSource() => new(
         new PodCapturedSourceData(this.Source.Id, this.Source.Path, this.Source.Sha256, Convert.ToBase64String(this.Source.Bytes), this.Source.Origin),
         [.. this.Dependencies.Select(d => new PodConsumedSourceData(d.PodId, d.Path, d.Sha256, Convert.ToBase64String(d.Bytes)))]);
@@ -71,22 +65,15 @@ public sealed record PodContribution(string Key, string Kind, string MemberPath)
 public sealed record PodCapture(string Id, string Folder, string Directory, IReadOnlyList<PodContribution> Contributions, ScriptPodSourceBundle MemberBundle, ScriptPodSourceBundle SourceBundle);
 public sealed record PodCaptureResult(PodCapture? Capture, string? Code, string? Reason);
 
-/// <summary>
-///     Native composition and bundle validation. The host alone admits package membership, and the host alone
-///     says where a pod is: a pod lives in any of three homes (ADR 0037), so native code never joins a folder
-///     name onto the user's Pods. It takes the absolute folder from the host's capture.
-/// </summary>
 public sealed class ScriptPodPreparationService(Func<string, object, JObject>? admission = null) {
     public const string Stage = "pod";
 
-    // These two reads are host-local; neither may enter the Revit bridge while native code awaits it.
     private JObject ReadAdmission(string key, object request) {
         try {
             return admission is null
                 ? TsHostCallClient.Call<JObject>(key, request, TimeSpan.FromSeconds(10))
                 : admission(key, request);
         } catch (OperationCanceledException exception) {
-            // This dependency owns only its HTTP deadline, never the script's cancellation token.
             throw new InvalidDataException($"Host admission '{key}' exceeded its 10s dependency deadline.", exception);
         }
     }
@@ -95,7 +82,6 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
         try {
             var capture = this.ReadAdmission("pod.capture", new { pod = podId }).ToObject<PodCapture>()
                 ?? throw new InvalidDataException("Host returned no package capture.");
-            // The directory is the host's word. It is checked only for shape: absolute, and ending in the folder it names.
             if (capture.Id != podId || !Path.IsPathRooted(capture.Directory)
                 || !string.Equals(Path.GetFileName(Path.GetFullPath(capture.Directory)), capture.Folder, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Host package capture identity or local folder disagrees.");
@@ -150,7 +136,6 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
             var resolver = new Pe.Shared.Scripting.Analysis.ScriptEntryPointResolver("PeScriptContainer");
             var text = Encoding.UTF8.GetString(source);
             var types = resolver.ResolveContainerTypeNames(text);
-            // A statement body declares no type; it runs wrapped as the one container.
             if (types.Count != 1 && !resolver.IsStatementBody(text))
                 diagnostics.Add(ScriptDiagnosticFactory.Error(Stage, $"Entrypoint '{entrypoint.SourcePath}' must be Execute-body statements or declare exactly one non-abstract PeScriptContainer; found {types.Count}.", entrypoint.SourcePath));
         }
@@ -159,10 +144,6 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
             : new PreparedPod(folder, manifest.Manifest, members, diagnostics);
     }
 
-    /// <summary>
-    ///     The absolute folder of the one admitted pod with this manifest id, in whichever home holds it. The host
-    ///     refuses an unknown id and an id two folders claim, and its reason is the error.
-    /// </summary>
     public string ResolveFolder(string podId) {
         var admitted = this.Capture(podId);
         return admitted.Capture is { } capture
@@ -170,11 +151,6 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
             : throw new InvalidDataException($"No admitted pod has id '{podId}': {admitted.Reason}");
     }
 
-    /// <summary>
-    ///     Where bootstrap seeds: the admitted pod's own folder when the host knows a pod by this folder name or
-    ///     this id, in whichever home holds it, else a new pod in the user home. Asking first is what keeps
-    ///     bootstrap from minting a second pod with an id another home already holds, which refuses both.
-    /// </summary>
     public string ResolveBootstrapFolder(string workspaceKey) {
         var ids = (this.ReadAdmission("pod.list", new { })["pods"] ?? new JArray())
             .Where(row => string.Equals(row.Value<string>("folder"), workspaceKey, StringComparison.OrdinalIgnoreCase)
@@ -199,7 +175,6 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
         return new PodCapturedSource(source.Id, source.Path, source.Sha256, bytes, content, source.Origin);
     }
 
-    /// <summary>Composes one member from the draft when given, else from disk. Only this member's diagnostics return.</summary>
     public PodMemberComposition Compose(string? podId, string path, string? draftContent, PodCapturedSource? capturedSource = null) {
         if (podId is null && draftContent is null)
             throw new InvalidDataException("A saved member requires a pod id.");
@@ -256,7 +231,6 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
         }
     }
 
-    /// <summary>`@&lt;id&gt;/&lt;path&gt;` names `settings/&lt;path&gt;` in that pod; `.json` is implied when absent.</summary>
     public static bool TryParseReference(string reference, out string podId, out string path, out string reason) {
         podId = string.Empty;
         path = string.Empty;
@@ -296,10 +270,6 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
         return fullPath;
     }
 
-    /// <summary>
-    ///     The absolute path of a live file a pod carries, for a running script's `PodFile`. Refuses a path that
-    ///     leaves the pod (by `..`, a rooted path, or a link anywhere on the way) and a file that is not there.
-    /// </summary>
     public static string MemberFile(string podFolder, string relativePath) {
         podFolder = Path.GetFullPath(podFolder);
         var path = FullPath(podFolder, NormalizeMemberPath((relativePath ?? string.Empty).Replace('\\', '/')));

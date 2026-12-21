@@ -29,8 +29,6 @@ export const revitObservationSchema = revitFocusSchema.extend({
 });
 type RevitObservation = z.infer<typeof revitObservationSchema>;
 
-/** A roster can attest presence and a new key. Only the tracker can attest a close.
- * Observations are instants. Even a confirmed open and close say nothing about human time. */
 export class RevitObservations {
   private known = new Map<string, DocumentKey>();
 
@@ -109,7 +107,6 @@ export const observeDocuments = Effect.fn("RevitObservations.bind")(function* (
   observer: RevitObservations,
 ) {
   const fleet = yield* RevitFleet;
-  // Consume the event's snapshot, never a later roster sampled after shell ingestion.
   yield* Effect.forkScoped(
     Stream.runForEach(fleet.events, (event) =>
       event.type !== "roster"

@@ -5,11 +5,6 @@ import { fansLink } from "@pe/ducts-contract/fans/link";
 import { LeaderDiagram } from "../leader-diagram";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { hint, revit } from "./words.tsx";
-/**
- * A system's fans, in words: one line per fan calc that reaches one of the system's terminals, in
- * roster order, each with its own flow, TEL and required ESP. A calc that is not complete says so and
- * shows its known subtotal; no fan owns a shared trunk (MAP invariant 6).
- */
 import { reaches, runsOf, worstRun, type RunScope } from "@pe/ducts-domain/calc-runs";
 
 import type { Priced } from "./priced.ts";
@@ -18,14 +13,10 @@ import { fmtFt } from "./bar.tsx";
 export interface FanFact {
   key: string;
   unit: number;
-  /** "fan" when its calc is complete, else what the claim is. */
   role: string;
-  /** Required ESP on a complete calc; else the calc's known subtotal, the bar's length only. */
   esp: number;
   complete: boolean;
-  /** The calc claim's kind: `complete`, `to-boundary` or `incomplete`. */
   claim: string;
-  /** How many blockers stand on the calc; 0 on a complete one. */
   blockers: number;
   cfm: number | null;
   tel: number | null;
@@ -33,13 +24,11 @@ export interface FanFact {
   end: string;
 }
 
-/** Every fan port whose calc reaches `scope` by any path (to a grille, an open end or another fan), in roster order. */
 export function fanFacts(priced: Priced | null, scope: RunScope | null): FanFact[] {
   if (!priced || !scope) return [];
   const runs = runsOf(priced.calcs);
   return priced.calcs.flatMap((calc) => {
     const unit = calc.fan.unitId;
-    // A unit's ports are separate calcs: port 1 never borrows port 0's paths.
     if (!runs.some((r) => r.unit === unit && r.port === calc.fan.portIndex && reaches(r, scope)))
       return [];
     const run = worstRun(priced.calcs, scope.terminals, calc.fan);
@@ -65,7 +54,6 @@ export function fanFacts(priced: Priced | null, scope: RunScope | null): FanFact
   });
 }
 
-/** Each fan's independent pressure, on the largest fan pressure's scale. */
 export function FanFacts({
   facts,
   nameOf,

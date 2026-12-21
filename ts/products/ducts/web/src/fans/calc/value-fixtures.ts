@@ -9,7 +9,6 @@ import { calcState } from "@pe/ducts-domain/fans/calc/state";
 import { stableFanKey } from "./model.ts";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
-/** Providers answer the same semantic read; selection changes never reuse a per-route seed. */
 const provide = (snapshot: DuctSnapshot) => (args: { fan: "all" | readonly string[] }) => {
   const roster = ductsRosterResponseSchema
     .parse(fixture.roster)
@@ -70,7 +69,6 @@ const provide = (snapshot: DuctSnapshot) => (args: { fan: "all" | readonly strin
     calcView: calcState(open),
     ductSystemsWork,
     ductSystemsRevision: 0,
-    // The fixture lane reads no home: every setting cell says its home was not read.
     settings: {},
     fansWork,
     design: ductsDesign(ductSystemsWork, fansWork),

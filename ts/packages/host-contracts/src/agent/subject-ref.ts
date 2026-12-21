@@ -2,25 +2,9 @@ import { z } from "zod";
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 export { documentKeySchema, type DocumentKey } from "./document-key.ts";
 
-/*
- * SubjectRef (ADR 0035 rule 2): the one identity of a subject everywhere, carried as one branded
- * codec string and decoded at every door. `source` is the element's own document and omitted
- * means the host document; `placement` is the ordered link path the subject is seen through and is
- * orthogonal to `sub`; `sub` is a port or a field, never a free string. A document mark is
- * observation basis and never part of it. No migration: stored Work in an older spelling is
- * discarded (ADR 0033 rule 5).
- *
- * Codec, segments in this order, each at most once:
- *   <kind>:<key>  [~<source>]  [@<host>/<link>[/<link>...]]  [#port:<n> | #field:<name>]
- * `~source` is this module's choice: the ruled grammar names three segments and the ruled type
- * carries `source`, so the string needs a fourth slot; the owner may fold it elsewhere.
- * Every segment text is escaped, so `%`, `:`, `~`, `@`, `#` and `/` inside a key round-trip, and
- * decode accepts only the canonical spelling (decode(code) re-encodes to exactly code).
- */
 declare const subjectRefCode: unique symbol;
 export type SubjectRefCode = `${string}:${string}` & { readonly [subjectRefCode]: true };
 declare const uniqueId: unique symbol;
-/** A Revit UniqueId; an integer-only ElementId is refused, it is session-local and never identity. */
 export type UniqueId = string & { readonly [uniqueId]: true };
 const SUBJECT_KEY_KINDS = [
   "UniqueId",
@@ -51,7 +35,6 @@ const common = {
   placement: placementSchema.optional(),
   sub: subSchema.optional(),
 };
-/** `key` is typed per kind: a name key is the tuple itself (a family type is `[family, type]`). */
 const subjectRefSchema = z.discriminatedUnion("keyKind", [
   z.strictObject({ ...common, keyKind: z.literal("UniqueId"), key: uniqueIdSchema }),
   z.strictObject({ ...common, keyKind: z.literal("system-name"), key: text }),
@@ -65,13 +48,11 @@ const subjectRefSchema = z.discriminatedUnion("keyKind", [
   z.strictObject({ ...common, keyKind: z.literal("group"), key: text }),
 ]);
 type SubjectRef = z.output<typeof subjectRefSchema>;
-/** One family/type spelling for subjects and domain readouts. */
 export function familyTypeName(node: { family?: string | null; type?: string | null }): string {
   const family = node.family?.includes("_") && node.type?.trim() ? null : node.family;
   return [...new Set([family, node.type].map((v) => v?.trim()).filter(Boolean))].join(" · ");
 }
 
-/** Names come from the current roster, then the subject itself; unknown elements never expose a raw code. */
 export function subjectName(
   code: string,
   roster: readonly { id: string; label: string }[] = [],
@@ -117,7 +98,6 @@ const ok = <T>(value: T): SubjectRefResult<T> => ({ ok: true, value });
 const RESERVED = /[%:~@#/]/g;
 const esc = (s: string) => s.replace(RESERVED, (c) => `%${c.charCodeAt(0).toString(16)}`);
 const CODES = /%(25|3a|7e|40|23|2f)/g;
-/** null when a `%` is not one of the six escape codes; raw reserved text is caught by the canonical check. */
 const unesc = (s: string): string | null =>
   s.replace(CODES, "").includes("%")
     ? null
@@ -166,14 +146,12 @@ const admit = (raw: unknown): SubjectRefResult<SubjectRef> => {
   return refuse(codeFor(issue.path[0]), issue.message);
 };
 
-/** The one branded string for a SubjectRef; refuses anything outside the ruled shape. */
 const encode = (ref: SubjectRef): SubjectRefResult<SubjectRefCode> => {
   const admitted = admit(ref);
   return admitted.ok ? ok(codeOf(admitted.value)) : admitted;
 };
 
 const SEGMENTS = /^([^~@#]*)(?:~([^~@#]*))?(?:@([^~@#]*))?(?:#([^~@#]*))?$/;
-/** Decodes at a door: a typed refusal for every malformed or non-canonical input. */
 export const decode = (code: string): SubjectRefResult<SubjectRef> => {
   const colon = code.indexOf(":");
   if (colon < 0) return refuse("malformed", "a SubjectRef is `<kind>:<key>`");
@@ -217,31 +195,24 @@ export const decode = (code: string): SubjectRefResult<SubjectRef> => {
     : refuse("malformed", "not the canonical spelling");
 };
 
-/** The one Zod door for a SubjectRefCode: it admits exactly what `decode` admits. */
-// The brand is type-only: a transform would make every Work schema unrepresentable in JSON Schema.
 export const subjectRefCodeSchema = z.string().refine((v) => decode(v).ok, {
   message: "not a canonical SubjectRef code",
 }) as unknown as z.ZodType<SubjectRefCode, string>;
-/** Mints a code from refs the caller built from trusted data; a refusal is a programming error. */
 export const subjectCode = (ref: SubjectRef): SubjectRefCode => {
   const code = encode(ref);
   if (!code.ok) throw Error(`${code.code}: ${code.reason}`);
   return code.value;
 };
-/** The decoded ref of a code already admitted at a door. */
 export const subjectOf = (code: SubjectRefCode): SubjectRef => {
   const ref = decode(code);
   if (!ref.ok) throw Error(`${ref.code}: ${ref.reason}`);
   return ref.value;
 };
 
-/** ADR 0035 rule 3: a `parameter` binding keys by UniqueId with no sub and no placement. */
-/** A one-name subject set (`name:["<key>"]`) for a route whose subject is one named thing (an op, a Page). */
 export const oneName = (key: string) => ({
   kind: "ids" as const,
   ids: key ? [subjectCode({ keyKind: "name", key: [key] })] : [],
 });
-/** The first name key of a subject set, or "" with none chosen; a non-name ref is not one. */
 export const nameOf = (
   value:
     | { readonly kind: "all" }

@@ -75,20 +75,16 @@ public class PurgeReferencePlanes(PurgeReferencePlanesSettings settings)
 
         if (this.Settings.SafeDelete) return dependentElements;
 
-        // In unsafe mode, only keep dimensions that have parameter labels
         return dependentElements
             .Where(e => e is not Dimension dim || this.HasParameterLabel(dim))
             .ToList();
     }
 
-    /// <summary>
-    ///     Returns true if the dimension has a parameter label (is important).
-    /// </summary>
     private bool HasParameterLabel(Dimension dimension) {
         try {
             return dimension.FamilyLabel != null;
         } catch {
-            return true; // If we can't determine, assume it's important
+            return true;
         }
     }
 }

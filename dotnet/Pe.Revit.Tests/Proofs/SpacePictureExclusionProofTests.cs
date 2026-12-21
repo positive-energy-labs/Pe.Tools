@@ -7,14 +7,6 @@ using Pe.Space;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Native R25 proofs for Finding #2 (owner-preland-2):
-///     obstacles in categories formerly dropped by the picture-only <c>Plan</c> default
-///     (<c>OST_Mass</c>, <c>OST_Planting</c>, 3D <c>ImportInstance</c>) are captured by
-///     <see cref="Scene.Capture" /> in agreement with <see cref="SpaceWorld.Prepare" />,
-///     and strict <see cref="SpaceReplay" /> clearance over the staged snapshot never certifies
-///     <see cref="SweepClearanceVerdict.FullClear" />.
-/// </summary>
 public sealed class SpacePictureExclusionProofTests {
     [Test]
     public void MassAndPlantingCorridorObstaclesCapturedBySceneMatchSpaceWorldAndBlockClearance(UIApplication uiApplication) {

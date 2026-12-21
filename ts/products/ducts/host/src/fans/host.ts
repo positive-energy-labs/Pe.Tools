@@ -64,7 +64,6 @@ export const fansCalc = defineRead(
             blockerCount: overview.blockers.length,
             requiredEspInWg: overview.totals?.requiredEspInWg ?? null,
             requiredEspAssumedInWg: overview.totals?.requiredEspAssumedInWg ?? null,
-            // The engine's claim is the only completeness (invariant 1); with none served, the row is not complete.
             complete: overview.claim?.kind === "complete",
           }
         : row;

@@ -1,7 +1,3 @@
-/**
- * Portable RHVAC operations & pure domain payload builders (zero `node:*`, zero `@pe/host-internal`).
- * Calls `@pe/host-core/contributions`'s `RhvacRunner` service tag directly.
- */
 import type { ModelRoom, StagedRoomEdit } from "@pe/rooms-contract/takeoffs";
 import { RhvacError, RhvacRunner, type RhvacRequest } from "@pe/host-core/contributions";
 import { Refused } from "@pe/host-core";
@@ -38,14 +34,12 @@ const toRefusedRhvac = (error: RhvacError): Refused =>
     message: error.message,
   });
 
-/** Portable RHVAC runner helper requiring `RhvacRunner` from `@pe/host-core/contributions`. */
 const runRhvacOp = <T>(request: RhvacRequest): Effect.Effect<T, Refused, RhvacRunner> =>
   Effect.gen(function* () {
     const runner = yield* RhvacRunner;
     return (yield* runner.run(request).pipe(Effect.mapError(toRefusedRhvac))) as T;
   });
 
-/** Portable typed RHVAC operations requiring `RhvacRunner` directly in Effect `R`. */
 export const rhvacRunnerOps = {
   open: (input: RhvacPathRequest) => runRhvacOp<RhvacExtractData>({ op: "open", input }),
   assemblies: (input: RhvacPathRequest) =>

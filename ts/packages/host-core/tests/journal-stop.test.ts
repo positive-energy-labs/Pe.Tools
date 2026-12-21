@@ -1,7 +1,3 @@
-/**
- * Gate 3 for `@pe/host-core/journal`: two isolated hosts in one process, each on real `:memory:`
- * SQLite (the desktop pe.db DDL and triggers) and the in-memory Revit wire (`journal-harness.ts`).
- */
 import { and, eq } from "drizzle-orm";
 import { Clock, Context, Deferred, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
@@ -113,10 +109,6 @@ const familiesApplyCmd = (stepId: string) =>
     },
   );
 
-/**
- * The `pe-revit` CLI child as a step runner: the child runs once per id and remembers its
- * outcome, but this first reply is lost on the way back, so only `opState` can say what happened.
- */
 const lossyCli = () => {
   const outcomes = new Map<string, AttemptOutcome>();
   const dispatched: string[] = [];
@@ -140,8 +132,6 @@ const lossyCli = () => {
 const bootHost = (name: string, steps: ReadonlyArray<StepContribution> = []) =>
   bootWith(name, { steps });
 
-/* ── Tests ─────────────────────────────────────────────────────────────────────────────────── */
-
 describe("journal + Stop on two in-process hosts", () => {
   effectTest(
     "1. Stop mid-flight cancels the running step, blocks queued steps, and refuses later writes",
@@ -153,7 +143,6 @@ describe("journal + Stop on two in-process hosts", () => {
         const turn = pea("t-1", "turn-1");
         yield* runs.open({ thread: "t-1", turn: "turn-1" }, [], false);
 
-        // Command A: step 1 held mid-flight in Revit, step 2 attempted after Stop.
         const stepA1 = "act-a-step-1";
         const stepA2 = "act-a-step-2";
         const stepB1 = "act-b-step-1";
@@ -178,7 +167,6 @@ describe("journal + Stop on two in-process hosts", () => {
         );
         expect(admittedA.state).toBe("running");
         yield* Deferred.await(held.started);
-        // Command B: stamped, then waiting behind A in the session's serial slot.
         yield* asWrite(
           host,
           turn,
@@ -192,15 +180,12 @@ describe("journal + Stop on two in-process hosts", () => {
         );
         const waitA = yield* Effect.forkChild(journal.wait("act-a"));
         const waitB = yield* Effect.forkChild(journal.wait("act-b"));
-        // Let B's runner stamp its step and reach the Fleet's slot (where it waits behind A).
         for (let i = 0; i < 20; i++) yield* Effect.yieldNow;
 
-        // Stop: returns only after every step of the run was signalled through `RevitFleet.cancel`.
         yield* runs.apply({ type: "stop-requested", thread: "t-1", turn: "turn-1" });
         expect(host.cancels).toContain(stepA1);
         expect(host.cancels).toContain(stepB1);
 
-        // The cancel reached Revit while `POST /op/run` was still held (it bypassed the slot).
         yield* held.release();
         const a = yield* Fiber.join(waitA);
         const b = yield* Fiber.join(waitB);
@@ -211,14 +196,12 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(rowsA[0]).toMatchObject({ state: "cancelled" });
         expect(rowsA[0]!.evidence).toMatch(/^[0-9a-f]{64}$/);
         expect(rowsA[1]).toMatchObject({ state: "cancelled", dispatched: null, evidence: null });
-        // Never sent (it waited in the slot), but already stamped: the stamp is sticky, the row honest.
         expect((yield* attempts(host, "act-b"))[0]).toMatchObject({
           state: "unknown",
           evidence: null,
         });
         expect(host.controls.revit.executionCount(SESSION, stepB1)).toBe(0);
 
-        // After Stop: no new action, no Work write, no retirement from that turn.
         expect(
           yield* refusal(
             asWrite(
@@ -242,7 +225,6 @@ describe("journal + Stop on two in-process hosts", () => {
             )((by) => work.put(familiesWork, { doc: { x: 1 }, expectedRevision: 0 }, by)),
           ),
         ).toBe("run.stopped");
-        // A person is never gated by a Pea run.
         expect(
           yield* refusal(
             asWrite(
@@ -251,7 +233,6 @@ describe("journal + Stop on two in-process hosts", () => {
             )((by) => work.put(familiesWork, { doc: { x: 1 }, expectedRevision: 0 }, by)),
           ),
         ).toBe("admitted");
-        // A read-only identity cannot mint a Writer.
         expect(
           yield* refusal(
             writer({ requestId: crypto.randomUUID(), caller: human, readOnly: true }).pipe(
@@ -289,7 +270,6 @@ describe("journal + Stop on two in-process hosts", () => {
       yield* Deferred.await(held.started);
       const waiting = yield* Effect.forkChild(journal.wait("sub-1"));
 
-      // Stop arrives through the verifier's lifecycle stream, as in production.
       yield* host.controls.principal.emitRun({ type: "stop-requested", ...parent });
       for (let i = 0; i < 50 && !host.cancels.length; i++) yield* Effect.yieldNow;
       expect(host.cancels).toEqual([subStep]);
@@ -313,7 +293,6 @@ describe("journal + Stop on two in-process hosts", () => {
       expect(yield* refusal(Context.get(host.ctx, RunRegistry).assertRunAdmission(sub))).toBe(
         "run.stopped",
       );
-      // An ended (not stopped) turn is closed for new writes too; a turn never opened is refused.
       yield* runs.open({ thread: "t-2", turn: "x" }, [], false);
       yield* runs.apply({ type: "ended", reason: "completed", thread: "t-2", turn: "x" });
       expect(yield* refusal(runs.assertRunAdmission(pea("t-2", "x")))).toBe("run.closed");
@@ -356,7 +335,6 @@ describe("journal + Stop on two in-process hosts", () => {
         );
         expect(admitted.retirements).toBe("undecided");
         yield* Deferred.await(held.started);
-        // A person edits C while Revit is applying: that edit must survive retirement.
         yield* me((by) =>
           work.put(
             familiesWork,
@@ -391,18 +369,14 @@ describe("journal + Stop on two in-process hosts", () => {
         ]);
 
         const after = yield* read.get(familiesWork).pipe(Effect.provide(host.ctx));
-        // A retired (confirmed, unmoved); B kept (its family failed); C kept (edited after consumedAt).
         expect(after.doc).toEqual({ cells: { B: { edit: 2 }, C: { edit: 30 } }, note: "keep" });
         expect(after.revision).toBe(3);
         expect(host.deps).toContain("work:families/document:doc:rvt-1");
-        // The seeding step staged A, which Revit has now applied: undoing it is refused...
         expect(yield* refusal(me((by) => work.undo(familiesWork, by, { restoreOf: 1 })))).toBe(
           "work.undo-consumed",
         );
-        // ...while the person's own later, unconsumed step undoes normally.
         const undone = yield* me((by) => work.undo(familiesWork, by));
         expect(undone.doc).toEqual({ cells: { B: { edit: 2 }, C: { edit: 3 } }, note: "keep" });
-        // Stale fences refuse instead of overwriting.
         expect(
           yield* refusal(me((by) => work.put(familiesWork, { doc: {}, expectedRevision: 1 }, by))),
         ).toBe("work.stale");
@@ -444,10 +418,8 @@ describe("journal + Stop on two in-process hosts", () => {
         const [row] = yield* attempts(host, "lost-1");
         expect(row!.state).toBe("succeeded");
         expect(row!.evidence).toMatch(/^[0-9a-f]{64}$/);
-        // One execution: the recovery asked about the id and never re-sent the body.
         expect(host.controls.revit.executionCount(SESSION, step)).toBe(1);
 
-        // A success whose evidence hash the BlobStore never received is not trusted: it stays open.
         const forgedStep = "forged-1-step";
         host.forged.add("sheet.forged");
         yield* asWrite(
@@ -471,8 +443,6 @@ describe("journal + Stop on two in-process hosts", () => {
         expect((yield* journal.wait("forged-1")).state).toBe("succeeded");
         expect(host.controls.revit.executionCount(SESSION, forgedStep)).toBe(1);
 
-        // An in-Revit `cancelled` without verified BlobStore evidence (and NO `notDispatched` flag)
-        // is NOT trusted either: it stays `unknown` (503, `op_attempt.state = "open"`) until `reconcile` reads verified evidence.
         const forgedCancelStep = "forged-cancel-1-step";
         host.forged.add("sheet.forged-cancel");
         const thirdHold = yield* host.controls.revit.holdOp(forgedCancelStep);
@@ -503,7 +473,6 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(settledCancel.state).toBe("cancelled");
         expect((yield* attempts(host, "forged-cancel-1"))[0]!.evidence).toMatch(/^[0-9a-f]{64}$/);
 
-        // Replaying the same id + intent returns the stored row; a different intent is refused.
         const replay = yield* asWrite(
           host,
           human,
@@ -531,7 +500,6 @@ describe("journal + Stop on two in-process hosts", () => {
             ),
           ),
         ).toBe("action.id-reused");
-        // A settled native outcome is final in the rows themselves (trigger), not just in code.
         const db = Context.get(host.ctx, AuthorityDb);
         const rewrite = yield* Effect.result(
           db.tx("tamper", (tx) =>
@@ -581,7 +549,6 @@ describe("journal + Stop on two in-process hosts", () => {
         "action.not-found",
       );
 
-      // Stop on A leaves the same-named run on B open.
       yield* Context.get(a.ctx, RunRegistry).apply({ type: "stop-requested", ...run });
       expect(yield* refusal(Context.get(a.ctx, RunRegistry).assertRunAdmission(caller))).toBe(
         "run.stopped",
@@ -602,7 +569,6 @@ describe("journal + Stop on two in-process hosts", () => {
       expect(onB.state).toBe("running");
       expect((yield* Context.get(b.ctx, ActionJournal).wait("x-2")).state).toBe("succeeded");
 
-      // Another Pea thread cannot see or cancel this thread's actions; a person sees them.
       const stranger = pea("t-other", "turn-1");
       yield* Context.get(b.ctx, RunRegistry).open({ thread: "t-other", turn: "turn-1" }, [], false);
       expect(yield* as(b, stranger)(Context.get(b.ctx, ActionJournal).read({ id: "x-2" }))).toEqual(
@@ -624,8 +590,6 @@ describe("journal + Stop on two in-process hosts", () => {
       Effect.gen(function* () {
         const host = yield* bootHost("host-a");
         const journal = Context.get(host.ctx, ActionJournal);
-        // The cancel lands after `begin` stamped the step but before the Fleet knows the id, so
-        // the cancel's own `RevitFleet.cancel` is a no-op: only the runner's re-read can reach Revit.
         host.beforeSend.set(
           "duct.race",
           asWrite(
@@ -681,7 +645,6 @@ describe("journal + Stop on two in-process hosts", () => {
       yield* Deferred.await(held.started);
       const waiting = yield* Effect.forkChild(journal.wait("late-1"));
 
-      // A later door crossing verifies the same turn with Stop already asked.
       yield* runs.open(run, [], true);
       expect(host.cancels).toEqual([lateStep]);
       yield* held.release();
@@ -722,7 +685,6 @@ describe("journal + Stop on two in-process hosts", () => {
           ),
         );
 
-        // The child's reply was lost: the step stays open on a native row, with no evidence.
         expect((yield* journal.wait("cli-1")).state).toBe("unknown");
         expect((yield* attempts(host, "cli-1"))[0]).toMatchObject({
           kind: "native",
@@ -730,7 +692,6 @@ describe("journal + Stop on two in-process hosts", () => {
           evidence: null,
         });
 
-        // Recovery asks the CLI about the id; it never runs the child again.
         yield* journal.reconcile();
         const settled = yield* journal.wait("cli-1");
         expect(settled.steps[0]).toMatchObject({
@@ -742,7 +703,6 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(row!.evidence).toMatch(/^[0-9a-f]{64}$/);
         expect(cli.dispatched).toEqual([step]);
 
-        // The ADR 0050 outcome trigger guards the CLI row exactly as it guards a Revit one.
         const rewrite = yield* Effect.result(
           Context.get(host.ctx, AuthorityDb).tx("tamper", (tx) =>
             tx
@@ -794,7 +754,6 @@ describe("journal + Stop on two in-process hosts", () => {
     "10. P-041: a contributed step with no registered runner is refused 422 and never reaches the Fleet",
     () =>
       Effect.gen(function* () {
-        // A runner for `cli` is registered, so only the absent kind is unrunnable.
         const host = yield* bootHost("host-a", [lossyCli().runner]);
         const journal = Context.get(host.ctx, ActionJournal);
         const done = yield* asWrite(
@@ -844,7 +803,6 @@ describe("journal + Stop on two in-process hosts", () => {
         );
         expect((yield* journal.wait("gone-1")).state).toBe("unknown");
 
-        // The `GET /op/:id` cannot leave the host: that says nothing about the write.
         yield* host.controls.revit.setRoster({ sessions: [], complete: true });
         yield* journal.reconcile();
         const [still] = yield* as(host, human)(journal.read({ id: "gone-1" }));
@@ -856,7 +814,6 @@ describe("journal + Stop on two in-process hosts", () => {
           evidence: null,
         });
 
-        // Still in reconcile's open set: the reconnect settles it.
         yield* host.controls.revit.addSession(session(SESSION));
         yield* journal.reconcile();
         expect((yield* journal.wait("gone-1")).state).toBe("succeeded");
@@ -869,8 +826,6 @@ describe("journal + Stop on two in-process hosts", () => {
     "12. P-054 (G12 + P52c) & P-055 (GM2): finish on terminal row refused, Stop-blocked step has status 499, and contributed recovery cancelled+notDispatched stays unknown",
     () =>
       Effect.gen(function* () {
-        // GM2 (P-055): contributed runner recovery returning `{ kind: "cancelled", notDispatched: true }`
-        // must NOT flip a stamped step to unsent on recovery — step stays `unknown`.
         const gm2Cli: StepContribution = {
           kind: "cli",
           dispatch: () => Effect.succeed({ kind: "unknown", dispatched: true, message: "lost" }),
@@ -897,8 +852,6 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(afterGm2!.steps[0]).toMatchObject({ state: "unknown" });
         expect(afterGm2!.steps[0]).not.toHaveProperty("notDispatched");
 
-        // P52c (P-054b) & G12 (P-054a): Stop-blocked step records status 499 (`CANCELLED`),
-        // and `finish` refuses to overwrite a row that was already settled terminal in pe.db.
         const host = yield* bootHost("host-p054");
         const journal = Context.get(host.ctx, ActionJournal);
         const runs = Context.get(host.ctx, RunRegistry);
@@ -921,7 +874,6 @@ describe("journal + Stop on two in-process hosts", () => {
             Effect.gen(function* () {
               yield* Deferred.succeed(paused, undefined);
               yield* Deferred.await(release);
-              // Attempt a step after Stop: must be refused and stamped with status 499.
               yield* step
                 .native({
                   key: "duct.size",
@@ -955,7 +907,6 @@ describe("journal + Stop on two in-process hosts", () => {
           notDispatched: true,
         });
 
-        // G12: a running execute row whose DB row is already terminal when `finish` commits stays terminal.
         const g12Paused = yield* Deferred.make<void>();
         const g12Release = yield* Deferred.make<void>();
         const g12Cmd = {
@@ -980,7 +931,6 @@ describe("journal + Stop on two in-process hosts", () => {
           human,
         )((by) => journal.execute(g12Cmd, { id: "g12-1" }, by, { id: "g12-1", wait: false }));
         yield* Deferred.await(g12Paused);
-        // Simulate external terminal settlement in pe.db before the run's `finish` executes.
         yield* Context.get(host.ctx, AuthorityDb).tx("g12-terminal", (tx) => {
           const current = tx
             .select({ json: peDbSchema.command.receiptJson })
@@ -1017,9 +967,6 @@ describe("journal + Stop on two in-process hosts", () => {
         );
         const realFleet = Context.get(baseFleet, RevitFleet);
 
-        // Wrap AuthorityDb to inject a late-stamped step AFTER cancelRun's initial db.read
-        // (preSignalled) and BEFORE db.tx("journal.cancel-run"), deterministically hitting
-        // `remaining = hits.filter((target) => !signalledIds.has(target.id))` (C5).
         let onCancelRead: (() => void) | null = null;
         let injected = false;
         const wrappedDb = AuthorityDb.of({
@@ -1037,8 +984,6 @@ describe("journal + Stop on two in-process hosts", () => {
             ),
         });
 
-        // Wrap RevitFleet to record cancels and hold one cancel so we can verify
-        // `cancellationRequested = true` is ALREADY durable in pe.db before cancel resolves.
         const cancelCalls: string[] = [];
         const cancelHeld = yield* Deferred.make<void>();
         const cancelRelease = yield* Deferred.make<void>();
@@ -1103,8 +1048,6 @@ describe("journal + Stop on two in-process hosts", () => {
         yield* runs.open(run, [], false);
         const runCaller = pea(run.thread, run.turn);
 
-        // Start a command with step 1 held in Revit, and inject step 2 into command.receiptJson
-        // right between cancelRun's preSignalled read and db.tx("journal.cancel-run").
         const hold1 = yield* mem.controls.revit.holdOp("c5-step-1");
         const step1Done = yield* Deferred.make<void>();
         const c5Cmd = {
@@ -1142,9 +1085,6 @@ describe("journal + Stop on two in-process hosts", () => {
           .pipe(Effect.provide(baseFleet), Effect.provide(FeedDepsNoopLayer));
         yield* Deferred.await(hold1.started);
 
-        // Arm the late-stamped step injection AND stall c5-step-1's cancel so we prove BOTH:
-        // (1) `cancellationRequested = true` is already committed in SQLite while cancel is blocked;
-        // (2) late-stamped `c5-step-late` is cancelled via `remaining` (kills C5).
         holdCancelFor = "c5-step-1";
         onCancelRead = () => {
           // effect-edge: island, phase 5
@@ -1177,7 +1117,6 @@ describe("journal + Stop on two in-process hosts", () => {
         const stopFiber = yield* Effect.forkChild(runs.apply({ type: "stop-requested", ...run }));
         yield* Deferred.await(cancelHeld);
 
-        // While c5-step-1's cancel is still stalled, `cancellationRequested` MUST ALREADY be true in pe.db!
         const midRow = yield* baseDb.read((tx) =>
           tx
             .select({ json: peDbSchema.command.receiptJson })
@@ -1190,7 +1129,6 @@ describe("journal + Stop on two in-process hosts", () => {
         yield* Deferred.succeed(cancelRelease, undefined);
         yield* Fiber.join(stopFiber);
 
-        // Both c5-step-1 (preSignalled) AND c5-step-late (remaining) were signalled!
         expect(cancelCalls).toContain("c5-step-1");
         expect(cancelCalls).toContain("c5-step-late");
 
@@ -1216,7 +1154,6 @@ describe("journal + Stop on two in-process hosts", () => {
           label: "claude-desktop",
         };
 
-        // Admit one action as local human and one as tailnet owner.
         const holdLocal = yield* host.controls.revit.holdOp("p063-local-step");
         const localAct = yield* asWrite(
           host,
@@ -1252,7 +1189,6 @@ describe("journal + Stop on two in-process hosts", () => {
             Effect.provide(host.ctx),
           );
 
-        // Local human and CLI see ALL actions.
         expect((yield* readAs(human)).map((r) => r.id).sort()).toEqual([
           "p063-local",
           "p063-tailnet",
@@ -1262,21 +1198,16 @@ describe("journal + Stop on two in-process hosts", () => {
           "p063-tailnet",
         ]);
 
-        // Tailnet read-only client sees NEITHER local person's nor another device's receipts.
         expect(yield* readAs(tailnetClient, true)).toEqual([]);
 
-        // Tailnet owner sees ONLY its own action, NOT the local person's action.
         expect((yield* readAs(tailnetOwner)).map((r) => r.id)).toEqual(["p063-tailnet"]);
 
-        // External MCP sees neither.
         expect(yield* readAs(mcpCaller)).toEqual([]);
 
-        // Tailnet owner CANNOT cancel the local person's action (hidden as 404 action.not-found).
         expect(
           yield* refusal(asWrite(host, tailnetOwner)((by) => journal.cancel("p063-local", by))),
         ).toBe("action.not-found");
 
-        // Read-only client CANNOT cancel anything (writer() refuses 403 auth.read-only).
         expect(
           yield* refusal(
             writer({ requestId: "ro-cancel", caller: tailnetClient, readOnly: true }).pipe(
@@ -1286,7 +1217,6 @@ describe("journal + Stop on two in-process hosts", () => {
           ),
         ).toBe("auth.read-only");
 
-        // CLI (local authority) CAN cancel the tailnet owner's action.
         const cancelledByCli = yield* asWrite(
           host,
           cliCaller,
@@ -1345,7 +1275,6 @@ describe("journal + Stop on two in-process hosts", () => {
         }
         expect((yield* fleet.roster).documents).toHaveLength(1);
 
-        // 12a. Fresh future-dated resend timestamp refused 409 journal.future-send (P-076).
         const byHuman = yield* writer({
           requestId: "req-h",
           caller: human,
@@ -1369,7 +1298,6 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(futureRes.problem).toBe("journal.future-send");
         expect(futureRes.status).toBe(409);
 
-        // 12b. Succeeding document write records touched/nativeEvidence/opReceipt AND automatic History point!
         const writeAdmission = {
           id: "p069-write",
           key: "duct.size",
@@ -1385,8 +1313,6 @@ describe("journal + Stop on two in-process hosts", () => {
           .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx));
         expect(settled.state).toBe("succeeded");
 
-        // 12b-2 (P-076): Resend of ALREADY-RECORDED action id with clock >5 min ahead returns
-        // its stored receipt (replayOf runs BEFORE checkResendTimestamp; NOT journal.future-send!).
         const resentExisting = yield* journal
           .execute(ductP069, writeAdmission.input, byHuman, {
             id: writeAdmission.id,
@@ -1398,8 +1324,6 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(resentExisting.id).toBe("p069-write");
         expect(resentExisting.state).toBe("succeeded");
 
-        // 12b-3 (P-076): After a discard epoch, a fresh resend with firstSentAt before discard is
-        // refused 409 journal.discarded and NEVER executes!
         const discardIso = new Date(nowMs + 10_000).toISOString();
         yield* mem.controls.authority.setFence({ open: true, discardedAt: discardIso });
         const dispatchesBeforeDiscardCheck = exchangeCalls.length;
@@ -1426,10 +1350,8 @@ describe("journal + Stop on two in-process hosts", () => {
             Effect.provide(ctx),
           ),
         ).toEqual([]);
-        // Reset discard fence for subsequent checks.
         yield* mem.controls.authority.setFence({ open: true, discardedAt: null });
 
-        // Verify automatic off-path after-write History point recorded for validDoc!
         let points = yield* history.list(validDoc);
         for (let i = 0; i < 40 && !points.some((p) => p.reason.kind === "write"); i++) {
           yield* Effect.yieldNow;
@@ -1439,9 +1361,6 @@ describe("journal + Stop on two in-process hosts", () => {
           points.some((p) => p.reason.kind === "write" && p.reason.receipt === "p069-write"),
         ).toBe(true);
 
-        // 12c. B1-10: ActionJournal.recover and journal.execute share ONE
-        // ownership refusal decision: invisible foreign caller (tailnet) -> 409 action.id-reused
-        // (no existence oracle leak); visible foreign caller (cli) -> 403 context.foreign-caller.
         const invisibleForeignBy = yield* writer({
           requestId: "req-foreign-tailnet",
           caller: { kind: "human", via: "tailnet", device: "other-device" },
@@ -1527,18 +1446,15 @@ describe("journal + Stop on two in-process hosts", () => {
             .values([
               row(ductsKey, 3, 4, ductsDoc),
               row(plainKey, 2, 1, plainDoc),
-              // Written under a stamp the running build no longer declares.
               row(staleKey, 5, 2, { stale: true }),
             ])
             .returning({ id: peDbSchema.subject.id })
             .all();
         });
 
-        // 1. A doc stored under the route's current stamp reads back bare, at its revision.
         expect(yield* read(ductsKey)).toEqual({ doc: ductsDoc, revision: 3 });
         expect(yield* read(plainKey)).toEqual({ doc: plainDoc, revision: 2 });
 
-        // 2. Another stamp reads as absent: no upgrade, no corrupt refusal, and it can start over.
         expect(yield* read(staleKey)).toEqual({ doc: null, revision: 0 });
         yield* asWrite(
           host,
@@ -1552,7 +1468,6 @@ describe("journal + Stop on two in-process hosts", () => {
         );
         expect((yield* read(staleKey)).doc).toEqual({ fresh: 1 });
 
-        // 3. Every put runs the route's check: a doc it refuses never lands.
         const refused = yield* Effect.flip(
           asWrite(
             host,

@@ -1,12 +1,3 @@
-/**
- * ADR 0072 portability gates for `@pe/host-core`, as configuration facts:
- * - Gate 1: the core compiles with no ambient Node types and declares no Node-only dependency.
- * - Gates 2 and 4 are wired into the source checkpoint (`scripts/gate.ts`).
- * - Its Drizzle is the desktop's Drizzle: one physical copy, or `CoreDb` stops accepting the
- *   desktop driver's database (a second peer-resolved copy makes Drizzle's classes nominally
- *   distinct). That is why the package lists `zod`, which it never imports: it pins Drizzle's
- *   optional zod peer to the workspace's, so pnpm resolves the same Drizzle instance.
- */
 import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript";
@@ -21,7 +12,6 @@ const tsconfig = (name: string) => {
   return read.config as { extends?: string; compilerOptions?: Record<string, unknown> };
 };
 
-/** Packages that only run on Node (or pull Node into the graph). Prefix entries end in `/`. */
 const NODE_ONLY = [
   "@types/node",
   "@effect/platform-node",

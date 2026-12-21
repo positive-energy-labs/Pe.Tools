@@ -20,7 +20,6 @@ const modelDetailSchema = z.object({
     .optional(),
 });
 
-/** Missing, duplicate or changed identities cannot establish that this is the authored model. */
 export function wrongPodModel(model: PodModel, detail: unknown): string | null {
   const data = modelDetailSchema.safeParse(detail).data;
   const matches = model.probes.every((probe) => {

@@ -1,16 +1,3 @@
-/**
- * J5 · Revisit a sync, end to end on a real desktop host (real `pe.db`, CAS, HTTP and MCP doors, the
- * real built `Pe.Space.Runner`) over a scripted Revit transport that counts every exchange.
- *
- * 1. Three syncs are spooled while the host is down; the host imports them. A fourth, whose Revit
- *    died before its capture (settled as failed by the next Revit), appears after the next boot as a
- *    gap row.
- * 2. Live: a Space capture is taken at each sync's exact After basis through the real staging handoff.
- * 3. Revit closed, host restarted: the Timeline (MCP `pe_read`) shows the three syncs, each joined to
- *    exactly its own observation; `document.sync.compare` names the moved wall; and a new question
- *    through `space.query` at the middle sync's After basis replays that capture, identical to direct
- *    `Pe.Space.Replay`, with zero Revit exchanges.
- */
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { SpaceRunner } from "@pe/host-core";
 import { Effect } from "effect";
@@ -33,7 +20,6 @@ const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const basis = (revision: number) => ({ key: DOC, source: DOC, fence: FENCE, revision });
 const REACH: Aabb = { minX: 0, minY: -5, minZ: 0, maxX: 40, maxY: 25, maxZ: 14 };
 
-/** Host-only snapshot as Newtonsoft writes C# `SpaceObservationSnapshot`. */
 const snapshotOf = (revision: number, observedAt: string, withBeam: boolean) => {
   const source = {
     placement: { hostDocumentKey: DOC },
@@ -99,7 +85,6 @@ const snapshotOf = (revision: number, observedAt: string, withBeam: boolean) => 
     chunks: withBeam ? [beam.ref] : [],
   };
 };
-// A beam across the corridor, present only in the middle sync's capture.
 const beam = encodeSolidBoxChunk({
   docKey: DOC,
   elementId: 501,
@@ -128,7 +113,6 @@ const withoutTimings = (value: unknown): unknown =>
         )
       : value;
 
-/** What C# `SpaceStaging` writes under `<state>/cache/space-staging/<token>/`. */
 function stage(stateDir: string, snapshot: object, chunks: Uint8Array[]) {
   const token = randomUUID().replaceAll("-", "");
   const folder = join(stateDir, "cache", "space-staging", token);
@@ -147,7 +131,6 @@ function stage(stateDir: string, snapshot: object, chunks: Uint8Array[]) {
   };
 }
 
-/** One sync as C# `SyncDigestStore` spools it: occurrence, physical digest, capture outcome. */
 function spoolSync(stateDir: string, revision: number, at: string, wallX: number) {
   const root = join(stateDir, "cache", "sync-spool");
   mkdirSync(root, { recursive: true });
@@ -213,7 +196,6 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
   const stateDir = join(stateRoot, "state");
   const human = mintContext({ kind: "human", via: "local" });
   const at = (minute: number) => `2026-12-16T10:0${minute}:00.000Z`;
-  // 1. Host down: Revit spools three syncs. The middle one moved the wall.
   const syncs = [
     spoolSync(stateDir, 7, at(1), 0),
     spoolSync(stateDir, 8, at(3), 3),
@@ -230,7 +212,6 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
       reply: (key) => (key.startsWith("revit.detail.space-") ? pendingReply : null),
     });
     try {
-      // 2. A Space capture at each sync's exact After basis, an hour after the sync.
       for (const [i, revision] of [7, 8, 9].entries()) {
         const middle = revision === 8;
         const staged = stage(
@@ -263,8 +244,6 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
       await live.close();
     }
 
-    // Host down again; Revit's last sync spooled one more and Revit died before its capture. The next
-    // Revit found that writer process gone and settled the capture as failed (C# `SettleAbandoned`).
     const last = spoolSync(stateDir, 10, at(7), 0);
     rmSync(join(stateDir, "cache", "sync-spool", `${last}.digest.json.gz`));
     writeFileSync(
@@ -277,7 +256,6 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
       }),
     );
 
-    // 3. Revit closed, host restarted over the same pe.db and CAS: only the boot scan can import it.
     const offline = await bootSpaceHost({
       stateRoot,
       doc: DOC,
@@ -286,7 +264,6 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
       reply: () => null,
     });
     try {
-      // The same door the web Timeline reads through.
       const read = await offline.http(
         "/pe/reads/value",
         { read: "shell.timeline", args: { document: DOC } },
@@ -356,7 +333,6 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
       expect(withoutTimings(got.json.answer ?? got.json.gap)).toEqual(
         withoutTimings(want.route ?? want.gap),
       );
-      // The answer differs from the neighbouring syncs' captures: the beam is only at the middle basis.
       const later = await offline.http(
         "/call",
         { key: "space.query", request: { basis: basis(9), question } },
@@ -366,7 +342,6 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
       expect(withoutTimings(later.json.answer)).not.toEqual(withoutTimings(got.json.answer));
       expect(offline.wire.count(), "Revit closed: no exchange").toBe(0);
 
-      // Local History is private: a caller who may not keep it gets none of it, on any door.
       const point = await offline.http("/pe/history", { kind: "captured", document: DOC }, human);
       expect(point.status, point.text).toBe(200);
       const fork = await offline.http(
@@ -385,7 +360,6 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
         return (res.json.value.events as Array<{ kind: string }>).map((e) => e.kind);
       };
       const design = ["history-point", "alternative-fork", "alternative-adopted", "crossing-pin"];
-      // Positive control: a person here sees the design history beside the syncs.
       expect(await kindsFor(human)).toEqual(
         expect.arrayContaining(["history-point", "alternative-fork", "document-sync"]),
       );

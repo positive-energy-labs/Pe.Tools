@@ -23,11 +23,7 @@ import {
   type UpdateRunner,
 } from "./update-reader.ts";
 
-/**
- * Resolve how the SDK updater is spawned. On Windows installed hosts, Node's child_process
- * (libuv uv_spawn) never sets CREATE_BREAKAWAY_FROM_JOB, so detached update handoff routes
- * through Pe.Host.exe --breakaway to escape the host's kill-on-close Job Object.
- */
+// FOOTGUN: Node's Windows spawn omits CREATE_BREAKAWAY_FROM_JOB. A child updater can die with the installed host.
 function resolveUpdateSpawn(
   launch: { readonly cmd: string; readonly args: readonly string[] },
   verbArgs: readonly string[],
@@ -62,7 +58,6 @@ function resolveUpdateSpawn(
   };
 }
 
-/** Detached apply must outlive this host's kill-on-close job. */
 export function createUpdateRunner(
   resolveLaunch: () => ReturnType<typeof peRevitLauncher> = peRevitLauncher,
   resolveTarget: typeof resolveUpdateSpawn = resolveUpdateSpawn,
@@ -76,7 +71,6 @@ export function createUpdateRunner(
       let settled = false;
       let timeout: ReturnType<typeof setTimeout> | undefined;
       const fail = (error: unknown) => {
-        // A stream error can precede process exit. Keep the cleanup deadline until finish().
         settled = true;
         reject(error);
       };
@@ -110,7 +104,6 @@ export function createUpdateRunner(
       const finish = () => {
         clearTimeout(timeout);
         if (detached) {
-          // The installer inherits the CLI pipes and waits for this host to exit.
           output.destroy();
           errors.destroy();
         }
@@ -132,9 +125,7 @@ export function createUpdateRunner(
           resolve(parsePeRevitEnvelope(stdout, verbArgs, launch));
           settled = true;
           if (child.exitCode !== null || child.signalCode !== null) finish();
-        } catch {
-          // Wait for remaining chunks or child exit.
-        }
+        } catch {}
       });
       errors.on("data", (chunk) => {
         stderr = (stderr + chunk).slice(-4096);
@@ -145,8 +136,6 @@ export function createUpdateRunner(
       child.once("close", finish);
       if (detached)
         child.once("exit", () => {
-          // On Windows the last read may complete after process exit. A complete
-          // envelope or normal pipe close ends this wait immediately.
           if (settled) finish();
           else timeout = setTimeout(finish, 250);
         });
@@ -189,7 +178,6 @@ export const updateRoutes = Layer.mergeAll(
         const updateTimings = yield* Effect.promise(() => reader.timings());
         return Response.jsonUnsafe({ updateTimings });
       }
-      // Ordinary readers share Machine's clock; Recheck explicitly reads the feed and plan.
       const current = reader.current();
       const status =
         !query.has("recheck") && current.planLeg.attemptedAtUtc
@@ -280,7 +268,6 @@ export const updateRoutes = Layer.mergeAll(
       const surface = updateSurfaceSchema.optional().safeParse(body?.surface);
       if (!surface.success)
         return Response.jsonUnsafe({ error: "Unknown update surface." }, { status: 400 });
-      // The refusal's own words reach the caller: a kept admission names its file and reason.
       const outcome = yield* Effect.tryPromise({
         try: () => reader.apply(planId, surface.data ?? "command"),
         catch: (error) => error,
@@ -322,7 +309,6 @@ export const updateRoutes = Layer.mergeAll(
   ),
 );
 
-/** Let the SDK handoff outlive the serving process, while the Tray records its resume route. */
 export const hostUpdateLifecycle = Effect.fn("HostUpdates.lifecycle")(function* (
   config: Pick<DesktopHostConfigValue, "rootPath" | "serviceName">,
   telemetry: ReceiptExporter,

@@ -14,9 +14,6 @@ import {
 } from "react";
 import type { Extent, FrameSolution, Measured, Rect } from "./solve";
 
-/** The frame's one geometry adapter: the Window Controls Overlay, ResizeObserver rects and the
- * computed seam and rail tokens are read here and nowhere else in the frame. */
-
 type Overlay = {
   visible: boolean;
   getTitlebarAreaRect(): DOMRect;
@@ -24,7 +21,6 @@ type Overlay = {
   removeEventListener(event: "geometrychange", listener: () => void): void;
 };
 
-/** Caption drawing alone is insufficient: the page must receive usable geometry. */
 function usableOverlay(visible: boolean, rect: Rect) {
   return (
     visible &&
@@ -36,7 +32,6 @@ function usableOverlay(visible: boolean, rect: Rect) {
   );
 }
 
-/** The WCO titlebar area, the strip free for content, or null in a plain tab. */
 export function useTitlebarArea(): Rect | null {
   const [area, setArea] = useState<Rect | null>(null);
   useEffect(() => {
@@ -57,28 +52,21 @@ export function useTitlebarArea(): Rect | null {
   return area;
 }
 
-/** The solved compact state for the sentence and its pickers. */
 export const FrameCompact = createContext(false);
 
-/** Content's hard floor, reported to the frame leaf it renders in. The frame folds that leaf
- * rather than draw it narrower. A nested frame reports its own `hardFloor` the same way. */
 const FloorReport = createContext<((id: symbol, width: number) => void) | null>(null);
 
 export function useReportFloor(width: number) {
   const report = useContext(FloorReport);
   const [id] = useState(() => Symbol());
   useLayoutEffect(() => report?.(id, Math.ceil(width)), [report, id, width]);
-  // A folded leaf hides its body in an Activity, which disconnects layout effects. Releasing then
-  // would reopen the leaf and fold it again forever, so the floor holds until real removal.
   useInsertionEffect(() => () => queueMicrotask(() => report?.(id, 0)), [report, id]);
 }
 
-/** jsdom and a first render have no layout: the solve reads the declared teaching extent. */
 const UNLAID: Extent = { width: 1440, height: 800 };
 const px = (style: CSSStyleDeclaration, name: string, fallback: number) =>
   parseFloat(style.getPropertyValue(name)) || fallback;
 
-/** The host's extent and the seam and rail tokens, as the solve's `Measured` less the caption. */
 export function useMeasured(host: RefObject<HTMLElement | null>) {
   const [measured, setMeasured] = useState<Omit<Measured, "caption">>({
     viewport: UNLAID,
@@ -90,12 +78,10 @@ export function useMeasured(host: RefObject<HTMLElement | null>) {
     const node = host.current;
     if (!node) return;
     const read = (rect: Pick<DOMRectReadOnly, "width" | "height">) => {
-      // A retained or occluded host has no layout; keep its last committed geometry.
       if (rect.width <= 0 || rect.height <= 0) return;
       const style = getComputedStyle(node);
       const gutter = px(style, "--spacing-gutter", 8);
       const viewport = { width: Math.round(rect.width), height: Math.round(rect.height) };
-      // A folded child is its lip; the solve counts the seam beside it as a gutter.
       const rail = px(style, "--spacing-row", 24);
       setMeasured((prior) =>
         prior.viewport.width === viewport.width &&
@@ -112,7 +98,6 @@ export function useMeasured(host: RefObject<HTMLElement | null>) {
     observer.observe(node);
     return () => observer.disconnect();
   }, [host]);
-  // Floors reported per leaf, by reporter; a leaf's floor is its widest report.
   const reports = useRef(new Map<string, Map<symbol, number>>());
   const reporters = useRef(new Map<string, (id: symbol, width: number) => void>());
   const leaf = useCallback((id: string, node: ReactNode) => {
@@ -137,7 +122,6 @@ export function useMeasured(host: RefObject<HTMLElement | null>) {
   return useMemo(() => ({ measured, leaf }), [measured, leaf]);
 }
 
-/** The caption clearance as solved for `frame.css`. Removed in a plain tab. */
 export function useCaptionVariables(
   caption: FrameSolution["caption"],
   viewport: Extent,
@@ -157,8 +141,6 @@ export function useCaptionVariables(
   }, [caption.left, width, caption.height, overlay]);
 }
 
-/** Whether the bar's row overflows the caption strip; the bar then draws it below the caption.
- * PURGE-20: the caption's one geometry owner is this adapter, so the bar never measures it. */
 export function useCaptionOverflow(
   row: RefObject<HTMLElement | null>,
   area: Rect | null,
@@ -190,7 +172,6 @@ export function useCaptionOverflow(
     const observer = new ResizeObserver(measure);
     for (const child of node.children) observer.observe(child);
     return () => observer.disconnect();
-    // The row moves between the caption and the bar's foot on `overflow`: measure it again there.
   }, [row, area, compact, overflow]);
   return overflow;
 }

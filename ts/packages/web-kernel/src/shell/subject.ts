@@ -8,13 +8,10 @@ export type SubjectState = Readonly<{
   link?: string | null;
 }>;
 const waiting: SubjectState = Object.freeze({ ready: false, refusal: null, label: "" });
-/** The shell's door to the subject picker of the Place on top: its roster's choices and one act.
- * A frame draws it; it never presses a picker another component drew. */
 export type SubjectPicking = Readonly<{
   noun: string;
   options: readonly Readonly<{ id: unknown; label: string }>[];
   chosen: readonly string[];
-  /** Why no choice can be made now (the roster is still reading), else null. */
   refusal: string | null;
   choose(id: unknown): void;
 }>;
@@ -24,7 +21,6 @@ type SubjectReader = {
   picker?(): SubjectPicking | null;
   subscribe(notify: () => void): () => void;
 };
-// This index owns no declaration, roster or subject value. A mount supplies a read and withdraws it.
 const readers = new Map<string, Set<SubjectReader>>();
 const listeners = new Set<() => void>();
 let revision = 0;
@@ -59,7 +55,6 @@ export function useSubjects() {
     () => revision,
   );
 }
-/** Titles and enrollment consult mounted authority, never a route-only declaration or retained roster. */
 export function subjectState(route: string, search: Record<string, unknown>): SubjectState {
   for (const reader of [...(readers.get(route) ?? [])].reverse()) {
     if (!reader.current()) continue;
@@ -69,17 +64,12 @@ export function subjectState(route: string, search: Record<string, unknown>): Su
   return waiting;
 }
 
-/** The subject picker of the route's current mount, or null when none is current. */
 export function subjectPicker(route: string): SubjectPicking | null {
   for (const reader of [...(readers.get(route) ?? [])].reverse())
     if (reader.current()) return reader.picker?.() ?? null;
   return null;
 }
 
-/** What a pane body may do to the subject: open, close and add, through the one subject field the
- * header writes. Exception to "panes receive PagePort and declared verbs" (`FieldControls`,
- * route-kernel-page.ts): kaitpw 2026-11-03 ruled a subject's list rows and go-to open subjects.
- * The boundary that holds: no pane keeps its own selection; every move lands in the subject field. */
 export interface AdmittedSubject {
   all(): void;
   clear(): void;
@@ -87,7 +77,6 @@ export interface AdmittedSubject {
   toggleRefusal(id: unknown): string | null;
   add(ids: readonly unknown[]): void;
   remove(id: unknown): void;
-  /** Replace the open set with exactly these ids. */
   select(ids: readonly unknown[]): void;
   setActive(id: unknown): void;
 }

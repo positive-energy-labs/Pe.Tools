@@ -33,7 +33,6 @@ export function execHostFile(
   return running;
 }
 
-/** Native options reach Node unchanged; Effect's process adapter drops windowsHide. */
 export function runHostChild(
   command: string,
   args: readonly string[],

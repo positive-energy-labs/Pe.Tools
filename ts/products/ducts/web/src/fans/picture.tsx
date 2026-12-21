@@ -1,9 +1,3 @@
-/**
- * The /fans picture slot's overlay (ADR 0035 rule 2): what the closed marks cannot express of the
- * open fans' walk, handed to the kernel's picture pane as parts. The walk's drawing is the duct
- * sheet's own (`ducts/sheet/picture.tsx`); this file only adapts the route's props to it. It
- * mounts no picture: the kernel pane owns capture, pose, selection, marks and findings.
- */
 import { systemScope } from "@pe/ducts-domain/system-scope";
 import { espWord } from "@pe/host-contracts/agent/slots";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
@@ -35,11 +29,6 @@ export interface FanPictureProps {
 }
 
 const inWg = (value: number) => `${value.toFixed(2)} in-wg`;
-/**
- * What the picture must say about a fan's ESP: rated is what the unit states, required is the
- * engine's claim. They are separate facts and never stand in for one
- * another, so a required value that is not a complete claim is named as partial, with its reach.
- */
 export function espWarnings({ rated, required }: Immutable<FanEspValues>): string[] {
   if (required.kind !== "complete")
     return [
@@ -115,7 +104,6 @@ function FanWalk({
         fans={roster.filter((row) => picked === "all" || picked.includes(fanKey(row)))}
         blockers={state.blockers}
         systemFans={(system) => {
-          // A system's fans: the units on the runs that price it, or the roster's own word.
           const units = systemScope(snapshot, system).units;
           return roster.filter((row) => row.system === system || units.has(row.unitId)).map(fanKey);
         }}

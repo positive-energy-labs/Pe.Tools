@@ -1,8 +1,3 @@
-/**
- * J5 · Revisit a sync. Zero mocks: real `pe.db` (desktop AuthorityDb), real CAS (desktop BlobStore),
- * real Space observation store and real host facts, over a spool folder written in the exact spelling
- * C# `SyncDigestStore` uses (stored serializer: camelCase, nulls omitted, defaults written).
- */
 import { documentKeySchema, type DocumentBasisRef } from "@pe/host-contracts/agent";
 import {
   AuthorityDb,
@@ -73,7 +68,6 @@ test("syncs spooled while the host was down import at boot, once, and the spool 
   const report = await lifetime(root, importSyncSpool(spoolRoot));
   expect([...report.imported].sort()).toEqual([a, b].sort());
   expect(readdirSync(spoolRoot)).toEqual([]);
-  // Second boot, second scan: nothing to import, still one row and one fact per sync.
   const again = await lifetime(root, importSyncSpool(spoolRoot));
   expect(again.imported).toEqual([]);
   const rows = await lifetime(root, listSyncOccurrences(local1));
@@ -106,10 +100,8 @@ test("a crash between the blob put and the commit, or after the commit, imports 
       }),
     ),
   ).rejects.toThrow("host killed");
-  // Nothing committed, nothing deleted: the spool still holds the sync.
   expect(await lifetime(root, listSyncOccurrences(local1))).toEqual([]);
   expect(readdirSync(spoolRoot).length).toBe(3);
-  // Next boot commits, then dies before deleting the spool: the files are delivered a second time.
   await expect(
     lifetime(
       root,
@@ -134,7 +126,6 @@ test("a crash between the blob put and the commit, or after the commit, imports 
 
 test("a capture that lands hours after its sync, while its writer still runs, imports as captured and leaves nothing behind", async () => {
   const { root, spoolRoot } = fresh();
-  // A dense model on a slow disk: the occurrence is hours old and its capture has not landed yet.
   const slow = spool(spoolRoot, {
     at: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
     after: basis(4),
@@ -143,7 +134,6 @@ test("a capture that lands hours after its sync, while its writer still runs, im
   const first = await lifetime(root, importSyncSpool(spoolRoot));
   expect([first.imported, first.waiting]).toEqual([[], [slow]]);
   expect(await lifetime(root, listSyncOccurrences(local1))).toEqual([]);
-  // The writer finishes: digest bytes, then the capture outcome.
   landCapture(spoolRoot, slow, digestOf([wall(0)], 7));
   const second = await lifetime(root, importSyncSpool(spoolRoot));
   expect(second.imported).toEqual([slow]);
@@ -160,7 +150,6 @@ test("capture files left behind by a committed sync are removed, never imported 
   const digest = digestOf([wall(0)], 7);
   const id = spool(spoolRoot, { at: "2026-12-16T10:00:00.000Z", after: basis(4), digest });
   await lifetime(root, importSyncSpool(spoolRoot));
-  // A host killed between deleting the occurrence and its capture files leaves these behind.
   landCapture(spoolRoot, id, digest);
   await lifetime(root, importSyncSpool(spoolRoot));
   expect(readdirSync(spoolRoot)).toEqual([]);
@@ -181,7 +170,6 @@ test("identical content after an undo is two occurrences with one ContentId; the
     after: basis(6),
     digest: digestOf([wall(3, "33333333-3333-3333-3333-333333333333"), duct], 8),
   });
-  // The other local synchronizes after an undo: same inventory, different document, different bytes.
   const undone = spool(spoolRoot, {
     at: "2026-12-16T10:20:00.000Z",
     after: basis(9, local2),
@@ -209,13 +197,11 @@ test("two locals of one central compare; another model's sync of the same elemen
   const { root, spoolRoot } = fresh();
   const at = "2026-12-16T10:00:00.000Z";
   const first = spool(spoolRoot, { at, after: basis(4), digest: digestOf([wall(0)], 7) });
-  // Local 2 of local 1's central: its own key, the central's Source.
   const sibling = spool(spoolRoot, {
     at,
     after: { ...basis(5, local2), source: local1 },
     digest: { ...digestOf([wall(0), duct], 8, local2), source: local1 },
   });
-  // Another model: its own Source, the very same element IDs.
   const other = documentKeySchema.parse("doc:unrelated");
   const unrelated = spool(spoolRoot, {
     at,
@@ -249,7 +235,6 @@ test("mixed scopes refuse; a missing blob is a dated gap; a capture whose writer
     after: basis(5),
     digest: digestOf([wall(0)], 8, local1, "all-elements"),
   });
-  // Revit wrote the occurrence and died before the digest; the next Revit settled it as failed.
   const crashed = spool(spoolRoot, {
     at: "2026-12-16T09:00:00.000Z",
     after: basis(3),
@@ -271,7 +256,6 @@ test("mixed scopes refuse; a missing blob is a dated gap; a capture whose writer
   await expect(lifetime(root, compareSyncOccurrences(physical, diagnostic))).rejects.toMatchObject({
     problem: "sync.mixed-scope",
   });
-  // Evicting the retained byte (an operator wiping the CAS) leaves a dated gap, never another snapshot.
   const evicted = rows.find((r) => r.id === physical)!;
   rmSync(createCasStore(root).pathOf(evicted.capture.blob!.sha256));
   const gap = await lifetime(root, compareSyncOccurrences(physical, diagnostic));
@@ -414,9 +398,7 @@ test("the Timeline shows each sync and joins Space only at the exact After basis
     Effect.gen(function* () {
       yield* importSyncSpool(spoolRoot);
       const store = yield* SpaceObservations;
-      // Exactly the middle sync's After basis, taken an hour later.
       const exact = yield* store.publish(spaceCapture(basis(6), "2026-12-16T11:02:00.000Z"));
-      // A different revision of the same opening, one second from the middle sync: must not join.
       yield* store.publish(spaceCapture(basis(5), "2026-12-16T10:02:01.000Z"));
       const syncs = yield* timelineSyncs([local1]);
       return {
@@ -427,7 +409,6 @@ test("the Timeline shows each sync and joins Space only at the exact After basis
     }),
   );
   const rows = timeline.view.events.filter((e) => e.kind === "document-sync");
-  // The sync whose writer died before its capture is its own row, named as a gap with its missing interval.
   expect(rows.map((e) => e.source.id)).toEqual([ids[0], ids[1], ids[2], failed]);
   expect(rows.map((e) => e.label)).toEqual([
     "Sync succeeded · first retained capture · by kait",
@@ -441,7 +422,6 @@ test("the Timeline shows each sync and joins Space only at the exact After basis
   expect(middle.target.observations).toEqual([timeline.exact]);
   expect(rows[0]!.target).toMatchObject({ observations: [] });
   expect(rows[2]!.target).toMatchObject({ observations: [] });
-  // `space.query` replays at this sync by its exact After basis (Wave 3 selector), the same lookup.
   expect(middle.target.after).toEqual(basis(6));
   rmSync(root, { recursive: true, force: true });
 });
@@ -511,7 +491,6 @@ test("host cache eviction, reclaim and a wiped cache.db never touch a retained s
             const bytes = Option.getOrThrow(
               yield* (yield* BlobStore).get(row!.capture.blob!.sha256 as Sha256),
             );
-            // The same SHA-256 lands in the disposable pool, then is evicted, scoped out and reclaimed.
             const cache = yield* HeavyReadCache;
             const key = cacheKey(HEAVY_READ_KINDS.spaceScene, local1, "same-bytes");
             yield* cache.put(key, bytesCacheCodec, bytes);

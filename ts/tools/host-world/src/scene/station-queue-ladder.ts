@@ -84,7 +84,6 @@ export function createQueueLadderStation(
     };
   }
 
-  // The left bench follows the item domain. The core and reset ladder share its plinth.
   box([25, 0.3, depth + 0.8], [0, -0.15, 0], "slab");
   box([11.1, 0.28, depth], [-6.25, 0.14, 0], "slabAlt");
   box([4.6, 0.28, 7.6], [1.8, 0.14, 0], "slabAlt");

@@ -1,18 +1,15 @@
-/** Full-resolution silhouettes, half-resolution blur. Alpha-over tints light and dark themes;
- * only the glow pass sees GLOW_LAYER, and the renderer skips it when there are no sources. */
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { BLACK } from "@pe/web-kernel/scene/grounds";
 
 export const GLOW_LAYER = 1;
-/** Model geometry seeds the masks' depth without painting their colour. */
 export const OCCLUDER_LAYER = 4;
 
-const vertexShader = /* glsl */ `
+const vertexShader = `
 varying vec2 vUv;
 void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
-const blurShader = /* glsl */ `
+const blurShader = `
 uniform sampler2D map;
 uniform vec2 step;
 varying vec2 vUv;
@@ -23,7 +20,7 @@ void main() {
   gl_FragColor = sum;
 }`;
 
-const compositeShader = /* glsl */ `
+const compositeShader = `
 uniform sampler2D map;
 uniform sampler2D mask;
 uniform float strength;
@@ -56,7 +53,6 @@ export function createGlow(renderer: THREE.WebGLRenderer) {
   });
   const quad = new FullScreenQuad(blur);
   const clear = new THREE.Color();
-  /** Blur step scale; the steps are 1, 2.5 and 5 px at 1. */
   let spread = 1;
 
   const pass = (
@@ -76,7 +72,6 @@ export function createGlow(renderer: THREE.WebGLRenderer) {
   };
 
   return {
-    /** `LOOK.glow`: halo gain and blur spread. */
     setLook(look: { strength: number; spread: number }) {
       composite.uniforms.strength!.value = look.strength;
       spread = look.spread;
@@ -89,7 +84,6 @@ export function createGlow(renderer: THREE.WebGLRenderer) {
       for (const t of [a, b])
         t.setSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
     },
-    /** `seed` draws the occluders' depth (no colour) into the bound target: one shared rule. */
     render(scene: THREE.Scene, camera: THREE.Camera, seed: () => void) {
       renderer.getClearColor(clear);
       const alpha = renderer.getClearAlpha();

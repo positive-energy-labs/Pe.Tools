@@ -1,8 +1,4 @@
 import { scheduleReadingSchema, type ScheduleReading } from "./reads/schedule-data.ts";
-/**
- * Typed heavy-read cache facades over `@pe/host-core`'s `HeavyReadCache` (ADR 0072, P-025).
- * Replaces legacy `CacheReadings` for Loaded Families, Parameter Links, and Schedules.
- */
 import {
   canonicalRouteInput,
   familiesObservationSchema,
@@ -63,7 +59,6 @@ export interface FamiliesHeavyStore {
   ) => Promise<FamilyCapture>;
 }
 
-/** Loaded Families & Parameter Links heavy-read store backed 100% by `HeavyReadCache`. */
 export function makeFamiliesHeavyStore(
   cache: HeavyReadCache["Service"],
   now: () => string = () => new Date().toISOString(),
@@ -214,7 +209,6 @@ export interface ScheduleHeavyStore {
   readonly scheduleHistory: (workspaceId: string) => Promise<ScheduleHistoryRow[]>;
 }
 
-/** Schedules heavy-read store backed 100% by `HeavyReadCache` (`HEAVY_READ_KINDS.schedule`). */
 export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): ScheduleHeavyStore {
   const schedule = async (id: string): Promise<ScheduleReading> => {
     scheduleReadingSchema.shape.id.parse(id);

@@ -4,12 +4,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>
-///     Place nested family instances on a host plane (or `line:&lt;Name&gt;.end`, position only), lock the
-///     instance's named reference planes to host planes (`GetReferenceByName` + `NewAlignment`, the puck
-///     method) and associate instance parameters to host parameters. The nested family must already be loaded
-///     by name (VERDICTS-R1 §5); otherwise the entry is refused.
-/// </summary>
 public sealed class PlaceNested((string Slug, FamilyModelNested Spec)[] nested, FamilyModel model) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => $"Place {nested.Length} nested instances: {string.Join(", ", nested.Select(n => n.Slug))}";
 
@@ -35,9 +29,7 @@ public sealed class PlaceNested((string Slug, FamilyModelNested Spec)[] nested, 
             var line = FamilyRefs.FindRefLine(doc, lineName) ?? throw new InvalidOperationException($"Reference line '{lineName}' is not in this family.");
             var curve = (Line)line.GeometryCurve;
             var point = spec.Host.EndsWith(".end", StringComparison.Ordinal) ? curve.GetEndPoint(1) : curve.GetEndPoint(0);
-            // ponytail: position only, hosted on the line's sketch plane, so the instance follows the line's end point but
-            // not its angle. The end work plane IS reachable (FamilyRefs.LineEnd, which connectors use since 2026-11-23);
-            // hosting nested instances on it is the upgrade, and it changes what capture must read back.
+            // TODO: 2026-12-21 When nested instances must follow line rotation, host on the end work plane and capture that host. Today only position follows.
             instance = doc.Document.FamilyCreate.NewFamilyInstance(point, symbol, line.SketchPlane.GetPlane().Normal, line, StructuralType.NonStructural);
         } else {
             var (hostReference, plane) = FamilyRefs.Resolve(doc, spec.Host);

@@ -45,8 +45,6 @@ const esp = {
 } as const;
 const drop = { ...esp, metadata: { source: z.string().optional() } };
 const fanCells = {
-  // A pick among fan scopes: the browser lists the scopes its read offers, and every side
-  // (Host, Pea, Browser) projects the same enum domain.
   writeIntent: cell(
     {
       kind: "enum",
@@ -105,11 +103,9 @@ export const fanCalcSchema = z.object({
 });
 export const fansReadArgs = z.strictObject({
   target: documentKeySchema,
-  /** Fan ports as SubjectRef `UniqueId:<unit>#port:<n>` codes, decoded at this door. */
   fan: z.union([z.literal("all"), z.array(subjectRefCodeSchema)]),
   calcPath: z.string().default(""),
 });
-/** Explicit detail selections build one worksheet per port. */
 export const FAN_DETAIL_LIMIT = 8;
 export const fanDetailLimitMessage = `Open up to ${FAN_DETAIL_LIMIT} fan ports at a time from the roster.`;
 export const fansReadRequest = statelessReadRequest.extend({ args: fansReadArgs });
@@ -123,11 +119,9 @@ export const fansCalcData = fanCalcSchema.extend({
     firm: detail[4].shape.firm.nullable(),
   }),
   design: fansDesignSchema,
-  /** Each owner's `Settings/<owner>.json` in every home tier, as the host read it: a `setting` cell's tiers (ADR 0037 rule 8). */
   settings: z.record(z.string(), settingTiersSchema),
   fans: ductsRosterResponseSchema,
   ductSystemsWork: ductsDocumentSchema,
-  /** The /ducts Work revision this read priced with: the Fans sheet's read-only line to the design it depends on. */
   ductSystemsRevision: z.number().int().nonnegative(),
   fansWork: z.lazy((): FansWorkSchema => product.work.schema),
   calcSnapshot: z.union([
@@ -147,7 +141,6 @@ export const fansCalcData = fanCalcSchema.extend({
       ),
     z.object({ kind: z.literal("absent") }),
   ]),
-  /** Host-computed 7-axis sheet cells (Seam 4). */
   cells: z.array(stateCellSchema).default([]),
 });
 export const fansReadResponse = statelessReadResponse(fansCalcData);
@@ -185,7 +178,6 @@ export const fanRoster = contract("fans.roster", {
   data: ductsRosterResponseSchema,
   uses: rosterReads,
 });
-/** Pure fan pricing over the caller's acquired network; the system projection never imports its engine. */
 export const networkCalcs = contract("fans.network-calcs", {
   input: z.object({
     snapshot: nativeResponseSchema("ducts.snapshot.walk"),
@@ -287,7 +279,6 @@ export const product = declare({
   guide: peaGuide,
   preflights: [admissionPreflight((): FansWorkSchema => product.work.schema)],
 });
-/** The cells a /fans apply lands, from the declared `writes`; every list of written cells derives from this one. */
 export const fanWriteSegments = Object.values(writes).flat();
 export type FanWriteCell = (typeof fanWriteSegments)[number];
 
@@ -298,7 +289,6 @@ function subjectCells(cells: typeof fanCells): SubjectCell[];
 function subjectCells(cells: Readonly<Record<string, Cell>>) {
   return Object.keys(cells).filter((name) => cells[name]?.per === "subject");
 }
-/** The per-element cells, from the declaration: what pricing reads as staged Fans Work. */
 export const fanSubjectCells = subjectCells(fanCells);
 type EditableValue<D extends Domain> = D extends {
   kind: "object";

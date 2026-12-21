@@ -28,7 +28,6 @@ public static partial class SceneProjector {
         return corners;
     }
 
-    /// <summary>Single-linkage grouping over focus elements' grown boxes; members outside the largest group are detached.</summary>
     public static IReadOnlyList<long> FindDetached(IReadOnlyList<(long Id, Aabb Box)> members, double reachFt) {
         if (members.Count <= 1) return [];
         var root = Enumerable.Range(0, members.Count).ToArray();
@@ -40,8 +39,6 @@ public static partial class SceneProjector {
         return Enumerable.Range(0, members.Count).Where(i => Find(i) != main).Select(i => members[i].Id).Distinct().ToList();
     }
 
-    /// <summary>Single triangle proximity, clip, budget, and stream-write pass shared by <c>Scene.Write</c>,
-    /// <see cref="Project" />, and <see cref="CountSurvivingTriangles{T}" />.</summary>
     internal static (int Count, Aabb Bounds, bool Cropped, bool BudgetHit) EmitRow<T>(
         PrimRow row, IReadOnlyList<T> triangles, int offset, int length,
         Aabb? crop, Bvh<Triangle3>? proximity, SceneFocusIndex focusIndex, SceneFocusIndex runIndex,
@@ -96,11 +93,6 @@ public static partial class SceneProjector {
         return count;
     }
 
-    /// <summary>
-    ///     Evaluates solid-containment per vertex-connected body rather than across a whole compound element's
-    ///     union box, so a remote disjoint body never inherits containment from a near enclosing body (or from
-    ///     the empty gap between two remote bodies) while a single enclosing solid still survives past padding.
-    /// </summary>
     internal static bool[]? ContainingBodyMask<T>(
         PrimRow row,
         IReadOnlyList<T> triangles,

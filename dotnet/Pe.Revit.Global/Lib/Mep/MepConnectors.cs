@@ -27,12 +27,6 @@ internal static class MepConnectors {
             .OrderBy(other => other.Owner.Id.Value())
             .ThenBy(other => other.Id);
 
-    /// <summary>
-    ///     Single native peer classifier for element build, `from` walk, and `systems` growth.
-    ///     Distinguishes positively vacant (`IsConnected == false`), walkable element peers,
-    ///     unresolved connections (`IsConnected == true` with no surviving End/Curve peer),
-    ///     and excluded peers (End/Curve peer outside the walkable categories).
-    /// </summary>
     internal static PeerClassification Classify(
         Connector connector,
         Domain domain,

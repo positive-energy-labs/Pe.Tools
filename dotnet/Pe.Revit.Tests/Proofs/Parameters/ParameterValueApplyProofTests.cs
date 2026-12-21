@@ -5,15 +5,6 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Proofs for revit.apply.parameter-values (ParameterValueApplier): the project-document
-///     mutation core. A wet run redeems the evidence a dry run read (stale or missing evidence
-///     refuses, names are dry-run only, identical aliases write once, differing ones refuse).
-///     Pins the behaviors the op contract promises: batch instance + type writes (type writes fan
-///     out through the shared symbol element), dryRun parses everything but writes nothing,
-///     read-only rejection is per-edit (IsReadOnly only — never UserModifiable), and Double
-///     parameters accept unit display strings like 2' 6".
-/// </summary>
 [TestFixture]
 public sealed class ParameterValueApplyProofTests {
     private const string FamilyName = "_PE_DA_ApplyMechEquip";
@@ -36,8 +27,6 @@ public sealed class ParameterValueApplyProofTests {
             (projectDocument, fixture) => {
                 var data = ApplyReviewed(projectDocument,
                     new ParameterValueEdit(fixture.InstanceIds[0], MarkParameterId, Value: "PE-EDITED"),
-                    // Type parameter write goes through the SYMBOL element id — the binding-handle
-                    // fan-out semantics: one write changes every instance of the type.
                     new ParameterValueEdit(fixture.SymbolId, TypeCommentsParameterId, Value: "TC-EDITED"));
 
                 Assert.Multiple(() => {
@@ -49,12 +38,10 @@ public sealed class ParameterValueApplyProofTests {
                     Assert.That(ReadInstanceMark(projectDocument, fixture.InstanceIds[0]), Is.EqualTo("PE-EDITED"));
                     Assert.That(ReadInstanceMark(projectDocument, fixture.InstanceIds[1]), Is.EqualTo(MarkB));
 
-                    // The write landed on the shared type element itself.
                     var symbol = projectDocument.GetElement(fixture.SymbolId.ToElementId());
                     Assert.That(symbol.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!.AsString(),
                         Is.EqualTo("TC-EDITED"));
 
-                    // And fans out: every instance's type now renders the new comment.
                     foreach (var instanceId in fixture.InstanceIds) {
                         var instance = (FamilyInstance)projectDocument.GetElement(instanceId.ToElementId());
                         Assert.That(instance.Symbol.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!.AsString(),
@@ -91,14 +78,12 @@ public sealed class ParameterValueApplyProofTests {
                         Assert.That(result.ParsedRaw, Is.Not.Null,
                             $"dry-run result {result.Index} must report what would be written");
                     }
-                    // The dry run is the evidence read: Current is the target exactly as the writer will compare it.
                     var instance = projectDocument.GetElement(fixture.InstanceIds[0].ToElementId());
                     Assert.That(data.Results[0].Current, Is.EqualTo(ParameterTargets.Read(instance,
                         instance.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!)));
                     Assert.That(data.Results[0].Current!.RawValue, Is.EqualTo(MarkA));
                     Assert.That(data.Results[1].Current!.ElementId, Is.EqualTo(fixture.SymbolId));
 
-                    // No transaction was opened and nothing changed.
                     Assert.That(ReadInstanceMark(projectDocument, fixture.InstanceIds[0]), Is.EqualTo(MarkA));
                     var symbol = projectDocument.GetElement(fixture.SymbolId.ToElementId());
                     Assert.That(symbol.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!.AsString(),
@@ -116,8 +101,6 @@ public sealed class ParameterValueApplyProofTests {
             nameof(this.ReadOnly_parameter_is_rejected_per_edit_while_the_valid_edit_still_applies),
             (projectDocument, fixture) => {
                 var instance = projectDocument.GetElement(fixture.InstanceIds[0].ToElementId());
-                // Discover a genuinely read-only parameter on the instance rather than trusting a
-                // specific built-in to report IsReadOnly across Revit versions.
                 var readOnlyParameter = instance.Parameters
                     .Cast<Parameter>()
                     .FirstOrDefault(parameter => parameter.IsReadOnly);
@@ -153,7 +136,6 @@ public sealed class ParameterValueApplyProofTests {
                     $"Fixture precondition: instance family parameter '{LengthParameterName}' must exist.");
                 Assert.That(lengthParameter!.StorageType, Is.EqualTo(StorageType.Double));
 
-                // Address the edit by the positive parameter id, like a binding handle would.
                 var data = ApplyReviewed(projectDocument,
                     new ParameterValueEdit(fixture.InstanceIds[0], lengthParameter.Id.Value(), Value: "2' 6\""));
 
@@ -181,10 +163,7 @@ public sealed class ParameterValueApplyProofTests {
             (projectDocument, fixture) => {
                 var lengthParameter = projectDocument.GetElement(fixture.InstanceIds[0].ToElementId())
                     .LookupParameter(LengthParameterName)!;
-                // Expected values come from the same API the applier must use — correctness by
-                // construction, no hand-written conversion constants.
                 var expectedFeet = UnitUtils.ConvertToInternalUnits(30, UnitTypeId.Inches);
-                // Resolve a symbol label ("in-ish") from the API so the proof survives label churn.
                 var inchSymbol = ParameterUnitResolver.GetValidSymbols(UnitTypeId.Inches)
                     .Select(ParameterUnitResolver.GetSymbolLabel)
                     .FirstOrDefault(label => !string.IsNullOrWhiteSpace(label));
@@ -202,7 +181,6 @@ public sealed class ParameterValueApplyProofTests {
                 Assert.Multiple(() => {
                     Assert.That(data.Results.Where(result => !result.Ok), Is.Empty,
                         string.Join("; ", data.Results.Where(result => !result.Ok).Select(result => result.Error)));
-                    // Member-name spelling and symbol spelling land the IDENTICAL internal value.
                     foreach (var instanceId in fixture.InstanceIds) {
                         var reread = projectDocument.GetElement(instanceId.ToElementId())
                             .LookupParameter(LengthParameterName)!.AsDouble();
@@ -223,9 +201,6 @@ public sealed class ParameterValueApplyProofTests {
                 var lengthParameterId = projectDocument.GetElement(fixture.InstanceIds[0].ToElementId())
                     .LookupParameter(LengthParameterName)!.Id.Value();
 
-                // One call each: three differing edits to one parameter in one call are an alias conflict.
-                // The landmine this feature exists to close: "1500" meant as CFM must never
-                // silently write 1500 internal units.
                 var bare = ApplyReviewed(projectDocument,
                     new ParameterValueEdit(fixture.InstanceIds[0], lengthParameterId, Value: "2.5"));
                 var both = ApplyReviewed(projectDocument, new ParameterValueEdit(fixture.InstanceIds[0], lengthParameterId,
@@ -256,7 +231,6 @@ public sealed class ParameterValueApplyProofTests {
                 var lengthParameterId = projectDocument.GetElement(fixture.InstanceIds[0].ToElementId())
                     .LookupParameter(LengthParameterName)!.Id.Value();
 
-                // Separate calls: differing values for one parameter in one call are an alias conflict, dry or wet.
                 var wrongUnit = ParameterValueApplier.Apply(projectDocument, new ParameterValueApplyRequest(
                     [new ParameterValueEdit(fixture.InstanceIds[0], lengthParameterId, Value: "1500", Unit: "CFM")],
                     DryRun: true));
@@ -265,13 +239,10 @@ public sealed class ParameterValueApplyProofTests {
                     DryRun: true));
 
                 Assert.Multiple(() => {
-                    // Wrong-spec unit fails per-edit and teaches the valid vocabulary.
                     Assert.That(wrongUnit.Results[0].Ok, Is.False);
                     Assert.That(wrongUnit.Results[0].Error, Does.Contain("not valid"));
                     Assert.That(wrongUnit.Results[0].Error, Does.Contain("Feet").IgnoreCase);
 
-                    // The round-trip echo: internal value re-formatted with document units, so the
-                    // caller can assert intent before a wet run.
                     Assert.That(data.Results[0].Ok, Is.True, data.Results[0].Error);
                     var expectedDisplay = UnitFormatUtils.Format(
                         projectDocument.GetUnits(),
@@ -280,7 +251,6 @@ public sealed class ParameterValueApplyProofTests {
                         forEditing: false);
                     Assert.That(data.Results[0].ParsedDisplay, Is.EqualTo(expectedDisplay));
 
-                    // dryRun still wrote nothing.
                     Assert.That(projectDocument.GetElement(fixture.InstanceIds[0].ToElementId())
                         .LookupParameter(LengthParameterName)!.AsDouble(), Is.EqualTo(0));
                 });
@@ -297,7 +267,6 @@ public sealed class ParameterValueApplyProofTests {
             (projectDocument, fixture) => {
                 var edit = new ParameterValueEdit(fixture.InstanceIds[0], MarkParameterId, Value: "PE-LATE");
                 var read = ParameterValueApplier.Apply(projectDocument, new ParameterValueApplyRequest([edit], DryRun: true));
-                // Someone else changes the Mark after the review read it.
                 using (var transaction = new Transaction(projectDocument, "Concurrent edit")) {
                     _ = transaction.Start();
                     projectDocument.GetElement(fixture.InstanceIds[0].ToElementId())
@@ -374,9 +343,6 @@ public sealed class ParameterValueApplyProofTests {
             });
     }
 
-    // A wet run redeems the evidence a dry run read: each edit carries its Current as Expected.
-    // F-J3-5b: a Yes/No parameter reads through the one Yes/No reader (YesNoValue): true/yes/1 and false/no/0 in any case; any other
-    // integer is not a Yes/No value and refuses, naming the parameter and the value.
     [Test]
     public void YesNo_parameter_accepts_true_and_refuses_other_integers(UIApplication uiApplication) {
         RunWithPlacedInstances(

@@ -7,9 +7,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 const tsRoot = resolve(import.meta.dirname, "../../..");
 
-// ADR 0029 rule 2: one fixture per way around `pe/effect-edge`, each of which must be flagged, and
-// the legal markings, which must not be. Runs the real oxlint over real files with the real rule.
-// oxlint is vite-plus's dependency, so it resolves from there, wherever the install keeps it.
 const oxlint = createRequire(createRequire(import.meta.url).resolve("vite-plus/package.json"))
   .resolve("oxlint/package.json")
   .replace(/package\.json$/, "bin/oxlint");
@@ -89,7 +86,6 @@ beforeAll(() => {
     writeFileSync(join(dir, "f", `${name}.ts`), source);
   for (const [name, source] of Object.entries(allowed))
     writeFileSync(join(dir, "f", `${name}.ts`), source);
-  // `edge-in-its-file` is the one fixture the process-main edge is legal in.
   writeFileSync(
     join(dir, "config.json"),
     JSON.stringify({
@@ -110,7 +106,7 @@ beforeAll(() => {
       },
     );
   } catch (error) {
-    out = (error as { stdout: string }).stdout; // exit 1 when diagnostics exist
+    out = (error as { stdout: string }).stdout;
   }
   if (!out.startsWith("{")) throw new Error(out);
   byFile = new Map();

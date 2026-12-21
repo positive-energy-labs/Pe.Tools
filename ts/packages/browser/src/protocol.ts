@@ -101,7 +101,7 @@ export async function getTargets(endpoint: Endpoint): Promise<CdpTarget[]> {
 
 export async function getBrowserEndpoint(endpoint: Endpoint): Promise<string> {
   if (typeof endpoint === "string") {
-    origin(endpoint); // Validate even when no HTTP discovery is needed.
+    origin(endpoint);
     const url = new URL(endpoint);
     if (
       ["ws:", "wss:"].includes(url.protocol) &&
@@ -123,7 +123,6 @@ export async function getBrowserEndpoint(endpoint: Endpoint): Promise<string> {
         return url.href;
     } catch (error) {
       console.warn("ts/packages/browser/src/protocol.ts: fallback after failure", error);
-      /* The response, rather than the caller's endpoint, was malformed. */
     }
   }
   throw new BrowserError(
@@ -138,7 +137,6 @@ export async function getBrowserEndpoint(endpoint: Endpoint): Promise<string> {
 
 export interface ProtocolOptions {
   allowBundled?: boolean;
-  /** An already connected client for this endpoint. Discovery never opens another connection. */
   client?: Pick<CdpClient, "send">;
 }
 
@@ -150,8 +148,6 @@ export async function getProtocol(
   try {
     value = await discover(endpoint, "/json/protocol");
   } catch (error) {
-    // Chrome approval mode disables HTTP discovery, including /json/protocol.
-    // Bundled signatures are reference documentation, never live capability evidence.
     if (
       !options.allowBundled ||
       !(error instanceof BrowserError) ||
@@ -265,7 +261,6 @@ function provenanceHelp(protocol: Record<string, unknown>): string {
   return "Source: unspecified; compatibility: unknown";
 }
 
-/** Help always discloses its source. Reference metadata never gates raw CDP forwarding. */
 export function formatProtocolHelp(protocol: Record<string, unknown>, selector?: string): string {
   const provenance = provenanceHelp(protocol);
   const missing = () =>

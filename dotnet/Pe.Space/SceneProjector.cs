@@ -3,8 +3,6 @@ using System.Text;
 
 namespace Pe.Space;
 
-/// <summary>Result of projecting a <see cref="SpaceObservationSnapshot" /> into a PSC1 scene.
-/// <see cref="FocusOutcomes" /> are stamped strictly AFTER clipping and budgeting.</summary>
 public sealed record SceneProjectionResult(
     SceneMetadata Metadata,
     IReadOnlyList<CoverageGap> Omissions,
@@ -13,12 +11,6 @@ public sealed record SceneProjectionResult(
     string? LimitReason
 );
 
-/// <summary>
-///     The single portable PSC1 scene projector. Consumes proven <see cref="Coverage" /> from
-///     <see cref="SpaceCoverage.Cover" />, emits clipped/budgeted geometry, records post-emission
-///     <see cref="FocusOutcome" /> per requested focus subject, and constructs <see cref="SceneCompleteness" />
-///     ONLY in its final step, from <c>(Coverage, FocusOutcome[])</c> after clipping and budgeting.
-/// </summary>
 public static partial class SceneProjector {
     public const string Format = "space-scene-v6";
 
@@ -51,7 +43,6 @@ public static partial class SceneProjector {
         var effectivePadding = overview ? requestedPadding : Math.Max(5.0, requestedPadding);
         var contextMode = request.ContextRepresentation;
 
-        // Build rigid source frames and element lookup maps once.
         var basis = snapshot.Basis;
         var hostPlacement = new Placement(basis.HostDocumentKey, null);
         var obsByPlacement = basis.Sources.ToDictionary(s => s.Placement);
@@ -87,8 +78,6 @@ public static partial class SceneProjector {
 
         var omissions = new List<CoverageGap>();
         var omissionAt = new Dictionary<(Placement Placement, string? Subject, CoverageReason Reason), int>();
-        // One gap per key. Two producers naming one key describe the same missing things, so the larger count stands: a
-        // disclosed placement-wide deferral (count 1) never hides the capture's counted gap for it.
         void AddOmission(Placement p, string? subject, CoverageReason reason, int count = 1, Aabb? box = null) {
             if (count < 1) return;
             if (!omissionAt.TryGetValue((p, subject, reason), out var at)) {
@@ -128,7 +117,6 @@ public static partial class SceneProjector {
         static Handle HandleFor(PlacedSourceSnapshot src, PrimRow row) =>
             SpatialEvidenceRules.BuildHandle(src.DocumentKey ?? "", src.Placement, src.LinkInstanceId, row);
 
-        // 1. Collect focus candidates (outcomes are NOT stamped until after clipping and budgeting!).
         foreach (var focusSub in dedupFocus) {
             cancellation.ThrowIfCancellationRequested();
             var fKey = (focusSub.Placement, focusSub.SubjectUniqueId);
@@ -216,7 +204,6 @@ public static partial class SceneProjector {
                 : "No visible mesh was produced at Medium or Fine detail.";
         }
 
-        // 2. Compute crop, detached focus members, focus bounds index, and exact proximity BVH.
         Aabb? crop = request.Bounds;
         var reachCorners = new List<Vec3[]>();
         if (contextMode != SceneContextRepresentation.None) {
@@ -248,7 +235,6 @@ public static partial class SceneProjector {
             ? Bvh<Triangle3>.Build(focusMeshes.SelectMany(m => m.Tris).ToArray())
             : null;
 
-        // 3. Emit elements + packed float32 vertices, updating post-emission focus trackers.
         var elements = new List<SceneElement>();
         var triangles = 0;
         var writtenBounds = Aabb.Empty;
@@ -259,8 +245,6 @@ public static partial class SceneProjector {
         var extractedElements = 0;
         var extractedTriangles = 0;
         var acquisitions = new List<Acquisition>();
-        // A capture's deferred context elements are one counted gap per placement, not rows: each is a deferred candidate,
-        // known before drawing, so a later output budget never hides that the capture itself stopped (the host continues it).
         var placementDeferred = contextMode == SceneContextRepresentation.None ? 0
             : snapshot.Coverage.Where(g => g is { Reason: CoverageReason.Deferred, SubjectUniqueId: null }).Sum(g => g.Count);
         if (placementDeferred > 0) (deferred, limit) = (placementDeferred, "acquisition-budget");
@@ -275,7 +259,6 @@ public static partial class SceneProjector {
                 Math.Max(0, request.MaxTriangles - triangles), writer, cancellation.ThrowIfCancellationRequested);
             if (budgetHit) {
                 if (isFocus) throw new ArgumentException("Selected mesh exceeds maxTriangles; narrow focus or raise the budget.");
-                // Proposed geometry is what an alternative's picture is about: draw it whole or refuse by edit id.
                 if (el.Proposal is { } proposal) throw new ProposalBudgetException([proposal]);
                 omitted++;
                 limit ??= "output-budget";
@@ -323,12 +306,10 @@ public static partial class SceneProjector {
             writtenBounds = writtenBounds.Union(bounds);
         }
 
-        // Focus first: meshes, oriented boxes, then runs (deterministic order).
         foreach (var m in focusMeshes) EmitMesh(m.Source, m.Ref, m.Row, m.Tris, isFocus: true);
         foreach (var b in focusBoxes) EmitPrimitive(b.Source, b.Ref, b.Bounds, null, b.Box, isFocus: true);
         foreach (var r in focusRuns) EmitPrimitive(r.Source, r.Ref, r.Bounds, r.Run, null, isFocus: true);
 
-        // 4. Context elements.
         var broadCandidates = 0;
         if (contextMode != SceneContextRepresentation.None) {
             var candidates = new List<(PlacedSourceSnapshot Source, PlacedElementRef Ref, Aabb Bounds, PlacedGeometry? Placed)>();
@@ -385,7 +366,6 @@ public static partial class SceneProjector {
                 static _ => false,
                 static c => c.Source.SourceIndex,
                 static c => c.Ref.ElementId);
-            // Proposed geometry is what an alternative's picture is about: it draws before any observed context can spend the budget.
             candidates = candidates.Where(c => c.Ref.Proposal is not null).Concat(candidates.Where(c => c.Ref.Proposal is null)).ToList();
 
             for (var i = 0; i < candidates.Count; i++) {
@@ -439,11 +419,9 @@ public static partial class SceneProjector {
             }
         }
 
-        // 5. Stamp post-emission FocusOutcomes AFTER clipping and budgeting.
         var focusOutcomes = new List<FocusOutcome>(focusTrackers.Count + (request.UnresolvedElementIds?.Count ?? 0));
         foreach (var tracker in focusTrackers) {
             if (tracker.RemovedByProposal is { } removedBy) {
-                // Not an omission: the alternative has no such element, so nothing was left undrawn. The edit id is the disclosure.
                 var reason = $"Requested focus subject was removed by proposed edit '{removedBy}'.";
                 focusOutcomes.Add(new FocusOutcome(tracker.Subject, FocusOutcomeKind.RemovedByProposal, reason, removedBy));
                 unavailable.Add(new SceneUnavailableElement(tracker.ElementId, tracker.Subject.SubjectUniqueId, tracker.Category, reason));
@@ -482,7 +460,6 @@ public static partial class SceneProjector {
             throw new ArgumentException("No representation fits this scope and triangle budget.");
         }
 
-        // 6. Finalize SceneCompleteness ONLY from (Coverage, FocusOutcome[]) after clipping/budgeting.
         var resolvedReach = reachCorners.Count > 0
             ? (IReadOnlyList<IReadOnlyList<double>>)reachCorners.Select(poly => (IReadOnlyList<double>)poly.SelectMany(v => v.ToArray()).ToArray()).ToArray()
             : null;

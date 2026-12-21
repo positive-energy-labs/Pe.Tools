@@ -1,26 +1,3 @@
-/**
- * `compareDecisions` (MAP J10, ADR 0075): the one owner of Decision Compare, served to the web
- * Compare view and Pea alike by the host-local `decision.compare` operation. Each side is exactly one
- * J2 selection resolved here, through the stores that own it:
- *
- * - a History point: `DesignSelectionResolver.point` (refuses another document), its captured Work,
- *   the crossing pins it held (kept before its seal, over evidence it sealed), its own evidence;
- * - an alternative revision: `DesignSelectionResolver.proposals` (refuses another document), its
- *   verified Work documents (`DesignAlternatives.get`), the pins it keeps by content, its rehearsals
- *   (`RehearsalOutcomes.ofRevision`) and its base point's model state;
- * - live: the document's current Work through its owner rows, every pin of the document, and the
- *   captures of its model state now, resolved by the same owner as the live Space door and the
- *   History seal (`space/live-state.ts`): never an acquisition, never a session. No capture of that
- *   state is a gap, never an older one; with the model closed the side is its last capture, dated.
- *
- * A pin measured at another model state than its side's is shown with when it was measured, never
- * as that side's measurement.
- *
- * Nothing on one side is ever filled from another: an unreadable input is that side's gap. An optional
- * Space question is answered offline on each side through `querySpace`, the one Space dispatch.
- *
- * Portable: no Node module.
- */
 import {
   canonicalRouteInput,
   documentKeySchema,
@@ -66,7 +43,6 @@ type DecisionCompareRequest = OpRequestOf<"decision.compare">;
 type DecisionCompareResult = OpResponseOf<"decision.compare">;
 type CompareSide = DecisionCompareRequest["left"];
 type Wire = DecisionCompareResult["left"];
-/** One side as resolved here: the wire view, its Work keys and pins still typed for the diff. */
 type View = Omit<Wire, "pins" | "work"> & {
   readonly pins: ReadonlyArray<PinRead>;
   readonly work: ReadonlyArray<ReturnType<typeof work>>;
@@ -83,10 +59,6 @@ const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 const unavailable = () => refused("compare.unavailable", 503, "Compare storage could not be read");
 
-/**
- * What a sweep names as obstructions, nearest first: the element's `uniqueId`, or for proposed
- * geometry Pe.Space added (whose `uniqueId` is empty) the proposal edit's id.
- */
 export const obstructionIds = (obstructions: ReadonlyArray<unknown>): string[] =>
   obstructions.flatMap((o) => {
     const handle = valueAt(o, ["handle"]);
@@ -96,7 +68,6 @@ export const obstructionIds = (obstructions: ReadonlyArray<unknown>): string[] =
     return id ? [id] : [];
   });
 
-/** The crossing pins an alternative revision keeps by content, each verified; any other is a gap. */
 export const keptPins = Effect.fn("Compare.keptPins")(function* (
   evidence: AlternativeView["evidence"],
 ) {
@@ -115,7 +86,6 @@ export const keptPins = Effect.fn("Compare.keptPins")(function* (
   return { pins, gaps };
 });
 
-/** The schedule readings a revision keeps by content, each verified or named missing or corrupt. */
 const keptReadings = Effect.fn("Compare.keptReadings")(function* (
   evidence: AlternativeView["evidence"],
 ) {
@@ -129,10 +99,6 @@ const keptReadings = Effect.fn("Compare.keptReadings")(function* (
   return readings;
 });
 
-/**
- * One pin as a side holds it: its unreadable evidence, and when it was measured at another model
- * state than the side's own (`basisId`), a `model-state` gap saying when: never that side's measure.
- */
 const pinRead = Effect.fn("Compare.pinRead")(function* (pin: Pin, side: string | null) {
   const gaps: Array<Record<string, JsonValue>> = [...(yield* pinGaps(pin))];
   const observations = yield* SpaceObservations;
@@ -156,7 +122,6 @@ const pinRead = Effect.fn("Compare.pinRead")(function* (pin: Pin, side: string |
 });
 const current = (read: PinRead) => !read.gaps.some((g) => g.role === "model-state");
 
-/** One Work as the side holds it; `sha256` is the stored digest where the owner kept one. */
 const work = (
   key: WorkKey,
   revision: number | null,
@@ -178,7 +143,6 @@ const pointSide = Effect.fn("Compare.point")(function* (
   });
   const observations = yield* SpaceObservations;
   const pins: PinRead[] = [];
-  // Only pins committed before the seal (transaction order), over evidence the point also sealed.
   for (const pin of yield* listSpacePins(document, view.pinnedThrough)) {
     let sealed = true;
     for (const id of pin.selection.observationIds) {
@@ -223,9 +187,6 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
   const view = yield* (yield* DesignAlternatives).get(selection.alternativeId, selection.revision);
   const gaps: SideGap[] = view.gaps.map((g) => ({ subject: g.subject, reason: g.reason }));
   const alternative = { id: view.alternativeId, revision: view.revision };
-  // The revision's proposals are resolved once, by the side's question or else on their own: another
-  // document refuses before anything shows; unreadable proposals are this side's typed gap, beside
-  // its Work, pins and the other side.
   const unreadable = (e: Refused) =>
     Effect.sync(() => {
       gaps.push({ subject: "space-proposals", reason: e.message });
@@ -296,7 +257,6 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
   const side: Side = {
     selection,
     label: `Alternative ${view.name} r${view.revision}`,
-    // The side's Work and spatial answer are the proposals; Revit's rehearsal stands apart.
     origin: "proposed",
     rehearsalStanding: outcomes.standing?.state ?? null,
     document,
@@ -322,11 +282,6 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
   } satisfies View;
 });
 
-/**
- * The Live side: the document's model state now, as the roster attests it (`live-state.ts`), the
- * same owner as the live Space door and the History seal. Open with no capture of that state is a
- * gap naming the last capture there is. Closed, the side is its last capture, labelled by it.
- */
 const liveSide = Effect.fn("Compare.live")(function* (
   selection: Extract<CompareSide, { kind: "live" }>,
   document: DocumentKey,
@@ -405,7 +360,6 @@ const liveSide = Effect.fn("Compare.live")(function* (
   } satisfies View;
 });
 
-/** Leaf paths per Work, joined by Work address; each change carries both actual values. */
 const workChanges = (left: View["work"], right: View["work"]): WorkChange[] => {
   const addresses = [...new Set([...left, ...right].map((w) => workAddress(w.key)))].sort();
   return addresses.flatMap((address): WorkChange[] => {
@@ -446,11 +400,6 @@ const standing = (view: View): JsonValue => {
     ? { run: answering.run, state: answering.state, reason: answering.reason }
     : { run: null, state: "none", reason: null };
 };
-/**
- * Elapsed-time fields Pe.Space stamps on its answers (`ms`, `totalMs`, `replayMs`, a route's
- * `acquisitionMs`, `searchMs`, `verificationMs`, …): never a difference between two sides. Every
- * Space contract names a duration `ms` or `<phase>Ms`, so the class is matched, not a list.
- */
 const TIMING = /^(?:ms|.*Ms)$/;
 const withoutTiming = (value: unknown): JsonValue =>
   jsonValue.parse(
@@ -458,7 +407,6 @@ const withoutTiming = (value: unknown): JsonValue =>
       JSON.stringify(value ?? null, (key, v: unknown) => (TIMING.test(key) ? undefined : v)),
     ),
   );
-/** The substantive answer of any question kind: status, gap and the whole answer minus timings. */
 const spatial = (answer: View["spatialAnswer"]): JsonValue =>
   answer
     ? {
@@ -483,7 +431,6 @@ const change = (
 const measurementChanges = (left: View, right: View, question: Question | undefined) => {
   const out: MeasurementChange[] = [];
   const ids = [...new Set([...left.pins, ...right.pins].map((p) => p.pin.id))].sort();
-  // A pin measured at another model state is not that side's measurement: null there.
   const at = (view: View, id: string) => view.pins.find((p) => p.pin.id === id && current(p))?.pin;
   for (const id of ids)
     out.push(change("pin", id, measured(at(left, id)), measured(at(right, id))));
@@ -504,13 +451,11 @@ const measurementChanges = (left: View, right: View, question: Question | undefi
   return out;
 };
 
-/** Both sides, resolved independently by their owners, and their field-level differences. */
 export const compareDecisions = Effect.fn("Selection.compare")(function* (
   request: DecisionCompareRequest,
   scope: HostSessionScope = {},
 ) {
   const { question } = request;
-  // The row carries document keys as strings (the root contract cannot name the agent brand).
   const documentOf = (key: string) => {
     const parsed = documentKeySchema.safeParse(key);
     return parsed.success
@@ -518,7 +463,6 @@ export const compareDecisions = Effect.fn("Selection.compare")(function* (
       : Effect.fail(refused("compare.invalid", 400, `Not a document key: ${key}`));
   };
   const document = yield* documentOf(request.document);
-  // Both sides are of `document`: a live side naming another refuses before anything is read.
   for (const side of [request.left, request.right])
     if (side.kind === "live" && side.document !== undefined) {
       const live = yield* documentOf(side.document);

@@ -11,7 +11,6 @@ export class InvalidRead extends Schema.TaggedError<InvalidRead>()("InvalidReque
   ),
 }) {}
 
-/** Fields the HTTP adapter projects from failures raised by the individual doors. */
 export type DoorFailure = {
   readonly _tag: keyof typeof handlers;
   readonly message: string;
@@ -28,7 +27,6 @@ export const refusalHeaders = (code: string) => ({ [REFUSAL_HEADER]: code });
 
 type HttpRefusal = Pick<DoorFailure, "problem" | "message" | "status">;
 
-/** Each door has a published JSON envelope. Its refusal code and status always travel together. */
 export function refusalJson(
   door: "identity" | "permission" | "call" | "work",
   failure: HttpRefusal,
@@ -63,7 +61,6 @@ export const doorProblemJson = (failure: DoorFailure) =>
       evidence: failure.evidence,
       nativeOutcome: failure.nativeOutcome,
       ...(failure._tag === "Refused" ? { refusal: failure.refusal } : {}),
-      // A raced read's refusal carries its `{seq, deps}`, so the reader re-reads on their fact.
       ...("read" in failure && { read: failure.read }),
     },
     {
@@ -85,7 +82,6 @@ export const doorProblemJson = (failure: DoorFailure) =>
 const response = (failure: DoorFailure) =>
   Effect.succeed(HttpServerResponse.jsonUnsafe(...doorProblemJson(failure)));
 
-/** Only registered failure tags cross the HTTP problem boundary. */
 const handlers = {
   InvalidRequest: response,
   Refused: response,

@@ -15,11 +15,6 @@ import {
 } from "@pe/host-contracts/operation-types";
 export type HostCallOptions = HostSessionScope & { signal?: AbortSignal; baseURL?: string };
 
-/**
- * The typed client: POST { key, request } as JSON, keys constrained to the
- * checked-in typegen output + TS-only ops. Errors arrive as problem-JSON with
- * a real HTTP status.
- */
 export async function callHostRpc<K extends OpKey>(
   key: K,
   ...args: OpCallArgs<K, HostCallOptions>
@@ -27,14 +22,12 @@ export async function callHostRpc<K extends OpKey>(
   return callHostOp(key, ...args);
 }
 
-/** The same call for a key known only at run time (One Find's `runOp`); the caller types the result. */
 export async function callHostOp(key: string, request?: unknown, options?: HostCallOptions) {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (options?.session) headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(options.session);
   if (options?.bridgeSessionId) headers[HOST_RPC_BRIDGE_SESSION_HEADER] = options.bridgeSessionId;
   if (options?.documentKey)
     headers[HOST_RPC_DOCUMENT_KEY_HEADER] = encodeURIComponent(options.documentKey);
-  // queue-provenance §1: `web:<route>` — the current path is the route id at call time.
   headers[HOST_RPC_ORIGIN_HEADER] = `web:${browserAddress().pathname}`;
 
   const response = await createPeClient(options?.baseURL, hostFetch).response(

@@ -35,8 +35,6 @@ const assumedFanFlows = (
   rulings: Parameters<typeof rawAssumedFanFlows>[4],
 ) => rawAssumedFanFlows(toCapture(s), units, terminalCfm, terminalKey, rulings);
 
-// These three keep their casts: `withHealth` keys the recorded C# health by a hash of the exact
-// node and segment JSON, so the partial shapes are load-bearing until the fixture is re-recorded.
 const port = (
   index: number,
   point: number[],
@@ -177,7 +175,6 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
   expect(proposal.kind).toBe("tap");
   expect(proposal.to.connector).toBeNull();
   expect(proposal.gapIn).toBeCloseTo(8);
-  // The landing duct is this fan's own (unowned) network: a split, not a Q4 merge.
   expect(sheet.assumed.paths.some((p) => p.end.kind === "joins-other-fan")).toBe(false);
   expect(
     sheet.assumed.paths
@@ -185,7 +182,6 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
       .map((p) => p.end.elementId)
       .sort(),
   ).toEqual([300, 400]);
-  // Entered at the landing point (no connector): 5 ft each way at each terminal's 50 cfm.
   for (const id of ["2:>0", "2:>1"]) {
     expect(sheet.assumed.legs[id]).toMatchObject({ flowCfm: 50 });
     expect(sheet.assumed.legs[id]!.lossInWg).toBeCloseTo(
@@ -193,9 +189,6 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
       8,
     );
   }
-  // kaitpw 2026-10-29: the proposed tap is a fitting, never one combined drop on the source duct.
-  // With no tables loaded each branch path is not priced, and the blocker names its census row,
-  // which offers the takeoff rules. Nothing asks for an element/fitting combined drop.
   const all = [...sheet.blockers, ...sheet.assumed.blockers];
   expect(all.some((b) => b.kind === "unknown-drop")).toBe(false);
   const blocked = all.find((b) => b.fitting?.startsWith("proposed:"))!;
@@ -204,7 +197,6 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
   expect(row).toMatchObject({ family: "proposed tap", proposed: { kind: "tap", path: "branch" } });
   expect(row.candidates.map((c) => c.rule)).toContain("tap-std");
   expect(sheet.totals.requiredEspAssumedInWg).toBeNull();
-  // A typed drop is per path: toward 300 and toward 400 differ, and each path carries only its own.
   const priced = buildCalc({
     ...input,
     inputs: inputsFor(input.snapshot, {
@@ -218,7 +210,6 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
   const known = (end: number) =>
     priced.assumed.paths.find((p) => p.side === "supply" && p.end.elementId === end)!.knownInWg;
   expect(known(400) - known(300)).toBeCloseTo(0.03, 9);
-  // The source duct keeps its own friction; the worst path adds only its own path's typed drop.
   expect(priced.totals.requiredEspAssumedInWg).toBeCloseTo(
     0.06 +
       friction(roundSection(8), 100, 4, 0.0003).dp +
@@ -240,8 +231,6 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
     }),
   });
   expect(accepted.totals.requiredEspInWg).not.toBeNull();
-  // With the tables, each path is priced by its auto-matched takeoff table, at its own share: the
-  // collar's 100 cfm divides both ways, so each path reads the diverging table at Qb/Qc 0.5.
   if (grids["SD5-9"]) {
     const tabled = buildCalc({
       ...input,
@@ -263,7 +252,6 @@ it("occupied mouths require a risky tee, preserve both branches, and cross-air-t
     kind: "element",
     target: { elementId: 900, connector: 0 },
   };
-  // Any occupant but an end cap needs a tee; a capped mouth is the C3 transition (next test).
   snapshot.nodes.push(node(900, "fitting", [port(0, [5, 0, 0], [1, 0, 0], [2, 0])]));
   const calcSnapshot3 = withHealth(snapshot);
   const input = {
@@ -281,7 +269,6 @@ it("occupied mouths require a risky tee, preserve both branches, and cross-air-t
     risk: expect.stringContaining("Riskiest"),
   });
   expect(sheet.assumed.paths.some((p) => p.end.elementId === 200)).toBe(true);
-  // The tee is a fitting on its table (none loaded here), not a combined drop on the open end.
   expect(sheet.assumed.blockers.some((b) => b.kind === "unknown-drop")).toBe(false);
   expect(
     sheet.assumed.blockers.some(
@@ -289,18 +276,12 @@ it("occupied mouths require a risky tee, preserve both branches, and cross-air-t
     ),
   ).toBe(true);
   for (const c of snapshot.segments[1]!.connectors) c.classification = "ReturnAir";
-  // Unruled, a crossing is never proposed, even on the assumed walk (W0-A rule 2 holds).
   const silent = walkFrom(graphOf(withHealth(snapshot)), snapshot.nodes[0]!, 0, {
     roster,
     assumeHeals: true,
   });
   expect(silent.heals).toEqual([]);
   expect([...silent.blockers.values()].some((b) => b.proposal)).toBe(false);
-  // Departure (2026-10-28, FC-23 close): this test once held "refused even when accepted". The
-  // kernel's `applyConnectorPairRulings` has always joined an accepted pair across classes, and
-  // the page's "accept join" verb writes exactly that pair; on Chadds three ReturnAir plenums
-  // end 0.01 in from SupplyAir grilles, which nothing else can close. The boundary that holds:
-  // only a person's accept of that exact pair joins; nothing crosses silently.
   const walk = walkFrom(graphOf(withHealth(snapshot)), snapshot.nodes[0]!, 0, {
     roster,
     assumeHeals: true,
@@ -311,8 +292,6 @@ it("occupied mouths require a risky tee, preserve both branches, and cross-air-t
 });
 
 it("a capped mouth 2.6 in from an open end proposes replacing the cap with a transition, priced on one straight path by a transition table, never a tee (C3)", () => {
-  // MUAS-1's intake 14122436:1 sits 2.63 in from louver plenum 14106988:1, capped by 14107111:
-  // here an 8 in round end 2.6 in from a 30x30 duct whose facing connector carries cap 900.
   const snapshot = fixture();
   const gap = 2.6 / 12;
   const rect = (p: Port) =>
@@ -353,34 +332,26 @@ it("a capped mouth 2.6 in from an open end proposes replacing the cap with a tra
     risk: "Remove end cap 900 and fit a transition; fitting loss required",
   });
   expect(p.gapIn).toBeCloseTo(2.6, 3);
-  // One straight path, keyed `>straight`, on the transition family's table: 8 in round into 30x30
-  // on the supply is SR4-3 (round to rectangular), never SD5-9's takeoff.
   const key = PROPOSED_KEY(p.pair, "straight");
   const rows = sheet.fittings.filter((f) => f.proposed);
   expect(rows.map((f) => f.key)).toEqual([key]);
   expect(rows[0]).toMatchObject({
     proposed: { kind: "transition", path: "straight", toward: null },
     rule: "trx-grille",
-    table: null, // Was SR4-3; ruling (c), P-102: no successful table lookup.
+    table: null,
     ruleSource: "matched",
-    // Was unpriced null and positive loss; ruling (c), P-102.
     unpriced: expect.stringContaining("outside table"),
   });
   expect(rows[0]!.lossInWg).toBeNull();
-  // fix6 defect 1 (live 500, `fittings[35].elementId`): a proposed fitting is no element; its
-  // identity is its key and pair, never a sentinel id, and the census passes the route's schema.
   expect(rows[0]!.elementId).toBeNull();
   expect(fittingPricingSchema.array().safeParse(sheet.fittings).error?.issues ?? []).toEqual([]);
   const path = sheet.assumed.paths.find((x) => x.end.elementId === 200)!;
-  // Was []; ruling (c), P-102 withholds the proposed transition.
   expect(path.blockerIds).toEqual([expect.stringContaining("not-priced:")]);
   const fittingLegs = path.legIds.filter(
     (id) => id.startsWith("heal:") && id.includes(":fitting>"),
   );
   expect(fittingLegs).toEqual([`heal:1:1|2:0:fitting>2`]);
-  // Was trx-grille SR4-3 coefficient source; ruling (c), P-102.
   expect(sheet.assumed.legs[fittingLegs[0]!]!.lossSource.ref).toContain("outside table");
-  // A typed drop on that one path stands in for the table.
   const typed = buildCalc({ ...input, inputs: inputsFor(s, { fittingDrops: { [key]: 0.05 } }) });
   expect(typed.fittings.find((f) => f.key === key)).toMatchObject({ typed: 0.05, lossInWg: 0.05 });
 });
@@ -421,8 +392,6 @@ it("derived served-terminal flow supplies assumed ESP, preserves missing designe
   expect(without.totals.requiredEspAssumedInWg).toBeNull();
   expect(withFlow.totals.requiredEspAssumedInWg).not.toBeNull();
   expect(withFlow.totals.requiredEspInWg).toBeNull();
-  // One stream passes through the fan: this side carries its paired return's 100 cfm. The receiving
-  // fan's 200 cfm mixes other air downstream; borrowing it put 3164 cfm through RV-11's 4 in duct.
   expect(withFlow.assumed.legs["1:0>1"]!.flowCfm).toBe(100);
   expect(withFlow.blockers.some((b) => b.kind === "no-flow")).toBe(true);
   expect(
@@ -441,7 +410,6 @@ it("derived served-terminal flow supplies assumed ESP, preserves missing designe
     snapshot: fallbackSnapshot,
     inputs: inputsFor(fallbackSnapshot),
   });
-  // ba4fd56c (G7): missing terminal flows block fallback to a connector total.
   expect(fallback.notes.some((i) => i.text.includes("unit connector flowCfm (assumed)"))).toBe(
     false,
   );
@@ -487,7 +455,6 @@ it("a proposed join's turn at the fan root is priced on its path, not by the uni
   });
   const proposal = sheet.blockers.find((b) => b.proposal)!.proposal!;
   expect(proposal.fittingChange).toBe(true);
-  // The unit's own typed drop is the unit's, never the proposed fitting's (2026-10-29).
   expect(sheet.totals.requiredEspAssumedInWg).toBeNull();
   const blocked = sheet.assumed.blockers.find((b) => b.fitting?.startsWith("proposed:"))!;
   expect(blocked.fitting).toBe(PROPOSED_KEY(proposal.pair, 200));
@@ -509,7 +476,6 @@ it("a proposed join's turn at the fan root is priced on its path, not by the uni
     6,
   );
   expect(typed.totals.requiredEspInWg).toBeNull();
-  // P-031: the typed drop keeps the person who staged it and its ref, never restamped as an engine default.
   expect(Object.values(typed.assumed.legs).map((l) => l.evidence)).toContainEqual({
     kind: "drop",
     value: expect.objectContaining({
@@ -526,7 +492,6 @@ const retained =
 it.skipIf(!existsSync(retained))(
   "retained Chadds: compare assumptions with and without served-terminal derivation",
   () => {
-    // Kept: an untyped file boundary (a retained host capture outside git), not a constructed shape.
     const snapshot = (JSON.parse(readFileSync(retained, "utf8")) as { result: DuctSnapshot })
       .result;
     const r = suggestRoster(snapshot),
@@ -621,10 +586,7 @@ it("assumed flow borrows a receiving unit's flow only through its intake, never 
       {},
     );
   };
-  // B's port is its intake: A's discharge is B's whole intake stream, so A borrows B's 150 cfm.
   expect(units("in").get("300:0")?.cfm).toBe(150);
-  // B's port is a discharge on the same trunk (Chadds RV-11/RV-23): a co-source, nothing to borrow.
   expect(units("out").get("300:0")).toBeUndefined();
-  // ba4fd56c (G7): no served terminals means missing flow, never a fabricated zero.
   expect(units("in", "erv").get("300:0")).toBeUndefined();
 });

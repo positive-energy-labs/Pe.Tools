@@ -2,13 +2,6 @@ using Pe.Shared.Scripting.Execution;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-/// The ReadOnly guard's persist-vs-contained decision. Regression cover for the
-/// ViewSchedule.GetTableData false positive: a regeneration the script's reads force raises
-/// DocumentChanged under the guard's own transaction name (or none), which the guard once misread —
-/// via a Document-reference check — as a write that escaped and PERSISTED. Only a real, non-guard
-/// transaction name is an escape.
-/// </summary>
 [TestFixture]
 public sealed class ReadOnlyGuardMutationClassifierTests {
     private const string Guard = "PeSandbox::Pe Script ReadOnly";

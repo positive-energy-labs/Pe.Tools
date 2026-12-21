@@ -6,21 +6,11 @@ using WpfColor = System.Windows.Media.Color;
 
 namespace Pe.Revit.Global.Services.Document;
 
-/// <summary>
-///     Paints Revit's view tabs with each document's ledger color (pyRevit-style top bar).
-///     Rides the docking manager's LayoutUpdated event with a cheap state hash — pyRevit's proven
-///     approach, because document events fire before tabs exist in the visual tree. Original tab
-///     styles are cached so toggling off restores Revit's chrome exactly.
-/// </summary>
 public static class RevitTabColorizer {
     private static FrameworkElement? _dockingManager;
     private static string? _lastTabState;
     private static readonly Dictionary<TabItem, Style?> OrigStyles = [];
 
-    /// <summary>
-    ///     Idempotent; safe to call on every view activation. No-ops while coloring is disabled
-    ///     or until Revit's docking manager exists (first document open).
-    /// </summary>
     public static void EnsureStarted() {
         if (!DocumentColorLedger.TabColoringEnabled || _dockingManager != null) return;
 
@@ -39,13 +29,11 @@ public static class RevitTabColorizer {
         OnLayoutUpdated(null, EventArgs.Empty);
     }
 
-    /// <summary>Re-applies styles now (e.g. after a mode change that layout events won't notice).</summary>
     public static void Refresh() {
         _lastTabState = null;
         OnLayoutUpdated(null, EventArgs.Empty);
     }
 
-    /// <summary>Unhooks and restores every tab's original style.</summary>
     public static void Stop() {
         if (_dockingManager != null) {
             _dockingManager.LayoutUpdated -= OnLayoutUpdated;
@@ -56,7 +44,6 @@ public static class RevitTabColorizer {
             try {
                 entry.Key.Style = entry.Value;
             } catch {
-                // Tab may already be disposed with its document; nothing to restore.
             }
         }
 
@@ -68,7 +55,6 @@ public static class RevitTabColorizer {
         try {
             Repaint();
         } catch {
-            // Never break Revit's UI thread over cosmetics.
         }
     }
 
@@ -80,7 +66,6 @@ public static class RevitTabColorizer {
             .SelectMany(pane => pane.FindDescendants<TabItem>())
             .ToList();
 
-        // LayoutUpdated fires constantly; only repaint when the tab set actually changed.
         var state = string.Join(";", tabs.Select(t => $"{t.GetHashCode()}+{t.ToolTip}"));
         if (state == _lastTabState) return;
         _lastTabState = state;
@@ -96,8 +81,7 @@ public static class RevitTabColorizer {
         }
     }
 
-    // ponytail: tab→document identity by tooltip title prefix (same heuristic the old reader
-    // shipped with); upgrade path is pyRevit's MFC document-pointer match if collisions bite.
+    // TODO: 2026-12-21 Replace tooltip prefix matching before coloring documents with colliding titles.
     private static Autodesk.Revit.DB.Document? MatchDocument(
         TabItem tab,
         List<Autodesk.Revit.DB.Document> documents
@@ -121,14 +105,12 @@ public static class RevitTabColorizer {
         var tracker = DocumentTrackerAccessor.Current;
         if (tracker == null) return documents;
 
-        // A loaded link has no tab; left in, a link titled like an open host could take that host's tab.
         foreach (var tracked in tracker.Open.Where(tracked => !tracked.IsLinked)) {
             try {
                 var document = tracked.Resolve();
                 if (document is { IsValidObject: true })
                     documents.Add(document);
             } catch {
-                // Raced a close; the tab is going away too.
             }
         }
 
@@ -168,7 +150,6 @@ public static class RevitTabColorizer {
         }
     }
 
-    /// <summary>For types we hold no assembly reference to (Xceed AvalonDock).</summary>
     internal static IEnumerable<DependencyObject> FindDescendantsByTypeName(
         this DependencyObject parent,
         string typeName

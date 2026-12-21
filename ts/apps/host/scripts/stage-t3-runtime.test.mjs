@@ -15,7 +15,6 @@ import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { stageT3Runtime } from "./stage-t3-runtime.mjs";
 
-// The installed payload is runtime.tar.gz plus its bootstrapper; return the runtime it carries.
 function extracted(staged) {
   const tree = mkdtempSync(join(dirname(staged), "x-"));
   execFileSync("tar", ["-xzf", join("..", basename(staged), "runtime.tar.gz")], { cwd: tree });
@@ -123,9 +122,7 @@ test("stageT3Runtime defaults to product.payloads.json archive pin and treats en
   await stageT3Runtime(out, { manifest });
   assert.equal(readFileSync(join(extracted(out), "dist/bin.mjs"), "utf8"), "server");
 
-  // Explicit archive override without an explicit SHA must not silently reuse the manifest SHA.
   await assert.rejects(stageT3Runtime(join(root, "out-mixed"), { manifest, archive }), /SHA-?256/i);
-  // Explicit manifest with null pin fails clearly when no override is set.
   const unpinned = join(root, "unpinned.json");
   writeFileSync(
     unpinned,
@@ -219,7 +216,6 @@ test("the installed bootstrapper extracts once under <root>/cache and enters the
   const root = mkdtempSync(join(tmpdir(), "pe-stage-t3-boot-"));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   const runtime = join(root, "runtime");
-  // Same entry gate p3 ships: the CLI runs only when bin.mjs is the process entry.
   const bin = `import { sibling } from "./sibling.mjs";
 if (import.meta.main) console.log(JSON.stringify([sibling, ...process.argv.slice(1)]));`;
   for (const [rel, content] of [

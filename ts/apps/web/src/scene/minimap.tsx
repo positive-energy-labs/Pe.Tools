@@ -15,17 +15,12 @@ const rad = (deg: number) => (deg * Math.PI) / 180;
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const clampElev = (v: number) => Math.min(90, Math.max(0, v));
 
-/** The unit vector from the pivot to the eye at `yaw`/`elev` degrees, in `scene/orbit.ts`'s frame
- * (yaw 0 = the eye on +X, 90 = on +Y), so the globe and the camera read one viewport alike. */
 const towards = (yaw: number, elev: number): Vec => {
   const cosE = Math.cos(rad(elev));
   return [Math.cos(rad(yaw)) * cosE, Math.sin(rad(yaw)) * cosE, Math.sin(rad(elev))];
 };
 
-/** Eye distance in globe radii when the camera is in perspective. ponytail: a fixed feel constant;
- * the real camera's distance changes all the time, and a gizmo reads better held still. */
 const EYE = 3;
-/** Scaled so the perspective silhouette lands on the drawn rim (radius `R`). */
 const SILHOUETTE = Math.sqrt(EYE * EYE - 1);
 
 type Projection = "perspective" | "parallel";
@@ -37,7 +32,6 @@ const globeProjection = (yaw: number, elev: number, projection: Projection) => {
   const cosE = Math.cos(rad(elev));
   const eye = towards(yaw, elev);
   return (p: readonly number[]): [number, number] => {
-    // Screen right is the camera's right; depth runs away from the eye.
     const depth = -(p[0]! * cos + p[1]! * sin);
     const k = projection === "parallel" ? 1 : SILHOUETTE / (EYE - dot(p as Vec, eye));
     return [C + (p[1]! * cos - p[0]! * sin) * R * k, C - (depth * sinE + p[2]! * cosE) * R * k];
@@ -68,7 +62,6 @@ const stopTitle = (v: Vec, elev: number) =>
 function globeBody(yaw: number, elev: number, projection: Projection = "perspective") {
   const at = globeProjection(yaw, elev, projection);
   const eye = towards(yaw, elev);
-  // A perspective eye sees the sphere only up to its tangent cone, dot = 1/EYE, not the equator.
   const limb = projection === "parallel" ? -1e-9 : 1 / EYE - 1e-9;
   const circles = [
     (t: number): Vec => [Math.cos(t), Math.sin(t), 0],
@@ -94,7 +87,6 @@ function globeBody(yaw: number, elev: number, projection: Projection = "perspect
     const [x, y] = at(v);
     return { ...stop, v, x, y, front: dot(v, eye) >= limb };
   });
-  // N rides the rim, just outside the wire, at project north (+y).
   const v: Vec = [0, 1, 0];
   const [x, y] = at(v);
   const out = Math.hypot(x - C, y - C);
@@ -116,10 +108,8 @@ export function OrbitMinimap({
 }: {
   orbit: LiveOrbit;
   lines?: readonly (readonly (readonly number[])[])[];
-  /** Hover-lit lines, drawn heavy; selected lines get the `select` underlay, as on the schematic. */
   litLines?: readonly (readonly (readonly number[])[])[];
   selectedLines?: readonly (readonly (readonly number[])[])[];
-  /** The camera's own verbs (projection, wiggle): one row in the globe's free lower corners. */
   children?: ReactNode;
 }) {
   const svg = useRef<SVGSVGElement>(null);
@@ -206,7 +196,6 @@ export function OrbitMinimap({
       if (stop.front !== front) return null;
       const below = stop.elev < 0;
       const label = stop.pole ? poleLabel(stop.v, stop.elev) : null;
-      // The label sits just outside the dot, pushed away from the globe's centre.
       const out = Math.hypot(stop.x - C, stop.y - C);
       const lx = out < 4 ? 0 : ((stop.x - C) / out) * 12;
       const ly = out < 4 ? -10 : ((stop.y - C) / out) * 12;
@@ -252,7 +241,6 @@ export function OrbitMinimap({
       );
     });
 
-  // React owns this immutable SVG subtree; the camera subscriber owns its projected attributes.
   const [drawing] = useState(() => (
     <>
       <circle cx={C} cy={C} r={R} fill={varOf("page")} fillOpacity={0.88} stroke={varOf("line")} />
@@ -318,7 +306,6 @@ export function OrbitMinimap({
     </>
   ));
 
-  // In a floater the globe fills the body the floater sizes; alone it takes its own size.
   const box = { width: "100%", height: "100%" };
   const globe = (
     <svg
@@ -333,7 +320,6 @@ export function OrbitMinimap({
       style={children ? { width: "100%", height: "100%" } : box}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
-        // A drag turns the globe; it never starts a text selection in the pane.
         event.preventDefault();
         const token = orbit.begin();
         if (!token) return;
@@ -356,7 +342,6 @@ export function OrbitMinimap({
         start.moved = true;
         const next = {
           ...start.token.from,
-          // Absolute displacement survives multiple pointer events before React commits.
           yaw: start.token.from.yaw - (event.clientX - start.x) * DEG_PER_PX,
           elev: clampElev(start.token.from.elev + (event.clientY - start.y) * DEG_PER_PX),
         };
@@ -366,7 +351,6 @@ export function OrbitMinimap({
         if (pressed.current) orbit.end(pressed.current.token);
         orbit.notify();
         if (pressed.current) pressed.current.ended = true;
-        // The click that follows a drag still needs to know it was one.
         const released = pressed.current;
         setTimeout(() => {
           if (pressed.current === released) pressed.current = null;

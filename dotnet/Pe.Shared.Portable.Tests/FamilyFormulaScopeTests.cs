@@ -2,10 +2,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Shared.Tests;
 
-/// <summary>
-///     Revit forbids a type parameter's formula from reading an instance parameter (GROUNDING-REVIT.md #4). The host validator is the
-///     authority the web advisory check (`apps/web/src/family/formula.ts`, type-refs-instance) defers to, so it refuses at parse.
-/// </summary>
 public sealed class FamilyFormulaScopeTests {
     private static IReadOnlyList<FamilyModelDiagnostic> Validate(string parameters) =>
         FamilyModelJson.Parse("""{"family":{"name":"x","category":"GenericModels","template":"Generic Model","placement":"OneLevelBased"},"parameters":""" +
@@ -35,6 +31,5 @@ public sealed class FamilyFormulaScopeTests {
 
     [Test]
     public void Shared_parameter_with_unresolved_scope_is_not_judged() =>
-        // A shared parameter's scope comes from its APS definition at resolution; before that, an absent isInstance is unknown, not type.
         Assert.That(ScopeDiagnostics("""{"Clearance":{"dataType":"Length","isInstance":true},"PE_Height":{"shared":true,"formula":"Clearance * 2"}}"""), Is.Empty);
 }

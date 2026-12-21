@@ -18,7 +18,6 @@ import {
   contentRootsReady,
 } from "./content-roots.ts";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER, readSessionScope } from "./session-inventory.ts";
-/** Scratch Pages and admitted Pod Pages share serving and event state. See pe.js for the author API. */
 import {
   HOST_CONTEXT_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
@@ -92,8 +91,6 @@ import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
 
 import { documentRequestSchema, type ExecutionTarget } from "@pe/host-contracts/agent/target";
 
-/** `needs` comes from the host's capability record, never from untrusted call input.
- * A call override never rewrites thread scope or authored work. */
 const callTargetSchema = z.discriminatedUnion("needs", [
   z.strictObject({ needs: z.literal("nothing") }),
   z.strictObject({
@@ -107,7 +104,6 @@ const callTargetSchema = z.discriminatedUnion("needs", [
 ]);
 type CallTarget = z.infer<typeof callTargetSchema>;
 
-// A roster row can report an address before it has published a fence.
 const inventoryDocument = z.strictObject({
   openId: z.string().min(1),
   address: Agent.addressSchema.nullable(),
@@ -121,8 +117,6 @@ const targetInventorySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("failed"), message: z.string() }),
   z.strictObject({
     kind: z.literal("ready"),
-    // Absence is authoritative only in a complete registry snapshot. A bridge outage keeps
-    // the session here with checking/failed documents until process closure is confirmed.
     sessions: z.record(
       z.string().min(1),
       z.discriminatedUnion("kind", [
@@ -130,7 +124,6 @@ const targetInventorySchema = z.discriminatedUnion("kind", [
         z.strictObject({ kind: z.literal("failed"), message: z.string() }),
         z.strictObject({
           kind: z.literal("ready"),
-          // All open documents, including inactive, cloud and unsaved documents.
           values: z.array(inventoryDocument),
         }),
       ]),
@@ -157,7 +150,6 @@ export type TargetResolution =
         | "ambiguous";
     };
 
-/** The caller names a document. Admission separately decides whether it may write. */
 function resolveCallTarget(
   call: Exclude<CallTarget, { needs: "session" }>,
   inventory: TargetInventory,
@@ -176,7 +168,6 @@ function resolveCallTarget(
   return result;
 }
 
-/** Every roster row that holds this key, with the session that reported it. */
 const inventoryMatches = (key: Agent.DocumentKey, inventory: TargetInventory, named?: string) =>
   inventory.kind !== "ready"
     ? []
@@ -186,10 +177,6 @@ const inventoryMatches = (key: Agent.DocumentKey, inventory: TargetInventory, na
           : [],
       );
 
-/**
- * The one roster row a key names, with its session. Null when no row or more than one holds the
- * key: a duplicate is never settled by first match (ADR 0060).
- */
 function locateInventoryDocument(
   key: Agent.DocumentKey,
   inventory: TargetInventory,
@@ -199,7 +186,6 @@ function locateInventoryDocument(
   return matches.length === 1 ? matches[0]! : null;
 }
 
-/** Resolve a key across the full roster to an act on its one open lifetime. */
 function resolveInventoryDocument(
   key: Agent.DocumentKey,
   inventory: TargetInventory,
@@ -237,10 +223,6 @@ type PageLibraryConfig = Pick<
   "lane" | "executablePath" | "sourceRoot" | "serviceName"
 >;
 
-/**
- * Each library file beside its source on the dev lane, so an edit is live on the next request;
- * staged under `<exeDir>/pages` when installed (`scripts/stage-web.ts`).
- */
 const assetPath = (name: string, config: PageLibraryConfig = resolveDesktopHostConfig()) => {
   const source = Object.entries(PAGE_LIBRARY_SOURCES).find(([file]) => file === name)?.[1];
   if (!source) throw Error(`Unknown Page library ${name}`);
@@ -262,12 +244,9 @@ const asset = (name: string, config?: PageLibraryConfig) => {
   }
 };
 
-/**
- * The doors carry the runtime that served them: the request identity gate refuses a browser API
- * request that does not name its runtime, so this host writes its own service name into pe.js,
- * as the web app's build freezes it into its module graph.
- */
-const RUNTIME_SLOT = "/*pe:runtime*/ null";
+const RUNTIME_SLOT = '"__PE_RUNTIME_SLOT__"';
+const CLIENT_SLOT = '"__PE_CLIENT_SLOT__"';
+const GLYPHS_SLOT = '"__PE_GLYPHS_SLOT__"';
 let glyphProjection: string | undefined;
 const pageGlyphs = () => {
   const fallback = Object.fromEntries(
@@ -287,12 +266,12 @@ const pageGlyphs = () => {
 };
 const servedPe = (config: PageLibraryConfig = resolveDesktopHostConfig()) => {
   const source = asset("pe.js", config);
-  if (!source.includes(RUNTIME_SLOT)) throw Error(`pe.js must hold one \`${RUNTIME_SLOT}\` slot`);
+  for (const slot of [RUNTIME_SLOT, CLIENT_SLOT, GLYPHS_SLOT])
+    if (!source.includes(slot)) throw Error(`pe.js must hold one \`${slot}\` slot`);
   const rendered = source
-    .replace("/*pe:client*/ null", peClientScript())
-    .replace("/*pe:glyphs*/ null", () => (glyphProjection ??= pageGlyphs()))
-    .replace(
-      RUNTIME_SLOT,
+    .replace(CLIENT_SLOT, () => peClientScript())
+    .replace(GLYPHS_SLOT, () => (glyphProjection ??= pageGlyphs()))
+    .replace(RUNTIME_SLOT, () =>
       JSON.stringify({
         header: HOST_RUNTIME_SERVICE_HEADER,
         query: HOST_RUNTIME_SERVICE_QUERY,
@@ -300,26 +279,24 @@ const servedPe = (config: PageLibraryConfig = resolveDesktopHostConfig()) => {
         load: { header: PAGE_LOAD_HEADER, query: PAGE_LOAD_QUERY },
       }),
     );
-  const unfilled = rendered.match(/\/\*pe:[^*]+\*\/\s*null\b/);
+  const unfilled = rendered.match(/"__PE_[A-Z_]+_SLOT__"/);
   if (unfilled) throw Error(`Unfilled pe.js slot: ${unfilled[0]}`);
   return rendered;
 };
 
-/** A host library by URL, or null: serving and publication read the same bytes. */
 export const pageLibrary = (path: string, config?: PageLibraryConfig): string | null => {
   if (path === "/pages/pe.js") return servedPe(config);
   if (path === "/pages/pe.css")
     return `${asset("ui/pe-ui.css", config)}\n${asset("pe.css", config)}`;
-  if (path === "/pages/revit.js") return classicRevit(asset("revit.js", config));
+  if (path === "/pages/revit.js") {
+    const host = config ?? resolveDesktopHostConfig();
+    const source = asset("revit.js", host);
+    return host.lane === "installed" ? source : classicRevit(source);
+  }
   const file = path.slice("/pages/".length);
   return Object.hasOwn(PAGE_LIBRARY_SOURCES, file) ? asset(file, config) : null;
 };
 
-/** One file segment: a leading dot is refused, so editor droppings stay private. */
-/**
- * Every document a Host read's args name, at any depth: a `target`, `document` or `doc` string (a
- * Work binding's `target` among them) and an execution target's `{ kind: "document", key }`.
- */
 const documentsNamedIn = (args: unknown): string[] => {
   if (Array.isArray(args)) return args.flatMap(documentsNamedIn);
   if (typeof args !== "object" || args === null) return [];
@@ -344,29 +321,22 @@ const pageEventRowSchema = z.object({
   seq: z.number(),
   at: z.string(),
   origin: z.string(),
-  /** The document of the Place that wrote it (ADR 0062): two Places of one Page share one log. */
   document: Agent.documentKeySchema.nullable().default(null),
   event: z.unknown(),
 });
 export type PageEventRow = z.infer<typeof pageEventRowSchema>;
 const lastSeq = (rows: readonly PageEventRow[]) => rows.at(-1)?.seq ?? 0;
-/** One `GET /pages` row; `pod` is the package id when an admitted package contributes the page. */
 export type PageRow = {
   slug: string;
-  /** The Page key: `page:@pages/<slug>`, or the package's `page:@<id>/pages/<page>`; null when the folder has none. */
   key: string | null;
   title: string;
-  /** Null when the folder has no key (an unsafe or case-colliding name). */
   url: string | null;
-  /** Null for a packaged Page. */
   modifiedAt: string | null;
   pod: string | null;
 };
 type Listener = (row: PageEventRow) => void;
-/** A named push on a page's stream that is not a log row: `file`. */
 type Signal = (event: "file", data: unknown) => void;
 
-/** One open document as the bridge lists it. */
 type LiveDocument = {
   openId: string;
   key?: string | null;
@@ -388,34 +358,24 @@ type PageForward =
   | `${typeof CATALOGUE}?${string}`
   | `/actions?${string}`;
 type PageCatalogScope = { documentKey?: Agent.DocumentKey; bridgeSessionId?: string };
-/** The catalog's own change publications for one document scope (the store behind `capabilities.find`). */
 type CatalogObserver = (notify: () => void, scope: PageCatalogScope) => () => void;
 let pageCatalog: CatalogObserver | undefined;
-/** Bound at boot by the service that owns the catalog store, as `bindControl` binds its sources. */
 export const bindPageCatalog = (observe: CatalogObserver) => {
   pageCatalog = observe;
 };
-/** A connected Revit; `documents` is null while its state has not arrived. */
 type LiveSession = { session: string; documents: readonly LiveDocument[] | null };
-/** What the page doors need from the running host; tests hand in their own. */
 export type PageLive = {
   sessions(): Promise<readonly LiveSession[]>;
   writeDiagnostic?(entry: Effect.Effect<void>): Promise<void>;
   subscribeInventory?(notify: () => void): () => void;
-  /**
-   * One request into this host's in-process Pe door, carrying the request's real `RequestIdentity`:
-   * a POST to `/call` or the Do resolver, or (no body) a GET read of the capability catalogue or `/actions` with its query.
-   */
   forward(
     path: PageForward,
     headers: Record<string, string>,
     body?: unknown,
     identity?: RequestIdentityValue,
   ): Promise<Response>;
-  /** The catalog's changes for one document, which a Page's event stream carries as `catalog`. */
   subscribeCatalog?(scope: PageCatalogScope, notify: () => void): () => void;
 };
-/** Host-side publisher backing `POST /pe/pages/publish`. */
 export interface PagePublisher {
   readonly publish: (
     input: unknown,
@@ -427,13 +387,11 @@ const noLive: PageLive = {
   forward: async () => problem(503, "this host has no Revit composition"),
 };
 
-/** Two exact openings of one key are the same act only when their fences agree: a reopen is another. */
 const sameAct = (
   held: Agent.DocumentActTarget | undefined,
   current: Agent.DocumentActTarget | null,
 ) =>
   !!held && !!current && held.key === current.key && Agent.sameOpenFence(held.fence, current.fence);
-/** The exact opening a key resolved to. A resolution that names no fence names no opening. */
 const lifetimeOf = (resolution: TargetResolution): Agent.DocumentActTarget | null =>
   resolution.kind === "resolved" &&
   resolution.target.kind === "document" &&
@@ -465,11 +423,6 @@ const inventoryOf = (sessions: readonly LiveSession[]): TargetInventory => ({
   ),
 });
 
-/**
- * A Page door's document, from its request (ADR 0062): the key of the Page's address, resolved as
- * Pea's calls are. No key is the host: a document op then gets the resolver's own `choose: missing`
- * at `/call` or `/actions`. An `expectedDocument` narrows the key to that exact opening.
- */
 function resolvePageTarget(
   key: Agent.DocumentKey | undefined,
   sessions: readonly LiveSession[],
@@ -492,7 +445,6 @@ function resolvePageTarget(
     { needs: "document", target: { kind: "document", key } },
     inventory,
   );
-  // The Do resolver routes a document act to its Revit by the session the inventory names.
   const match =
     resolved.kind === "resolved" && resolved.target.kind === "document"
       ? locateInventoryDocument(key, inventory)
@@ -531,12 +483,9 @@ function fromRevitView(
   return { id, surface, session };
 }
 
-// ADR 0062 rule 7: the browser's caller comes from callerOf. A native document navigation
-// presents the credential of the view the local operator registered, even on its first load.
 const fromPersonsSurface = (caller: Agent.Caller, request: Request, view: PageLoad["view"]) =>
   (caller.kind === "human" && fromAppOrigin(request)) || view?.surface === "revit-strip";
 
-/** A receipt whose target is not a document: what a Page loaded on no document acted on. */
 const onNoDocument = (row: unknown) =>
   !(
     typeof row === "object" &&
@@ -548,11 +497,9 @@ const onNoDocument = (row: unknown) =>
     row.target.kind === "document"
   );
 
-/** The host-stamped origin of a row; never a header. */
 const originOf = (caller: Agent.Caller) =>
   caller.kind === "page" ? "page" : caller.kind === "human" ? "person" : "agent";
 
-/** Authored content, never machine state: resolved from the current request's Page directory. */
 async function pageAgentDeclarations(pageDir: string) {
   const file = join(resolve(pageDir), "index.html");
   try {
@@ -592,10 +539,6 @@ async function pageAgentDeclarations(pageDir: string) {
   }
 }
 
-/**
- * One Page's log and text projection. They are machine state (ADR 0037 rule 6) stored in `pe.db`
- * `kv`, never in the Page's own folder in a home. Appends are serial per page.
- */
 const PAGE_EVENTS_NS = "page-events";
 const PAGE_TEXT_NS = "page-text";
 export class PageState {
@@ -612,11 +555,6 @@ export class PageState {
     this.pageDir = resolve(pageDir);
     this.scope = stateScopeKey(storage);
   }
-  /**
-   * Rebind when a canonical slug resolves to a new folder (e.g., relocated across homes).
-   * Closes the old watcher and watches the new folder if any SSE stream is active, keeping all
-   * subscribers attached.
-   */
   rebind(pageDir: string) {
     const next = resolve(pageDir);
     if (this.pageDir === next && (this.unwatch !== null || this.signals.size === 0)) return;
@@ -635,7 +573,6 @@ export class PageState {
     document: Agent.DocumentKey | null,
   ): Promise<PageEventRow> {
     const job = this.queue.then(async () => {
-      // After the last row that reads, not a count: a line left out must not hand its number out twice.
       const projectionSeq = this.projection()?.seq ?? 0;
       const row = appendKvLog(
         this.storage,
@@ -678,10 +615,6 @@ export class PageState {
   signal: Signal = (event, data) => {
     for (const hear of this.signals) hear(event, data);
   };
-  /**
-   * Named pushes while a stream is open. The page folder is watched only then: a change to any
-   * file outside a dot-folder is `file`, so a stale tab reloads without polling its own file.
-   */
   hear(signal: Signal) {
     this.signals.add(signal);
     if (!this.unwatch) this.unwatch = this.watch();
@@ -698,7 +631,6 @@ export class PageState {
       const watcher = watch(this.pageDir, { recursive: true }, (_kind, name) => {
         const path = name?.toString().replaceAll("\\", "/");
         if (!path || path.split("/").some((segment) => segment.startsWith("."))) return;
-        // One write is several OS events; one push per path settles them.
         clearTimeout(pending.get(path));
         pending.set(
           path,
@@ -717,13 +649,6 @@ export class PageState {
   }
 }
 
-/**
- * Every Page file is served sandboxed (ADR 0062): a Page document gets an opaque origin wherever it
- * loads, so the browser never sends it the person's cookie and it cannot script the app. Its own
- * requests carry no Referer either (Chromium, 2026-11-30), so the host names the Page by the load it
- * mints into each served document (`mintPageLoad`). Same-origin Pages were not a boundary (ADR 0017
- * rule 7); with held acts the only gate left, a Page that could pass as the person could release one.
- */
 const PAGE_ISOLATION = {
   "content-security-policy":
     "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-ancestors 'self'",
@@ -732,7 +657,6 @@ const PAGE_ISOLATION = {
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const problem = (status: number, message: string) => json({ error: message, message }, status);
 
-/** The resolved file must stay inside the admitted directory, even through junctions or symlinks. */
 async function readPageFile(directory: string, segments: readonly string[]) {
   try {
     const actual = await realpath(join(directory, ...segments));
@@ -754,13 +678,11 @@ const pageFileBytes = (bytes: BodyInit | null, extension: string) =>
     },
   });
 
-/** A door refusal, the shape `/actions` answers: 403, named, never dispatched. */
 const refused = (refusal: Refusal) =>
   Response.json(
     { error: refusal.reason, message: refusal.reason, refusal, notDispatched: true },
     { status: 403, headers: refusalHeaders(refusal.code) },
   );
-/** A key that names no one open document (or not yet): 409 with the resolver's own words. */
 const unresolved = (door: string, resolution: Exclude<TargetResolution, { kind: "resolved" }>) => {
   const why =
     resolution.kind === "choose"
@@ -772,29 +694,17 @@ const unresolved = (door: string, resolution: Exclude<TargetResolution, { kind: 
   return json({ error: message, message, resolution, notDispatched: true }, 409);
 };
 
-/** A catalog row's `op:<key>` (what `pe.find` answers) names the operation `<key>`. */
 const bareOp = (key: string) => key.replace(/^op:/, "");
 type DiscoveryWait = { done(): void; readonly expired: boolean };
 
-/**
- * One process-wide PageState registry keyed by state root + canonical Page slug (never by
- * directory path or root-keyed handler caches), so every handler / project pointer targeting the
- * same canonical slug shares one event queue, one SSE subscriber set, and one folder watcher.
- */
 const pageStates = new Map<string, PageState>();
 
-/**
- * The pages handler over the Pages root and the Pods root: a plain web handler, so tests need no
- * server and SSE is a ReadableStream. No pods root means no pod pages.
- */
 export function createPagesHandler(
   root: PagesRoots,
   pods?: PodsRoots,
   live: PageLive = noLive,
   publisher?: PagePublisher,
-  /** Where Page state lives: one folder per slug under the machine state root, never in a home. */
   storedInput?: StateDirectory,
-  /** The project home of the document the request works on: its project Pods are admitted too. */
   projectPointer?: string | null,
   views = nativeViews(),
   config?: DesktopHostConfigValue,
@@ -811,7 +721,6 @@ export function createPagesHandler(
     return session ? sessions.filter((entry) => entry.session === session) : sessions;
   };
 
-  /** One budget covers listing and lifecycle; a late listing must not start another wait. */
   const pagePackages = async (
     id?: string,
     requestWait?: DiscoveryWait,
@@ -845,17 +754,10 @@ export function createPagesHandler(
       clearTimeout(timer);
     }
   };
-  /**
-   * Where a slug's folder is: `<root>/<slug>`, or for `<id>--<page>` the folder of the one admitted
-   * package with that id that contributes `pages/<page>` (a duplicated id contributes nothing).
-   * `state` is the Page's state folder, named by its slug alone: a Page id is unique across homes,
-   * so no key names a home. A scratch slug matches its folder in any casing, so the folder's own
-   * name is the one spelling.
-   */
   const dirOf = async (slug: string, requestWait?: DiscoveryWait) => {
     const [id, page, ...more] = slug.split("--");
     if (page === undefined) {
-      requestWait?.done(); // Scratch Pages have no Pod discovery wait.
+      requestWait?.done();
       const found = await scratchPageDirectory(slug, root);
       return found && { ...found, slug: basename(found.dir), pod: null };
     }
@@ -871,13 +773,11 @@ export function createPagesHandler(
           pod: pod.id,
           key: row.key,
           exists: true,
-          // A Pod kept from a failed re-read serves what it admitted: its folder may now hold another Pod.
           kept: pod.rereadFailure ? { prefix: row.path, members: pod.members } : undefined,
         };
     }
     return null;
   };
-  /** By canonical slug: every handler and relocated folder shares one live PageState. */
   const stateOf = (where: { dir: string; slug: string; exists: boolean }) => {
     const key = `${resolve(stored.path)}\0${where.slug}`;
     let state = pageStates.get(key);
@@ -889,7 +789,6 @@ export function createPagesHandler(
     }
     return state;
   };
-  /** `GET /pages`: the one Page projection, as rows: scratch newest first, then packaged by key. */
   const list = async (requestWait?: DiscoveryWait): Promise<PageRow[]> =>
     (await pageDescriptors(await pagePackages(undefined, requestWait), root)).map((page) => ({
       slug: page.slug,
@@ -923,7 +822,7 @@ export function createPagesHandler(
   await pe.do("revit.context.show-elements", { elementIds: [1234] });   // pe.find, pe.read, pe.do: Pea's doors
   await pe.script("./checks/census.csx");                      // C# beside the page; pe.picture, pe.diff, pe.reading
 &lt;/script&gt;</pre>
-<p>Agents reach the same log at <code>GET /pages/&lt;slug&gt;/state</code> (<code>events</code>, <code>text</code>, <code>textSeq</code> and <code>agent</code>) and <code>POST /pages/&lt;slug&gt;/events</code>. The header of <a href="/pages/pe.js">pe.js</a> is the whole reference.</p>
+<p>Agents reach the same log at <code>GET /pages/&lt;slug&gt;/state</code> (<code>events</code>, <code>text</code>, <code>textSeq</code> and <code>agent</code>) and <code>POST /pages/&lt;slug&gt;/events</code>. See the Pages skill for the full <a href="/pages/pe.js">pe.js</a> reference.</p>
 </body></html>`,
       { headers: { "content-type": "text/html; charset=utf-8" } },
     );
@@ -1005,7 +904,6 @@ export function createPagesHandler(
           last = row.seq;
           controller.enqueue(frame(row));
         };
-        // Buffer live rows until replay finishes: a newer row must not skip an unseen prefix.
         const pending: PageEventRow[] = [];
         let replayed = false;
         const unfollow = state.follow((row) => (replayed ? send(row) : pending.push(row)));
@@ -1013,17 +911,13 @@ export function createPagesHandler(
           if (event === "file")
             controller.enqueue(encoder.encode(`event: file\ndata: ${JSON.stringify(data)}\n\n`));
         });
-        // A Page's catalog changed (its document's sources, rows or availability): pe.js starts a new answer.
         const uncatalog =
           catalog?.(() => controller.enqueue(encoder.encode("event: catalog\ndata: {}\n\n"))) ??
           (() => {});
-        // A named heartbeat, so pe.js can tell a quiet stream from a dead one (a browser's own
-        // EventSource retry was seen to never fire after a dev host restart, 2026-10-04).
         const beat = setInterval(
           () => controller.enqueue(encoder.encode("event: ping\ndata: {}\n\n")),
           HEARTBEAT_MS,
         );
-        // A Page's stream lives no longer than its load; the Page must reload for a new one.
         const ended =
           endsAt === undefined ? undefined : setTimeout(() => stop(), endsAt - Date.now());
         stop = () => {
@@ -1038,10 +932,8 @@ export function createPagesHandler(
             controller.close();
           } catch (error) {
             console.warn("ts/apps/host/src/pages-route.ts: fallback after failure", error);
-            /* already closed by the consumer */
           }
         };
-        // Listen before the replay's await: an abort during it still closes the folder watcher.
         request.signal.addEventListener("abort", stop);
         if (request.signal.aborted) stop();
         for (const row of await state.rows()) send(row);
@@ -1061,7 +953,6 @@ export function createPagesHandler(
     });
   }
 
-  /** One crossing as the page, under a context minted for this request and retired after it. */
   async function cross(
     signal: AbortSignal,
     page: string,
@@ -1092,7 +983,6 @@ export function createPagesHandler(
     }
   }
 
-  /** Search and its observer address the same catalog entry as Pea and the app. */
   async function catalogScope(
     documentKey: Agent.DocumentKey | null,
     caller: Agent.Caller,
@@ -1140,10 +1030,6 @@ export function createPagesHandler(
     };
   }
 
-  /**
-   * A Page's catalogue search and its own acts' outcomes, on its own paths: its load works nowhere
-   * else (ADR 0062 rule 3). Each crosses as the Page, so `/actions` answers only this Page's acts.
-   */
   async function lookup(
     verb: "find" | "actions",
     slug: string,
@@ -1165,7 +1051,6 @@ export function createPagesHandler(
     query.delete(PAGE_LOAD_QUERY);
     query.delete(HOST_RUNTIME_SERVICE_QUERY);
     const document = caller.load.document;
-    // The catalogue answers for the load's document, as every other door of the Page does.
     if (verb === "find") {
       query.delete("target");
       query.delete("session");
@@ -1173,10 +1058,6 @@ export function createPagesHandler(
       const scope = await catalogScope(document, caller);
       if (scope.documentKey) query.set("target", scope.documentKey);
       if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
-      // The answer names the exact opening it was read for, from the host's own inventory, as
-      // `/call` does: a Page's buttons then need no Revit read (`revit.context.summary`) per change.
-      // Only an opening in the searched session that stood before and after the search is named;
-      // otherwise the Page reads its opening itself.
       const openingIn = async () => {
         if (!document) return null;
         const resolution = resolvePageTarget(document, await sessionsFor(caller));
@@ -1195,10 +1076,6 @@ export function createPagesHandler(
       headers.set("x-pe-resolved-fence", encodeURIComponent(JSON.stringify(opening.fence)));
       return new Response(response.body, { status: response.status, headers });
     }
-    // So do its act outcomes (review 3): `/actions` reads the session scope's document, as the
-    // call door sends it. On no document a Page acts on the host, so it sees only those acts.
-    // Only what pe.js sends crosses (review 4): `/actions?output=` answers an act's stored files
-    // by owner alone, with no document, so it is not this door's.
     const outcomes = new URLSearchParams(
       ["id", "wait"].flatMap((name) => {
         const value = url.searchParams.get(name);
@@ -1225,11 +1102,6 @@ export function createPagesHandler(
       reason: "The document opening changed. Read it again before acting.",
     });
 
-  /**
-   * The document a Page request works on (ADR 0062 rule 7). A Page's own request works on the
-   * document its load names and nothing else: a retarget reloads the frame, which mints a new load.
-   * Anyone else (a person, Pea, a paired MCP device) names it per call, in `?target=`.
-   */
   function documentOf(
     caller: Agent.Caller,
     named: string | null,
@@ -1256,12 +1128,6 @@ export function createPagesHandler(
     return parsed.success ? { key: parsed.data } : problem(400, "target is a document key");
   }
 
-  /**
-   * A Page door (ADR 0062). The principal is the Page, minted from the path (ADR 0017 D11). The
-   * document is `documentOf`'s: the load's for the Page itself; for a person, Pea or a paired MCP
-   * device, the key it names per call (owner ruling 4), which is not authority. The forwarded
-   * principal is the Page either way.
-   */
   async function door(
     verb: "call" | "act",
     slug: string,
@@ -1314,14 +1180,10 @@ export function createPagesHandler(
         };
         const decl = operationDeclaration(bare);
         const intent = resolveOperationIntent(bare);
-        // A key that names no operation is a Host read (`shell.activity`, `settings.machine`, each
-        // product's readings): it runs as Pea's `route:reads.value` does, through the reads door as
-        // this Page (ADR 0062 rule 3), and answers its value. No Host read returns a credential.
         if (!decl && !intent) {
           const args = body.data.request ?? {};
           if (body.data.expectedDocument)
             return problem(400, `'${bare}' selects its evidence in its request`);
-          // A Page works on its address's document only, however deep a read names one (ADR 0062).
           const refusal = [null, ...documentsNamedIn(args)]
             .map((named) => documentOf(caller, named, at))
             .find((doc): doc is Response => doc instanceof Response);
@@ -1338,8 +1200,6 @@ export function createPagesHandler(
           return answer.ok ? Response.json((await answer.json()).value ?? null) : answer;
         }
         const axes = Agent.commandCatalogAxes[bare as keyof typeof Agent.commandCatalogAxes];
-        // A host read that needs nothing (`space.query`) answers from retained evidence, Revit open
-        // or closed; from a Page it never acquires (`/call` runs a Page's Space ask dated only).
         const hostRead =
           isTsOnlyOperationKey(bare) && intent?.door === "call" && intent.needs === "nothing";
         const nativeRead =
@@ -1354,8 +1214,6 @@ export function createPagesHandler(
         const expected = body.data.expectedDocument;
         const key = bindDoc(expected);
         if (key instanceof Response) return key;
-        // No open document is resolved for a host read, exactly as at Pea's `/call`. It names its
-        // evidence inside its request, so an expected opening has nothing to check against.
         if (hostRead && expected)
           return problem(
             400,
@@ -1376,8 +1234,6 @@ export function createPagesHandler(
             ...(expected && {
               [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(expected.fence)),
             }),
-            // The History side this Page views travels on, never stripped (r-host-page-door-point):
-            // `/call` then refuses it as History does (local callers only; point reads only).
             ...(request.headers.has(HISTORY_POINT_HEADER) && {
               [HISTORY_POINT_HEADER]: request.headers.get(HISTORY_POINT_HEADER)!,
             }),
@@ -1409,7 +1265,6 @@ export function createPagesHandler(
       const surface = caller.kind === "page" ? (caller.load?.view?.surface ?? "web") : "web";
       const key = bindDoc(expected);
       if (key instanceof Response) return key;
-      // One act resolver: every Page act is a Do key, run by `capabilities.act` as this Page.
       const doKey = body.data.key.includes(":") ? body.data.key : `op:${body.data.key}`;
       const kind = Agent.doCapabilityKindOf(doKey);
       if (!kind) return problem(400, "Expected a canonical Do key");
@@ -1499,9 +1354,6 @@ export function createPagesHandler(
       identity,
     ).catch((error: unknown) => {
       if (!(error instanceof PackageDiscoveryExceeded)) throw error;
-      // A browser opening the Page itself (a tab, or the app's frame) has no pe.js yet to ask again, so
-      // the answer is a document that says the host's words and asks again by itself.
-      // ponytail: a fixed 2 s pause; each ask already spends the 5 s discovery budget before it answers.
       if (
         request.method === "GET" &&
         (request.headers.get("accept") ?? "").includes("text/html") &&
@@ -1514,13 +1366,8 @@ export function createPagesHandler(
             headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
           },
         );
-      // The code tells pe.js this 503 is a wait, not a refusal: it asks again by itself.
       return json({ error: error.message, message: error.message, code: error.code }, 503);
     });
-  /**
-   * A browser navigation opens a Page Place (ADR 0062). A registered Revit strip loads the Page
-   * itself. The redirect carries the authored query and the explicitly named document.
-   */
   function pagePlace(slug: string, url: URL, target: Agent.DocumentKey | null) {
     const query = Object.fromEntries(url.searchParams);
     const { target: _target, ...pageQuery } = query;
@@ -1549,13 +1396,9 @@ export function createPagesHandler(
       readOnly: caller.kind !== "human" && caller.kind !== "pea",
     };
     const url = new URL(request.url);
-    // The person's frame says it opened, loaded or was refused: one log line joins it to the
-    // publication by Page key, with the surface that drew it. It changes nothing.
     if (url.pathname === peRoutes["page.seen"].path && request.method === "POST") {
       if (caller.kind !== "human") return problem(403, "Only the person's frame reports a Page");
       const seen = peRoutes["page.seen"].body.safeParse(await request.json().catch(() => null));
-      // A report that is not canonical is refused by field name alone: its values (a path, perhaps)
-      // reach neither the reply nor the log.
       if (!seen.success)
         return problem(
           400,
@@ -1589,7 +1432,7 @@ export function createPagesHandler(
         return problem(422, error instanceof Error ? error.message : String(error));
       }
     }
-    const parts = url.pathname.split("/").filter(Boolean); // ["pages", slug?, ...rest]
+    const parts = url.pathname.split("/").filter(Boolean);
     const wantsHtml = (request.headers.get("accept") ?? "").includes("text/html");
     if (parts.length === 1)
       return wantsHtml
@@ -1612,8 +1455,7 @@ export function createPagesHandler(
     const where = await dirOf(slug, requestWait);
     if (!where) return problem(404, `no page ${slug}: no admitted package contributes it`);
     if (rest.length === 0 && !url.pathname.endsWith("/"))
-      return Response.redirect(`${url.origin}${url.pathname}/${url.search}`, 308); // relative links need the slash
-    // A Page's load names one Page (ADR 0062 rule 7): it never reaches another Page's routes.
+      return Response.redirect(`${url.origin}${url.pathname}/${url.search}`, 308);
     if (caller.kind === "page" && caller.page !== where.key)
       return refused({
         code: "page.use-page-door",
@@ -1689,7 +1531,6 @@ export function createPagesHandler(
             `undeclared agent event type; declared types: ${declared.join(", ") || "(none)"}`,
           );
       }
-      // Two Places of one Page share this log; each row names the document of the Place that wrote it.
       const stamped = documentOf(caller, url.searchParams.get("target"), url.pathname);
       if (stamped instanceof Response) return stamped;
       return json(await state.append(event, originOf(caller), stamped.key ?? null), 201);
@@ -1716,7 +1557,6 @@ export function createPagesHandler(
     const html = rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html";
     if (request.method !== "GET" && !(request.method === "HEAD" && html))
       return problem(405, `${request.method} has no meaning on a page file`);
-    // A browser visit lands on the Page's Place. Only a registered Revit strip loads it directly.
     const fileTarget =
       Agent.documentKeySchema.safeParse(url.searchParams.get("target")).data ?? null;
     if (html && !view && request.headers.get("sec-fetch-dest") === "document")
@@ -1811,8 +1651,6 @@ export const pagesRoute = (
               ),
           }));
         },
-        // In-process dispatch through `@pe/host-core`'s `InProcDoor` with the request's real
-        // `RequestIdentity` (zero loopback HTTP, zero AsyncLocalStorage).
         forward: (path, headers, body, identity) => {
           if (!inProc) return Promise.resolve(problem(503, "this host has no in-process Pe door"));
           const forwardIdentity: RequestIdentityValue = identity ?? {
@@ -1855,7 +1693,6 @@ export const pagesRoute = (
             },
           }
         : undefined;
-      // Page requests wait for content roots without holding up host startup.
       const rootsOwner = acquireContentRoots();
       yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
       const state = config.stateTree();
@@ -1921,8 +1758,6 @@ export const pagesRoute = (
           });
           const resolvePage = async () => {
             const headerScope = readSessionScope(Object.fromEntries(request.headers));
-            // The request's document picks its project home: its own headers, else a Page's load,
-            // else the address a Page document request opens.
             const caller = identity.caller;
             const view = fromRevitView(caller, request, views);
             const url = new URL(request.url);
@@ -1976,7 +1811,6 @@ export const pagesRoute = (
           }
         });
       });
-      // One registration claims the bare `/pages` too (a second `add` is refused at boot; see captures).
       const files = requireHostMount("*", "/pages/*", "File");
       yield* router.add(files.method, files.path, handler);
       for (const route of Object.values(httpRoutes)) {

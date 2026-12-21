@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 
-// A hardened Windows machine can refuse process creation through WMI, which is how a session keeper leaves its launcher's job.
 vi.mock("../src/platform.ts", async (original) => ({
   ...(await original<typeof import("../src/platform.ts")>()),
   createOutsideJob: async () => {

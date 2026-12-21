@@ -1,6 +1,3 @@
-// Splits a built web client into the served tree (no maps) and a private map artifact for
-// symbolication. Refuses a map that embeds source text, names a workstation path, lacks a debug
-// id its chunk also carries, or a chunk that links a map publicly.
 import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -8,7 +5,6 @@ import { dirname, join, relative } from "node:path";
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const workstation = /^[a-zA-Z]:|^[\\/]|\\|(^|\/)Users\//;
 
-/** @returns {{ asset: string; map: string; debugId: string; assetSha256: string; mapSha256: string }[]} */
 export function splitWebMaps(clientDir, servedDir, mapsDir) {
   const files = readdirSync(clientDir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())

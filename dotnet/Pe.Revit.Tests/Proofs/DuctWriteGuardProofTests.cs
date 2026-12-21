@@ -6,13 +6,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Revit.Tests.Proofs;
 
-/// <summary>
-///     The native duct write preflight on a real document. Each proposal is a real `ducts.snapshot` read of the kind the
-///     product makes (`from` for a fan, `systems` for a heal or an assignment); the door measures the elements it writes
-///     and refuses, before any change, one that reads differently now. Every refusal is checked for zero mutation in plan
-///     and apply. A <see cref="Restamp" />ed proposal keeps its old measurements under the opening the model has now, so
-///     only the measured comparison can refuse. The fixtures are built in code from the year's Mechanical-Default template.
-/// </summary>
 [TestFixture]
 public sealed class DuctWriteGuardProofTests {
     private const string InstanceStatic = "PE_Test_InstanceStatic";
@@ -89,7 +82,6 @@ public sealed class DuctWriteGuardProofTests {
 
             var capKey = DuctHealPinnedProofTests.Key(a);
             var cap = new DuctHealRequest([new DuctHealGroup("ring", [new DuctHealItem("cap", DuctHealKind.Cap, capKey)])]);
-            // The healer parses `0<id>:<connector>` to the same connector.
             var padded = new DuctHealRequest([new DuctHealGroup("ring", [new DuctHealItem("cap", DuctHealKind.Cap, "0" + capKey)])]);
             if (DuctSnapshots.NetworkCalculations(doc)) return;
             var type = (DuctType)doc.GetElement(left.GetTypeId());
@@ -109,7 +101,6 @@ public sealed class DuctWriteGuardProofTests {
             var before = State(doc);
             var refused = DuctHealer.Heal(doc, cap with { Expect = new DuctWriteExpect([Ring()]) }, true).Groups.Single();
             Assert.Multiple(() => {
-                // Every item refused its own check, so the group is empty (DuctHealer: "no item passed its checks").
                 Assert.That(refused.Outcome, Is.EqualTo("empty"));
                 Assert.That(refused.Items.Single().Outcome, Is.EqualTo("refused"));
                 Assert.That(refused.Items.Single().Reason, Does.Contain("carries a Caps routing rule; a person picks the cap"));
@@ -120,7 +111,6 @@ public sealed class DuctWriteGuardProofTests {
         }
     }
 
-    /// <summary>A unit with a supply duct up from it.</summary>
     private sealed record Fans(FamilyInstance One, Duct Duct);
 
     private static Fans Build(UIApplication ui, Document doc) {
@@ -139,7 +129,6 @@ public sealed class DuctWriteGuardProofTests {
         return new Fans(one, duct);
     }
 
-    /// <summary>A loaded, active box unit family type (2 ft square, 1 ft tall) with round 12 in duct ports on the faces named and an instance fan static parameter.</summary>
     private static FamilySymbol UnitType(UIApplication ui, Document doc, string name,
         params (Func<PlanarFace, bool> Face, DuctSystemType Kind, FlowDirectionType Direction)[] ports) {
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_MechanicalEquipment, name);
@@ -190,18 +179,15 @@ public sealed class DuctWriteGuardProofTests {
             $"Autodesk\\RVT {app.VersionNumber}\\Templates\\English-Imperial\\Mechanical-Default.rte"));
     }
 
-    /// <summary>A real snapshot read's evidence, as the product forwards it, read under the slots the write resolves (the product reads and writes with one slot set).</summary>
     private static DuctEvidence Read(Document doc, DuctSnapshotSelector selector, DuctParameterSlotOverrides? slots = null) =>
         DuctSnapshots.Snapshot(doc, slots, selector: selector).Evidence ?? throw new AssertionException("the snapshot read carries no evidence");
 
-    /// <summary>The proposal's measurements under the opening the model has now (see the fixture's summary).</summary>
     private static DuctEvidence Restamp(DuctEvidence proposed, Document doc) => proposed with { Opening = DuctWritePreflight.Read(doc, []).Opening };
 
     private static DuctApplyRequest Static(Document doc, string slot, params (FamilyInstance Unit, double InWg)[] writes) => new(
         new DuctParameterSlotOverrides(RequiredEsp: slot), [], [], [], writes.Select(w => new DuctEquipmentWrite(w.Unit.Id.Value(), w.InWg)).ToList(),
         [], [], DuctApplier.ReadStore(doc).Store ?? new DuctLossStore { Version = DuctLossStore.CurrentVersion });
 
-    /// <summary>Plan and apply both refuse every row with <paramref name="finding" /> and change nothing; returns the reason.</summary>
     private static string RefusedApply(Document doc, DuctApplyRequest request, string finding) {
         var before = State(doc);
         var reason = "";
@@ -237,7 +223,6 @@ public sealed class DuctWriteGuardProofTests {
         Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
     }
 
-    /// <summary>Every duct element and system by the guard's own measurement, and the store's bytes.</summary>
     private static string State(Document doc) {
         var ids = new FilteredElementCollector(doc).WherePasses(new ElementMulticategoryFilter(new List<BuiltInCategory> {
                 BuiltInCategory.OST_DuctCurves, BuiltInCategory.OST_FlexDuctCurves, BuiltInCategory.OST_DuctFitting,

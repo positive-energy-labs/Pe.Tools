@@ -7,18 +7,14 @@ public static class FamilyDocumentElectricalConnectorAssociations {
         "Center (Left/Right)", "CenterLR", "Center (Front/Back)", "CenterFB", "Reference Plane"
     ];
 
-    /// <summary>Power connectors carry voltage, poles and load; Controls, Data, Telephone and similar electrical connectors carry none.</summary>
     public static bool IsPowerConnector(this ConnectorElement connector) =>
         connector.Domain == Domain.DomainElectrical &&
         connector.SystemClassification is MEPSystemClassification.PowerBalanced or MEPSystemClassification.PowerUnBalanced;
 
-    /// <summary>The connector parameter a family parameter can drive for <paramref name="targetId"/>. On a Power - Unbalanced connector
-    /// the total Apparent Load is computed per phase and never associable; a one-pole load lives on phase 1, more poles are refused.</summary>
     public static Parameter AssociableSlot(this ConnectorElement connector, BuiltInParameter targetId) {
         var target = connector.get_Parameter(targetId)
             ?? throw new InvalidOperationException($"Electrical connector {connector.Id.Value()} has no '{targetId}' parameter.");
         if (targetId != BuiltInParameter.RBS_ELEC_APPARENT_LOAD || connector.SystemClassification != MEPSystemClassification.PowerUnBalanced) return target;
-        // A balanced connector also answers get_Parameter for the hidden phase slots; only the classification decides.
         var phase1 = connector.get_Parameter(BuiltInParameter.RBS_ELEC_APPARENT_LOAD_PHASE1)
             ?? throw new InvalidOperationException($"Electrical connector {connector.Id.Value()} is Power - Unbalanced without a phase 1 load parameter.");
         var poles = connector.get_Parameter(BuiltInParameter.RBS_ELEC_NUMBER_OF_POLES)?.AsInteger() ?? 0;
@@ -27,8 +23,6 @@ public static class FamilyDocumentElectricalConnectorAssociations {
         return phase1;
     }
 
-    /// <summary>Associate every electrical connector to the requested family parameters, creating one on a native host when absent.</summary>
-    /// <returns>Ids of connectors created or reassociated by this call. The caller owns the transaction.</returns>
     public static IReadOnlyList<ElementId> EnsureElectricalConnectorAssociations(this FamilyDocument document,
         IReadOnlyDictionary<BuiltInParameter, string> mappings, bool createIfAbsent = true) {
         if (mappings is null) throw new ArgumentNullException(nameof(mappings));
@@ -52,8 +46,6 @@ public static class FamilyDocumentElectricalConnectorAssociations {
             changed.Add(connector.Id);
         }
 
-        // AssociableSlot reads the connector's live pole count, so every other association (poles above all) must be
-        // in place and regenerated before the Apparent Load slot is chosen; otherwise the stale stamp picks the slot.
         var loadSources = sources.Where(entry => entry.Target == BuiltInParameter.RBS_ELEC_APPARENT_LOAD).ToList();
         foreach (var connector in connectors)
             foreach (var entry in sources.Except(loadSources))
@@ -73,10 +65,8 @@ public static class FamilyDocumentElectricalConnectorAssociations {
                 throw new InvalidOperationException($"Connector parameter '{target.Definition.Name}' is incompatible with family parameter '{source.Definition.Name}'.");
             var existing = manager.GetAssociatedFamilyParameter(target);
             if (existing?.Id == source.Id) return;
-            // Releasing the legacy association is destructive, so it only survives once the new association succeeds.
             using var transaction = new SubTransaction(document.Document);
             transaction.Start();
-            // An associated parameter reports itself as not associable; release the legacy association before asking.
             if (existing is not null) manager.AssociateElementParameterToFamilyParameter(target, null);
             if (!manager.CanElementParameterBeAssociated(target))
                 throw new InvalidOperationException($"Connector parameter '{target.Definition.Name}' cannot be associated on connector {connector.Id.Value()} (read-only: {target.IsReadOnly}; was: {existing?.Definition.Name ?? "unassociated"}; " +

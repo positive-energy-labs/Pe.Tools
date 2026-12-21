@@ -1,7 +1,3 @@
-/**
- * Offline operator recovery. Shut down the host that owns the database before running:
- *   node --import jiti/register apps/host/scripts/pe-db-reset-fence.ts <path-to-pe.db> --accept-discard
- */
 import { statSync } from "node:fs";
 import { resetPeDbDiscardFenceOffline } from "@pe/host-internal/sqlite";
 

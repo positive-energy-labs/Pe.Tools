@@ -5,8 +5,6 @@ using System.Reflection;
 
 namespace Pe.App.Host;
 
-/// <summary>Capture immutable facts on the API thread. A stopped Host never holds Revit up or
-/// creates a second on-disk journal. The SDK's sync occurrence already covers synchronizes.</summary>
 internal sealed class RevitActivityObserver : IDisposable {
     private readonly IDocumentTracker _documents;
     private readonly string? _build;
@@ -78,7 +76,6 @@ internal sealed class RevitActivityObserver : IDisposable {
             }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            // Best effort, never replay a POST with an uncertain outcome.
             await RevitReceiptClient.ObserveAsync(next, this._build, timeout.Token).ConfigureAwait(false);
         }
     }

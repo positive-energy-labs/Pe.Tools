@@ -1,4 +1,3 @@
-/** Verify the checked-in native keys against one exact, running Revit bridge attachment. */
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "../src/contracts/session-contracts.ts";
@@ -50,7 +49,6 @@ async function verify() {
   if (!Array.isArray(keys) || keys.length === 0 || keys.some((key) => typeof key !== "string"))
     throw Error(`GET ${url} returned no valid native bound keys.`);
   const bound = new Set<string>(keys);
-  // Revit binds the host-owned natives too; only the host calls them.
   const expected = new Set<string>([...hostOpCatalog, ...hostOwnedOpCatalog].map((op) => op.key));
   const unexpected = [...bound].filter((key) => !expected.has(key));
   const unbound = [...expected].filter((key) => !bound.has(key));

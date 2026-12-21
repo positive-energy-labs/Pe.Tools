@@ -22,7 +22,6 @@ import {
 import type { Bounds } from "@pe/web-kernel/scene/types";
 import type { SectionEditorController } from "./section-editor-controller";
 
-/** Existing renderer supplies all three previews; the editor draws interaction geometry only. */
 export function SectionEditor({
   controller,
   section,
@@ -71,7 +70,6 @@ export function SectionEditor({
     setRefusal(reason);
     return reason ? { message: reason } : null;
   };
-  /** A publish the controller refused is the cell's refusal; the cut stays as it was. */
   const refused = (reason: { message: string } | null | undefined) =>
     reason ? { kind: "refused" as const, text: reason.message } : null;
   const local = (e: PointerEvent<SVGSVGElement>): Point => {
@@ -206,7 +204,6 @@ export function SectionEditor({
           tabIndex={0}
           aria-label={`${AXIS_LABEL[axis]} cut drawing`}
           className="absolute inset-0 size-full touch-none"
-          // Capture: the stage binds Escape on its own element, which a bubbling stop would miss.
           onKeyDownCapture={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
@@ -236,7 +233,6 @@ export function SectionEditor({
                   ? [Number(edge), (Number(edge) + 1) % points.length]
                   : [];
             drag.current = { id: e.pointerId, start: p, points, nodes, draw: !nodes.length };
-            // Begin on contact so an external Page replacement invalidates the whole gesture.
             controller.begin({ kind: "cuts", cuts });
             if (!nodes.length) change([p]);
           }}

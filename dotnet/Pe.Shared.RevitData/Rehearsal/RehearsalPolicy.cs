@@ -6,18 +6,7 @@ using Newtonsoft.Json.Serialization;
 
 namespace Pe.Shared.RevitData.Rehearsal;
 
-/// <summary>
-///     Pure portable legality gate deciding whether a rehearsal may run in place (J1 Stage B),
-///     must route to a detached worker, or must be refused before any transaction opens.
-///     Grounds every branch in J1's measured rulings (ev/j1/rehearsal-findings.md) and ADR 0075.
-///     In-place execution is admitted ONLY on non-workshared documents for non-script single-option typed recipes;
-///     any workshared document (file-central or cloud) routes to a detached worker or is refused.
-/// </summary>
 public static class RehearsalLegalityGate {
-    /// <summary>
-    ///     THE single fact-derivation function shared by production (<c>RehearsalRunner</c>) and portable tests.
-    ///     Derives all gate inputs strictly from observed document facts and the closed <see cref="RehearsalRecipeKind" />.
-    /// </summary>
     public static RehearsalFacts FactsForRecipe(
         RehearsalRecipeKind recipeKind,
         RehearsalWorksharingKind worksharing,
@@ -33,7 +22,6 @@ public static class RehearsalLegalityGate {
         IsReadOnly: isReadOnly,
         IsDocumentModifiable: isDocumentModifiable);
 
-    /// <summary>Decides the legal rehearsal route from observed document and closed recipe facts before any transaction opens.</summary>
     public static RehearsalRoute Decide(RehearsalFacts facts) {
         if (facts.OptionCount < 1)
             return Refused(
@@ -94,18 +82,9 @@ public static class RehearsalLegalityGate {
         new(RehearsalRouteKind.Refused, null, reason, detail);
 }
 
-/// <summary>
-///     Pure portable evaluator turning post-rollback restoration measurements (including modified-element content
-///     digests via <see cref="ElementVersionDigests" />) into a closed <see cref="RehearsalState" /> and honest
-///     <see cref="RehearsalRestoration" /> proof. Enforces ADR 0075: uncertain restoration is always an incident.
-/// </summary>
 public static class RehearsalRestorationEvaluator {
     public static readonly IReadOnlyList<string> UnopenedChecks = ["not-opened"];
 
-    /// <summary>
-    ///     Honest restoration record for a run that refused or cancelled before opening any TransactionGroup:
-    ///     <c>Opened = false</c>, <c>RollbackSucceeded = null</c>, <c>Confirmed = false</c> (no rollback occurred).
-    /// </summary>
     public static RehearsalRestoration Unopened(long revision) =>
         new(
             Opened: false,
@@ -118,13 +97,6 @@ public static class RehearsalRestorationEvaluator {
             ChecksPerformed: UnopenedChecks,
             Reason: null);
 
-    /// <summary>
-    ///     Compares pre-group and post-rollback row digests (<see cref="ElementVersionDigests.RowContentId" />: identity,
-    ///     version, category and bounding box — geometry, not parameter values) for every existing element the rehearsal
-    ///     modified, plus parameter digests for tracked targets only. A parameter-only change to an untracked element is
-    ///     not measured here; the check is named <c>modified-element-geometry</c> so it never claims more.
-    ///     Any missing/uncomputable digest or any mismatch produces a residue entry (forcing <see cref="RehearsalState.Incident" />).
-    /// </summary>
     public static IReadOnlyList<RehearsalResidue> CompareModifiedDigests(
         IReadOnlyCollection<long> modifiedExistingIds,
         IReadOnlyDictionary<long, ElementVersionRow?> beforeRows,
@@ -175,7 +147,6 @@ public static class RehearsalRestorationEvaluator {
 
     private static string Prefix(string value) => value.Length <= 12 ? value : value.Substring(0, 12);
 
-    /// <summary>Classifies post-rollback restoration measurements for an opened group into Confirmed, Cancelled, or Incident.</summary>
     public static (RehearsalState State, RehearsalRestoration Restoration, string? Reason) Evaluate(
         long revisionBefore,
         long revisionAfter,
@@ -249,7 +220,6 @@ public static class RehearsalRestorationEvaluator {
     }
 }
 
-/// <summary>Canonical SHA-256 hashing/verification of rehearsal recipes and epoch construction.</summary>
 public static class RehearsalIdentityRules {
     public const string RecipeShaMismatchCode = "rehearsal.recipe-sha-mismatch";
 
@@ -266,10 +236,6 @@ public static class RehearsalIdentityRules {
         Converters = [new StringEnumConverter()]
     };
 
-    /// <summary>
-    ///     Computes a deterministic lowercase SHA-256 over the recipe's behavioral payload
-    ///     (ignoring ephemeral run id and any caller-supplied sha field so repeated runs of one recipe share one hash).
-    /// </summary>
     public static string ComputeRecipeSha256(RehearsalRunRequest request) {
         var canonical = new {
             request.Kind,
@@ -283,10 +249,6 @@ public static class RehearsalIdentityRules {
         return ComputeSha256(JsonConvert.SerializeObject(canonical, CanonicalJson));
     }
 
-    /// <summary>
-    ///     Always computes the canonical recipe SHA-256 natively and refuses any caller-supplied
-    ///     <see cref="RehearsalRunRequest.RecipeSha256" /> that disagrees with it.
-    /// </summary>
     public static bool VerifyOrComputeRecipeSha256(
         RehearsalRunRequest request,
         out string computedSha256,
@@ -302,14 +264,12 @@ public static class RehearsalIdentityRules {
         return true;
     }
 
-    /// <summary>Computes a deterministic lowercase SHA-256 of any canonical text.</summary>
     public static string ComputeSha256(string canonicalText) {
         using var sha = SHA256.Create();
         var bytes = Encoding.UTF8.GetBytes(canonicalText ?? string.Empty);
         return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
     }
 
-    /// <summary>Creates a data-only rehearsal epoch record for one rolled-back run.</summary>
     public static RehearsalEpoch CreateEpoch(
         RehearsalRunIdentity identity,
         long revisionAfter,

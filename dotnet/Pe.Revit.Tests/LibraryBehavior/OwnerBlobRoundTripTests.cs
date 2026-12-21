@@ -13,14 +13,6 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     The homes slice 2 falsifier (docs/features/homes/MAP.md): on a real model every owner's blob round-trips
-///     through the one envelope, and a model that carries an enveloped blob this build cannot read opens, refuses the
-///     blob until an apply preserves its bytes (ADR 0057). An old un-enveloped blob reads as
-///     absent and the first write replaces it. The codec itself is proven in Pe.Shared.Tests' OwnerBlobTests.
-///     Not covered here: the duct per-fitting results entity needs a fitting on the Pe loss server; its text is the
-///     same codec, and the duct apply proofs write and read it.
-/// </summary>
 [TestFixture]
 public sealed class OwnerBlobRoundTripTests {
     private static readonly OwnerDescriptor[] ProjectOwners = [
@@ -40,7 +32,6 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void Rooms_record_round_trips_on_Project_Information_after_save_and_reopen(UIApplication ui) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         string? path = null;
@@ -170,7 +161,6 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void Takeoff_adopt_replaces_an_unreadable_registry_with_its_preview(UIApplication ui) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         try {
@@ -224,7 +214,6 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void Every_owner_blob_round_trips_through_the_envelope_and_survives_save_and_reopen(UIApplication uiApplication) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces", "projectHome"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         string? path = null;
@@ -286,7 +275,6 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void An_old_unenveloped_blob_opens_reads_as_absent_and_the_first_write_overwrites_it(UIApplication uiApplication) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces", "projectHome"]);
         const string old = """{"version":1,"enabled":true,"workRevision":2,"Systems":[]}""";
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
@@ -306,7 +294,6 @@ public sealed class OwnerBlobRoundTripTests {
             (document, path) = SaveCloseReopen(uiApplication.Application, document);
             var storage = new ParameterLinksProfileStorage();
 
-            // Absent: every owner starts from its defaults, with no error.
             Assert.Multiple(() => {
                 foreach (var owner in ProjectOwners)
                     Assert.That(OwnerBlobStore.Read(document, owner).Status, Is.EqualTo(OwnerBlobStatus.Absent), owner.Name);
@@ -317,7 +304,6 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(EnclosureDeclaration.Read(document).Source, Does.StartWith("default:"));
             });
 
-            // The first write through each owner's own door replaces the old bytes with an envelope.
             using (var transaction = new Transaction(document, "First write over the old blobs")) {
                 _ = transaction.Start();
                 Assert.That(OwnerBlobStore.Write(document, DuctLossStore.Owner, new DuctLossStore { WorkRevision = 1 }.ToData()), Is.True);
@@ -342,7 +328,6 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void An_operation_writes_only_a_record_it_declared_and_a_refusal_keeps_the_bytes_and_the_binding(UIApplication uiApplication) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
@@ -378,7 +363,6 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void A_v2_duct_record_previews_without_writing_and_apply_keeps_one_copy(UIApplication uiApplication) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
@@ -461,12 +445,10 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void A_save_without_preview_recovers_once_and_element_writes_enforce_the_seal(UIApplication uiApplication) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         using var isolated = new OwnerBlobRecoveryFixture();
         try {
-            // The enclosure declaration is a live owner that saves without a preview (WriteWithoutPreview).
             var owner = EnclosureDeclaration.Owner;
             var anchor = document.ProjectInformation;
             var raw = $$$"""{"owner":"{{{owner.Owner}}}","version":{{{owner.Version}}},"data":{"unknownEnclosureField":true}}""";
@@ -527,7 +509,6 @@ public sealed class OwnerBlobRoundTripTests {
                 _ = transaction.Commit();
             }
 
-            // "Opens": the planted model is saved, closed and opened again before anything reads it.
             (document, path) = SaveCloseReopen(application, document);
             var storage = new ParameterLinksProfileStorage();
 
@@ -538,7 +519,6 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(storage.Read(document).Error, Is.Not.Null);
                 Assert.That(() => TakeoffRecords.ReadRegistry(document), Throws.InvalidOperationException);
                 Assert.That(EnclosureDeclaration.Read(document).Source, Does.StartWith("default:").And.Contain("unreadable"));
-                // The keep policy for reads (ADR 0039): the refusal is a value, so a listing goes on.
                 Assert.That(TakeoffRecords.TryReadRegistry(document).Refusal, Does.Contain("unreadable"));
                 Assert.That(() => TakeoffAtlas.Snapshot(document, new TakeoffReadRequest()).Unreadable!.Select(blob => blob.ElementId),
                     Is.EqualTo(new long?[] { null }), "the roster read reports the registry and does not throw");

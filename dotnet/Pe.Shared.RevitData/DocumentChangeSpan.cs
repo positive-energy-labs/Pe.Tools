@@ -1,30 +1,27 @@
+using System.ComponentModel;
 namespace Pe.Shared.RevitData;
 
-/// <summary>Wire copy of the SDK <c>DocumentBasis(Key, Source, Fence, Revision)</c>. All four fields together are the
-/// reuse key: SDK <c>PeDocumentIdentity.ChangesSince</c> matches the whole record.</summary>
+[Description(
+    "Wire copy of the SDK DocumentBasis(Key, Source, Fence, Revision). All four fields together are the\n" +
+    "            reuse key: SDK PeDocumentIdentity.ChangesSince matches the whole record.")]
 public sealed record DocumentBasisRef(string Key, string Source, DocumentOpenFence Fence, long Revision);
 
-/// <summary>The SDK edit interval one relevance answer covers: every change from <see cref="Before" /> through
-/// <see cref="After" />. Families, Space, and Ducts cite the same span for the same edit.</summary>
+[Description(
+    "The SDK edit interval one relevance answer covers: every change from Before through\n" +
+    "            After. Families, Space, and Ducts cite the same span for the same edit.")]
 public sealed record DocumentChangeSpan(DocumentBasisRef Before, DocumentBasisRef After);
 
-/// <summary>Which domain evaluates relevance over an SDK change interval.</summary>
+[Description("Which domain evaluates relevance over an SDK change interval.")]
 public enum DocumentChangeDomain {
-    /// <summary>Strict whole-document check: any edit invalidates.</summary>
     Any,
-    /// <summary>Ductwork, HVAC equipment/terminals, MEP systems, levels, phases, views, settings, and store.</summary>
     Ducts,
-    /// <summary>Loaded family definitions and project-level family matrix inputs.</summary>
     Families
 }
 
-/// <summary>Domain-specific relevance verdict over a single SDK <see cref="DocumentChangeSpan" />.</summary>
+[Description("Domain-specific relevance verdict over a single SDK DocumentChangeSpan.")]
 public enum DocumentChangeVerdict {
-    /// <summary>Complete interval with no changes affecting the requested domain.</summary>
     Unaffected,
-    /// <summary>One or more resolved edits affect the requested domain; re-extract.</summary>
     Affected,
-    /// <summary>Missing, incomplete, opaque, oversized, deleted, or unresolvable interval; force a fresh read.</summary>
     Unknown
 }
 
@@ -33,10 +30,9 @@ public sealed record DocumentChangesRequest(
     DocumentChangeDomain? Domain = null
 );
 
-/// <summary>
-///     Result of validating an SDK change interval. <see cref="Unchanged" /> is true only for a complete, empty
-///     interval ending at the requested basis; <see cref="Verdict" /> carries domain-specific relevance when requested.
-/// </summary>
+[Description(
+    "Result of validating an SDK change interval. Unchanged is true only for a complete, empty\n" +
+    "interval ending at the requested basis; Verdict carries domain-specific relevance when requested.\n            ")]
 public sealed record DocumentChangesData(
     bool Unchanged,
     DocumentChangeVerdict? Verdict = null,
@@ -44,10 +40,8 @@ public sealed record DocumentChangesData(
     string? Reason = null
 );
 
-/// <summary>Portable mirror of SDK <c>DocumentChangeKind</c> for Revit-free interval policy evaluation.</summary>
 public enum DocumentIntervalKind { Edit, Saved, SavedAs, Synchronized, Closed }
 
-/// <summary>Portable mirror of one SDK <c>DocumentChange</c> step.</summary>
 public sealed record DocumentIntervalStep(
     DocumentBasisRef Before,
     DocumentBasisRef After,
@@ -65,32 +59,20 @@ public sealed record DocumentIntervalStep(
             && this.Deleted.Count == 0);
 }
 
-/// <summary>Portable mirror of an SDK <c>DocumentInterval</c>.</summary>
 public sealed record DocumentIntervalSnapshot(bool Complete, IReadOnlyList<DocumentIntervalStep> Steps);
 
-/// <summary>Result of checking SDK interval opacity before domain classification.</summary>
 public readonly record struct IntervalOpacityResult(bool IsOpaque, string? Reason) {
     public static readonly IntervalOpacityResult Clear = new(false, null);
     public static IntervalOpacityResult Opaque(string reason) => new(true, reason);
 }
 
-/// <summary>Element impact on ductwork/HVAC snapshot walks.</summary>
 public enum DuctsElementImpact {
-    /// <summary>Proven outside the ductwork domain (e.g. architectural wall or non-MEP generic model).</summary>
     Unaffected,
-    /// <summary>Element or type may affect ductwork topology, flows, parameters, levels, phases, or store.</summary>
     Relevant,
-    /// <summary>Element id could not be resolved; interval must be treated as unknown.</summary>
     Unresolved
 }
 
-/// <summary>
-///     Portable, Revit-free single source of truth for SDK interval opacity and Ducts relevance classification.
-///     Revit adapters in <c>Pe.Revit</c> convert live SDK intervals to <see cref="DocumentIntervalSnapshot" /> and
-///     delegate here so portable .NET tests and live Revit prove the exact same rules.
-/// </summary>
 public static class DocumentIntervalEvaluator {
-    /// <summary>Past this many changed ids in one interval, classifying costs more than reading again.</summary>
     public const int OversizedChangeThreshold = 512;
 
     public static IntervalOpacityResult CheckOpacity(

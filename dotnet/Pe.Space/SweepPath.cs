@@ -1,12 +1,9 @@
 namespace Pe.Space;
 
-/// <summary>Only a surface strictly inside the search cap yields a witness.</summary>
 public readonly record struct SurfaceHit(int Prim, double Gap, Vec3 Point) {
     public string Verdict => this.Gap < 0 ? "HIT" : "NEAR";
 }
 
-/// <summary>The unpadded profile determines gap. Acquisition uses one expanded prism per
-/// segment so a long turn does not pull in everything inside the path's overall bounds.</summary>
 public sealed class SweepPath {
     public IReadOnlyList<Obb> Segments { get; }
     public IReadOnlyList<Vec3[]> Reach { get; }
@@ -27,8 +24,6 @@ public sealed class SweepPath {
         return hit < 0 ? null : new SurfaceHit(tree.Triangle(hit).Prim, gap, at);
     }
 
-    /// <summary>Radial gap for a round proposal at zero clearance. Clip to the flat end caps first:
-    /// distance to the uncut triangle would test a capsule and could block beyond either end.</summary>
     internal static double RoundTriangle(ProposalShapes.Cylinder run, Triangle3 triangle, out Vec3 closest) {
         closest = default;
         var along = run.Along;
@@ -46,7 +41,6 @@ public sealed class SweepPath {
         return gap;
     }
 
-    // Clip a convex polygon to the interior side of a cap. Coplanar contact alone is not penetration.
     private static int Clip(ReadOnlySpan<Vec3> polygon, Span<Vec3> output, Vec3 origin, Vec3 inward) {
         var count = 0;
         var previous = polygon[polygon.Length - 1];

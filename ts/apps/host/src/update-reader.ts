@@ -62,11 +62,9 @@ const UNREADABLE = "Tools could not read its saved update status. The file was k
 const RECHECK =
   "The saved update status could not confirm whether this plan was already applied. Check for updates again before applying this plan.";
 
-/** One persisted recovery handle. A lost acknowledgement is never permission to dispatch again. */
 export function createUpdateReader(options: UpdateReaderOptions) {
   const now = options.now ?? (() => new Date().toISOString());
   let admission: Admission | null = null;
-  /** Set when a record at this path was discarded: the reader no longer knows what was applied. */
   let discardedAtUtc: string | null = null;
   const saved = createStateCache(options.file, (value) => value);
   const marker = options.automaticOff ? storedFiles.stateMarker(options.automaticOff) : undefined;
@@ -83,11 +81,8 @@ export function createUpdateReader(options: UpdateReaderOptions) {
   let previous: HistoryEntry[] = [];
   let applyRefusal: string | null = null;
   let unavailable = false;
-  // Only the host that admitted the request can exit for it. A successor can find the same
-  // running handoff, including after the origin died before saving the SDK acknowledgement.
   let phase: UpdateProgress["state"] = "host-starting";
   const listeners = new Set<(update: MachineUpdate) => void>();
-  // The marker is re-read on every read, so writing or deleting it takes effect without a host restart.
   const automaticOn = () => {
     try {
       return !marker?.present();
@@ -110,7 +105,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         if (!newAdmission || !rejected) throw new UpdateApplyRefusal(RECHECK);
       } else if (rejected) throw new UpdateApplyRefusal(RECHECK);
       const fresh = read.kind === "ok" ? read.value : undefined;
-      // A changed record can carry new evidence, including for the same request.
       if (JSON.stringify(fresh) !== JSON.stringify(stored)) throw new UpdateApplyRefusal(RECHECK);
       const next = change(fresh);
       written = updateAdmissionKind.schema.parse({
@@ -249,8 +243,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     if (handingOff) options.handoff?.(record.requestId, late ? LATE_HANDOFF_WARNING_MS : 0);
   }
 
-  // Only SDK evidence can establish an operation after a discard. A successor can
-  // first observe it after completion, when the phase timings are already final.
   async function sdkOperation(
     lookup = rejectedUpdateLookup(options.file),
   ): Promise<Admission | null> {
@@ -314,7 +306,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     if (!record || settledState(record)) return;
     const attemptedAtUtc = now();
     try {
-      // A successor records its shorter evidence window when it starts recovery.
       if (
         stored &&
         "requestId" in stored &&
@@ -384,7 +375,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         rejected ? recoverRejected() : recover(),
         ...previous.map(({ record }) => recover(record)),
       ]);
-      // An explicit Recheck reaches every observer even while the Machine census is busy.
       load();
       return checkFeed ? publish() : snapshot();
     })().finally(() => {
@@ -435,11 +425,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         throw new UpdateApplyRefusal(
           "The update check changed. Review the current update before installing.",
         );
-      // The replay guard (MAP decision log 2026-11-12). After a discard this reader cannot say
-      // whether a plan it is handed was already applied or is still running, and the installer
-      // refuses only a plan whose installed version already changed. So it admits only a plan
-      // this host checked after the discard. Every check mints a new plan id, so a re-sent apply
-      // of an older plan is refused here and never reaches the installer.
       if (
         discardedAtUtc &&
         !(
@@ -478,7 +463,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         launchFailure: null,
         discardedAtUtc,
       };
-      // Flush and atomically install identity BEFORE the detached child can have effects.
       phase = "preparing";
       dismissed = false;
       applyRefusal = null;
@@ -604,7 +588,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     return publish();
   }
 
-  /** The off switch is one marker file: present means off. */
   async function setAutomatic(on: boolean) {
     if (!marker) throw Error("Automatic updates have no switch on this host.");
     load();
@@ -639,7 +622,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     },
     async resumeHandoff() {
       if (!options.installed) return null;
-      // Binding precedes custody. Only the eventual owner may rewrite the record.
       const read = saved.read();
       const record =
         read.kind === "ok" && "requestId" in read.value

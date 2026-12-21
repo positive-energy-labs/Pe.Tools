@@ -64,11 +64,6 @@ const rowsOf = (read: FansSlotRead, ids: readonly string[]) =>
 const units = (read: FansSlotRead) => Object.keys(inputsOf(read)?.units ?? {});
 const fanUnit = (read: FansSlotRead) => read?.open?.overview.fan?.unitId ?? null;
 
-/**
- * A resolved input as a model layer under Work, in the cell's shape (`{ inWg }`, a plain cfm). The
- * source is the tier the host served: `project` or `firm` only when that home's file states the
- * value; a criterion no home states is `default`, and says so when the firm home was not found.
- */
 const layer = (
   resolved:
     | {
@@ -97,7 +92,6 @@ const layer = (
 };
 
 type Cells = typeof product.cells;
-/** A per-element cell draws its own rows, label and model: an empty draw is refused, so it cannot render blank. */
 export type FanCellDraws = {
   [K in keyof Cells]: Cells[K]["per"] extends "subject"
     ? Required<Pick<BindingDraw<FansSlotRead>, "rows" | "rowLabel" | "model">>
@@ -118,7 +112,6 @@ const bindCells = (
     }),
   );
 
-/** Pure /fans sheet slot; Host and Browser inject domain drift/role/label helpers over one contract. */
 export function createFansCalcSlot(helpers: FansSlotHelpers = {}): SheetSlot {
   const nameOf = (read: FansSlotRead, row: string, word: string) => {
     const snapshot = snapshotOf(read),
@@ -150,7 +143,6 @@ export function createFansCalcSlot(helpers: FansSlotHelpers = {}): SheetSlot {
     empty: (read: FansSlotRead) =>
       read && !snapshotOf(read) ? "Open a fan from the roster." : null,
     bindings: {
-      // Design friction stays /ducts design data (ducts ledger Q2a), so Fans omits it.
       ...Object.fromEntries(
         Object.entries(ductsSettings)
           .filter(([key]) => key !== "setting.ducts.designFriction")

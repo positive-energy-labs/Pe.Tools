@@ -4,12 +4,6 @@ using Pe.Revit.Extensions.FamParameter.Formula;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>
-///     Sets parameter values or formulas from SetKnownParams.GlobalAssignments.
-///     - Formula assignments use SetFormula
-///     - Value assignments use TrySetUnsetFormula as the fast global-value path
-///     Value failures defer to SetParamValuesPerType for per-type fallback.
-/// </summary>
 public class SetParamValues(SetKnownParamsSettings settings)
     : DocOperation<SetKnownParamsSettings>(settings) {
     public override string Description =>
@@ -30,7 +24,7 @@ public class SetParamValues(SetKnownParamsSettings settings)
         var incomplete = groupContext.GetAllInComplete().ToList();
 
         while (incomplete.Count > 0) {
-            // Revit does not update an earlier dependent when a later size_lookup formula is assigned.
+            // FOOTGUN: Assigning a later size_lookup formula leaves earlier dependents stale in Revit.
             var next = incomplete.FindIndex(entry => !assignmentsByName.TryGetValue(entry.Key, out var value)
                 || !this.Settings.OverrideExistingValues && fm.FindParameter(entry.Key) is { } existing && doc.HasValue(existing)
                 || value.Kind != ParamAssignmentKind.Formula

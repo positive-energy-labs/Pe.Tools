@@ -8,24 +8,15 @@ using System.IO;
 
 namespace Pe.App.Host;
 
-/// <summary>
-///     Starts or shares the TS host for the lane the SDK loaded this payload into. Lane, install
-///     root, and checkout root are SDK facts on <see cref="PePayloadContext" />, captured once at
-///     Startup; the supervisor ladder (lease, probe, match, stop stale, spawn, wait) is the SDK's
-///     <see cref="InstalledProduct.EnsureRunning(string, string, ServiceSpec, ProcessStartInfo, string, string?, Func{ServiceFile, bool}, TimeSpan?)" />.
-///     This type only names the process to run and what a matching service file looks like.
-/// </summary>
 internal static class TsHostLauncher {
     private const string SourceRootEnvironmentVariable = "PE_TOOLS_SOURCE_ROOT";
-    /// <summary>The checkout's TS workspace, where the dev host runs. Mirror: TS <c>checkoutLayout.ts</c>.</summary>
     private const string TsWorkspaceDirectory = "ts";
-    internal static readonly TimeSpan DevStartupTimeout = TimeSpan.FromSeconds(90); // vite cold-starts in 40-60 s
+    internal static readonly TimeSpan DevStartupTimeout = TimeSpan.FromSeconds(90);
 
     public static string Lane => ProductRuntimeLayout.Current.LaneName;
 
     private static ProductRuntimeLayout Runtime => ProductRuntimeLayout.Current;
 
-    /// <summary>Builds the process's one runtime record from the SDK's facts; nothing is recomputed.</summary>
     public static void Capture(PePayloadContext context) {
         var (lane, root) = Owner(context.Lane, context.InstallRoot, context.SourceRoot);
         ProductRuntimeLayout.Configure(lane, root);
@@ -34,7 +25,6 @@ internal static class TsHostLauncher {
             : null;
     }
 
-    /// <summary>The installed root IS the SDK install root; a dev payload without a descriptor refuses.</summary>
     internal static (ProductLane Lane, string Root) Owner(string lane, string? installRoot, string? sourceRoot) =>
         lane switch {
             "installed" when !string.IsNullOrWhiteSpace(installRoot) => (ProductLane.Installed, installRoot!),
@@ -48,8 +38,7 @@ internal static class TsHostLauncher {
     public static TsHostLaunchResult EnsureRunning() {
         try {
             if (DevWatcherOwnsHost(Runtime)) {
-                // A host-launched Revit inherits the parent's URL, which only names that incarnation.
-                // The watcher owns replacement; the endpoint still verifies the receipt and listener.
+                // FOOTGUN: A Revit process started by the host inherits its URL. After a host restart that URL can point to the wrong server.
                 Environment.SetEnvironmentVariable(HostEndpoint.HostBaseUrlVariable, null);
                 return new TsHostLaunchResult(false, false, false, "The checkout's dev watcher is responsible for starting its host.", WatcherOwnsStartup: true);
             }
@@ -66,13 +55,8 @@ internal static class TsHostLauncher {
 
     public static string ResolveHostBaseUrl() => HostEndpoint.ResolveHostBaseUrl();
 
-    /// <summary>The checkout root is the dev service identity, the same string every TS deriver hashes.</summary>
     private static string ServiceName => HostEndpoint.ResolveServiceName(Runtime);
 
-    /// <summary>
-    ///     The root the supervisor leases and reads <c>state\service</c> under: the product's one
-    ///     lane-owned root, shared with bridge discovery and the TS host's productRoot.
-    /// </summary>
     internal static string ServiceAppBase => Runtime.RootPath;
 
     private static ServiceResult EnsureInstalled() {
@@ -84,8 +68,6 @@ internal static class TsHostLauncher {
     private static bool DevWatcherOwnsHost(ProductRuntimeLayout runtime) {
         if (runtime.Lane != ProductLane.Dev) return false;
 
-        // dev-tray-supervisor.ts only records WatchedHostRoot when launched by dev-watch.ts.
-        // Both roots and the process incarnation must match before we defer to it.
         var path = Path.Combine(runtime.OwnerRoot, ".artifacts", "dev-tray", "supervisor.json");
         try {
             var watcher = JsonConvert.DeserializeObject<DevWatcherReceipt>(File.ReadAllText(path));
@@ -106,8 +88,6 @@ internal static class TsHostLauncher {
     private static ServiceResult EnsureDev() {
         var sourceRoot = Runtime.OwnerRoot;
         var workingDirectory = Path.Combine(sourceRoot, TsWorkspaceDirectory);
-        // Fresh worktrees don't share node_modules; without this the spawned host dies instantly
-        // and the supervisor blind-waits the full timeout with no cause in the message.
         if (!Directory.Exists(Path.Combine(workingDirectory, "node_modules")))
             throw new InvalidOperationException($"'{workingDirectory}' has no node_modules; run `vp i` there, then retry.");
 
@@ -121,17 +101,12 @@ internal static class TsHostLauncher {
         start.EnvironmentVariables[HostEndpoint.ServiceNameVariable] = ServiceName;
         start.EnvironmentVariables[SourceRootEnvironmentVariable] = sourceRoot;
 
-        // SDK beta.216 binds a dev companion's lifetime to its Revit process.
         return InstalledProduct.EnsureRunning(
             ServiceAppBase, ServiceName, spec, start, Lane, null,
             file => file.Lane == "dev" && PathsEqual(file.SourceRoot, sourceRoot),
             DevStartupTimeout);
     }
 
-    /// <summary>
-    ///     Resolves workspace-local <c>node_modules\.bin</c> executables and Windows <c>.cmd</c> shims
-    ///     (such as <c>vp</c>) so <c>UseShellExecute = false</c> never depends on a global shim on PATH.
-    /// </summary>
     internal static ProcessStartInfo CreateDevStartInfo(string command, string workingDirectory) {
         var split = command.IndexOf(' ');
         var fileName = split < 0 ? command : command.Substring(0, split);

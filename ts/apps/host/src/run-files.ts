@@ -2,7 +2,6 @@ import { readState, stateKind, updateState, type StoredFile } from "@pe/host-con
 import type { StoredLog } from "@pe/host-contracts/storage-types";
 import { z } from "zod";
 
-/** Drop only unpublished staging files produced by the atomic state writer. */
 export const isStateTemporary = (name: string) =>
   /^.+\.[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.tmp$/.test(name);
 
@@ -14,9 +13,7 @@ export function readLines<T>(log: StoredLog<T>) {
       if (!line.trim()) continue;
       try {
         values.push(log.schema.parse(JSON.parse(line)));
-      } catch {
-        // An invalid line does not invalidate its neighbors.
-      }
+      } catch {}
     }
     if (!values.length && text.trim()) throw Error("No current-format log rows");
     return values;
@@ -24,7 +21,6 @@ export function readLines<T>(log: StoredLog<T>) {
   return read.kind === "ok" ? { kind: "ok" as const, values: read.value } : read;
 }
 
-/** Patch only supplied fields. Null clears an optional field and omission preserves it. */
 export function patchState<T extends object>(
   file: StoredFile<T, "state">,
   patch: { [K in keyof T]?: T[K] | (undefined extends T[K] ? null : never) },
@@ -40,7 +36,6 @@ export function patchState<T extends object>(
   });
 }
 
-/** Native evidence and host output share this tree and preserve prior bytes on replacement. */
 export const runFileKind = stateKind({
   schema: z.string(),
   parse: (text) => text,

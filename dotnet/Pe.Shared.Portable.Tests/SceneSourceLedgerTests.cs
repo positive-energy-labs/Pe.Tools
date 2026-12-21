@@ -7,16 +7,12 @@ using Pe.Space;
 
 namespace Pe.Shared.Portable.Tests;
 
-/// <summary>The geometry read split by source (host model, each link placement) that <c>SceneBudget</c> feeds from its
-///     existing call, tick and private-bytes samples, and its trip through the scene receipt and PSC1 metadata.</summary>
 public sealed class SceneSourceLedgerTests {
     private const long TicksPerSecond = 10_000_000;
     private static readonly Placement Host = new("host", null);
     private static readonly Placement LinkFirst = new("host", "link-instance-1");
     private static readonly Placement LinkSecond = new("host", "link-instance-2");
 
-    /// <summary>Drives the ledger the way one scene call does: element reads per source, a span with no native
-    ///     call (the IFC open, <c>ifcResolve</c>) and a final sample (<c>SceneBudget.Diagnostics</c>) taken outside any source.</summary>
     private static (SceneSourceLedger Ledger, int TotalCalls) Read() {
         var ledger = new SceneSourceLedger(startBytes: 1_000, TicksPerSecond);
         var total = 0;
@@ -31,7 +27,7 @@ public sealed class SceneSourceLedgerTests {
         Element(Host, 1, 1_850, 5_000);
         Element(LinkSecond, 4, 2_850, 40_000);
         ledger.Enter(LinkFirst);
-        ledger.Exit(7_500); // IFC open for the first instance only: time, no native call, no sample
+        ledger.Exit(7_500);
         ledger.Sample(3_000);
         return (ledger, total);
     }
@@ -44,10 +40,8 @@ public sealed class SceneSourceLedgerTests {
         Assert.That(records.Keys, Is.EquivalentTo(new[] { Host, LinkFirst, LinkSecond }));
         Assert.That(records.Values.Sum(r => r.NativeCalls), Is.EqualTo(total));
         Assert.That(records[Host], Is.EqualTo(new SceneSourceWork(Host, 2.5, 4, 400 - 50)));
-        // Two placements of one link document stay two sources.
         Assert.That(records[LinkFirst], Is.EqualTo(new SceneSourceWork(LinkFirst, 1.75, 2, 500)));
         Assert.That(records[LinkSecond], Is.EqualTo(new SceneSourceWork(LinkSecond, 4.0, 4, 1_000)));
-        // The closing sample outside any source moves no source's memory.
         Assert.That(records.Values.Sum(r => r.MemoryBytes), Is.EqualTo(2_850 - 1_000));
     }
 
@@ -56,7 +50,7 @@ public sealed class SceneSourceLedgerTests {
         var ledger = new SceneSourceLedger(startBytes: 0, TicksPerSecond);
         ledger.Enter(LinkFirst);
         ledger.Exit(12_000);
-        ledger.Call(); // no source open: lands nowhere
+        ledger.Call();
         Assert.That(ledger.Records(), Is.EqualTo(new[] { new SceneSourceWork(LinkFirst, 1.2, 0, 0) }));
     }
 

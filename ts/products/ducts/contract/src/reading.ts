@@ -6,15 +6,12 @@ import { DUCT_PARAMETER_KEYS } from "./duct-inputs.ts";
 
 export const DUCTS_IDS_PER_READ = 4096;
 
-/** Selectors bound acquisition by document, system, element ids or connector walk. */
 export const ductsSnapshotSelectorSchema = z.discriminatedUnion("kind", [
-  /** The fan roster's read: every HVAC equipment node and air terminal, and Revit's systems without sections. Health without open-end neighbourhoods (as `ids`). */
   z.strictObject({ kind: z.literal("roster") }),
   z.strictObject({
     kind: z.literal("ids"),
     ids: z.array(z.number().int()).min(1).max(DUCTS_IDS_PER_READ),
   }),
-  /** The named Revit systems' groups, whole, in the document read's cooked shape: the network page's read. */
   z.strictObject({
     kind: z.literal("systems"),
     systemIds: z.array(z.number().int()).min(1).max(32),
@@ -24,20 +21,17 @@ export const ductsSnapshotSelectorSchema = z.discriminatedUnion("kind", [
     unitId: z.number().int(),
     portIndex: z.number().int().optional(),
     maxHops: z.number().int().positive().optional(),
-    /** Open-end candidate box in inches (C# default 36): the walk's box side and model health's neighbourhood. */
     candidateBoxIn: z.number().positive().optional(),
   }),
 ]);
 export type DuctsSnapshotSelector = z.infer<typeof ductsSnapshotSelectorSchema>;
 
-/** Acquisition inputs, independent of a route's local selection and staged calculations. */
 const snapshotInput = z.strictObject({
   kind: z.literal("ducts-snapshot"),
   target: documentKeySchema,
   slots: z
     .partialRecord(z.enum(DUCT_PARAMETER_KEYS), z.string().nullable())
     .nullish()
-    // No slot named is no slot request: both spellings are one retained subject.
     .transform((value) => (value && Object.keys(value).length ? value : undefined))
     .optional(),
   labelParameter: z
@@ -45,7 +39,6 @@ const snapshotInput = z.strictObject({
     .nullish()
     .transform((value) => value ?? undefined)
     .optional(),
-  /** Explicit roster or bounded geometry subject. */
   selector: ductsSnapshotSelectorSchema,
 });
 export const snapshotReading = contract("ducts.snapshot", {

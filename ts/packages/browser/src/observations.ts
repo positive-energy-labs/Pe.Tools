@@ -23,7 +23,7 @@ export function keeperObservations(cdp: CdpClient) {
     if (sub.sessionId && !sub.detached && connected)
       void cdp
         .sendRaw("Target.detachFromTarget", { sessionId: sub.sessionId }, { timeoutMs: 1000 })
-        .catch(() => {}); // A target or transport may disappear during retirement.
+        .catch(() => {});
   };
   const frame = (sub: Subscription, record: ObservationRecord) =>
     JSON.stringify({ observationId: sub.id, record }) + "\n";
@@ -65,7 +65,6 @@ export function keeperObservations(cdp: CdpClient) {
         event.params.sessionId === sub.sessionId
       ) {
         sub.detached = true;
-        // A detach can also be requested by a privileged browser client. Check target existence.
         if (sub.timer) clearTimeout(sub.timer);
         void cdp
           .sendRaw("Target.getTargets", {}, { timeoutMs: 1000 })
@@ -95,7 +94,6 @@ export function keeperObservations(cdp: CdpClient) {
           method: event.method,
           params: event.params,
         });
-        // Retire slow observations before their event queue can crowd out actor replies.
         if (sub.socket.writableLength + Buffer.byteLength(payload) > 4 * 1024 * 1024)
           retire(sub, "connection-lost");
         else sub.socket.write(payload);
@@ -147,7 +145,6 @@ export function keeperObservations(cdp: CdpClient) {
       subscriptions.set(sub.id, sub);
       try {
         requireActive();
-        // Hold a separate flattened CDP session so enables and detach belong to this observer.
         const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
         sub.sessionId = sessionId;
         requireActive();
@@ -159,7 +156,6 @@ export function keeperObservations(cdp: CdpClient) {
         sub.timer = setTimeout(() => retire(sub, "timeout"), durationMs);
         publish(sub, { kind: "ready", targetId });
       } catch (error) {
-        // A socket can close before attach replies. The newly issued session still needs retiring.
         if (subscriptions.get(sub.id) === sub) retire(sub, "stopped");
         else detach(sub);
         throw error;

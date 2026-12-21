@@ -38,7 +38,6 @@ describe("@pe/host-internal/cas", () => {
       expect(cas.getBytes(expectedSha)).toEqual(bytes);
       expect(cas.getBytes("0".repeat(64))).toBeNull();
 
-      // Corrupt on disk -> verified read fails closed with CAS_HASH_MISMATCH.
       writeFileSync(first.path, Buffer.from("tampered-bytes", "utf8"));
       expect(() => cas.getBytes(expectedSha)).toThrow(CasError);
       try {
@@ -48,7 +47,6 @@ describe("@pe/host-internal/cas", () => {
         expect((error as CasError).code).toBe("CAS_HASH_MISMATCH");
       }
 
-      // Path traversal / non-hex keys refused.
       expect(() => cas.pathOf("../escape")).toThrow(CasError);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -145,12 +143,10 @@ describe("@pe/host-internal/cas", () => {
       const cas = createCasStore(dir);
       const original = Buffer.from("original bytes for concurrent CAS repair", "utf8");
       const first = cas.putBytes(original);
-      // Tear the stored blob so putBytesAsync enters the heal write path.
       writeFileSync(first.path, "");
 
       let concurrentRepairRan = false;
       fsPromises.rename = async (source, target) => {
-        // At the publication boundary, another writer completes a valid repair.
         const repaired = cas.putBytes(original);
         expect(repaired.existed).toBe(false);
         expect(cas.getBytes(first.sha256, { verify: true })).toEqual(original);
@@ -161,7 +157,6 @@ describe("@pe/host-internal/cas", () => {
 
       const mutable = Buffer.from(original);
       const writing = cas.putBytesAsync(mutable);
-      // Mutate caller's buffer after putBytesAsync returns its promise and before it settles.
       mutable.fill(0x61);
       const result = await writing;
 
@@ -185,7 +180,6 @@ describe("@pe/host-internal/cas", () => {
       let mutatedDuringWrite = false;
       fs.openSync = ((path, flags, mode) => {
         if (String(path).endsWith(".tmp")) {
-          // Mutate caller's buffer after hashing and before writeSync executes.
           mutable.fill(0x7a);
           mutatedDuringWrite = true;
         }
@@ -212,10 +206,8 @@ describe("@pe/host-internal/cas", () => {
       const first = cas.putBytes(realBytes);
       expect(first.existed).toBe(false);
 
-      // Plant a same-length zeroed blob at the address.
       writeFileSync(first.path, Buffer.alloc(realBytes.byteLength, 0));
 
-      // Read-side still refuses with CAS_HASH_MISMATCH before re-put.
       expect(() => cas.getBytes(first.sha256, { verify: true })).toThrow(CasError);
       try {
         cas.getBytes(first.sha256, { verify: true });
@@ -224,7 +216,6 @@ describe("@pe/host-internal/cas", () => {
         expect((error as CasError).code).toBe("CAS_HASH_MISMATCH");
       }
 
-      // Sync put of the real bytes detects the content mismatch and heals atomically.
       const healed = cas.putBytes(realBytes);
       expect(healed.existed).toBe(false);
       expect(healed.sha256).toBe(first.sha256);
@@ -303,7 +294,6 @@ describe("@pe/host-internal/cas", () => {
 
       const cas = createCasStore(dir);
 
-      // 1. Sync first write: rename -> openDir -> fsyncDir -> closeDir.
       const syncBytes = Buffer.from("sync-durability-blob", "utf8");
       const first = cas.putBytes(syncBytes);
       expect(events).toEqual([
@@ -313,7 +303,6 @@ describe("@pe/host-internal/cas", () => {
         "sync:closeDir",
       ]);
 
-      // 2. Sync heal (same-length zeroed blob): rename -> openDir -> fsyncDir -> closeDir.
       events.length = 0;
       writeFileSync(first.path, Buffer.alloc(syncBytes.byteLength, 0));
       const healedSync = cas.putBytes(syncBytes);
@@ -325,14 +314,12 @@ describe("@pe/host-internal/cas", () => {
         "sync:closeDir",
       ]);
 
-      // 3. Async first write with sync:false (History opt-out): skips parent-dir fsync.
       events.length = 0;
       const unsyncedBytes = Buffer.from("history-unsynced-first-write", "utf8");
       const firstAsync = await cas.putBytesAsync(unsyncedBytes, { sync: false });
       expect(firstAsync.existed).toBe(false);
       expect(events).toEqual([`async:rename:${firstAsync.path}`]);
 
-      // 4. Async heal even with sync:false: MUST sync temp file and fsync parent dir after heal rename.
       events.length = 0;
       writeFileSync(firstAsync.path, Buffer.alloc(0));
       const healedAsync = await cas.putBytesAsync(unsyncedBytes, { sync: false });
@@ -345,7 +332,6 @@ describe("@pe/host-internal/cas", () => {
         "async:closeDir",
       ]);
 
-      // 5. Async default (durable) first write: syncs temp file and fsyncs parent dir after rename.
       events.length = 0;
       const durableAsyncBytes = Buffer.from("async-durable-first-write", "utf8");
       const durableAsync = await cas.putBytesAsync(durableAsyncBytes);

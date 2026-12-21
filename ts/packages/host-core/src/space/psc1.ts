@@ -7,7 +7,6 @@ export const isPsc1 = (bytes: Uint8Array) =>
   bytes.byteLength >= 8 &&
   new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true) === 0x31435350;
 
-/** The part of a PSC1 header (C# `SceneMetadata`) the host binds: its opening and what it draws. */
 const psc1HeaderSchema = z.looseObject({
   evidence: z.looseObject({ documentKey: z.string(), revision: z.number().nullable() }),
   elements: z.array(
@@ -22,7 +21,6 @@ const psc1HeaderSchema = z.looseObject({
 });
 export type Psc1Header = z.output<typeof psc1HeaderSchema>;
 
-/** The header metadata of PSC1 bytes, or null when they are not a readable picture. */
 export const readPsc1Header = (bytes: Uint8Array): Psc1Header | null => {
   if (!isPsc1(bytes)) return null;
   const length = new DataView(bytes.buffer, bytes.byteOffset + 4, 4).getUint32(0, true);
@@ -37,7 +35,6 @@ export const readPsc1Header = (bytes: Uint8Array): Psc1Header | null => {
   }
 };
 
-/** Whether a picture draws `subject` (a Space element key) as one of its focus elements. */
 export const drawsFocus = (header: Psc1Header, subject: string) =>
   header.elements.some((e) => {
     if (!e.focus) return false;

@@ -13,10 +13,6 @@ import { useShellNavigation } from "#/frame/navigation";
 import { reportPageSeen as reportSeen } from "#/host/page-seen";
 import { useRouter } from "@tanstack/react-router";
 
-/**
- * What a framed Page posts to the app (ADR 0062, the Page frame contract). A closed union: a later
- * kind (a size, for a Page drawn in a reply) is a new member, never a new channel.
- */
 type PageFrameMessage = {
   pe: "page";
   kind: "refusal";
@@ -35,10 +31,6 @@ const isFrameMessage = (data: unknown): data is PageFrameMessage =>
   "reason" in data &&
   typeof data.reason === "string";
 
-/**
- * A Page on its document: an iframe of its address, keyed by the Page and the target, so a new
- * target reloads the Page rather than changing its document under it while it runs.
- */
 function PageFrame({
   slug,
   target,
@@ -58,8 +50,6 @@ function PageFrame({
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
   const { surface } = useSurfaceHost();
   const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
-  // One report per address this frame opens: an effect that runs again (development's double run,
-  // a hidden pane shown again) is not another open.
   const opened = useRef<string | null>(null);
   useEffect(() => {
     setRefusal(null);
@@ -72,7 +62,6 @@ function PageFrame({
     const openings = new Set<MessagePort>();
     let active = true;
     const current = () => active && frame.current === viewer && viewer?.contentWindow === source;
-    // Only this frame's own window speaks for this Page; the sandboxed Page has an opaque origin.
     const hear = (event: MessageEvent) => {
       if (!viewer || !source || event.source !== source || !current()) return;
       const { data } = event;
@@ -128,25 +117,17 @@ function PageFrame({
         ref={frame}
         className="size-full flex-1 border-0"
         title={`Page ${slug}`}
-        // The host serves the Page sandboxed; the frame keeps it so across the Page's own
-        // navigations (ADR 0062). No allow-same-origin: a Page is never the person.
         sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"
         src={src}
-        // `load` says the frame's document arrived, not that the Page drew what it meant to.
         onLoad={() => reportSeen(slug, surface, "loaded")}
       />
     </>
   );
 }
 
-/**
- * /page as a plain file route (ADR 0067, Contract 3): the Page is the subject (`?page=`), its
- * document the address's `target`, and the roster one host reading.
- */
 export function PageRoute() {
   const place = usePlace("page");
   const { page, patch: set } = place;
-  // The Place's own link text: the scope its subject is stated under (`useRouteSubject`).
   const search = new URLSearchParams(place.search).toString();
   const reading = useRead(contracts.roster, {}, { target: place.target ?? { kind: "host" } });
   const pages = reading.data?.pages;
@@ -200,8 +181,6 @@ function PublishedPage({
   pages: readonly { slug: string }[];
 }) {
   if (!slug) return <p role="status">Choose a Page.</p>;
-  // A Page whose folder is gone (a chat card keeps its publication's record) says so here, rather
-  // than framing the host's 404.
   if (!pages.some((listed) => listed.slug === slug))
     return <p role="status">Page {slug} no longer exists.</p>;
   return <PageFrame slug={slug} target={target} query={query} fragment={fragment} />;

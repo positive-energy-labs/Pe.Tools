@@ -1,9 +1,3 @@
-/**
- * J9 · The detached rehearsal worker is recycled when wedged, never reused. Zero Revit: the CLI port
- * is Layer-swapped to answer `pe-revit` stdout exactly as J1 arm 5 recorded it on `kp-pc`
- * (`fixtures/j1-worker/*.json`, SDK beta.247), decoded by the real SDK envelope decoder and
- * classified by the one classifier owner (`sdk-cli-step.ts`). Only the process spawn is replaced.
- */
 import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -45,7 +39,6 @@ const JOB: WorkerJob = {
   key: "rehearsal.native-run",
   body: { kind: "duct-heal" },
 };
-/** The worker in the test's own scope, or in `scope`: closing that scope is host shutdown. */
 const workerOn = (cli: Layer.Layer<RehearsalWorkerCli>, scope?: Scope.Scope) => {
   const layer = rehearsalWorkerLayer.pipe(Layer.provide(cli));
   return Effect.map(scope ? Layer.buildWithScope(layer, scope) : Layer.build(layer), (built) =>
@@ -102,7 +95,6 @@ effectTest(
       const worker = yield* workerOn(cli.layer);
       expect(yield* worker.phase).toBe("cold");
 
-      // Cold → warm once, then the warm worker takes the next job without starting again.
       cli.script("session start", ok());
       cli.script("doc open", ok());
       cli.script("op run", opRunOk({ run: "r1" }), opRunOk({ run: "r2" }));
@@ -114,7 +106,6 @@ effectTest(
       expect(cli.calls[2]).toMatch(
         /^op run rehearsal\.native-run --id pe-rehearsal-worker --body /,
       );
-      // One model at a time: another model is refused, not swapped in under a warm worker.
       expect(
         problemOf(
           yield* Effect.exit(
@@ -123,7 +114,6 @@ effectTest(
         ),
       ).toBe("rehearsal.worker-occupied");
 
-      // `op.queue-unresponsive` (recorded): wedged → forced stop → cold, and the job is refused by name.
       cli.calls.length = 0;
       cli.script("op run", queueUnresponsive);
       cli.script("session stop", ok());
@@ -132,9 +122,6 @@ effectTest(
       expect(verbs(cli.calls)).toEqual(["op run", "session stop"]);
       expect(cli.calls[1]).toMatch(/--id pe-rehearsal-worker .*--force/);
 
-      // Never reused: the next job starts a new worker. Its op is abandoned as J1 recorded it: the
-      // beta.248 decoder rejects the undeclared code, so the send is unknown and the op state is read;
-      // abandoned-still-running there (declared code) wedges it again.
       cli.calls.length = 0;
       cli.script("session start", ok());
       cli.script("doc open", ok());
@@ -151,8 +138,6 @@ effectTest(
       ]);
       expect(yield* worker.phase).toBe("cold");
 
-      // As beta.248 would see J1's replies end to end: the op state is undecodable too, so nobody
-      // knows whether the op still runs. Unknown is never reused either.
       cli.calls.length = 0;
       cli.script("session start", ok());
       cli.script("doc open", ok());
@@ -169,8 +154,6 @@ effectTest(
       ]);
       expect(yield* worker.phase).toBe("cold");
 
-      // A forced stop that does not settle leaves it wedged; the next job recycles first, and nothing
-      // is dispatched to the wedged worker in between.
       cli.calls.length = 0;
       cli.script("session start", ok());
       cli.script("doc open", ok());
@@ -203,7 +186,6 @@ effectTest(
     Effect.gen(function* () {
       const cli = scriptedCli();
       const worker = yield* workerOn(cli.layer);
-      // Interrupted while `op run` is in flight: the Revit may still be running the op.
       cli.script("session start", ok());
       cli.script("doc open", ok());
       cli.script("op run", "hangs");
@@ -215,7 +197,6 @@ effectTest(
       expect(verbs(cli.calls)).toEqual(["session start", "doc open", "op run", "session stop"]);
       expect(cli.calls[3]).toMatch(/--id pe-rehearsal-worker .*--force/);
 
-      // Interrupted while warming: the same forced stop.
       cli.calls.length = 0;
       cli.script("session start", "hangs");
       cli.script("session stop", ok());
@@ -225,7 +206,6 @@ effectTest(
       expect(yield* worker.phase).toBe("cold");
       expect(verbs(cli.calls)).toEqual(["session start", "session stop"]);
 
-      // The next job starts a fresh worker and runs; nothing was bricked.
       cli.calls.length = 0;
       cli.script("session start", ok());
       cli.script("doc open", ok());
@@ -245,7 +225,6 @@ effectTest("J9 worker: a Revit that died under the op is recycled, never warm ag
     cli.script("op result", abandonedProcessDead);
     cli.script("session stop", stopRefused);
     expect(problemOf(yield* Effect.exit(worker.run(JOB)))).toBe("rehearsal.worker-failed");
-    // Its Revit is gone: cold even though the stop found nothing to stop.
     expect(yield* worker.phase).toBe("cold");
     cli.calls.length = 0;
     cli.script("session start", ok());
@@ -308,7 +287,6 @@ effectTest(
         expect(yield* worker.run({ ...JOB, basis: v1 })).toEqual({ run: "r-v1" });
         expect(yield* worker.basis).toEqual(v1);
 
-        // Save new bytes to the exact same path -> warm worker MUST recycle, never reuse.
         writeFileSync(modelPath, "save-two-with-changes");
         const v2 = yield* readSavedFileIdentity(modelPath, 2025);
         expect(v2.sha256).not.toBe(v1.sha256);
@@ -322,7 +300,6 @@ effectTest(
         expect(verbs(cli.calls)).toEqual(["session stop", "session start", "doc open", "op run"]);
         expect(yield* worker.basis).toEqual(v2);
 
-        // If forced stop fails while refreshing an outdated save, it wedges and never runs stale.
         cli.calls.length = 0;
         cli.script("session stop", stopRefused);
         const v3 = { ...v2, sha256: "b".repeat(64) };
@@ -349,7 +326,6 @@ effectTest(
       expect(yield* worker.run(JOB)).toEqual({ run: "r1" });
       expect(yield* worker.phase).toBe("warm");
 
-      // Its Revit died while idle: the SDK refuses the next op before dispatch, in the recorded frame.
       const frame = JSON.parse(queueUnresponsive("placeholder")) as Record<string, unknown>;
       const sessionGone = (requestId: string) =>
         JSON.stringify({
@@ -375,7 +351,6 @@ effectTest(
       expect(yield* worker.phase).toBe("cold");
       expect(verbs(cli.calls)).toEqual(["op run", "session stop"]);
 
-      // The next job warms a fresh worker rather than sending to the dead one.
       cli.calls.length = 0;
       cli.script("session start", ok());
       cli.script("doc open", ok());
@@ -422,7 +397,6 @@ effectTest("J9 lift (L4): host shutdown while the worker is busy lands it at res
     if (Exit.isFailure(exit)) expect(Cause.hasDies(exit.cause)).toBe(false);
     expect(yield* worker.phase).toBe("cold");
     expect(sent).toEqual(["session start", "doc open", "op run", "session stop"]);
-    // Closed is closed: a job after shutdown starts no Revit.
     const after = yield* Effect.exit(worker.run(JOB));
     expect(Exit.isFailure(after) && Cause.squash(after.cause)).toMatchObject({
       problem: "rehearsal.worker-closed",

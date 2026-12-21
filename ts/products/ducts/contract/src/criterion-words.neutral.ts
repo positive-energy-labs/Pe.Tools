@@ -1,6 +1,5 @@
 import type { DuctsCriteriaValues } from "./duct-inputs.ts";
 
-/** Each design criterion in words: the inputs pane's labels and the review's, one map. */
 export const CRITERION_WORDS: Record<keyof DuctsCriteriaValues, string> = {
   velocityLimitFpm: "velocity limit",
   terminalDropInWg: "default terminal drop",
@@ -10,7 +9,6 @@ export const CRITERION_WORDS: Record<keyof DuctsCriteriaValues, string> = {
   allowanceInWg: "allowance",
 };
 
-/** A criterion's pane label: its words, capitalised. */
 export const criterionLabel = (key: keyof DuctsCriteriaValues) =>
   CRITERION_WORDS[key].charAt(0).toUpperCase() + CRITERION_WORDS[key].slice(1);
 

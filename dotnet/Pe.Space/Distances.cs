@@ -1,15 +1,5 @@
 namespace Pe.Space;
 
-/// <summary>
-///     The swept profile as it really is: an oriented box of the segment's length, the profile's
-///     width across and height up. Host feet.
-///     <para>
-///         The up axis is world z, because a duct runs level; that is the assumption this type
-///         carries and it is the one to revisit first for a sloped run. A sloped segment still gets
-///         a frame — the up axis becomes the in-plane vector closest to world z — but a profile
-///         rolled about its own run is not modelled at all.
-///     </para>
-/// </summary>
 public readonly struct Obb {
     private Obb(Vec3 centre, Vec3 along, Vec3 across, Vec3 up, double hu, double hv, double hw) {
         this.Centre = centre;
@@ -34,7 +24,6 @@ public readonly struct Obb {
         var len = d.Length;
         var along = len > 1e-9 ? d.Normalized() : Vec3.UnitX;
         var across = along.Cross(Vec3.UnitZ);
-        // A vertical run has no horizontal perpendicular from z; fall back to a stable one.
         across = across.Length > 1e-9 ? across.Normalized() : Vec3.UnitX.Cross(along).Normalized();
         var up = across.Cross(along).Normalized();
         return new Obb(
@@ -42,7 +31,6 @@ public readonly struct Obb {
             along, across, up, len / 2.0, widthFt / 2.0, heightFt / 2.0);
     }
 
-    /// <summary>Box frame coordinates of a world point: the box is [-h, h] on each axis here.</summary>
     public void ToLocal(Vec3 p, out double x, out double y, out double z) {
         double dx = p.X - this.Centre.X, dy = p.Y - this.Centre.Y, dz = p.Z - this.Centre.Z;
         x = (dx * this.Along.X) + (dy * this.Along.Y) + (dz * this.Along.Z);
@@ -55,14 +43,12 @@ public readonly struct Obb {
         this.Centre.Y + (x * this.Along.Y) + (y * this.Across.Y) + (z * this.Up.Y),
         this.Centre.Z + (x * this.Along.Z) + (y * this.Across.Z) + (z * this.Up.Z));
 
-    /// <summary>The eight corners of the box grown by <paramref name="d" /> on each axis: everything within d of it lies inside.</summary>
     public Vec3[] Corners(double d) {
         var box = this;
         return [.. from x in new[] { -1, 1 } from y in new[] { -1, 1 } from z in new[] { -1, 1 }
             select box.ToWorld(x * (box.HalfLength + d), y * (box.HalfWidth + d), z * (box.HalfHeight + d))];
     }
 
-    /// <summary>World-axis bounds of the eight corners. Used only to prune the tree.</summary>
     public Aabb WorldBounds() {
         var ex = (this.HalfLength * Math.Abs(this.Along.X)) + (this.HalfWidth * Math.Abs(this.Across.X))
             + (this.HalfHeight * Math.Abs(this.Up.X));
@@ -76,12 +62,6 @@ public readonly struct Obb {
     }
 }
 
-/// <summary>
-///     Exact segment-to-triangle distance, in double, from the input vertices. The four cases
-///     are: the segment pierces the triangle, an endpoint is closest to the face, the segment is
-///     closest to an edge, or an edge endpoint is closest to the segment. The last is folded into
-///     the third by the segment-segment test.
-/// </summary>
 public static class Geom {
     public static double PointTriangle(Vec3 p, Triangle3 t) => PointTriangle(p.X, p.Y, p.Z,
         t.A.X, t.A.Y, t.A.Z, t.B.X, t.B.Y, t.B.Z, t.C.X, t.C.Y, t.C.Z, out _);
@@ -90,8 +70,6 @@ public static class Geom {
         double bx = t.B.X, by = t.B.Y, bz = t.B.Z;
         double cx = t.C.X, cy = t.C.Y, cz = t.C.Z;
 
-        // The pierce case is load-bearing: without it a segment through the middle of a large
-        // triangle reports the distance to the nearest edge, which is a false CLEAR.
         if (Pierces(p0, p1, ax, ay, az, bx, by, bz, cx, cy, cz, out _, out closest)) return 0.0;
 
         var d = PointTriangle(p0.X, p0.Y, p0.Z, ax, ay, az, bx, by, bz, cx, cy, cz, out var c0);
@@ -117,9 +95,6 @@ public static class Geom {
         closest = q;
     }
 
-    /// <summary>Moller-Trumbore against one triangle, restricted to the segment. <paramref name="s" />
-    /// is the hit parameter along p0..p1, so a ray reads its distance as s times the segment length.
-    /// This is the same routine the pierce case of SegmentTriangle has always used.</summary>
     public static bool Pierces(Vec3 p0, Vec3 p1, Triangle3 t, out double s, out Vec3 at) => Pierces(
         p0, p1, t.A.X, t.A.Y, t.A.Z, t.B.X, t.B.Y, t.B.Z, t.C.X, t.C.Y, t.C.Z, out s, out at);
 
@@ -152,7 +127,6 @@ public static class Geom {
         return true;
     }
 
-    // Ericson, Real-Time Collision Detection, closest point on a triangle to a point.
     private static double PointTriangle(
         double px, double py, double pz,
         double ax, double ay, double az,
@@ -209,7 +183,6 @@ public static class Geom {
         return Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
     }
 
-    // Ericson, closest points of two segments. Returns the distance and the point on the second.
     private static double SegmentSegment(
         double p1x, double p1y, double p1z, double q1x, double q1y, double q1z,
         double p2x, double p2y, double p2z, double q2x, double q2y, double q2z,
@@ -246,18 +219,6 @@ public static class Geom {
 
     private static double Clamp(double v) => v < 0 ? 0 : v > 1 ? 1 : v;
 
-    /// <summary>
-    ///     Signed distance from a triangle to an oriented box, worked in the box's own frame where
-    ///     the box is the axis-aligned [-h, h]. Negative means the triangle enters the box; the
-    ///     magnitude is then the smallest separating-axis overlap, which bounds a penetration rather
-    ///     than certifying one. Only the sign carries a verdict and no claim reads that magnitude
-    ///     as a depth.
-    ///     Positive is the exact distance between two disjoint convex sets: the closest pair of
-    ///     features can only be a triangle vertex against a box face, a box vertex against the
-    ///     triangle, or an edge against an edge, and all three are tested.
-    ///     <paramref name="cap" /> lets a cheap axis-aligned bound throw a far triangle out before
-    ///     any of that runs; a value returned at or above the cap carries no closest point.
-    /// </summary>
     public static double BoxTriangle(in Obb box, Triangle3 t, double cap, out Vec3 closest) {
         closest = box.Centre;
         box.ToLocal(t.A, out var ax, out var ay, out var az);
@@ -265,15 +226,10 @@ public static class Geom {
         box.ToLocal(t.C, out var cx, out var cy, out var cz);
         double hx = box.HalfLength, hy = box.HalfWidth, hz = box.HalfHeight;
 
-        // Both shapes are axis aligned in this frame, so their gap is a free and valid lower bound.
-        // Almost every candidate that reaches a leaf dies on this line.
         var gx = Math.Max(0.0, Math.Max(Math.Min(ax, Math.Min(bx, cx)) - hx, -hx - Math.Max(ax, Math.Max(bx, cx))));
         var gy = Math.Max(0.0, Math.Max(Math.Min(ay, Math.Min(by, cy)) - hy, -hy - Math.Max(ay, Math.Max(by, cy))));
         var gz = Math.Max(0.0, Math.Max(Math.Min(az, Math.Min(bz, cz)) - hz, -hz - Math.Max(az, Math.Max(bz, cz))));
         var lower = Math.Sqrt((gx * gx) + (gy * gy) + (gz * gz));
-        // A strictly positive bound cannot beat a negative cap, but a zero one can: once any
-        // triangle overlaps, cap is negative, and returning early on lower == 0 would let the first
-        // overlap found stand as the answer instead of the deepest.
         if (lower > 0.0 && lower >= cap) return lower;
 
         if (lower <= 0.0) {
@@ -310,12 +266,10 @@ public static class Geom {
             Take(d, q.X, q.Y, q.Z);
         }
 
-        // (a) a triangle vertex against a box face.
         Take(PointAabb(ax, ay, az, hx, hy, hz), ax, ay, az);
         Take(PointAabb(bx, by, bz, hx, hy, hz), bx, by, bz);
         Take(PointAabb(cx, cy, cz, hx, hy, hz), cx, cy, cz);
 
-        // (b) each of the eight box corners against the triangle.
         for (var s = 0; s < 8; s++) {
             var px = (s & 1) == 0 ? -hx : hx;
             var py = (s & 2) == 0 ? -hy : hy;
@@ -324,7 +278,6 @@ public static class Geom {
             Take(d, q.X, q.Y, q.Z);
         }
 
-        // (c) each of the twelve box edges against each of the three triangle edges.
         for (var axis = 0; axis < 3; axis++) {
             for (var s = 0; s < 4; s++) {
                 var u = (s & 1) == 0 ? -1.0 : 1.0;
@@ -354,7 +307,6 @@ public static class Geom {
         return best;
     }
 
-    /// <summary>Exact distance from a point to the axis-aligned box [-h, h]. Zero inside.</summary>
     private static double PointAabb(double px, double py, double pz, double hx, double hy, double hz) {
         var dx = Math.Max(Math.Abs(px) - hx, 0.0);
         var dy = Math.Max(Math.Abs(py) - hy, 0.0);
@@ -362,11 +314,6 @@ public static class Geom {
         return Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
     }
 
-    /// <summary>
-    ///     Akenine-Moller's triangle against axis-aligned box test over its thirteen axes, keeping
-    ///     the smallest overlap instead of discarding it so the sweep has a magnitude to report.
-    ///     Returns zero the moment any axis separates the two.
-    /// </summary>
     private static double SatOverlap(
         double ax, double ay, double az,
         double bx, double by, double bz,
@@ -377,16 +324,13 @@ public static class Geom {
 
         bool Axis(double nx, double ny, double nz) {
             var len = Math.Sqrt((nx * nx) + (ny * ny) + (nz * nz));
-            if (len < 1e-12) return true; // a degenerate axis separates nothing
+            if (len < 1e-12) return true;
             var p0 = (nx * ax) + (ny * ay) + (nz * az);
             var p1 = (nx * bx) + (ny * by) + (nz * bz);
             var p2 = (nx * cx) + (ny * cy) + (nz * cz);
             var r = (hx * Math.Abs(nx)) + (hy * Math.Abs(ny)) + (hz * Math.Abs(nz));
             var lo = Math.Min(p0, Math.Min(p1, p2));
             var hi = Math.Max(p0, Math.Max(p1, p2));
-            // Translation depth, not interval intersection length. A triangle is flat, so on an axis
-            // it faces edge-on its interval is a single point and an intersection length is always
-            // zero — which would read as separated for every triangle lying in a box face's plane.
             var overlap = Math.Min(hi + r, r - lo) / len;
             if (overlap <= 0.0) return false;
             if (overlap < best) best = overlap;

@@ -1,7 +1,3 @@
-/**
- * The one 3D renderer mount in the web app. Owns WebGL renderer lifecycle, async worker
- * preparation/staging, live orbit/pointer/wheel bindings, and prop synchronization.
- */
 import { viewportCodec } from "@pe/host-contracts/agent";
 import { useBusy } from "@pe/ui/pane";
 import { revitTarget } from "@pe/web-kernel/revit/element-target";
@@ -201,7 +197,6 @@ export function Scene3D(props: Scene3DProps): ReactNode {
   const [stage] = useState(() => createStageStore(EMPTY));
   const stageState = useSyncExternalStore(stage.subscribe, stage.read, stage.read);
 
-  // One async replacement owner per viewport.
   const stager = useRef({
     wanted: null as SceneRequest | null,
     job: null as { plan: ScenePlan; focus: SceneMeshes; abort: AbortController } | null,
@@ -308,7 +303,6 @@ export function Scene3D(props: Scene3DProps): ReactNode {
     (!!meshes && stageState.display?.plan.meshes !== meshes && !failure);
   useBusy(pending, focusCurrent ? "Preparing nearby context..." : "Preparing model...");
 
-  // Mount WebGL renderer and bind orbit, wheel, and pointer/picking listeners.
   useEffect(() => {
     if (!initialBounds.current) return;
     const initial = new SceneMeshes(new Float32Array(), initialBounds.current, []);

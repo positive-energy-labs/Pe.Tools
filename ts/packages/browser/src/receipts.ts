@@ -11,7 +11,6 @@ const receiptKind = stateKind({
 });
 import type { SessionReceipt } from "./browser.ts";
 import { BrowserError } from "./errors.ts";
-// One owner budget covers graceful root exit, joined job termination, and profile cleanup.
 export const CLOSE_BUDGET_MS = 60000;
 const closingSchema = z.object({ deadlineMs: z.int().nonnegative(), receiptId: z.string() });
 const cleanupSchema = z.object({
@@ -62,7 +61,7 @@ async function readPublication(file: string, optional: boolean): Promise<string 
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT" && optional) return undefined;
-      // Windows may briefly deny opening a just-published file. Never hide bad JSON or ACL errors.
+      // FOOTGUN: Windows can briefly deny opens immediately after publication. A single read can miss a valid receipt.
       if (!["EBUSY", "EPERM", "ENOENT"].includes(code ?? "") || Date.now() >= deadline) throw error;
       await new Promise((done) => setTimeout(done, 25));
     }
@@ -121,7 +120,6 @@ export async function readSessionReceipt(
   return receipt;
 }
 
-/** Ready and terminal are immutable separate publications, each with one writer. */
 export async function publishJson(
   storage: StateDirectory,
   name: PublicationName,

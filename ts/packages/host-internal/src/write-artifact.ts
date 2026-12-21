@@ -27,9 +27,6 @@ class ContentAddressCorruption extends Error {
   }
 }
 
-/** The one artifact writer, for Pages, exports and Pods: no directory it creates or writes into
- * resolves outside `root`. An existing artifact must already hold the same bytes. It never changes the
- * supplied bytes. */
 export async function writeArtifact(
   root: string,
   file: StoredFile<unknown, At>,
@@ -49,7 +46,6 @@ export async function writeArtifact(
   }
   if (file.isState()) {
     try {
-      // A planted link is not a machine artifact. Apply the same containment fence as a home.
       artifactRelative(root, await realpath(path));
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
@@ -76,7 +72,6 @@ export async function writeArtifact(
   const temporary = join(directory, `.artifact-${randomUUID()}`);
   try {
     await writeFile(temporary, bytes, { flag: "wx" });
-    // A rename can replace a concurrent winner; link atomically publishes only if absent.
     await link(temporary, path).catch(async (error: NodeJS.ErrnoException) => {
       if (error.code !== "EEXIST") throw error;
       if (!(await existing())) throw error;

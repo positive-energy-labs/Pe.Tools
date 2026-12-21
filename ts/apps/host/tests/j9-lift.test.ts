@@ -1,18 +1,3 @@
-/**
- * J9 · the hold-lift review's counterexamples (`review-lift-counterexamples.test.ts` on `802d6496b`),
- * held fixed. Zero mocks: the real desktop host (`bootSpaceHost`), real `pe.db`, real read door and
- * `RevitRead`. Its worker-supervisor cases (L4) live in `j9-worker.test.ts`.
- *
- * - A Pod script bundle carrying a trial identity in its Base64 sources is refused like inline text.
- * - Created elements are named from what Revit observed (`createdElementIds`), 64-bit ids included,
- *   and no free text names a created element by a bare ElementId.
- * - The native rehearsal (`rehearsal.native-run`) has no public door; `rehearsal.run` answers
- *   `RehearsalAnswer` everywhere it is published, and through `/pe/do` with Revit's optionals omitted.
- * - Lift3: an outcome is spelled once as it comes in, so a refusal built from the kept run is
- *   spelled too (K1).
- * - The bar's byte decoding and key casing, and free-text re-spelling, are held once in core
- *   (`j9-trial-answer.test.ts`); L2 holds that the doors run the bar.
- */
 import { native } from "@pe/host-contracts/agent/handle";
 import { generatedJsonSchema } from "@pe/host-contracts/native-schemas";
 import { trialIdentity } from "@pe/host-core/rehearsal";
@@ -34,13 +19,11 @@ import {
 const human = mintContext({ kind: "human", via: "local" });
 const pea = mintContext({ kind: "pea", context: "context-lift", thread: "thread-lift" });
 
-/** A 64-bit ElementId (Revit 2024+): nine hex digits in its UniqueId's suffix. */
 const TRIAL_64_ELEMENT = 4294967297;
 const TRIAL_64_UID = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-100000001";
 const RECIPE_A = sha(new TextEncoder().encode("recipe-lift-a"));
 const RECIPE_B = sha(new TextEncoder().encode("recipe-lift-b"));
 
-/** Revit's outcome for the asked run, naming its created elements both ways as Revit observed them. */
 const outcomeFor = (
   req: RehearsalAsk,
   created: { uid: string; id: number } | null,
@@ -70,12 +53,10 @@ const system = (elementIds: number[]) => ({
   criticalPath: [1],
   sections: [{ number: 1, flowCfm: 100, totalPressureLossInWg: 0.01, elementIds }],
 });
-/** A rehearsal host whose Revit also runs a script, answering "ran". */
 const bootLift = (prefix: string) =>
   bootRehearsalHost(prefix, (key) =>
     key === "scripting.execute" ? { status: "Succeeded", output: "ran" } : null,
   );
-/** Everything in a JSON answer outside its trial spellings. */
 const outsideTrial = (value: unknown) => JSON.stringify(value).replace(/trial:[^"\s]+/g, "");
 
 test("J9 lift (L2): a Pod bundle's Base64 sources naming a trial element are refused on /call and /actions", async () => {
@@ -118,12 +99,10 @@ test("J9 lift (L2): a Pod bundle's Base64 sources naming a trial element are ref
     );
     const settled = await host.get(`/actions?id=${actionId}&wait=5000`, human);
     const [receipt] = JSON.parse(new TextDecoder().decode(settled.bytes)) as unknown[];
-    // The journal's reality bar ends the action before any step reaches Revit.
     expect(receipt).toMatchObject({ state: "failed" });
     expect(JSON.stringify(receipt)).toContain("rehearsal elements never address real writes");
     expect(host.wire.keys().slice(wireBeforeAct)).toEqual([]);
 
-    // The bar reads only the bundle's sources: a host note citing the element is not refused.
     const podNote = await host.http(
       "/actions",
       {
@@ -143,7 +122,6 @@ test("J9 lift (L2): a Pod bundle's Base64 sources naming a trial element are ref
 test("J9 lift (L3): created elements are named from Revit's observed ids, 64-bit included, never bare in text", async () => {
   const { host, state, alternative, call, close } = await bootLift("pe-lift-l3-");
   try {
-    // A 64-bit ElementId, in the answer and in a rehearsed space.query handle beside its UniqueId.
     const alt64 = await alternative("Id64");
     const region64 = stage(
       host.stateDir,
@@ -185,7 +163,6 @@ test("J9 lift (L3): created elements are named from Revit's observed ids, 64-bit
   }
 }, 120_000);
 
-/** `rehearsal.run`'s one published response schema, as `GET /ops` serves it. */
 const publishedSchema = async (host: Awaited<ReturnType<typeof bootLift>>["host"]) => {
   const ops = JSON.parse(new TextDecoder().decode((await host.get("/ops", human)).bytes)) as {
     operations: { key: string; responseSchemaJson?: string }[];
@@ -199,7 +176,6 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
   try {
     const alt = await alternative("Doors");
     const wireBefore = host.wire.keys().length;
-    // The native key has no public door: /call, /pe/do, the read door and MCP refuse it, unsent.
     const directCall = await call(NATIVE_REHEARSAL, { kind: "duct-heal", alternative: alt });
     expect([directCall.status, directCall.json?.error?.code]).toEqual([404, "native.host-owned"]);
     expect(directCall.text).toContain("call that operation instead");
@@ -234,13 +210,11 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
     });
     expect(viaMcp.isError || viaMcp.parsed.ok === false).toBe(true);
     expect(host.wire.keys().length).toBe(wireBefore);
-    // ...and no handle can be minted for either key.
     expect(() => native(NATIVE_REHEARSAL as never)).toThrow(
       `Not a catalog Read: ${NATIVE_REHEARSAL}`,
     );
     expect(() => native("rehearsal.run" as never)).toThrow("Not a catalog Read: rehearsal.run");
 
-    // Discovery lists rehearsal.run once, with the one published schema, and never the native key.
     const opsJson = JSON.parse(new TextDecoder().decode((await host.get("/ops", human)).bytes)) as {
       operations: { key: string; responseTypeName?: string; responseSchemaJson?: string }[];
     };
@@ -261,7 +235,6 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
     const [opsRow, resourceRow] = listed.map((ops) => ops.find((o) => o.key === "rehearsal.run")!);
     expect(opsRow!.responseTypeName).toBe("RehearsalAnswer");
     expect(resourceRow!.responseSchemaJson).toBe(opsRow!.responseSchemaJson);
-    // The web reads this same published schema: `apps/web/src/host/catalog-client.test.ts`.
     expect(host.wire.keys().length).toBe(wireBefore);
   } finally {
     await close();
@@ -274,7 +247,6 @@ test("J9 lift (L1): /pe/do runs rehearsal.run with Revit's optionals omitted and
     const alt = await alternative("Do");
     const wireBefore = host.wire.keys().length;
     const published = await publishedSchema(host);
-    // `/pe/do` with every optional Revit omits omitted: executed, and the answer is RehearsalAnswer.
     const region = stage(host.stateDir, { ...trialRegion(), scene: scenePsc1 });
     state.next = (req) =>
       outcomeFor(
@@ -302,13 +274,11 @@ test("J9 lift (L1): /pe/do runs rehearsal.run with Revit's optionals omitted and
     expect(Object.hasOwn(answer, "ductHeal")).toBe(false);
     expect(published.safeParse(answer).error?.message).toBeUndefined();
 
-    // The published schema refuses a bare created id and a leaked staging receipt.
     expect(published.safeParse({ ...answer, createdUniqueIds: [TRIAL_DUCT] }).success).toBe(false);
     expect(
       published.safeParse({ ...answer, region: { token: "leaked", chunks: [] } }).success,
     ).toBe(false);
 
-    // Pea on /call gets the same answer type (this run captures no region).
     state.next = (req) =>
       outcomeFor(
         req,
@@ -324,12 +294,9 @@ test("J9 lift (L1): /pe/do runs rehearsal.run with Revit's optionals omitted and
   }
 }, 120_000);
 
-/* ── Fix-check 2 (`8a7daacf9`): N4 ──────────────────────────────────────────────────────────── */
-
 test("J9 lift (N4): a surviving element a failed step left is a trial element though Revit's lists are empty", async () => {
   const { state, alternative, call, close } = await bootLift("pe-lift-n4-");
   try {
-    // A step created the duct, a later step threw, rollback left it behind: lists empty.
     state.next = (req) =>
       outcomeFor(req, null, {
         state: "incident",
@@ -373,8 +340,6 @@ test("J9 lift (N4): a surviving element a failed step left is a trial element th
   }
 }, 120_000);
 
-/* ── Spelled once, at the way in (lift3 counterexample K1) ──────────────────────────────────── */
-
 const SLICE = {
   kind: "slice",
   slice: { region: { kind: "box", box: [0, 0, 0, 32, 20, 12] }, z0: 5.5, z1: 6.5, maxPieces: 50 },
@@ -396,8 +361,6 @@ test("J9 lift3 (K1): a refusal built from a kept run names its created elements 
       );
       return { ran, asked };
     };
-    // (a) Revit claims confirmed, a created element is still present: the host demotes it, and its
-    // kept reason names the element.
     const a = await askAfter(
       {
         restoration: {
@@ -421,7 +384,6 @@ test("J9 lift3 (K1): a refusal built from a kept run names its created elements 
       },
       "K1a",
     );
-    // (b) Revit's own incident reason names a created ElementId.
     const b = await askAfter(
       {
         state: "incident",

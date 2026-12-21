@@ -5,12 +5,6 @@ using System.Net.Http;
 
 namespace Pe.Shared.HostContracts.Transport;
 
-/// <summary>
-///     How a .NET caller addresses the TS host: service identity, loopback probe routes, the
-///     product-owned override env vars, and base-URL resolution. This is transport, not product
-///     identity — the installed file layout (which directory, which executable) is the installer
-///     manifest's business, not this type's.
-/// </summary>
 public static class HostEndpoint {
     private static readonly HttpClient ProbeClient = new() {
         Timeout = TimeSpan.FromMilliseconds(HostRuntimeDefaults.DefaultHostProbeTimeoutMs)
@@ -18,11 +12,8 @@ public static class HostEndpoint {
 
     private static VerifiedHost? _verified;
 
-    /// <summary>Set by the process's dev supervisor before scheduling its first launch.</summary>
     public static HostStartupReadiness? DevHostStartup { get; set; }
 
-    // The installed service is "host"; source hosts derive a stable key from their checkout root.
-    // HealthPath/ShutdownPath are the loopback routes the SDK primitive probes and authorizes.
     public const string ServiceName = "host";
     public const string ServiceNameVariable = "PE_TOOLS_HOST_SERVICE_NAME";
     public const string HealthPath = "/host/status";
@@ -42,7 +33,6 @@ public static class HostEndpoint {
     public static string ResolveHostBaseUrl(string? overrideValue = null) =>
         ResolveHostBaseUrl(ProductRuntimeLayout.Current, InstalledExecutablePath, overrideValue);
 
-    /// <summary>The configured runtime's host, verified against its receipt and live status once per receipt incarnation.</summary>
     public static string ResolveHostBaseUrl(ProductRuntimeLayout runtime, string? installedExecutable, string? overrideValue) {
         if (runtime.Lane == ProductLane.Dev && DevHostStartup is { } startup && startup.Runtime == runtime)
             startup.Wait();
@@ -115,7 +105,6 @@ public static class HostEndpoint {
             string.IsNullOrWhiteSpace(value) ? null : PeServiceDiscovery.NormalizeSourceRoot(value!);
     }
 
-    /// <summary>The installed host executable the SDK manifest resolves; Pe.App sets it once in Startup, null in dev.</summary>
     public static string? InstalledExecutablePath { get; set; }
 
     public static string RuntimeServiceName => ResolveServiceName(ProductRuntimeLayout.Current);
@@ -124,7 +113,6 @@ public static class HostEndpoint {
         !string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right)
         && PeServiceDiscovery.NormalizeSourceRoot(left!) == PeServiceDiscovery.NormalizeSourceRoot(right!);
 
-    /// <summary>The installed service is the one global name; a dev host's name derives from its checkout.</summary>
     public static string ResolveServiceName(ProductRuntimeLayout runtime) =>
         runtime.Lane == ProductLane.Installed ? ServiceName : SourceServiceName(runtime.OwnerRoot);
 

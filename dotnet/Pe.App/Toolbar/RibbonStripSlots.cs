@@ -7,7 +7,6 @@ using System.Windows.Threading;
 
 namespace Pe.App.Toolbar;
 
-// AdWindows has distinct HWND hosts for the expanded panel and the flyout. Build and Destroy belong to each host.
 internal sealed class RibbonStripSlots(Dispatcher dispatcher, Action changed) {
     private readonly List<Slot> _slots = [];
     private bool _queued;
@@ -30,7 +29,6 @@ internal sealed class RibbonStripSlots(Dispatcher dispatcher, Action changed) {
         CurrentIndex(this._slots, frame, static (slot, frame) => (slot.Visible, slot.InPopup(frame))) is >= 0 and var index
             ? this._slots[index] : null;
 
-    // Prefer a displayed flyout during the handoff. Closing it reveals the surviving frame slot.
     internal static int CurrentIndex<T>(IReadOnlyList<T> slots, nint frame, Func<T, nint, (bool Visible, bool Popup)> state) {
         var frameIndex = -1;
         for (var i = slots.Count - 1; i >= 0; i--) {
@@ -72,7 +70,7 @@ internal sealed class RibbonStripSlots(Dispatcher dispatcher, Action changed) {
     }
 
     private nint OnWindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled) {
-        if (message is 0x0047 or 0x0018) this.QueueChanged(); // WM_WINDOWPOSCHANGED, WM_SHOWWINDOW
+        if (message is 0x0047 or 0x0018) this.QueueChanged();
         return 0;
     }
 
@@ -89,7 +87,7 @@ internal sealed class RibbonStripSlots(Dispatcher dispatcher, Action changed) {
         internal Border Anchor { get; } = new();
         internal RibbonHwndVisibility? VisibilityFix { get; set; }
         internal bool Visible => !this.Window.IsDisposed && IsWindowVisible(this.Handle);
-        internal bool InPopup(nint frame) => frame != 0 && GetAncestor(this.Handle, 2) != frame; // GA_ROOT
+        internal bool InPopup(nint frame) => frame != 0 && GetAncestor(this.Handle, 2) != frame;
 
         public void Dispose() {
             this.VisibilityFix?.Dispose();

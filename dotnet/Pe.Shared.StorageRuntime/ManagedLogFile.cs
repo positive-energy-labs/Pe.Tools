@@ -39,8 +39,6 @@ public sealed class ManagedLogFile {
         if (string.IsNullOrEmpty(text))
             return;
 
-        // Revit instances intentionally share this log. FileShare prevents ordinary readers from
-        // blocking writers; the named mutex also makes trim + append one cross-process operation.
         using var mutex = new Mutex(false, this._mutexName);
         var acquired = false;
         try {
@@ -55,8 +53,7 @@ public sealed class ManagedLogFile {
 
             try {
                 using var handle = OpenFile(this.FilePath, GenericRead | GenericWrite, OpenAlways);
-                // Mixed-version Revit processes may still deny writers with FileShare.Read.
-                // CreateFile reports that contention without throwing the IOException Rider breaks on.
+                // FOOTGUN: On Windows, older Revit processes holding FileShare.Read can deny a second process write access to the log.
                 if (handle.IsInvalid)
                     return;
 

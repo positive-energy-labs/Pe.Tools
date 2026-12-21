@@ -5,9 +5,6 @@ type ChildNode = DefaultTreeAdapterMap["childNode"];
 type TextNode = DefaultTreeAdapterMap["textNode"];
 type CommentNode = DefaultTreeAdapterMap["commentNode"];
 
-/**
- * Extracts Revit API documentation from HTML and converts it to markdown
- */
 export async function extractRvtDocsText(url: string): Promise<string> {
   const response = await fetch(url);
   const html = await response.text();
@@ -21,7 +18,6 @@ export async function extractRvtDocsText(url: string): Promise<string> {
 
   let markdown = "";
 
-  // Extract left column content
   const leftColumn = findElementAfterComment(
     mainContent,
     " Left Column: Namespace, Title, Description, Remarks ",
@@ -30,7 +26,6 @@ export async function extractRvtDocsText(url: string): Promise<string> {
     markdown += extractLeftColumn(leftColumn);
   }
 
-  // Extract hierarchy
   const rightColumn = findElementAfterComment(
     mainContent,
     " Right Column: Hierarchy - Only show div if hierarchy exists ",
@@ -42,7 +37,6 @@ export async function extractRvtDocsText(url: string): Promise<string> {
     }
   }
 
-  // Extract syntax sections
   const syntaxSections = findAll(
     mainContent,
     (el) => hasClass(el, "card-title") && getText(el).includes("Syntax"),
@@ -51,7 +45,6 @@ export async function extractRvtDocsText(url: string): Promise<string> {
     markdown += extractSyntax(section);
   }
 
-  // Extract tables
   const tables = findAll(mainContent, (el) => el.nodeName === "table");
   for (const table of tables) {
     const tableMarkdown = extractTable(table);
@@ -87,7 +80,6 @@ function findElementAfterComment(node: ChildNode, commentText: string): Element 
 function extractLeftColumn(element: Element): string {
   let markdown = "";
 
-  // Namespace
   const namespace = find(element, (el) => hasClass(el, "card-namespace"));
   if (namespace) {
     const text = cleanText(getText(namespace));
@@ -96,7 +88,6 @@ function extractLeftColumn(element: Element): string {
     }
   }
 
-  // Title
   const titleCard = find(element, (el) => hasClass(el, "card-title"));
   if (titleCard) {
     const h1 = find(titleCard, (el) => el.nodeName === "h1");
@@ -110,7 +101,6 @@ function extractLeftColumn(element: Element): string {
     }
   }
 
-  // Description
   const description = find(element, (el) => hasClass(el, "card-description"));
   if (description) {
     const html = extractHtmlContent(description)
@@ -121,7 +111,6 @@ function extractLeftColumn(element: Element): string {
     }
   }
 
-  // Remarks
   const remarks = find(element, (el) => hasClass(el, "card-remarks"));
   if (remarks) {
     const html = extractHtmlContent(remarks).replace("<strong>Remarks:</strong>", "").trim();
@@ -188,7 +177,6 @@ function extractTable(table: Element): string {
   return `${markdown}\n`;
 }
 
-// Consolidated helper functions
 function find(element: Element | ChildNode, predicate: (el: Element) => boolean): Element | null {
   if (isElementNode(element) && predicate(element)) {
     return element;

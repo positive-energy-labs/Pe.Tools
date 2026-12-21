@@ -1,10 +1,3 @@
-/**
- * One Find's one op transport. Inside Revit's WebView an op admitted by the generated catalog
- * (`hostOpSafety[key].allowsFind`, derived from C# `HostOperationDefinition.AllowsFindEffect`) goes
- * to Pe.App in process as `pe.op`; anything else, and every op in a browser (Revit 2023/2024 are
- * browser-only), goes through the shell's Host door: reads on `/call`, the rest journaled on
- * `/actions`.
- */
 import { invocationOutcome, type OpenFence } from "@pe/host-contracts/agent";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import type {
@@ -15,13 +8,6 @@ import type {
 import { z } from "zod";
 import { admitOp, readOp } from "./host-call";
 
-/**
- * What an op attempt settled to, whichever door answered:
- * - `"ok"` — Revit or Host confirmed success.
- * - `"refused"` — the door refused the request, or the Host confirmed no dispatch.
- * - `"failed"` — the Host reported a dispatched failure or cancellation.
- * - `"unknown"` — the request was sent and may already have run (timeout, detached, or post-send error).
- */
 export type OpOutcome<T = unknown> =
   | { ok: true; outcome: "ok"; verdict: string; result: T }
   | { ok: false; outcome: "refused"; verdict: string; error: { code: string; message: string } }
@@ -63,7 +49,6 @@ type FindWebView = {
   addEventListener(event: "message", listener: Listener): void;
   removeEventListener(event: "message", listener: Listener): void;
 };
-// The global `webview` type lists the pane's own messages; One Find's frozen wire adds these.
 const isWebView = (view: unknown): view is FindWebView =>
   typeof view === "object" && view !== null && "postMessage" in view;
 export const findPage = (): FindWebView | undefined => {
@@ -71,7 +56,6 @@ export const findPage = (): FindWebView | undefined => {
   return isWebView(view) ? view : undefined;
 };
 
-/** A row's verb: typed where the row is built, run when the person picks it. */
 export type FindTarget = { key: string; fence: OpenFence | null; session: string | null };
 export type FindOp = (target: FindTarget | null) => Promise<OpOutcome>;
 export const findOp =
@@ -111,7 +95,6 @@ export async function runOp(
       "NoDocumentFence",
       "Revit has not identified this document's open session. Reopen Find and try again.",
     );
-  // Leaving for Revit through Host still leaves the overlay first: `closeOnAdmit`'s exit.
   try {
     page?.postMessage({ kind: "pe.focus-return" });
   } catch (error) {
@@ -160,9 +143,7 @@ function viaPage(page: FindWebView, key: string, request: object): Promise<OpOut
       if (timer !== undefined) clearTimeout(timer);
       try {
         page.removeEventListener("message", hear);
-      } catch {
-        // Detached WebView may throw on teardown; outcome is already decided.
-      }
+      } catch {}
       resolve(outcome);
     };
     const hear: Listener = ({ data }) => {

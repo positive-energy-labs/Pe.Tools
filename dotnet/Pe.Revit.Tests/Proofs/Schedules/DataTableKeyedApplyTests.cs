@@ -3,11 +3,6 @@ using Pe.Shared.RevitData.Schedules;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     K3 native: the catalog plan resends every stored column at its slot and a touched row in full (catalog-work.ts
-///     `deriveDataTable`). A heading edit keeps every column's pool parameter and values; a sparse row edit keeps the
-///     other rows; the read reports each column's slot, the key the plan uses.
-/// </summary>
 [TestFixture]
 public sealed class DataTableKeyedApplyTests {
     private const string TableName = "_PE_K3 Keyed";
@@ -34,7 +29,6 @@ public sealed class DataTableKeyedApplyTests {
                 (DataTableColumnKind.Text, 0), (DataTableColumnKind.Text, 1), (DataTableColumnKind.Number, 0)
             }), "the read reports each column's pool slot");
 
-            // Heading edit on text:0, every column resent at its slot, no row sent.
             var renamed = Apply(new DataTableSpec(TableName) { Columns = [new("A2"), new("B"), new("N") { Kind = DataTableColumnKind.Number }] });
             Assert.Multiple(() => {
                 Assert.That(renamed.Columns.Select(c => c.SharedParameterGuid), Is.EqualTo(first.Columns.Select(c => c.SharedParameterGuid)));
@@ -43,7 +37,6 @@ public sealed class DataTableKeyedApplyTests {
                 Assert.That(renamed.Rows.Single(r => r.Key == "r2").Values, Is.EqualTo(first.Rows.Single(r => r.Key == "r2").Values));
             });
 
-            // Sparse cell r2/number:0 = 9: the plan resends r2 whole from the stored values; r1 is not sent.
             var sparse = Apply(new DataTableSpec(TableName) {
                 Columns = [new("A2"), new("B"), new("N") { Kind = DataTableColumnKind.Number }],
                 Rows = [new DataTableRowSpec("r2") { Values = ["a2", "b2", "9"] }]

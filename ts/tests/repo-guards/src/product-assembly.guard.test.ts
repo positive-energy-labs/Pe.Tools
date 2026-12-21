@@ -188,7 +188,6 @@ function loadFixtureModules(root: string, commandTable?: string) {
     "effect",
   ];
   const jiti = createJiti(import.meta.url, {
-    // The production generator loads the catalog in a fresh process after writing the table.
     moduleCache: !commandTable,
     alias: {
       "@pe/host-contracts/agent": fileURLToPath(import.meta.resolve("@pe/host-contracts/agent")),
@@ -305,7 +304,6 @@ test("an authored product folder feeds Host, web and Pea without editing their s
       "ts/apps/web/package.json": ["@pe/proof-contract", "@pe/proof-web"],
     });
 
-    // Both the main product and each additional product require a host source export.
     write(
       product + "contract/package.json",
       JSON.stringify({

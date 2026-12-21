@@ -10,7 +10,6 @@ import { OpForm, requestOf } from "./form";
 import { isMutation, type HostOperationCatalogEntry } from "./manifest";
 import { outputRenderers } from "./renderers";
 
-/** What `ops.read` answers: the native read's value with what was asked and how long it took. */
 const readValue = z.object({
   op: z.string(),
   request: z.unknown(),
@@ -27,7 +26,6 @@ export function Operation({
   onRan,
 }: {
   catalog: { operations?: readonly HostOperationCatalogEntry[]; bridgeCatalogError?: string };
-  /** The chosen operation's key, or "" with none chosen. */
   op: string;
   target: ExecutionTarget;
   refusal: string | null;
@@ -36,7 +34,6 @@ export function Operation({
   const [text, setText] = useState("{}"),
     [value, setValue] = useState<Value | null>(null),
     [failure, setFailure] = useState<string | null>(null);
-  // `ops.read` is a native read, not a journaled command: the send door picks its transport from the handle.
   const read = useCommand(submitCommand);
   const selected = (catalog.operations ?? []).find((entry) => entry.key === op);
   const note = catalog.bridgeCatalogError;
@@ -54,7 +51,6 @@ export function Operation({
   }, [selected?.key]);
   return (
     <div className="mx-auto flex w-full max-w-256 flex-col gap-4">
-      {/* The band holds the op chooser (OpsRoute); this pane draws no second one. */}
       {note ? <p role="status">{note}</p> : null}
       {selected ? (
         <section className="flex flex-col gap-4">
@@ -94,7 +90,6 @@ export function Operation({
               target={target}
             />
           </section>
-          {/* The outcome shares the button's row, so a landing refusal moves nothing below it. */}
           <div className="flex min-h-row items-center gap-2">
             <Button
               label="Run operation read"
@@ -106,7 +101,6 @@ export function Operation({
               busy={read.pending}
               onPress={() =>
                 void Promise.resolve()
-                  // `requestOf` is the request's only parser: text that is not JSON is refused here.
                   .then(() =>
                     read.run({ key: "ops.read" }, target, {
                       op: selected,

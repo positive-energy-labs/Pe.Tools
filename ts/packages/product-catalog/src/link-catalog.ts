@@ -10,7 +10,6 @@ import {
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 
 const weight = { Cheap: 1, Bounded: 10, Expensive: 100, Mutation: 100 };
-/** Validate edges only. Execution, derivation and preview remain in named runtime functions. */
 function check<E extends CatalogLink>(entries: readonly E[]) {
   const errors: string[] = [];
   const byKey = new Map<string, Readonly<E>>();
@@ -59,8 +58,6 @@ function check<E extends CatalogLink>(entries: readonly E[]) {
       errors.push(`${entry.key}: geometry over many subjects requires a cap`);
     byKey.set(entry.key, Object.freeze({ ...entry }));
   }
-  // The seal binds at the plan (ADR 0030 rule 4): a Read with an empty footprint, or a TransactRead
-  // rehearsal that rolls back (the rollback check above). Recheck at apply binds to the write.
   for (const entry of byKey.values()) {
     if (!entry.previewBy) continue;
     const preview = byKey.get(entry.previewBy);
@@ -107,15 +104,9 @@ function check<E extends CatalogLink>(entries: readonly E[]) {
   return { errors, byKey, order: [...visited] };
 }
 
-/**
- * The one linked export (ADR 0028). Every axis, edge, plan binding and cost is checked once; host boot,
- * route admission, trusted Pod admission and Pea read this, never a flat array they relink.
- */
 export interface LinkedCatalog<E extends CatalogLink = CatalogLink> {
   readonly entries: ReadonlyMap<string, Readonly<E>>;
-  /** Dependency order: each key after every key it uses. */
   readonly order: readonly string[];
-  /** Link a route module's or trusted Pod's entries against this catalog, as one new export. */
   extend<X extends CatalogLink>(more: readonly X[]): LinkResult<E | X>;
 }
 type LinkResult<E extends CatalogLink = CatalogLink> =
@@ -133,7 +124,6 @@ export function link<E extends CatalogLink>(entries: readonly E[]): LinkResult<E
   return { ok: true, catalog };
 }
 
-/** Runtime trust boundary: boot and dynamic admission refuse what does not link. */
 export function requireLinkedCatalog<E extends CatalogLink>(
   result: LinkResult<E>,
 ): LinkedCatalog<E> {
@@ -141,12 +131,6 @@ export function requireLinkedCatalog<E extends CatalogLink>(
   return result.catalog;
 }
 
-/**
- * The one command-to-edge mapping, for builtin and Pod commands alike: its native `uses` (a command
- * named for its own native op uses it), its derivation, and the plan its apply is sealed at. `prefix`
- * is the key space: `command:` in the global catalog, `""` in a route's admission catalog, whose
- * bindings name entries by their bare key.
- */
 export function commandLink(
   key: string,
   command: import("@pe/host-contracts/agent").Command,

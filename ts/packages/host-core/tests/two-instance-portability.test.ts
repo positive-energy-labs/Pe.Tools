@@ -104,13 +104,11 @@ describe("Gate 3: two-instance portability harness", () => {
         const cacheA = Context.get(a.ctx, CacheDb);
         const cacheB = Context.get(b.ctx, CacheDb);
 
-        // Distinct incarnations & independent discard fence states.
         expect(authA.incarnation).not.toBe(authB.incarnation);
         yield* a.controls.authority.setFence({ open: false, reason: "host-a fenced" });
         expect(yield* authA.fence).toEqual({ open: false, reason: "host-a fenced" });
         expect(yield* authB.fence).toEqual({ open: true, discardedAt: null });
 
-        // Write command, subject (work), and home_write rows in Host A; invisible in Host B.
         const intentSha = sha256Hex("intent-a");
         const fileSha = sha256Hex("file-a");
         yield* authA.tx("seed-a", (tx) => {
@@ -171,7 +169,6 @@ describe("Gate 3: two-instance portability harness", () => {
           yield* authB.read((db) => db.select().from(peDbSchema.homeWrite).all()),
         ).toHaveLength(0);
 
-        // Application throw inside tx rolls back and surfaces as a defect.
         const rollbackExit = yield* Effect.exit(
           authA.tx("rollback-me", (tx) => {
             tx.insert(peDbSchema.kv)
@@ -191,7 +188,6 @@ describe("Gate 3: two-instance portability harness", () => {
           ),
         ).toHaveLength(0);
 
-        // Real SQLite CHECK constraint enforcement -> DbError(code: "constraint").
         const checkFailure = yield* Effect.result(
           authA.tx("bad-check", (tx) =>
             tx
@@ -221,7 +217,6 @@ describe("Gate 3: two-instance portability harness", () => {
           expect(checkFailure.failure.code).toBe("constraint");
         }
 
-        // Real pe.db trigger enforcement (command_dispatch_sticky) -> DbError(code: "constraint").
         const triggerFailure = yield* Effect.result(
           authA.tx("clear-dispatch", (tx) =>
             tx
@@ -237,7 +232,6 @@ describe("Gate 3: two-instance portability harness", () => {
           expect(triggerFailure.failure.code).toBe("constraint");
         }
 
-        // CacheDb isolation between Host A and Host B.
         yield* cacheA.tx("cache-seed", (tx) =>
           tx
             .insert(cacheDbSchema.blob)
@@ -277,7 +271,6 @@ describe("Gate 3: two-instance portability harness", () => {
         expect(ref2).toEqual(ref1);
         expect(ref1.sizeBytes).toBe(payload.byteLength);
 
-        // Present in Host A, absent in Host B.
         const gotA = yield* blobsA.get(expectedSha);
         expect(Option.isSome(gotA)).toBe(true);
         if (Option.isSome(gotA)) expect(decoder.decode(gotA.value)).toBe("portable-blob-payload");
@@ -285,7 +278,6 @@ describe("Gate 3: two-instance portability harness", () => {
         expect(Option.isSome(yield* blobsA.stat(expectedSha))).toBe(true);
         expect(Option.isNone(yield* blobsB.stat(expectedSha))).toBe(true);
 
-        // Stream succeeds on Host A, fails `unavailable` before first chunk on Host B.
         const streamedA = yield* Stream.runCollect(blobsA.stream(expectedSha));
         expect(streamedA.length).toBe(1);
         expect(decoder.decode(streamedA[0]!)).toBe("portable-blob-payload");
@@ -298,7 +290,6 @@ describe("Gate 3: two-instance portability harness", () => {
           expect(missingStream.failure.code).toBe("unavailable");
         }
 
-        // Corrupting stored bytes causes `get` to fail `corrupt`.
         a.controls.blobs.corrupt(expectedSha, encoder.encode("tampered-bytes"));
         const corruptRead = yield* Effect.result(blobsA.get(expectedSha));
         expect(corruptRead._tag).toBe("Failure");
@@ -334,7 +325,6 @@ describe("Gate 3: two-instance portability harness", () => {
         const userB = (yield* contentB.homes).find((h) => h.tier === "user")!;
         expect(userA.homeId).not.toBe(userB.homeId);
 
-        // Subscribe to changes on both hosts before writing on Host A.
         const seenA = yield* Queue.unbounded<ContentAddress>();
         const seenB = yield* Queue.unbounded<ContentAddress>();
         yield* Stream.runForEach(contentA.changes, (addr) => Queue.offer(seenA, addr)).pipe(
@@ -355,7 +345,6 @@ describe("Gate 3: two-instance portability harness", () => {
         expect(created.priorSha256).toBeNull();
         expect(created.sha256).toBe(sha256Hex(v1Bytes));
 
-        // Stale precondition (`priorSha256: null` on existing file) fails `conflict` with `actualSha256`.
         const conflict = yield* Effect.result(
           contentA.write(addrA, encoder.encode('{"theme":"dark"}'), { priorSha256: null }),
         );
@@ -365,7 +354,6 @@ describe("Gate 3: two-instance portability harness", () => {
           expect(conflict.failure.actualSha256).toBe(created.sha256);
         }
 
-        // Invalid paths fail `invalid-path`.
         for (const badPath of ["../escape", "a\\b", "C:\\foo", "/leading/slash", "a/../b"]) {
           const res = yield* Effect.result(
             contentA.read({ tier: "user", homeId: userA.homeId, relPath: badPath }),
@@ -376,13 +364,11 @@ describe("Gate 3: two-instance portability harness", () => {
           }
         }
 
-        // List and read stay isolated between Host A and Host B.
         const listedA = yield* contentA.list({ tier: "user", homeId: userA.homeId, relPath: "" });
         const listedB = yield* contentB.list({ tier: "user", homeId: userB.homeId, relPath: "" });
         expect(listedA.map((e) => e.address.relPath)).toEqual(["Settings/ui.json"]);
         expect(listedB).toEqual([]);
 
-        // Change hint reached Host A only, never Host B.
         const changeA = yield* Queue.take(seenA);
         expect(changeA).toEqual(addrA);
         yield* Effect.yieldNow;
@@ -403,7 +389,6 @@ describe("Gate 3: two-instance portability harness", () => {
         yield* a.controls.revit.addSession(sessionA);
         yield* b.controls.revit.addSession(sessionB);
 
-        // Rosters are completely isolated between Host A and Host B.
         const firstRosterA = yield* Stream.runHead(revitA.roster);
         const firstRosterB = yield* Stream.runHead(revitB.roster);
         expect(Option.getOrThrow(firstRosterA).sessions.map((s) => s.sessionId)).toEqual([
@@ -413,7 +398,6 @@ describe("Gate 3: two-instance portability harness", () => {
           "sess-b",
         ]);
 
-        // Concurrent cancel: start POST /op/run held mid-flight, send POST /op/:id/cancel concurrently.
         const opId = "op-concurrent-1";
         const hold = yield* a.controls.revit.holdOp(opId);
         const runFiber = yield* revitA
@@ -426,7 +410,6 @@ describe("Gate 3: two-instance portability harness", () => {
 
         yield* Deferred.await(hold.started);
 
-        // Cancel returns IMMEDIATELY while POST /op/run is still blocked on `hold`!
         const cancelReply = yield* revitA.exchange("sess-a", {
           method: "POST",
           path: `/op/${opId}/cancel`,
@@ -434,12 +417,10 @@ describe("Gate 3: two-instance portability harness", () => {
         expect(cancelReply.status).toBe(200);
         expect(decodeWireJson<{ verdict: string }>(cancelReply.body).verdict).toBe("cancelled");
 
-        // Release the held run and confirm it reflects cancellation.
         yield* hold.release();
         const runReply = yield* Fiber.join(runFiber);
         expect(decodeWireJson<{ verdict: string }>(runReply.body).verdict).toBe("cancelled");
 
-        // Idempotent requestId dedupe: second POST /op/run with same id does not re-execute.
         const dedupeId = "op-dedupe-1";
         const first = yield* revitA.exchange("sess-a", {
           method: "POST",
@@ -454,7 +435,6 @@ describe("Gate 3: two-instance portability harness", () => {
         expect(decodeWireJson(first.body)).toEqual(decodeWireJson(second.body));
         expect(a.controls.revit.executionCount("sess-a", dedupeId)).toBe(1);
 
-        // TransportLost (sent: "uncertain") followed by GET /op/:id recovery read.
         const recoveryId = "op-recover-1";
         a.controls.revit.failNextExchange("sess-a", "uncertain", { admitBeforeFail: true });
         const lost = yield* Effect.result(
@@ -478,7 +458,6 @@ describe("Gate 3: two-instance portability harness", () => {
           decodeWireJson<{ verdict: string; result: { recovered: boolean } }>(recovered.body),
         ).toMatchObject({ verdict: "ok", result: { recovered: true } });
 
-        // Isolated SSE /events between Host A and Host B + 25s silence timeout on TestClock.
         const eventsA = yield* Queue.unbounded<string>();
         const eventsB = yield* Queue.unbounded<string>();
         const streamFiberA = yield* Stream.runForEach(revitA.events("sess-a", "/events"), (ev) =>
@@ -494,7 +473,6 @@ describe("Gate 3: two-instance portability harness", () => {
         yield* Effect.yieldNow;
         expect(yield* Queue.size(eventsB)).toBe(0);
 
-        // 25s silence fails with TransportLost deterministically via TestClock.
         yield* TestClock.adjust("25 seconds");
         const streamExitA = yield* Fiber.join(streamFiberA);
         expect(Exit.isFailure(streamExitA)).toBe(true);
@@ -522,7 +500,6 @@ describe("Gate 3: two-instance portability harness", () => {
         expect(configB.serviceName).toBe("host-b");
         expect(contribA).toEqual(HostContributions.none);
 
-        // PrincipalVerifier roles & agent fields (`initiator`, `stopRequested`, `ancestors`).
         a.controls.principal.setVerifier((req) => {
           const role = req.headers.get("x-test-role");
           if (role === "owner") return { kind: "person", role: "owner", login: "alice" };
@@ -566,7 +543,6 @@ describe("Gate 3: two-instance portability harness", () => {
         });
         expect(bDefault).toEqual({ kind: "absent" });
 
-        // RunLifecycle stream isolation between Host A and Host B.
         const runsA = yield* Queue.unbounded<RunLifecycle>();
         const runsB = yield* Queue.unbounded<RunLifecycle>();
         yield* Stream.runForEach(verifierA.runs, (ev) => Queue.offer(runsA, ev)).pipe(
@@ -590,7 +566,6 @@ describe("Gate 3: two-instance portability harness", () => {
         yield* Effect.yieldNow;
         expect(yield* Queue.size(runsB)).toBe(0);
 
-        // Optional desktop layers refuse as `unavailable`.
         const rhvacRes = yield* Effect.result(rhvacA.run({ op: "open", input: { path: "a.r10" } }));
         expect(rhvacRes._tag).toBe("Failure");
         if (rhvacRes._tag === "Failure") expect(rhvacRes.failure.code).toBe("unavailable");
@@ -682,7 +657,6 @@ describe("Gate 3: two-instance portability harness", () => {
           { concurrency: "unbounded" },
         );
 
-        // Every composed CoreService is strictly distinct across Host A and Host B despite one shared MemoMap.
         const coreTags = [
           RevitFleet,
           RevitRead,

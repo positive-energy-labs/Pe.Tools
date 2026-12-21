@@ -9,11 +9,6 @@ using Pe.Space;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Interrupted-write and corruption witnesses for the private Revit-to-host staging that replaced the disk pack at the J4
-///     cutover (MAP test cuts: keep interrupted writes through cutover). Bytes are verified by length and SHA-256 in the receipt
-///     and by <see cref="SpaceGeometryChunkCodec.TryDecodeVerified" />; an interrupted staging leaves no token folder.
-/// </summary>
 public sealed class SpaceGeometryOwnershipProofTests {
     [Test]
     public void StagedSnapshotAndChunksMatchTheirReceiptAndDecodeVerified() => InStagingRoot(root => {

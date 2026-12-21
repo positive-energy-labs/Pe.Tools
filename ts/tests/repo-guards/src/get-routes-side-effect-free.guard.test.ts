@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vite-plus/test";
 
-// Frozen exceptions. Each row authorizes only the named effect at its owner, and can be deleted.
 const exceptions = [
   ["app.ts:406", "maybeSetBrowserCookie", ["app.ts middleware"], "Own-origin navigation cookie"],
   [
@@ -57,17 +56,15 @@ const exceptionalCalls = new Set([
   "publishPeaSkills",
 ]);
 
-// Method wildcards and path wildcards are both reachable by GET/HEAD. Include the declaration
-// and actual mount sites so adding a second handler for a known pattern requires classification.
 const wildcards = new Set([
   "command-registry.ts * /pages/* File",
   "pages-route.ts * /pages/* File",
   "command-registry.ts * /family/readings Reading",
   "call-route.ts * /family/readings Reading",
   "command-registry.ts * /demo/instances/* Act",
-  "demo-owner.ts * /demo/instances/* Act", // Fixture description, with POST/DELETE handled separately.
+  "demo-owner.ts * /demo/instances/* Act",
   "command-registry.ts * /pe/mcp Command",
-  "mcp-route.ts * /pe/mcp Command", // Refuses GET/HEAD before MCP admission.
+  "mcp-route.ts * /pe/mcp Command",
   "command-registry.ts GET /* Reading",
   "command-registry.ts * /* Reading",
   "command-registry.ts * /* File",
@@ -79,9 +76,9 @@ const wildcards = new Set([
   "command-registry.ts GET /schemas/settings/* Reading",
   "command-registry.ts * /schemas/settings/* Reading",
   "app.ts GET /schemas/settings/* Reading",
-  "app.ts * /schemas/settings/* Reading", // No-Revit fallback is a 404.
+  "app.ts * /schemas/settings/* Reading",
   "command-registry.ts * /host/install Reading",
-  "app.ts * /host/install Reading", // No-Revit fallback is a 404.
+  "app.ts * /host/install Reading",
   "command-registry.ts GET /captures/* File",
   "captures-route.ts GET /captures/* File",
   "command-registry.ts GET /pe/pod-icons/* File",
@@ -100,7 +97,6 @@ const namedPaths: Record<string, string> = {
   PE_MCP_PATH: "/pe/mcp",
   "hostProcessIdentity.healthPath": "/host/status",
 };
-// These expressions get their methods from the linked catalog or delegate to the mount above.
 const catalogMounts = new Set([
   'call-route.ts requireHostMount(r.method, r.path, "Reading")',
   "command-registry.ts requirePeMount(method, path, expected)",
@@ -177,7 +173,6 @@ function returns(statement: ts.Statement): boolean {
   );
 }
 
-/** Source-level tripwire for the mounted handlers and same-file helpers, including method branches. */
 export function getRouteViolations(sources: Readonly<Record<string, string>>): string[] {
   const options = { noResolve: true, noLib: true };
   const host = ts.createCompilerHost(options);
@@ -274,7 +269,6 @@ export function getRouteViolations(sources: Readonly<Record<string, string>>): s
             ? node.name.text
             : literal(node.argumentExpression);
           if (member) checkMember(node, node.expression, member);
-          // Follow executable receivers, but avoid walking every property on a service object.
           if (!ts.isIdentifier(node.expression)) visit(node.expression);
           if (ts.isElementAccessExpression(node)) visit(node.argumentExpression);
           return;
@@ -420,8 +414,6 @@ export function getRouteViolations(sources: Readonly<Record<string, string>>): s
         const route = catalogEntry.get(name(node.name) ?? "");
         if (route) scan(node.initializer, route);
       }
-      // These shared dispatchers use the declared GET projection. Native-view registration and
-      // plug-in activation additionally require a JSON request body, which Web Request forbids on HEAD.
       if (
         (file === "pages-route.ts" &&
           ts.isVariableDeclaration(node) &&

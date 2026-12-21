@@ -4,12 +4,6 @@ using System.Text.RegularExpressions;
 
 namespace Pe.Shared.RevitData.Families;
 
-/// <summary>
-///     The closed diagnostic code set. Every closed-set token error is <see cref="InvalidJson" /> from the
-///     converters before any rule runs; the rest are validator rules (r2-schema §6). Rules that need the
-///     installed template table or a nested family model (`unknown-template`, `unknown-nested-type`,
-///     `unknown-instance-parameter`) live in the lowering, not here.
-/// </summary>
 public static class FamilyModelDiagnosticCodes {
     public const string InvalidJson = "invalid-json";
     public const string Required = "required";
@@ -61,11 +55,6 @@ public static class FamilyModelDiagnosticCodes {
     public const string Unverifiable = "unverifiable-change";
 }
 
-/// <summary>
-///     Every rule that needs only the document. References resolve against DECLARED entries only (datums,
-///     ref planes, ref lines, and the planes macros emitted); nothing resolves by assumption (critic F3).
-///     Deliberately silent: <see cref="FamilyModelParameter.WasNamed" /> (names the current family, not this document).
-/// </summary>
 public static class FamilyModelValidator {
     public static IReadOnlyList<FamilyModelDiagnostic> ValidateAuthoredUnits(JObject authored, Func<string, bool> isMeasurable) {
         var diagnostics = new List<FamilyModelDiagnostic>();
@@ -87,14 +76,11 @@ public static class FamilyModelValidator {
         var d = new List<FamilyModelDiagnostic>();
         var normals = m.Datums.ToDictionary(p => p.Key, p => p.Value.Normal, StringComparer.Ordinal);
         foreach (var (k, v) in m.RefPlanes) normals[k] = v.Normal;
-        // A `midway:A|B` entry is a plane wherever a plane is named once A and B are declared and parallel (apply makes it real).
         foreach (var entry in m.Connectors.Values.SelectMany(c => c.At).Concat(m.Dimensions.Values.SelectMany(x => x.Between))
                      .Concat(m.Forms.Values.SelectMany(f => f.Profile ?? []).SelectMany(l => l.Curves).SelectMany(c => (c.Center ?? []).Append(c.On)).OfType<string>()))
             if (ConnectorAt.TryMidway(entry, out var ma, out var mb) && Parallel(normals, ma, mb)) normals[entry] = normals[ma];
         var planes = new HashSet<string>(normals.Keys, StringComparer.Ordinal);
         var lines = new HashSet<string>(m.RefLines.Keys, StringComparer.Ordinal);
-        // A formula resolves against declared parameters plus the family's built-in parameters, which the
-        // template owns and the document only names (`Length`, `Width`, `Default Elevation`, …).
         var nameable = new HashSet<string>(m.Parameters.Keys.Concat(m.BuiltIns), StringComparer.Ordinal);
 
         foreach (var (name, p) in m.Parameters) {
@@ -102,7 +88,6 @@ public static class FamilyModelValidator {
             if (p.Value != null && p.Formula != null) d.Add(new(FamilyModelDiagnosticCodes.ValueFormulaConflict, path, "value XOR formula."));
             if (p.Shared == true && (p.DataType != null || p.Tooltip != null && p.SharedSpecId is null)) d.Add(new(FamilyModelDiagnosticCodes.SharedOwnsDataType, path, "A shared parameter takes its dataType and tooltip from its definition."));
             if (p.SharedSpecId is not null && (p.Shared != true || p.SharedGuid is null || string.IsNullOrWhiteSpace(p.SharedSpecId))) d.Add(new(FamilyModelDiagnosticCodes.Required, path, "sharedSpecId requires shared=true and sharedGuid."));
-            // A spec only the shared definition knows is judged against Revit's units at plan time (FamilyModelUnitValidation).
             if (p.MappingUnit is { } unit && MappingUnits.Leaf(p) is { } leaf && MappingUnits.Refusal(leaf, unit) is { } why)
                 d.Add(new(FamilyModelDiagnosticCodes.MappingUnitNotOfSpec, $"{path}.mappingUnit", why));
             if (p.SharedGuid is { } guid && (p.Shared != true || guid == Guid.Empty)) d.Add(new(FamilyModelDiagnosticCodes.Required, path, "sharedGuid requires shared=true and a nonempty GUID."));
@@ -111,9 +96,6 @@ public static class FamilyModelValidator {
             if (p.Formula is { } f) {
                 foreach (var tok in FormulaNames(f).Where(t => !nameable.Contains(t)))
                     d.Add(new(FamilyModelDiagnosticCodes.FormulaUnknownName, $"{path}.formula", $"'{tok}' is neither a declared parameter nor a declared built-in. Nearest: {Nearest(tok, nameable)}"));
-                // Revit forbids a type formula from reading an instance parameter (GROUNDING-REVIT.md #4); the web advisory check
-                // (apps/web/src/family/formula.ts, type-refs-instance) defers to this one. Absent isInstance is type, as in Revit and the
-                // web check, except on a shared parameter, whose scope comes from its APS definition at resolution.
                 if (p.IsInstance == false || p.IsInstance is null && p.Shared != true)
                     foreach (var tok in FormulaNames(f).Distinct(StringComparer.Ordinal)
                                  .Where(t => m.Parameters.TryGetValue(t, out var read) && read.IsInstance == true))
@@ -127,8 +109,6 @@ public static class FamilyModelValidator {
             if (p.Formula != null) d.Add(new(FamilyModelDiagnosticCodes.FormulaTypeOverride, path, "Formula-driven parameters take no per-type value."));
             if (ValueType(p) is { } dt) CheckValue(v, dt, name, path, nameable, d);
         }
-        // RULING (kaitpw, 2026-09-06): Revit's stored sign for a template plane varies, so a datum normal
-        // is unsigned; a refPlane seed runs along its normal, so a refPlane normal stays signed.
         foreach (var (name, dm) in m.Datums)
             if (dm.Normal.IsSigned())
                 d.Add(new(FamilyModelDiagnosticCodes.DatumNormalUnsigned, $"$.datums.{name}.normal",
@@ -141,7 +121,6 @@ public static class FamilyModelValidator {
         }
         foreach (var (name, rl) in m.RefLines) {
             var path = $"$.refLines.{name}";
-            // RULING (kaitpw, 2026-09-06): a reference line has no Revit name, so its key is positional.
             if (!RefLineKey.IsMatch(name))
                 d.Add(new(FamilyModelDiagnosticCodes.RefLineKeyPositional, path,
                     $"'{name}' is not a positional reference line key. Revit gives a reference line no name, so capture keys reference lines line-1, line-2, … in document order. Write line-<n>."));
@@ -208,7 +187,6 @@ public static class FamilyModelValidator {
         var positions = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (slug, c) in m.Connectors) {
             var path = $"$.connectors.{slug}";
-            // A connector on a reference line's end rides that line: the line end is its position and facing, so it takes no `at`.
             var onLine = c.On.StartsWith("line:", StringComparison.Ordinal);
             Host(c.On, $"{path}.on", planes, lines, d);
             if (onLine && c.At.Count != 0) d.Add(new(FamilyModelDiagnosticCodes.CenterTwoPlanes, $"{path}.at", "A connector on a reference line end takes no at planes; the line end is its position."));
@@ -276,8 +254,6 @@ public static class FamilyModelValidator {
         }
     }
 
-    // A shared parameter carries its spec as sharedSpecId, not dataType (capture: FamilyModelParameterProjection). Judge its values by
-    // that spec too, or a shared Yes/No cell accepts any text (F-J3-5). A spec the vocabulary cannot name stays unjudged.
     private static DataType? ValueType(FamilyModelParameter p) =>
         p.DataType ?? (p.SharedSpecId is { } spec && DataTypeConverter.TryParse(spec, out var named) ? named : null);
 
@@ -290,11 +266,9 @@ public static class FamilyModelValidator {
             DataType.Integer or DataType.NumberOfPoles => v.Kind == PortableValueKind.Integer,
             DataType.YesNo => v.Kind == PortableValueKind.YesNo,
             DataType.Number => v.Kind is PortableValueKind.Integer or PortableValueKind.Number,
-            _ => true // Text-like specs, and unit-carrying specs (`208V`, `280 CFM`) the reconciler normalizes through Revit units (F5)
+            _ => true
         };
         if (!ok) d.Add(new(FamilyModelDiagnosticCodes.ValueDataTypeMismatch, path, $"'{v.Text}' on '{parameter}' reads as {v.Kind}; a {dt} parameter takes {Legal(dt)}."));
-        // Gotcha 18: text that names a parameter is a formula, not a value. A text-like value is a string, so a name
-        // there is literal text; a unit-carrying spec admits text only for Revit units to read.
         else if (v.Kind == PortableValueKind.Text && !textLike
                  && FormulaNames(v.Text).FirstOrDefault(nameable.Contains) is { } named)
             d.Add(new(FamilyModelDiagnosticCodes.ValueNamesParameter, path, $"'{v.Text}' names parameter '{named}'; a value that follows a parameter is a formula."));
@@ -308,7 +282,7 @@ public static class FamilyModelValidator {
         _ => "a number such as 7.5"
     };
 
-    // Revit lets one parameter label many dimensions; identity for capture is label + reference set, so only that pair must be unique.
+    // FOOTGUN: Revit allows a parameter to label multiple dimensions. Matching by label alone conflates different reference sets.
     private static void Label(string name, DataType need, string what, string path, string slug, IEnumerable<string> refs, FamilyModel m, Dictionary<string, string> labels, List<FamilyModelDiagnostic> d) {
         if (!m.Parameters.TryGetValue(name, out var p)) d.Add(new(FamilyModelDiagnosticCodes.UnknownParameter, path, $"'{name}' is not declared. Nearest: {Nearest(name, m.Parameters.Keys)}"));
         else if (p.DataType is { } dt && dt.Measure() != need.Measure()) d.Add(new(FamilyModelDiagnosticCodes.LabelTypeMismatch, path, $"'{name}' is {dt}; {what} needs {need}."));
@@ -359,7 +333,6 @@ public static class FamilyModelValidator {
         ["if", "and", "or", "not", "sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "abs", "exp", "ln", "log", "round", "rounddown", "roundup", "size_lookup", "pi", "yes", "no", "true", "false"],
         StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>GROUNDING gotcha 17: strip string literals first, split on operators, drop built-ins and numbers with unit suffixes.</summary>
     public static IEnumerable<string> FormulaNames(string formula) {
         var stripped = Regex.Replace(formula, "\"[^\"]*\"", " ");
         foreach (var raw in Regex.Split(stripped, @"[-+*/^<>=,()]")) {

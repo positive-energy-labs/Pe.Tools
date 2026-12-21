@@ -14,13 +14,6 @@ using System.IO;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Proofs for the schedule cell binding surface (projection.includeBindings). These pin the
-///     Revit behaviors the write surface must survive: type-parameter columns fan out through the
-///     shared type element, rendered cells can exist with no writable parameter behind them
-///     (calculated/combined/count — Revit's own editor refuses those too), and a Count column used
-///     to make the row-binding heuristic demand a comparable value no subject can supply.
-/// </summary>
 [TestFixture]
 public sealed class ScheduleCellBindingProofTests {
     private const string FamilyName = "_PE_DA_BindMechEquip";
@@ -45,7 +38,6 @@ public sealed class ScheduleCellBindingProofTests {
                 var typeCommentBindings = dataRows.Select(row => BindingFor(entry, row, "Type Comments")).ToList();
 
                 Assert.Multiple(() => {
-                    // Instance column: each row targets exactly its own instance.
                     Assert.That(markBindings.Select(binding => binding.TargetElementIds.Single()),
                         Is.EquivalentTo(fixture.InstanceIds));
                     foreach (var binding in markBindings) {
@@ -62,8 +54,6 @@ public sealed class ScheduleCellBindingProofTests {
                         Assert.That(target.DisplayValue, Is.EqualTo(target.RawValue));
                     }
 
-                    // Type column: every row resolves to the SAME shared type element — one write
-                    // through this binding changes the rendered cell of every row of the type.
                     Assert.That(typeCommentBindings.Select(binding => binding.TargetElementIds.Single()),
                         Is.All.EqualTo(fixture.SymbolId));
                     foreach (var binding in typeCommentBindings) {
@@ -77,17 +67,12 @@ public sealed class ScheduleCellBindingProofTests {
                         Assert.That(target.DisplayValue, Is.EqualTo(TypeComment));
                     }
 
-                    // The Revit lie that shaped the resolver: UserModifiable reports false for
-                    // Mark on a family instance even though IsReadOnly is false and Set() succeeds
-                    // (the write-back proof). Editability must gate on IsReadOnly only.
                     var instance = projectDocument.GetElement(fixture.InstanceIds[0].ToElementId());
                     var markParameter = instance.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!;
                     Assert.That(markParameter.IsReadOnly, Is.False);
                     Assert.That(markParameter.UserModifiable, Is.False,
                         "UserModifiable now reports true for Mark — the resolver could re-add it to the editability gate.");
                 });
-                // Review metadata is not raw mutation evidence: changing only its presentation must
-                // leave native admission intact, while CurrentBinding returns the real native identity.
                 var reviewed = markBindings[0] with {
                     Targets = markBindings[0].Targets.Select(target => target with {
                         ElementLabel = "old label", DisplayValue = "old display"
@@ -278,7 +263,6 @@ public sealed class ScheduleCellBindingProofTests {
                 Assert.Multiple(() => {
                     Assert.That(result.AppliedParameterWrites, Is.Zero);
                     Assert.That(result.Results.Single().Error, Does.Contain("stale"));
-                    // The cell answers with its first target, a sibling of the stale one: the group refusal, carrying the stale cause's code.
                     Assert.That((result.Results.Single().Code, result.Results.Single().CauseCode),
                         Is.EqualTo(((EditRefusalCode?)EditRefusalCode.AdmissionGroupRefused, (EditRefusalCode?)EditRefusalCode.TargetEvidenceStale)));
                     Assert.That(result.Results.Single().ParameterResults.Select(leaf => leaf.Code),
@@ -307,9 +291,6 @@ public sealed class ScheduleCellBindingProofTests {
             includeCombinedAndCount: true,
             (projectDocument, fixture, entry) => {
                 var dataRows = BoundDataRows(entry);
-                // Proof of the fixed trap: a Count column renders text but no subject can produce a
-                // comparable value for it; before the HasSchedulableField guard this alone made
-                // every row in the schedule Unbound.
                 Assert.That(dataRows, Has.Count.EqualTo(2));
 
                 var row = dataRows[0];
@@ -322,8 +303,6 @@ public sealed class ScheduleCellBindingProofTests {
                 var countCellText = row.Values[entry.Columns.IndexOf(countColumn)];
 
                 Assert.Multiple(() => {
-                    // The asymmetry this surface exists to expose: GetCellText renders a value, but
-                    // there is no writable parameter behind the cell.
                     Assert.That(combinedCellText, Is.Not.Empty);
                     Assert.That(combinedBinding.IsEditable, Is.False);
                     Assert.That(combinedBinding.Blocker, Is.EqualTo(ScheduleCellBindingBlocker.CombinedParameterField));
@@ -355,8 +334,6 @@ public sealed class ScheduleCellBindingProofTests {
                             var column = ColumnFor(entry, fieldName);
                             var binding = row.Bindings!.Single(item => item.ColumnNumber == column.ColumnNumber);
                             var cellText = row.Values[entry.Columns.IndexOf(column)].Trim();
-                            // Direct parameter reads and the rendered grid agree cell-for-cell on
-                            // standard columns — the editor can trust bindings as display truth.
                             Assert.That(binding.DisplayValue?.Trim(), Is.EqualTo(cellText),
                                 $"{fieldName} row {row.RowNumber}");
                             Assert.That(binding.RawValue, Is.EqualTo(binding.DisplayValue),
@@ -383,8 +360,6 @@ public sealed class ScheduleCellBindingProofTests {
                 var markBinding = BindingFor(entry, markRow, "Mark");
                 var typeCommentBinding = BindingFor(entry, markRow, "Type Comments");
 
-                // Write exactly the way an external editor client would: resolve the parameter on
-                // the binding's target element by the binding's parameter id, then Set.
                 using (var transaction = new Transaction(projectDocument, "Apply cell binding edits")) {
                     _ = transaction.Start();
                     SetThroughBinding(projectDocument, markBinding, "PE-EDITED");
@@ -398,10 +373,8 @@ public sealed class ScheduleCellBindingProofTests {
                 var typeCommentIndex = after.Columns.IndexOf(ColumnFor(after, "Type Comments"));
 
                 Assert.Multiple(() => {
-                    // Instance write landed in exactly one row.
                     Assert.That(afterRows.Select(row => row.Values[markIndex].Trim()),
                         Is.EquivalentTo(new[] { "PE-EDITED", MarkB }));
-                    // Type write fanned out to every row of the type, as the shared target id promised.
                     Assert.That(afterRows.Select(row => row.Values[typeCommentIndex].Trim()),
                         Is.All.EqualTo("TC-EDITED"));
                 });
@@ -442,7 +415,6 @@ public sealed class ScheduleCellBindingProofTests {
             ViewSchedule schedule;
             using (var transaction = new Transaction(projectDocument, "Create display unit schedule")) {
                 _ = transaction.Start();
-                // The document's own unit for the spec is L/s; one field overrides to CFM.
                 var units = projectDocument.GetUnits();
                 units.SetFormatOptions(SpecTypeId.AirFlow, litersPerSecond);
                 projectDocument.SetUnits(units);
@@ -474,7 +446,6 @@ public sealed class ScheduleCellBindingProofTests {
                 Assert.That(BindingFor(entry, row, "Mark").DisplayUnit, Is.Null, "a text field has no display unit");
             });
 
-            // The contract is unchanged: the staged {value, unit} goes through as given, a bare number is still refused.
             var staged = projectDocument.ApplyReviewedScheduleCells(new ScheduleCellApplyRequest(
                 entry.ScheduleId, entry.ScheduleUniqueId,
                 [new(row.RowNumber, overridden.ColumnNumber, overridden, "300", overridden.DisplayUnit!.Symbol)], DryRun: true));
@@ -503,7 +474,6 @@ public sealed class ScheduleCellBindingProofTests {
         Assert.That(actual!.SpecTypeId, Is.EqualTo(SpecTypeId.AirFlow.TypeId));
         Assert.That(actual.TypeId, Is.EqualTo(expected.GetUnitTypeId().TypeId));
         Assert.That(actual.Symbol, Is.EqualTo(LabelUtils.GetLabelForSymbol(expected.GetSymbolTypeId())));
-        // Every spelling it carries is one the unit door accepts back as the same unit.
         foreach (var spelling in new[] { actual.TypeId, actual.Label, actual.Symbol! })
             Assert.That(ParameterUnitResolver.Resolve(spelling, SpecTypeId.AirFlow).TypeId, Is.EqualTo(actual.TypeId), spelling);
     }
@@ -537,7 +507,6 @@ public sealed class ScheduleCellBindingProofTests {
     }
 
     private static int recordingSequence;
-    // Optional capture of real native results for the TypeScript bridge fixture; no alternate model behavior.
     private static void RecordNative(string operation, object request, object response, Document document) {
         var output = Environment.GetEnvironmentVariable("PE_NATIVE_FIXTURE_OUTPUT");
         if (output is null) return;

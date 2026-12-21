@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 export async function fixtureServer() {
   const html = await readFile(new URL("./page.html", import.meta.url));
   const gesturesHtml = await readFile(new URL("./gestures.html", import.meta.url));
-  // A solid 192x192 PNG satisfies Chrome's manifest icon check.
   const appIcon = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAMAAAADAAQMAAABoEv5EAAAABlBMVEUiiMwAAABSDrcfAAAAHElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAADg1wASwAAB0sGsvgAAAABJRU5ErkJggg==",
     "base64",

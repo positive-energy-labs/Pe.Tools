@@ -9,7 +9,6 @@ import { commands } from "@pe/product-catalog/actions";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
 
-/** Why the generic apply and start doors refuse this Work, or null when it takes generic writes. */
 export const hostAuthoredRefusal = (
   spec: Pick<RouteStateSpec<z.ZodType>, "title" | "authoredThrough"> | undefined,
 ) =>
@@ -17,7 +16,6 @@ export const hostAuthoredRefusal = (
     ? `${spec.title} are written through the ${spec.authoredThrough} command, which stamps the author from the caller`
     : null;
 
-/** `work.start`: seeds absent Work through the door, authored by the command's admitted `Writer`. */
 export const workStartExecutor = (
   workspace: RouteWorkspace | undefined,
   config?: Pick<DesktopHostConfigValue, "stateTree">,
@@ -28,7 +26,6 @@ export const workStartExecutor = (
       bind: (input, ctx) =>
         Effect.gen(function* () {
           if (!workspace) return yield* productRefusal("Work storage is unavailable");
-          // A seed is a caller-authored doc: a host-authored Work (findings) starts only through its own command.
           const hostAuthored = hostAuthoredRefusal(workspace.spec(input.key.route));
           if (hostAuthored) return yield* productRefusal(hostAuthored);
           yield* productTry("work.invalid", () => workspace.validateSeed(input.key, input.seed));

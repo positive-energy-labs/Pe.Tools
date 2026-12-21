@@ -21,7 +21,6 @@ function toBlobError(op: BlobOp, sha256: string | null, error: unknown): BlobErr
   return new BlobError({ op, sha256, code: "unavailable", cause: error });
 }
 
-/** Wrap a local `CasStore` as the portable `BlobStore` port. */
 export function makeDesktopBlobStore(rootDir: string) {
   const cas = createCasStore(rootDir);
   const put = Effect.fn("DesktopBlobStore.put")(function* (
@@ -64,8 +63,6 @@ export function makeDesktopBlobStore(rootDir: string) {
           try: () => cas.pathOf(sha256),
           catch: (error) => toBlobError("stream", sha256, error),
         });
-        // Open inside acquireRelease so missing blobs fail `unavailable` before the first chunk
-        // and the FileHandle is deterministically closed on completion, error, or early interruption.
         const handle = yield* Effect.acquireRelease(
           Effect.tryPromise({
             try: () => open(target, "r"),
@@ -96,13 +93,11 @@ export function makeDesktopBlobStore(rootDir: string) {
   };
 }
 
-/** Local file access to the same immutable bytes the portable BlobStore serves. */
 export class DesktopBlobStore extends Context.Service<
   DesktopBlobStore,
   ReturnType<typeof makeDesktopBlobStore>
 >()("pe/DesktopBlobStore") {}
 
-/** Desktop `BlobStore` Layer backed by `createCasStore(rootDir)`. */
 export function desktopBlobStoreLayer(rootDir: string): Layer.Layer<BlobStore | DesktopBlobStore> {
   return Layer.syncContext(() => {
     const store = makeDesktopBlobStore(rootDir);
@@ -113,11 +108,6 @@ export function desktopBlobStoreLayer(rootDir: string): Layer.Layer<BlobStore | 
 const isMissing = (error: unknown) =>
   typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 
-/**
- * The disposable byte pool under `cache.db`, rooted apart from the authority CAS so no unlink here
- * can reach a retained byte (same digest or not). `sweep` unlinks every byte `keep` does not name:
- * the shell runs it once at open, before any write, so a reset or a crashed reclaim leaves nothing.
- */
 export function makeDesktopCacheBlobStore(rootDir: string) {
   const cas = createCasStore(rootDir);
   const shardsRoot = join(rootDir, "blobs", "sha256");
@@ -148,7 +138,6 @@ export function makeDesktopCacheBlobStore(rootDir: string) {
       },
       catch: (error) => toBlobError("stat", sha256, error),
     });
-  // Synchronous on purpose: reclamation checks its in-flight set and unlinks with no yield between.
   const remove = (sha256: Sha256) =>
     Effect.try({
       try: () => {

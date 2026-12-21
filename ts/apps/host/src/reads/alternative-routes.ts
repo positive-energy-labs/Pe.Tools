@@ -1,11 +1,3 @@
-/**
- * The History door's design alternatives and canonical targets (ADR 0075, J6). Local only, like
- * History; every write is live (a viewed point never writes) and takes the caller's `Writer`.
- *
- * Schedule readings are evidence: they say which owner a cell writes and where else it shows. A
- * staged value goes to the one `parameter-values` Work owner, live or inside an alternative, and an
- * alternative keeps the readings it used so their evidence outlives the disposable cache.
- */
 import {
   type Caller,
   adoptionConflictsSchema,
@@ -76,7 +68,6 @@ const jsonBody = <T>(request: HttpServerRequest.HttpServerRequest, schema: z.Zod
 const queryOf = (request: HttpServerRequest.HttpServerRequest) =>
   new URL(request.originalUrl, "http://host").searchParams;
 
-/** A structured refusal in the one pe error envelope, so the error layer passes it through whole. */
 const conflict = (code: string, message: string, details: object) =>
   HttpServerResponse.jsonUnsafe({ error: { code, message, details } }, { status: 409 });
 
@@ -85,7 +76,6 @@ const readingBytes = (reading: ScheduleReading): ReadingEvidence => ({
   bytes: encoder.encode(JSON.stringify(reading)),
 });
 
-/** `localHistory`: History's own local-access rule, which these doors share. */
 export const alternativeRoutes = (
   localHistory: (caller: Caller) => Effect.Effect<void, InvalidRead>,
 ) =>
@@ -101,7 +91,6 @@ export const alternativeRoutes = (
         yield* localHistory(identity.caller);
         return identity;
       });
-      /** A live, admitted write: never under a viewed point, never for a read-only session. */
       const live = (request: HttpServerRequest.HttpServerRequest) =>
         Effect.gen(function* () {
           const identity = yield* local;
@@ -112,7 +101,6 @@ export const alternativeRoutes = (
           );
         });
 
-      /** One retained reading: the disposable cache first, then the alternative's own evidence. */
       const readingOf = (id: string, kept: ReadonlyArray<ReadingEvidence>) =>
         Effect.gen(function* () {
           const cached = yield* Effect.tryPromise(() => store.schedule(id)).pipe(Effect.option);
@@ -123,7 +111,6 @@ export const alternativeRoutes = (
           return parsed.success ? parsed.data : null;
         });
 
-      /** The views a resolution may look in, all of the asked document; readings of another are named. */
       const viewsOf = Effect.fn("Alternatives.views")(function* (
         document: DocumentKey,
         ids: ReadonlyArray<string>,
@@ -287,8 +274,6 @@ export const alternativeRoutes = (
             .adopt(id!, input, by)
             .pipe(Effect.mapError(asInvalid));
           if (outcome.kind !== "conflicts") return HttpServerResponse.jsonUnsafe(outcome);
-          // Name every element a conflicting target reaches, from the views asked and the
-          // alternative's own evidence; nothing was written.
           const chosen = yield* alternatives.get(id!).pipe(Effect.mapError(asInvalid));
           const { views } = yield* viewsOf(
             chosen.document,

@@ -26,7 +26,6 @@ using System.IO;
 
 namespace Pe.App.Host;
 
-/// <summary>`family.*` acts on the active family document; `families.*` on loaded families in a project.</summary>
 internal static class FamilyFoundryBridgeOps {
     [Op("family.capture", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Capture the active Revit family document as a family.json spec, with per-section coverage and the unmodeled ledger.", Title = "Capture Family", Finds = ["family", "family-json", "capture", "spec", "coverage"], Cost = OpCost.Bounded)]
     private static FamilyCaptureData CaptureFamily(FamilyCaptureRequest _, FamilyDocument document, CancellationToken cancellationToken) {
@@ -66,10 +65,6 @@ internal static class FamilyFoundryBridgeOps {
             request.ExpectedPlanHashes, document.Value, request.ExecutionOptions, familyNames: request.FamilyNames, plan: request.Plan, cancellationToken: cancellationToken);
     }
 
-    // ADR 0028 keeps raw model-write leaves Internal so a project write passes its command's sealed plan. This one
-    // is not Internal: it writes a new .rfa into a fresh run folder and touches no open document (ADR 0038 rule 3:
-    // family files carry no guard), and the command that derived it left with the /family route. family.apply and
-    // families.apply stay Internal.
     [Op("family.build", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Build a new Revit family (.rfa) from a family spec JSON file on disk. Nested families resolve beside the spec, or in `modelDirectory`, as a sibling .json spec or .rfa. Touches no open document: the .rfa lands in a fresh run folder beside its receipt and the result names both paths. A build converges or fails; the failure message lists the residue.", Title = "Build Family", Finds = ["family", "family-json", "build", "rfa", "template", "spec", "receipt", "create family"], Cost = OpCost.Mutation, Actor = OpActor.Any,
         Example = "{ \"specPath\": \"C:/Pods/my-pod/settings/family/air-handler.json\" }", Thread = OpThread.Revit)]
     private static FamilyBuildData BuildFamily(FamilyBuildRequest request, ModelWrite scope, CancellationToken cancellationToken) {
@@ -77,7 +72,6 @@ internal static class FamilyFoundryBridgeOps {
         return BuildFromFile(RevitUiSession.CurrentUIApplication.Application, request);
     }
 
-    /// <summary>The file door: one read of the spec's bytes, composed as a supplied draft, so the run keeps exactly what it built from.</summary>
     internal static FamilyBuildData BuildFromFile(Autodesk.Revit.ApplicationServices.Application application, FamilyBuildRequest request) {
         var specPath = ResolvePath(request.SpecPath, nameof(request.SpecPath));
         if (!File.Exists(specPath)) throw BridgeOperationExceptions.BadRequest($"specPath '{specPath}' does not exist.");
@@ -87,15 +81,8 @@ internal static class FamilyFoundryBridgeOps {
         return BuildWithReceipt(application, composition.Composed, composition.ToSource(), request.ModelDirectory ?? Path.GetDirectoryName(specPath), specPath);
     }
 
-    /// <summary>A cancelled apply is its own outcome — finished families keep their receipts.</summary>
     private const string CancelledCode = "Cancelled";
 
-    /// <summary>
-    ///     The one build edge: every bridge op lands here and leaves a run in machine state,
-    ///     keyed on the source pod's id (ADR 0037 rule 6: a pod may be shared, so a run writes nothing into it).
-    ///     The run folder is the output folder — a build never writes outside its own fresh run, so there
-    ///     is nothing to overwrite and no path to validate.
-    /// </summary>
     internal static FamilyBuildData BuildWithReceipt(Autodesk.Revit.ApplicationServices.Application application, string specJson, PodComposedSource composed,
         string? modelDirectory, string? specPath = null, ScriptPodPreparationService? pods = null) {
         var parsed = FamilyModelJson.Parse(specJson);
@@ -121,7 +108,7 @@ internal static class FamilyFoundryBridgeOps {
         }
     }
 
-    /// <summary>The family name as a file name; Revit admits characters a path does not.</summary>
+    // FOOTGUN: Revit accepts family names containing invalid filename characters. Using them verbatim can break export.
     private static string FileName(string familyName) =>
         string.Join("_", familyName.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries)) is { Length: > 0 } name
             ? name : "family";
@@ -141,11 +128,6 @@ internal static class FamilyFoundryBridgeOps {
             ReadParameterUnits(document));
     }
 
-    /// <summary>
-    ///     What each family parameter measures, in the unit THIS document renders it in — an open .rfa
-    ///     has its own project units, and a measured cell here shows and stages those. Evidence beside
-    ///     the spec; family.json is not touched.
-    /// </summary>
     private static Dictionary<string, MeasuredDisplayUnit> ReadParameterUnits(Document document) {
         var units = document.GetUnits();
         var read = new Dictionary<string, MeasuredDisplayUnit>(StringComparer.Ordinal);
@@ -160,7 +142,6 @@ internal static class FamilyFoundryBridgeOps {
         return read;
     }
 
-    /// <summary>The one apply edge: every bridge op lands here and leaves a run in the source pod.</summary>
     internal static FamilyFoundryApplyData ApplyWithReceipt(string operation, string specJson, PodComposedSource composed,
         IReadOnlyDictionary<long, string> expectedPlanHashes, Document document, ExecutionOptions? executionOptions, LoadAndSaveOptions? loadAndSave = null,
         IReadOnlyDictionary<long, string>? familyNames = null, string? plan = null, CancellationToken cancellationToken = default, ScriptPodPreparationService? pods = null) {
@@ -189,9 +170,6 @@ internal static class FamilyFoundryBridgeOps {
                 .Append((name: "apply.json", bytes: System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(relative, Formatting.Indented))))
                 .Concat(failures.Count == 0 ? [] : [(name: "failures.json", bytes: System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(failures.Select(f => new { subject = f.Subject, message = f.Message }), Formatting.Indented)))])
                 .Concat(EngineEdge.WarningsOutput(handled));
-            // Lazy on purpose: the artifact listing and reads run inside SettleReceiptIn, so an output failure after the effect
-            // becomes `RunOutputUnsaved` beside the known outcome, never an exception in its place.
-            // One family applied is a run that changed Revit, so it succeeded; its failed siblings are on the receipts.
             var (receiptPath, unsaved) = PodRuns.SettleReceiptIn(run, PodReceipt.ForSource(source, operation,
                     data.Receipts.Select(r => r.PlanHash).Where(h => h is not null).Distinct().ToList() is { Count: > 0 } hashes ? string.Join(",", hashes) : null,
                     data.Diagnostics.Any(d => d.Code == CancelledCode) ? PodRunOutcome.Cancelled
@@ -205,13 +183,11 @@ internal static class FamilyFoundryBridgeOps {
                 Receipts = relative.Receipts.Select(r => r with { ArtifactDirectory = r.ArtifactDirectory is null || receiptPath is null ? null : run }).ToList()
             };
         } finally {
-            // Temp cleanup after the effect; a locked file here must not replace the outcome.
             try { if (Directory.Exists(artifacts)) Directory.Delete(artifacts, true); }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
         }
     }
 
-    /// <summary>Every failure with its full text: op-level diagnostics first, then each family's own. The run keeps it as `failures.json`.</summary>
     private static List<(string Subject, string Message)> Failures(FamilyFoundryApplyData data) =>
         data.Diagnostics.Select(d => (Subject: d.Code, Message: d.Message))
             .Concat(data.Receipts.Where(r => !r.Success).Select(r => (
@@ -219,10 +195,6 @@ internal static class FamilyFoundryBridgeOps {
                 Message: string.Join(Environment.NewLine, new[] { r.Error }.Concat(r.Errors).OfType<string>().Where(m => m.Length > 0).DefaultIfEmpty("failed with no message")))))
             .ToList();
 
-    /// <summary>
-    ///     One sentence naming the first failure (w8-revit trip 7: `reason` was kilobytes of stack trace). The innermost
-    ///     exception message on its first line is the cause; the trace stays in `failures.json`.
-    /// </summary>
     private static string? Reason(FamilyFoundryApplyData data, List<(string Subject, string Message)> failures) {
         if (failures.Count == 0) return null;
         var (subject, message) = failures[0];
@@ -232,22 +204,13 @@ internal static class FamilyFoundryBridgeOps {
         return failed == 0 ? $"{subject}: {cause}" : $"{failed} of {data.Receipts.Count} families failed; the first, {subject}: {cause}";
     }
 
-    /// <summary>
-    ///     An iterator, so the directory is first opened when the outputs are enumerated. `Directory.EnumerateFiles`
-    ///     opens it at the call, which would throw after the effect and outside `SettleReceiptIn`.
-    /// </summary>
     private static IEnumerable<string> ArtifactFiles(string artifacts) {
         if (!Directory.Exists(artifacts)) yield break;
         foreach (var file in Directory.EnumerateFiles(artifacts, "*", SearchOption.AllDirectories)) yield return file;
     }
 
-    /// <summary>Run outputs are flat file names; an artifact's relative path becomes its `--`-joined name prefix.</summary>
     private static string RunPath(string artifacts, string path) => path[(artifacts.Length + 1)..].Replace(Path.DirectorySeparatorChar.ToString(), "--");
 
-    /// <summary>
-    ///     Plans exactly <paramref name="familyNames" /> when passed, each resolved to its one loaded, editable family or refused by
-    ///     name; the spec's `select` is the default scope, never a post-filter.
-    /// </summary>
     internal static FamilyFoundryPlanData PlanFamilies(string specJson, Document document, IReadOnlyList<string>? familyNames = null, ExecutionOptions? executionOptions = null,
         CancellationToken cancellationToken = default) {
         var (patch, diagnostics) = ParseSpec(specJson);
@@ -269,7 +232,6 @@ internal static class FamilyFoundryBridgeOps {
         return new FamilyFoundryPlanData(targets.Select(target => {
             var (name, family, refusal) = target;
             if (family is null) return new FamilyFoundryFamilyPlanData(null, name, string.Empty, [], [], [refusal!], []);
-            // A cancelled plan returns nothing: the confirmation sheet is only worth reading whole.
             cancellationToken.ThrowIfCancellationRequested();
             try { return WithFamilyDocument(document, family, (famDoc, editDiagnostics) => {
             var preview = famDoc.PreviewFamily(patch, executionOptions);
@@ -283,10 +245,6 @@ internal static class FamilyFoundryBridgeOps {
         }).ToList(), []);
     }
 
-    /// <summary>
-    ///     Run the spec against explicit families, writing engine artifacts under <paramref name="artifactDirectory" />. In a project each
-    ///     planned id's name (<paramref name="familyNames" />) is re-resolved first: another id there means a reload since the plan.
-    /// </summary>
     internal static FamilyFoundryApplyData ApplyFamilies(string specJson, IReadOnlyDictionary<long, string> expectedPlanHashes, Document document,
         ExecutionOptions? executionOptions, LoadAndSaveOptions? loadAndSave, string artifactDirectory, IReadOnlyDictionary<long, string>? familyNames = null,
         CancellationToken cancellationToken = default) {
@@ -298,7 +256,6 @@ internal static class FamilyFoundryBridgeOps {
         if (!document.IsFamilyDocument && expectedPlanHashes.Keys.Where(id => familyNames?.ContainsKey(id) != true).ToList() is { Count: > 0 } unnamed)
             return new FamilyFoundryApplyData([], [new FamilyFoundryDiagnostic("FamilyNamesRequired", "$.familyNames",
                 $"Pass each planned family's name (the plan's familyName) for id {string.Join(", ", unnamed)}.")]);
-        // Re-resolved once, before any family reloads: each name's id at apply against the id its plan sealed.
         var current = document.IsFamilyDocument ? null
             : document.ResolveByName(expectedPlanHashes.Keys.Select(id => familyNames![id]).ToList()).ToDictionary(r => r.Name, StringComparer.Ordinal);
 
@@ -306,8 +263,6 @@ internal static class FamilyFoundryBridgeOps {
         var receipts = new List<FamilyFoundryApplyReceipt>();
         var notStarted = new List<long>();
         foreach (var (familyId, expectedHash) in expectedPlanHashes) {
-            // Cancel lands between families and never inside one family's edit: a half-edited
-            // family is a worse outcome than a long one.
             if (cancellationToken.IsCancellationRequested) {
                 notStarted.Add(familyId);
                 continue;
@@ -366,10 +321,6 @@ internal static class FamilyFoundryBridgeOps {
         }).ToList(), []);
     }
 
-    /// <summary>
-    ///     Read the explicitly targeted family document, or an independent copy of the exact project-loaded
-    ///     family. The engine edge owns the dialog lane here; `ReadFamilyCopy` owns the failures lane.
-    /// </summary>
     private static T WithFamilyDocument<T>(Document project, Family family,
         Func<Document, IReadOnlyList<(bool IsError, string Message)>, T> read) {
         EngineEdge.RequireReachableCentral(project);
@@ -384,10 +335,6 @@ internal static class FamilyFoundryBridgeOps {
                 $"EditFamily for '{family.Name}': {diagnostic.Message}", FamilyName: family.Name))
             .Concat(model.CaptureIssues).ToList();
 
-    /// <summary>
-    ///     The spec as authored: a family patch, or a family model member (its `$schema` says which). A model
-    ///     applies as a patch with no selector, so the one conversion happens here, never in the engine.
-    /// </summary>
     private static (FamilyPatch? Patch, IReadOnlyList<FamilyFoundryDiagnostic> Diagnostics) ParseSpec(string? json) {
         if (string.IsNullOrWhiteSpace(json))
             return (null, [new FamilyFoundryDiagnostic("SpecJsonRequired", "$.specJson", "specJson is required: a family patch or family model member.")]);

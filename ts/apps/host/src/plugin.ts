@@ -55,15 +55,7 @@ export type {
   T3RunRef,
 } from "./local/plugin-types.ts";
 
-/**
- * T3's own tools Pea does not get: projects, worktree reads, pull requests and CI, issues,
- * devices, T3's browser, theme and feedback. Pea keeps every other T3 tool, delegation and
- * conversations above all, and any T3 adds later. T3 hides and refuses these, leaves its guidance
- * about them out of Pea's instructions, and stops at startup on a name it lacks (an upstream
- * rename), so this list cannot silently stop dropping something.
- */
 export const peaDroppedT3Tools = [
-  // Projects
   "t3_project_list",
   "t3_project_read",
   "t3_project_create",
@@ -71,10 +63,8 @@ export const peaDroppedT3Tools = [
   "t3_project_delete",
   "t3_project_clone",
   "t3_thread_import",
-  // Worktrees
   "t3_worktree_status",
   "t3_worktree_list",
-  // Pull requests and CI
   "link_pull_request",
   "link_pull_requests",
   "unlink_pull_request",
@@ -93,7 +83,6 @@ export const peaDroppedT3Tools = [
   "pull_request_merge",
   "ci_logs",
   "ci_rerun",
-  // Issues
   "list_issues",
   "read_issue",
   "create_issue",
@@ -102,12 +91,10 @@ export const peaDroppedT3Tools = [
   "link_issue",
   "unlink_issue",
   "list_thread_issues",
-  // Devices
   "device_list",
   "device_open",
   "device_screenshot",
   "device_close",
-  // T3's browser; Pea browses with `pea browser`
   "preview_status",
   "preview_open",
   "preview_dialog",
@@ -122,22 +109,11 @@ export const peaDroppedT3Tools = [
   "preview_recording_stop",
   "t3_preview_list",
   "t3_preview_close",
-  // Theme and feedback
   "t3_theme_read",
   "t3_theme_set",
   "t3_feedback",
 ] as const;
 
-/**
- * The single-server plugin contract, shared verbatim with the T3 server
- * (`apps/server/src/t3pe/PluginHost.ts` in t3code-pe); Pe imports nothing else of T3's. Pe claims
- * its paths and `/pe/bridge`, asks T3 who a browser request is (`authenticateRequest`) and who a
- * `/pe/mcp` bearer is (`resolveMcpSession`), hears Stop and turn end (`onRunLifecycle`), adds its
- * `pea` MCP server beside `t3-code` (`registerMcpServer`), asks whether a run is live before an
- * automatic update (`hasLiveRun`), mints the local person's T3 session at
- * its sign-in door (`issueDesktopSession`), writes the service receipt on `onListening`, closes
- * `pe.db`, `cache.db`, bridge and MCP sessions on `onShutdown`, and may `requestShutdown`.
- */
 export interface T3PluginHost {
   registerHttpHandler: (handler: (req: IncomingMessage, res: ServerResponse) => boolean) => void;
   registerWsUpgrade: (
@@ -147,19 +123,16 @@ export interface T3PluginHost {
   registerAgent: (agent: {
     readonly instructions: string;
     readonly claudeAutoCompactThreshold: number;
-    /** T3 MCP tools Pea does not get. T3 refuses to start if it lacks one. */
     readonly droppedT3Tools: ReadonlyArray<string>;
   }) => void;
   registerMcpServer: (spec: { readonly name: string; readonly path: string }) => void;
   resolveMcpSession: (bearer: string) => Promise<T3McpSession | undefined>;
   onRunLifecycle: (cb: (event: T3RunLifecycleEvent) => void) => void;
-  /** T3's own word that a run it started since boot is not yet terminal: Pea is mid-turn. */
   hasLiveRun: () => boolean;
   issueDesktopSession: (req: IncomingMessage) => Promise<ReadonlyArray<string> | undefined>;
   onListening: (cb: (info: { host: string; port: number }) => void) => void;
   onShutdown: (cb: () => void | Promise<void>) => void;
   requestShutdown: () => void;
-  // t3-pe: provider-instance settings seam (Aperture gateway lane); see aperture-gateway.ts.
   providerInstances: T3ProviderInstances;
 }
 
@@ -236,17 +209,12 @@ const PE_HTTP_PREFIXES = [
   "/design-system",
 ] as const;
 
-// `/apple-touch-icon*.png` is T3's: its own pages name it, and an iOS home-screen shortcut asks for it.
 const ROOT_STATIC_ASSET = /^\/(?!apple-touch-icon)[^/]+\.(?:ico|svg|png|webmanifest|txt)$/i;
 
 const PE_UI_ROUTE_PREFIXES = ROUTE_DIRECTORY.map((route) => route.path).filter(
   (path) => path.length > 1,
 );
 
-/**
- * Explicit prefix ownership for Pe HTTP routes. NEVER hard-codes T3 exclusions:
- * any path not explicitly claimed by Pe returns `false` so the host server handles it.
- */
 export function claimsPeHttpPath(rawUrl: string | undefined): boolean {
   const pathname = normalizePePath(rawUrl);
   if (!pathname) return false;
@@ -262,7 +230,6 @@ export function claimsPeHttpPath(rawUrl: string | undefined): boolean {
   return false;
 }
 
-/** Explicit WebSocket upgrade ownership: Pe claims ONLY `/pe/bridge`. */
 export function claimsPeWsPath(rawUrl: string | undefined): boolean {
   return normalizePePath(rawUrl) === "/pe/bridge";
 }
@@ -275,13 +242,6 @@ const flatHeaders = (req: IncomingMessage) =>
     ]),
   );
 
-/**
- * Pe's sign-in door. Only the local person's own page load is let through: a GET navigation from
- * this page or the address bar, on the direct loopback (`isDirectLoopback`: loopback peer, no
- * forwarding header, Host exactly `127.0.0.1:<port>`), with no other origin. That request gets T3's
- * owner session as a `SameSite=Strict` cookie on the redirect and nothing else: no token in the
- * URL, body or `Location`. Anything else lands on the same page without one, and pairs there.
- */
 export async function signInDoor(
   host: Pick<T3PluginHost, "authenticateRequest" | "issueDesktopSession">,
   req: IncomingMessage,
@@ -304,7 +264,6 @@ export async function signInDoor(
   let cookies: ReadonlyArray<string> | undefined;
   if (local) {
     const held = await host.authenticateRequest(req).catch(() => undefined);
-    // An owner session already rides this request: nothing new to mint.
     if (held?.kind !== "authenticated" || held.role !== "owner")
       cookies = await host.issueDesktopSession(req).catch(() => undefined);
   }
@@ -331,10 +290,6 @@ const fallbackFindRoute = HttpRouter.add(
     ),
 );
 
-/**
- * Mount the full Pe Host Effect runtime (`pe.db`, `cache.db` + CAS, `@pe/mcps` at `/pe/mcp`,
- * `WS /pe/bridge`, `/host/status`, `/find`, Pe API & SPA) onto `T3PluginHost`.
- */
 export default async function registerPePlugin(
   host: T3PluginHost,
   configArg?: DesktopHostConfigValue,
@@ -370,8 +325,6 @@ export default async function registerPePlugin(
 
   const requestShutdown = () => {
     if (closed) return;
-    // The Tray must drain before T3 exits Node. T3's listener can close while the Pe scope
-    // is still releasing its children, so finish the owned service shutdown first.
     void shutdownPlugin({ awaitClaim: true }).then(() => host.requestShutdown());
   };
 
@@ -380,20 +333,17 @@ export default async function registerPePlugin(
       const release = captureInstalledConsole(config.rootPath);
       yield* Effect.addFinalizer(() => Effect.sync(release));
     }
-    // T3 owns fatal exit. Observing preserves local evidence and Node's fatal handling.
     const fatal = (error: Error, origin: string) => {
       const code =
         origin === "unhandledRejection" ? "process.unhandled-rejection" : "process.uncaught";
       writeFatalEvidence(code, error);
       if (claimedExporter) {
-        // Node exits after the monitor returns. Commit locally under SQLite's bounded busy timeout.
         // effect-edge: process-main
         const result = Effect.runSyncExit(
           claimedExporter.recordEffect({ kind: "diagnostic", code }),
         );
         if (Exit.isFailure(result))
           console.error("Could not commit fatal diagnostic", result.cause);
-        // Give the exporter's bounded drain any time the outer server allows before exit.
         void claimedExporter
           .close()
           .catch((error) => console.error("Fatal telemetry drain failed", error));
@@ -411,9 +361,6 @@ export default async function registerPePlugin(
     }
     verifyT3PluginHost(host, config);
     linkedCatalog();
-    // Process-wide, before the first provider session. Document and selection stay in pe_find.
-    // Each conversation starts in its own T3 No project folder under T3's base directory, which
-    // T3 refuses to offer inside a Git checkout; Pe names no working folder.
     host.registerAgent({
       instructions: peaAgentInstructions,
       claudeAutoCompactThreshold: 300_000,
@@ -421,9 +368,6 @@ export default async function registerPePlugin(
     });
     host.registerMcpServer({ name: "pea", path: PE_MCP_PATH });
     const readRuntime: DesktopReadRuntime = {};
-    // Build the single `@pe/host-core` + desktop ports graph ONCE in pluginScope.
-    // `PrincipalVerifier` wraps T3's `authenticateRequest`, `resolveMcpSession`, and `onRunLifecycle`,
-    // feeding core's `RunRegistry` Stop subscription automatically.
     const coreContext = yield* Layer.build(
       desktopHostLayer(config, {
         readRuntime,
@@ -438,7 +382,6 @@ export default async function registerPePlugin(
       }),
     );
     const coreLayer = Layer.succeedContext(coreContext);
-    // Verify pe.db WAL is alive at plugin boot before serving requests.
     yield* Context.get(coreContext, AuthorityDb).fence;
 
     const telemetry = Context.get(
@@ -508,8 +451,6 @@ export default async function registerPePlugin(
     const fullServices = services.pipe(
       Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
     );
-    // Build the entire Pe Host service graph ONCE in pluginScope so AuthorityDb (pe.db),
-    // CacheDb (cache.db), RevitFleet, ActionJournal, and HostLifecycle share one owner and lifetime.
     const serviceContext = yield* Layer.build(fullServices);
     const serviceLayer = Layer.succeedContext(serviceContext);
     const httpEffect = yield* HttpRouter.toHttpEffect(
@@ -573,7 +514,6 @@ export default async function registerPePlugin(
   try {
     runtime = await runBoot();
   } catch (error) {
-    // Ensure partial boot never leaks SQLite handles (pe.db / cache.db) on Windows (L1).
     await shutdownPlugin({ awaitClaim: false });
     throw error;
   }
@@ -591,8 +531,6 @@ export default async function registerPePlugin(
     }
     const pathname = normalizePePath(req.url);
     const port = activePort(req);
-    // A typed localhost address is a shortcut to the one browser origin. Never
-    // sign in here or redirect API calls, embeds, or forwarded traffic.
     if (
       req.method === "GET" &&
       req.headers.host === `localhost:${port}` &&
@@ -644,8 +582,6 @@ export default async function registerPePlugin(
     boundPort = port;
     activePort = () => port;
     if (closed || claimPromise) return;
-    // Write the exact schemaVersion 3 service receipt file on bind so Pe.Host.Tray,
-    // Pe.App, Edge PWA, and @pe/browser attach cleanly with zero tray rewrites.
     const claim = acquireHostServiceClaim(port, Math.round(process.uptime() * 1000)).pipe(
       Effect.tap(({ handle }) =>
         Effect.sync(() => {
@@ -695,8 +631,6 @@ export default async function registerPePlugin(
     claimPromise = Effect.runPromise(claim);
     void claimPromise.catch(async (error) => {
       console.error("pe-plugin: service claim failed", error);
-      // Never allow two hosts to serve one lane: stop accepting Pe requests immediately,
-      // release scopes + pe.db/cache.db, and request outer server shutdown (S2).
       closed = true;
       // effect-edge: process-main
       await Effect.runPromise(Deferred.die(runtime.lifecycle.handle, error)).catch(() => {});

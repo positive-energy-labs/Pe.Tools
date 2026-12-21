@@ -1,4 +1,3 @@
-/** The frame's own regions in the Foldout manual (`data-teach`, frame/r4.tsx). */
 export const SHELL_REGIONS = {
   navigation: {
     id: "navigation",

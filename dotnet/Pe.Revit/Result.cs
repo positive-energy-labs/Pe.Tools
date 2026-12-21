@@ -22,22 +22,3 @@ public readonly struct Result<TValue> {
     public static implicit operator Result<TValue>(Exception error) =>
         new(default, error);
 }
-
-// mayber put this into the global namespace somehow
-// private static ParametersApi.Parameters GetParamSvcParamInfos(
-//         JsonReadWriter<ParametersApi.Parameters> svcStorageCache,
-//         Parameters svcApsParams
-//     ) {
-//     var tcsParams = new TaskCompletionSource<Result<ParametersApi.Parameters>>();
-//     _ = Task.Run(async () => {
-//         try {
-//             tcsParams.SetResult(await svcApsParams.GetParameters(svcStorageCache));
-//         } catch (Exception ex) {
-//             tcsParams.SetResult(ex);
-//         }
-//     });
-//     tcsParams.Task.Wait();
-
-//     var (parameters, paramsResult) = tcsParams.Task.Result;
-//     return paramsResult != null ? throw paramsResult : parameters;
-// }

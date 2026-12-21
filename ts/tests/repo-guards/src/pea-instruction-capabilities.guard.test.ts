@@ -16,7 +16,6 @@ test("every concrete capability key in Pea instructions resolves in the catalog"
       scriptSourceRevision,
     ).map((row) => row.key),
   );
-  // Parameterized keys describe protocol shapes, not catalog rows.
   const named = [
     ...peaAgentInstructions.matchAll(
       /\b(?:route|op|skill|script|page|member):(?:@[a-zA-Z0-9_/-]+|[a-zA-Z][a-zA-Z0-9_.-]*)/g,

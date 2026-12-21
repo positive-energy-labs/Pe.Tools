@@ -90,9 +90,6 @@ const searchResponseRevitApiDocsComSchema = z.object({
     .optional(),
 });
 
-/**
- * Reusable validators for the docs-related tools (not the openai-related tools).
- */
 export const toolInputArgSchemas = {
   urlSlug: z.string().describe("URL slug of the Revit API documentation page to retrieve"),
   year: z

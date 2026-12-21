@@ -5,8 +5,6 @@ using System.Globalization;
 namespace Pe.Host.Tray;
 
 internal static class RevitProcessWatch {
-    // Keep the handle open from identity verification to exit. The SDK bridge can disappear
-    // long before Windows has an exit code, even on a normal shutdown.
     internal static async Task<int?> WaitAsync(int pid, long start, string name, CancellationToken stop) {
         try {
             using var process = Process.GetProcessById(pid);
@@ -28,6 +26,6 @@ internal static class RevitProcessWatch {
             var result = code?.ToString(CultureInfo.InvariantCulture) ?? "unobserved";
             Console.WriteLine(FormattableString.Invariant($"revit {pid} {start} {result}"));
         } catch (OperationCanceledException) { }
-        catch (IOException) { } // The owning host has gone away.
+        catch (IOException) { }
     }
 }

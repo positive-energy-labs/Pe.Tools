@@ -36,7 +36,6 @@ const changeSchema = z.object({
   after: z.json(),
 });
 export const ffPlanEntrySchema = z.object({
-  /** The id the name resolved to at plan; null when the name refused (no loaded family, ambiguous, not editable). */
   familyId: z.number().nullish(),
   familyName: z.string(),
   planHash: z.string(),
@@ -73,28 +72,14 @@ export const appliedScopeSchema = z.object({
   placementScope: z.enum(["AllLoaded", "PlacedOnly", "UnplacedOnly"]),
 });
 export type AppliedFilter = z.infer<typeof appliedScopeSchema>;
-/**
- * One page of the loaded-families catalog a scope may resolve to. The band's matrix and the host's
- * plan both read it at this budget, so they count the same families; more refuses rather than pages.
- */
 const FAMILY_CATALOG_LIMIT = 5000;
 
-/**
- * The `revit.catalog.loaded-families` request that answers a scope's family names AND every type.
- * F-J1-12: the collector lists types only for a Rows/Full view, and caps them at 10 per family
- * unless the budget says otherwise; without both, every family reads typeless. Always filtered:
- * a filterless read is the whole document (M13-2).
- */
 export const familyCatalogRequest = (scope: AppliedFilter) => ({
   filter: scope,
   projection: { view: "Rows" as const },
   budget: { maxEntries: FAMILY_CATALOG_LIMIT, maxSamplesPerEntry: FAMILY_CATALOG_LIMIT },
 });
 
-/**
- * Why the Families door refused a write: one code per refusal branch. The web draws the code and
- * its parts; `agentHint` is prose for Pea and is never parsed.
- */
 export type FamiliesRefusalCode =
   | "unknown-family"
   | "no-scope"
@@ -108,14 +93,11 @@ export type FamiliesRefusal = {
   ok: false;
   kind: "refused";
   code: FamiliesRefusalCode;
-  /** The cell keys refused, on `unknown-family-type`. */
   cells?: FamilyCellAddress[];
-  /** The family names refused on scope-name and `types-truncated` refusals. */
   families?: string[];
   agentHint: string;
 };
 
-/** Why a scope's catalog cannot answer its families and types, or null when it can. */
 export function familyCatalogProblem(catalog: {
   summary: { truncated: boolean };
   families: readonly { familyName: string; typeCount?: number; types: readonly unknown[] }[];
@@ -143,14 +125,6 @@ export function familyCatalogProblem(catalog: {
     : null;
 }
 
-/**
- * One proposed cell value on the `/families` audit: a family type's parameter cell and the value
- * someone proposes for it. Pea and a person write the same shape and are told apart by `by`. It is
- * authored Work, not a result — it survives a reload. The address is a family NAME, a type and the
- * EXACT Revit parameter name, because that is what a Family Foundry patch keys on
- * (`patch.types.<typeName>.<parameter>`). Never a family element id: every LoadFamily after an edit
- * replaces the Family element, so only the name is stable across applies.
- */
 export const familyCellValueSchema = z
   .object({
     value: z.string(),
@@ -159,10 +133,8 @@ export const familyCellValueSchema = z
     storageType: z.enum(["String", "Integer", "Double", "ElementId", "None"]),
   })
   .strict();
-/** A family cell value; a measured one carries its unit to the patch as `{ value, unit }`. */
 export type FamilyCellValue = z.infer<typeof familyCellValueSchema>;
 
-/** The one word for a family cell: a measured value reads with its unit. */
 export const showFamilyCell = (value: unknown): string => {
   const cell = familyCellValueSchema.parse(value);
   return showCellValue(cell);
@@ -176,8 +148,6 @@ export interface FamilyCellAddress {
   parameter: string;
 }
 
-/** A cell is the SubjectRef `name:[family,type]#field:<parameter>` (ADR 0035 rule 2): the type is
- * part of the name tuple and the parameter is the sub. */
 export const familyCellKey = ({
   familyName,
   typeName,
@@ -215,7 +185,6 @@ const familyCellKeySchema = z.string().refine(
 
 const familyFilterCellSchema = draftCellSchema(appliedScopeSchema).strict();
 
-/** Supplied Family Foundry patch bytes. Native schema and semantic validation remain FF's job. */
 const familiesPatchSourceSchema = podDraftSourceSchema.strict().refine((source) => {
   try {
     const value: unknown = JSON.parse(source.content);
@@ -237,27 +206,12 @@ const familiesPatchSourceSchema = podDraftSourceSchema.strict().refine((source) 
 }, "Supply JSON for the native Family Foundry patches schema");
 const familiesPatchCellSchema = draftCellSchema(familiesPatchSourceSchema).strict();
 
-/** Who held a family back. The route door checks it is the writer, so it is never just claimed. */
 export const exclusionAuthorSchema = authorSchema;
 
-/**
- * The Families route document is authored Work and nothing else. The spec is the page's member
- * (one address, sent as `source`) or the members plan generates from edited cells;
- * plans and receipts are results. This document holds only the scope and staged edits,
- * and what a human or pea held back.
- */
 const familiesDocumentSchema = z
   .object({
     writeIntent: writeIntentSchema.optional(),
-    /**
-     * The audited scope is a shared cell: either author stages it, and plan reads the
-     * current edit. A bare filter is old Work, so it fails closed.
-     */
     scope: familyFilterCellSchema.default({}),
-    /**
-     * Families held back from plan, keyed by family NAME, each with who held it back. An all-digit
-     * key is an old element id, so it fails closed rather than reading as a name.
-     */
     excluded: z
       .record(
         z.string().regex(/\D/, "an exclusion key is a family name, never an element id"),
@@ -266,18 +220,14 @@ const familiesDocumentSchema = z
       .default({})
       .meta({ title: "excluded families" }),
     cells: z.record(familyCellKeySchema, familyCellStateSchema).default({}),
-    /** One reviewed native FF patch source, beside per-type cell edits. Only one source may have edits. */
     patch: familiesPatchCellSchema.default({}),
     executionOptions: familyExecutionOptionsSchema.optional().meta({ title: "execution options" }),
-    /** The pod either author plans the draft in and saves it to. */
     pod: z.string().min(1).optional().meta({ title: "Pod" }),
-    /** When the Reading these edits rest on was taken, on the host's clock. The change mark compares against this. */
     takenAt: z.string().nullable().default(null).meta({ title: "capture time", internal: true }),
   })
   .strict();
 export type FamiliesRouteDocument = z.infer<typeof familiesDocumentSchema>;
 
-/** The current scope edit: the only one the matrix audits and plan resolves. */
 export const stagedFilter = (doc: FamiliesRouteDocument): AppliedFilter | null =>
   doc.scope.edit?.value ?? null;
 
@@ -320,11 +270,6 @@ export const familiesObservationSchema = z.object({
       verifiedFamilies: z.array(z.object({ name: z.string(), at: z.string() })),
     })
     .optional(),
-  /**
-   * Set when this reading copies a prior one: `from` is the prior observation id (still
-   * retrievable), `through` the SDK edit span Revit judged, and `verdict` what those edits meant.
-   * Only Unaffected carries a reading forward; Counts reads again from Prepare over Revit's shadow.
-   */
   reuse: z
     .object({
       from: z.string(),
@@ -332,7 +277,6 @@ export const familiesObservationSchema = z.object({
       verdict: z.literal("Unaffected"),
     })
     .optional(),
-  /** Native requests this read sent, by phase: the proof of what reuse skipped. */
   phases: z
     .object({
       check: z.int().nonnegative(),

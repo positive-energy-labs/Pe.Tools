@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { SessionObservation } from "./sdk-contract.ts";
 
-/** An authored scratch Page. Publication needs no document target. */
 export const pagePublicationSchema = z.strictObject({
   kind: z.literal("page"),
   slug: z
@@ -28,16 +27,8 @@ export const pagePublicationResultSchema = z.strictObject({
   title: z.string(),
   openUrl: z.url(),
 });
-/**
- * A canonical Page key and nothing else: a scratch Page as publication mints it
- * (`page:@pages/<folder>`) or a Pod's (`page:@<pod>/pages/<page>`), in the characters such a key can
- * hold. A path, title or other free text never passes, so a report cannot carry one into the host
- * log. `@pe/host-contracts/agent`' `pageKeySchema` is the full rule (reserved names too); its tests hold
- * that every key it accepts has this shape.
- */
 const pageKeyShape =
   /^page:@(?:pages\/[A-Za-z0-9](?:[A-Za-z0-9._]|-(?!-)){0,99}|[a-z0-9]+(?:-[a-z0-9]+)*\/pages\/[a-z0-9]+(?:-[a-z0-9]+)*)$/;
-/** What a Page frame tells the host log: it opened, its document loaded, or the Page refused. */
 export const pageSeenSchema = z.strictObject({
   page: z.string().max(240).regex(pageKeyShape),
   surface: z.enum(["web", "pwa", "tray", "revit-strip", "revit-pane"]),
@@ -63,7 +54,6 @@ export const bootstrapAlignmentSchema = z.strictObject({
   confirmedVersion: z.string().min(1),
 });
 
-/** A journal failure still names a running incarnation. Unverified and pending rows block by default. */
 export const sessionMayBeLive = (row: SessionObservation) =>
   row.case !== "gone-receipt" &&
   row.case !== "stopped-receipt" &&
@@ -124,7 +114,6 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
   };
 }
 
-/** What any table entry carries for typing a call. */
 type PeRouteLike = { path: string; body: z.ZodType; output: z.ZodType };
 type ParamNames<P extends string> = P extends `${string}:${infer N}/${infer Tail}`
   ? N | ParamNames<Tail>
@@ -150,7 +139,6 @@ interface PeClient<T extends Record<string, PeRouteLike>> {
     input: PeRouteInput<T, K>,
     init?: RequestInit,
   ): Promise<PeRouteOutput<T, K>>;
-  /** An untyped caller (a Page script, an agent): the id and raw input are checked at runtime. */
   invoke(id: string, raw: unknown): Promise<unknown>;
   response<K extends keyof T & string>(
     id: K,
@@ -159,10 +147,6 @@ interface PeClient<T extends Record<string, PeRouteLike>> {
   ): Promise<Response>;
   url<K extends keyof T & string>(id: K, input: PeRouteInput<T, K>): string;
 }
-/**
- * The served API over one route table. Named, so a declaration names it instead of inlining the
- * whole table into every export.
- */
 export interface PeApi<T extends Record<string, PeRouteLike>> {
   peRoutes: T;
   isPeRouteId(id: string): id is keyof T & string;
@@ -233,7 +217,6 @@ export function definePeRouteApi<const T extends Record<string, ReturnType<typeo
     return undefined;
   }
 
-  /** The transport boundary preserves domain refusal evidence in the one error envelope. */
   async function servePeRoute(
     request: Request,
     handle: (request: Request) => Promise<Response>,
@@ -310,7 +293,6 @@ export function definePeRouteApi<const T extends Record<string, ReturnType<typeo
   };
 }
 
-/** Serialized into Pages and used by the typed client. Keep this function closure-free. */
 function createPeWire(
   routes: Record<string, { method: string; path: string; encoding: string }>,
   base: string,
@@ -321,7 +303,6 @@ function createPeWire(
     query?: Record<string, string | number | boolean | undefined>;
     body?: unknown;
   };
-  // Object methods retain their names without compiler-generated helpers in the serialized source.
   const { declared, url, response, call, read } = {
     declared(id: string) {
       if (!Object.hasOwn(routes, id)) throw Error(`Unknown declared route ${id}`);
@@ -421,7 +402,6 @@ export function peProblem(
   );
 }
 
-/** Validate, dispatch, check output, and normalize errors once for an already-matched route. */
 export async function serveDeclaredRoute(
   id: string,
   route: DeclaredPeRoute,
@@ -509,7 +489,6 @@ export async function normalizePeError(response: Response): Promise<Response> {
   });
 }
 
-/** One error decoder for clients that retain a richer domain error type. */
 export async function readPeError(response: Response) {
   const text = await response.text();
   let value: unknown;

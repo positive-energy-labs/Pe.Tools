@@ -75,7 +75,6 @@ test("P-036 & P-044(c): dead POST /pe/reading is removed and borrowed-mode dev-p
     const serviceName = checkoutServiceName();
     const proxyOrigin = `http://127.0.0.1:${proxyAddr.port}`;
 
-    // 1. Safe POST /pe/reads/value (`host.resource` -> `shell`) is allowed and forwarded
     const shellRes = await fetch(`${proxyOrigin}/pe/reads/value`, {
       method: "POST",
       headers: {
@@ -87,7 +86,6 @@ test("P-036 & P-044(c): dead POST /pe/reading is removed and borrowed-mode dev-p
     expect(shellRes.status).toBe(200);
     expect(await shellRes.json()).toEqual({ proxied: true, url: "/pe/reads/value" });
 
-    // 2. Non-host.resource read over POST /pe/reads/value is allowed and forwarded
     const settingsRes = await fetch(`${proxyOrigin}/pe/reads/value`, {
       method: "POST",
       headers: {
@@ -98,7 +96,6 @@ test("P-036 & P-044(c): dead POST /pe/reading is removed and borrowed-mode dev-p
     });
     expect(settingsRes.status).toBe(200);
 
-    // 3. P-044(c): `readsOnly` blocks TransactRead `families-matrix` resource read AND raw `/call` with 403
     const matrixReadRes = await fetch(`${proxyOrigin}/pe/reads/value`, {
       method: "POST",
       headers: {
@@ -122,7 +119,6 @@ test("P-036 & P-044(c): dead POST /pe/reading is removed and borrowed-mode dev-p
     });
     expect(matrixCallRes.status).toBe(403);
 
-    // 4. Invalid POST /pe/reads/value body is refused with 403
     const badReadRes = await fetch(`${proxyOrigin}/pe/reads/value`, {
       method: "POST",
       headers: {
@@ -133,7 +129,6 @@ test("P-036 & P-044(c): dead POST /pe/reading is removed and borrowed-mode dev-p
     });
     expect(badReadRes.status).toBe(403);
 
-    // 5. Retired POST /pe/reading is refused with 403
     const retiredRes = await fetch(`${proxyOrigin}/pe/reading`, {
       method: "POST",
       headers: {
@@ -144,7 +139,6 @@ test("P-036 & P-044(c): dead POST /pe/reading is removed and borrowed-mode dev-p
     });
     expect(retiredRes.status).toBe(403);
 
-    // 6. Write routes remain blocked with 403
     const writeWorkRes = await fetch(`${proxyOrigin}/pe/route-state/fans/apply`, {
       method: "POST",
       headers: {

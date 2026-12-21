@@ -2,9 +2,7 @@ import { routeManifest, type AppTask, type RouteManifestEntry } from "./route-ma
 export { type AppTask } from "./route-manifest.ts";
 
 type AppExposure = RouteManifestEntry["exposure"];
-/** The surfaces a route declares its own mount for. */
 type RouteSurface = keyof RouteManifestEntry["surfaces"];
-/** Revit's ribbon strip and dockable pane host the same app without a per-route column of their own. */
 export type AppSurface = RouteSurface | "revit-strip" | "revit-pane";
 type AppRouteMount = Exclude<RouteManifestEntry["surfaces"][RouteSurface], false>;
 interface AppRoute {
@@ -14,7 +12,6 @@ interface AppRoute {
   title: string;
   label: string;
   description: string;
-  /** Any Lucide icon name; codegen:routes refuses one `lucide-react` does not export. */
   iconKey: string;
   task: AppTask;
   exposure: AppExposure;
@@ -73,30 +70,17 @@ export function routePath(key: string): string {
   return route.path;
 }
 
-/**
- * What one surface's shell may do. The app bar and the router read this record and never branch
- * on the surface name: a surface ruling is a change to this data, not a new `if`.
- */
 export interface SurfaceShell {
-  /** How a route mounts here. */
   mount: AppRouteMount;
-  /** Whose per-route declaration mounts a route here; null mounts none, so every route opens a window. */
   declared: RouteSurface | null;
-  /** Route keys mounted locally; every other registered route opens a full window. */
   routes: "all" | readonly string[];
   home: { path: string; label: string };
-  /** Route icons after Home. Without a picker, the pressed icon is the location. */
   icons: readonly {
     route: string;
     label: string;
     iconKey: "Inbox" | "MessageSquare" | "Settings2";
   }[];
-  /**
-   * The bar's field: `global` is the route field that opens the Ctrl+Shift+K open-work ledger;
-   * `page` shows the route's name and opens its own Ctrl+K page palette, with no global search.
-   */
   field: "global" | "page";
-  /** Settings door: the quick popover, or the Settings route. Either way Settings must be in `routes`. */
   settings: "quick" | "route";
 }
 
@@ -113,7 +97,6 @@ export const SURFACE_SHELLS: Readonly<Record<AppSurface, SurfaceShell>> = {
   web: { ...fullShell, declared: "web" },
   pwa: { ...fullShell, declared: "pwa" },
   "revit-pane": { ...fullShell, declared: "web" },
-  // The strip draws one Page per tier panel and no app bar; every route opens outside it.
   "revit-strip": {
     mount: "compact",
     declared: null,

@@ -6,9 +6,7 @@ using System.Text;
 namespace Pe.Aps.Auth;
 
 internal sealed class PersistedApsTokenStore {
-    // Every process holds this from reading a refresh token through publishing its replacement.
     private const string MutexName = @"Global\Pe.Tools.AutodeskSignIns";
-    // Allow the 15-second APS HTTP request and the subsequent protected file write to finish.
     private static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(25);
     private readonly string _filePath;
 
@@ -63,7 +61,6 @@ internal sealed class PersistedApsTokenStore {
                 CryptographicOperations.ZeroMemory(plaintext);
             }
         } catch (Exception error) when (error is FormatException or CryptographicException or JsonException) {
-            // An unusable sign-in is renewed through browser auth. Other entries stay intact.
             return null;
         }
     }
@@ -81,7 +78,6 @@ internal sealed class PersistedApsTokenStore {
         try {
             if (!mutex.WaitOne(LockTimeout)) throw new IOException("Autodesk sign-ins are in use.");
         } catch (AbandonedMutexException) {
-            // The OS granted ownership after the previous writer exited.
         }
         try { return operation(); }
         finally { mutex.ReleaseMutex(); }

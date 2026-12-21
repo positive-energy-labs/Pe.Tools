@@ -6,10 +6,6 @@ using UIFrameworkServices;
 
 namespace Pe.Revit.Global.Ui;
 
-/// <summary>
-///     Unified service for reading and writing Revit keyboard shortcuts.
-///     Reads from XML file with caching, writes via UIFramework API.
-/// </summary>
 public class ShortcutsService {
     private static readonly Lazy<ShortcutsService> _instance = new(() => new ShortcutsService());
     private string? _cachedFilePath;
@@ -22,19 +18,12 @@ public class ShortcutsService {
 
     public static ShortcutsService Instance => _instance.Value;
 
-    #region Reading (from XML cache)
 
-    /// <summary>
-    ///     Gets all shortcuts as a dictionary keyed by command ID.
-    /// </summary>
     public Dictionary<string, ShortcutInfo> GetAllShortcuts() {
         this._shortcuts ??= this.LoadShortcutsFromXml();
         return this._shortcuts;
     }
 
-    /// <summary>
-    ///     Gets shortcut information for a specific command ID.
-    /// </summary>
     public Result<ShortcutInfo> GetShortcutInfo(string commandId) {
         var shortcuts = this.GetAllShortcuts();
         return shortcuts.TryGetValue(commandId, out var shortcutInfo)
@@ -42,13 +31,8 @@ public class ShortcutsService {
             : new InvalidOperationException($"Shortcut not found for command ID: {commandId}");
     }
 
-    /// <summary>
-    ///     Gets the current shortcuts for a command directly from UIFramework (live state).
-    ///     Bypasses XML cache - useful for getting the latest state after edits.
-    /// </summary>
     public List<string> GetLiveShortcuts(string commandId) {
         try {
-            // Only load UIFramework commands once per session (expensive operation)
             this.EnsureUIFrameworkCommandsLoaded();
 
             if (!ShortcutsHelper.Commands.TryGetValue(commandId, out var shortcutItem))
@@ -66,9 +50,6 @@ public class ShortcutsService {
         }
     }
 
-    /// <summary>
-    ///     Ensures UIFramework commands are loaded (lazy, once per session).
-    /// </summary>
     private void EnsureUIFrameworkCommandsLoaded() {
         if (this._uiFrameworkCommandsLoaded) return;
 
@@ -76,23 +57,15 @@ public class ShortcutsService {
             ShortcutsHelper.LoadCommands();
             this._uiFrameworkCommandsLoaded = true;
         } catch {
-            // Silently fail - commands may not be available yet
         }
     }
 
-    /// <summary>
-    ///     Clears only the XML cache (not the UIFramework state).
-    ///     Use after writes where UIFramework is already up-to-date.
-    /// </summary>
     private void ClearXmlCache() {
         this._shortcuts = null;
         this._lastFileModified = default;
-        // Keep _cachedFilePath - the path doesn't change
     }
 
-    #endregion
 
-    #region Writing (via UIFramework API)
 
 #if REVIT2025_OR_GREATER
     internal void SeedDefaultShortcut(string commandTypeName, string shortcut, string markerPath) {
@@ -100,7 +73,7 @@ public class ShortcutsService {
         var shortcutsPath = ShortcutsHelper.ShortcutFileName;
         XDocument? saved;
         try { saved = XDocument.Load(shortcutsPath, LoadOptions.PreserveWhitespace); }
-        catch (FileNotFoundException) { saved = null; } // A fresh Revit profile uses built-in defaults.
+        catch (FileNotFoundException) { saved = null; }
         if (saved is not null && (saved.Root?.Name != "Shortcuts" || !saved.Root.Elements("ShortcutItem").Any()))
             throw new InvalidDataException("Revit's keyboard shortcut file has an unexpected format.");
 
@@ -124,7 +97,6 @@ public class ShortcutsService {
             [command.ShortcutsRep, (string?)savedCommand?.Attribute("Shortcuts")], otherBindings);
 
         if (!ShortcutDefaultSeed.Complete(markerPath, decision, () => {
-                // Preserve saved entries for unloaded add-ins. On a fresh profile carry Revit's built-in bindings forward.
                 saved ??= new XDocument(new XElement("Shortcuts", commands.Values
                     .Where(item => item.CommandId != commandId && !item.IsReserved && !string.IsNullOrWhiteSpace(item.ShortcutsRep))
                     .Select(item => ShortcutElement(item.CommandId, item.CommandName, item.ShortcutsRep, item.CommandPaths))));
@@ -149,40 +121,27 @@ public class ShortcutsService {
     }
 #endif
 
-    /// <summary>
-    ///     Updates all shortcuts for a command, replacing any existing shortcuts.
-    /// </summary>
-    /// <param name="commandId">The command ID (e.g., "ID_EDIT_COPY" or "CustomCtrl_%...")</param>
-    /// <param name="shortcuts">List of shortcut strings, or empty to clear all</param>
-    /// <returns>Result indicating success or failure with error details</returns>
     public Result<bool> SetShortcuts(string commandId, List<string> shortcuts) {
         if (string.IsNullOrEmpty(commandId))
             return new ArgumentNullException(nameof(commandId), "Command ID cannot be null or empty");
 
         try {
-            // Ensure commands are loaded first
             this.EnsureUIFrameworkCommandsLoaded();
 
-            // Look up the command
             if (!ShortcutsHelper.Commands.TryGetValue(commandId, out var shortcutItem)) {
                 return new InvalidOperationException(
                     $"Command not found in shortcuts registry: {commandId}. " +
                     "The command may not be registered or may not support shortcuts.");
             }
 
-            // Format shortcuts with # separator (Revit's internal format)
             var shortcutsRep = shortcuts.Count > 0
                 ? string.Join("#", shortcuts.Where(s => !string.IsNullOrWhiteSpace(s)))
                 : null;
 
-            // Update the shortcut representation
             shortcutItem.ShortcutsRep = shortcutsRep;
 
-            // Apply changes to Revit's internal state and persist
             KeyboardShortcutService.applyShortcutChanges(ShortcutsHelper.Commands);
 
-            // Only clear XML cache - UIFramework state is already current
-            // (avoids expensive ShortcutsHelper.LoadCommands() on next operation)
             this.ClearXmlCache();
 
             return true;
@@ -192,25 +151,16 @@ public class ShortcutsService {
         }
     }
 
-    /// <summary>
-    ///     Adds a single shortcut to a command, preserving existing shortcuts.
-    /// </summary>
-    /// <param name="commandId">The command ID</param>
-    /// <param name="shortcut">The shortcut to add (e.g., "CC" or "Ctrl+C")</param>
-    /// <returns>Result indicating success or failure</returns>
     public Result<bool> AddShortcut(string commandId, string shortcut) {
         if (string.IsNullOrWhiteSpace(shortcut))
             return new ArgumentNullException(nameof(shortcut), "Shortcut cannot be null or empty");
 
         try {
-            // Get current shortcuts from live state
             var shortcuts = this.GetLiveShortcuts(commandId);
 
-            // Check for duplicates (case-insensitive)
             if (shortcuts.Any(s => s.Equals(shortcut, StringComparison.OrdinalIgnoreCase)))
                 return new InvalidOperationException($"Shortcut '{shortcut}' already exists for this command");
 
-            // Add the new shortcut
             shortcuts.Add(shortcut.ToUpperInvariant());
 
             return this.SetShortcuts(commandId, shortcuts);
@@ -219,24 +169,16 @@ public class ShortcutsService {
         }
     }
 
-    /// <summary>
-    ///     Removes a single shortcut from a command.
-    /// </summary>
-    /// <param name="commandId">The command ID</param>
-    /// <param name="shortcut">The shortcut to remove</param>
-    /// <returns>Result indicating success or failure</returns>
     public Result<bool> RemoveShortcut(string commandId, string shortcut) {
         if (string.IsNullOrWhiteSpace(shortcut))
             return new ArgumentNullException(nameof(shortcut), "Shortcut cannot be null or empty");
 
         try {
-            // Get current shortcuts from live state
             var shortcuts = this.GetLiveShortcuts(commandId);
 
             if (shortcuts.Count == 0)
                 return new InvalidOperationException("Command has no shortcuts to remove");
 
-            // Find and remove the shortcut (case-insensitive)
             var removed = shortcuts.RemoveAll(s => s.Equals(shortcut, StringComparison.OrdinalIgnoreCase));
 
             if (removed == 0)
@@ -248,23 +190,12 @@ public class ShortcutsService {
         }
     }
 
-    /// <summary>
-    ///     Clears all shortcuts from a command.
-    /// </summary>
-    /// <param name="commandId">The command ID</param>
-    /// <returns>Result indicating success or failure</returns>
     public Result<bool> ClearShortcuts(string commandId) =>
         this.SetShortcuts(commandId, []);
 
-    #endregion
 
-    #region Private helpers
 
-    /// <summary>
-    ///     Gets the keyboard shortcuts file path for the current Revit version.
-    /// </summary>
     private Result<string> GetShortcutsFilePath() {
-        // Return cached path if available
         if (!string.IsNullOrEmpty(this._cachedFilePath) && File.Exists(this._cachedFilePath))
             return this._cachedFilePath;
 
@@ -283,9 +214,6 @@ public class ShortcutsService {
         return fullPath;
     }
 
-    /// <summary>
-    ///     Parses the XML file and extracts shortcut information.
-    /// </summary>
     private Dictionary<string, ShortcutInfo> LoadShortcutsFromXml() {
         var shortcuts = new Dictionary<string, ShortcutInfo>(StringComparer.OrdinalIgnoreCase);
         var (filePath, pathErr) = this.GetShortcutsFilePath();
@@ -315,7 +243,6 @@ public class ShortcutsService {
                 }
             }
 
-            // Store file modification time for cache validation (much faster than hashing)
             this._lastFileModified = File.GetLastWriteTimeUtc(filePath);
         } catch (Exception ex) {
             Console.WriteLine($"Error loading keyboard shortcuts: {ex.Message}");
@@ -324,17 +251,11 @@ public class ShortcutsService {
         return shortcuts;
     }
 
-    /// <summary>
-    ///     Parses the shortcuts attribute into a list of shortcut strings.
-    /// </summary>
     private static List<string> ParseShortcutString(string? shortcutsAttr) =>
         string.IsNullOrEmpty(shortcutsAttr)
             ? []
             : shortcutsAttr.Split('#').Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
 
-    /// <summary>
-    ///     Parses the paths attribute into a list of path strings.
-    /// </summary>
     private static List<string> ParsePathsString(string? pathsAttr) =>
         string.IsNullOrEmpty(pathsAttr)
             ? []
@@ -344,9 +265,6 @@ public class ShortcutsService {
                 .Select(s => DecodeHtmlEntities(s.Trim()))
                 .ToList();
 
-    /// <summary>
-    ///     Decodes common HTML entities in the XML and ensures single-line output.
-    /// </summary>
     private static string DecodeHtmlEntities(string text) {
         if (string.IsNullOrEmpty(text))
             return text;
@@ -362,7 +280,6 @@ public class ShortcutsService {
         return Regex.Replace(decoded, @"\s+", " ").Trim();
     }
 
-    #endregion
 }
 
 internal enum ShortcutSeedDecision { AlreadyDecided, PreserveBindings, Assign }
@@ -382,7 +299,6 @@ internal static class ShortcutDefaultSeed {
 
     internal static bool Complete(string markerPath, ShortcutSeedDecision decision, Action persistBinding) {
         if (decision == ShortcutSeedDecision.AlreadyDecided) return false;
-        // Claim the decision before updating Revit so another startup sharing this state cannot seed again.
         try { StoredFile.WriteAtomic(markerPath, []); }
         catch (IOException) when (File.Exists(markerPath)) { return false; }
         if (decision == ShortcutSeedDecision.PreserveBindings) return false;
@@ -396,9 +312,6 @@ internal static class ShortcutDefaultSeed {
     }
 }
 
-/// <summary>
-///     Represents keyboard shortcut information for a command.
-/// </summary>
 public class ShortcutInfo {
     public required string CommandId { get; set; }
     public required string CommandName { get; set; }

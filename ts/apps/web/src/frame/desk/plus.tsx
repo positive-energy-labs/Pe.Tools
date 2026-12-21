@@ -9,33 +9,21 @@ import { Picker, type PickRow } from "../line-slots";
 import { glyph } from "./desk";
 import { toolRefusal, type DeskDoc } from "./model";
 
-/** A builtin tool, or a Pod Page (ADR 0062: a Page is a tool; its slug is the subject it opens on). */
 type Tool = ReturnType<typeof useShellLine>["allTools"][number] & { page?: string };
-/** The plus's first rung: the app bar's tools, then each Pod Page as a tool of its own. */
 const plusTools = (builtins: readonly Tool[], catalog: PageCatalog | undefined): Tool[] => [
   ...builtins,
   ...pagesOf(catalog).map((page) => ({
     route: "page" as const,
     name: page.title || page.slug,
-    // A Page's "none" is a route's "nothing": it opens at once, on no document.
     needs: page.needs === "none" ? ("nothing" as const) : page.needs,
     page: page.slug,
   })),
 ];
-/** A tool asks for a document only when its own declaration needs one (`needs`); a host or
- *  session tool, or a Page that declares no need, opens at once, on no document. */
 const needsDocument = (tool: Pick<Tool, "needs">) =>
   tool.needs === "document" || tool.needs === "project" || tool.needs === "family";
 const toolKey = (tool: Tool) => (tool.page ? `page:${tool.page}` : tool.route);
-/**
- * The plus at the desk's foot means one thing: add a Place. One picker over the app bar's own list
- * (`allTools`): a tool that opens at once is a row; one that needs a document is a head whose rows
- * are the open documents. A tool already open on that document is picked as that Place, not
- * opened twice.
- */
 export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?: () => void }) {
   const line = useShellLine();
-  // The plus lists builtin tools and Pod Pages only (owner ruling 9, 2026-11-30).
   const catalog = useResourceReading<CapabilityCatalog>({ kind: "capabilities" });
   const tools = plusTools(line.allTools, previousOf(catalog));
   const [open, setOpen] = useState(false);

@@ -1,8 +1,3 @@
-/**
- * The drawing's key to its encoding: `Encoding` read into `Legend` (the look lives in `../legend`). A sequential scale is a band of its ramp with the breaks under it and the
- * group's max element named (a click selects it); line weight and categories are rows of their own
- * stroke with a count in this group. Missing values are a row, never left out.
- */
 import { Legend, legendWord, type LegendRow, type LegendStroke } from "../legend";
 
 import { Button } from "@pe/ui/write";

@@ -12,11 +12,10 @@ using Visibility = System.Windows.Visibility;
 
 namespace Pe.Revit.WebView;
 
-// The WebView stays in this frame child for its whole lifetime. Only the rectangle follows the ribbon.
 public sealed class FrameChild : IDisposable {
     public const int StripHeight = 68;
     private const int MaxHeight = 320;
-    private const int ChildClipped = 0x46000000; // WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
+    private const int ChildClipped = 0x46000000;
     private const uint KeepSizeAndPosition = 0x0003, NoZOrder = 0x0004, NoActivate = 0x0010;
     private const uint ShowOnPosition = 0x0040, HideOnPosition = 0x0080;
     private const uint ObjectShow = 0x8002, ObjectHide = 0x8003, ObjectStateChange = 0x800A, ObjectLocationChange = 0x800B;
@@ -51,9 +50,8 @@ public sealed class FrameChild : IDisposable {
             this._root = new Border { Child = page, Visibility = Visibility.Hidden };
             this._window.RootVisual = this._root;
             if (page is null) return;
-            // Moving or hiding a native ribbon ancestor can leave the slot's own rectangle messages silent.
             this._windowEvents = SetWinEventHook(ObjectShow, ObjectLocationChange, 0, this._onWindowEvent,
-                (uint)Environment.ProcessId, 0, 0); // WINEVENT_OUTOFCONTEXT, callbacks on this dispatcher thread
+                (uint)Environment.ProcessId, 0, 0);
             if (this._windowEvents == 0) throw new Win32Exception();
         } catch {
             this._window.Dispose();
@@ -81,13 +79,11 @@ public sealed class FrameChild : IDisposable {
                 if (!this.CanvasVisible || args.VirtualKey != 0x1B || args.KeyEventKind != CoreWebView2KeyEventKind.KeyDown)
                     return;
                 args.Handled = true;
-                // Windowed WebView2 blocks its browser process during this callback.
                 _ = this._window.Dispatcher.BeginInvoke(dismiss);
             };
             this._controller.LostFocus += (_, _) => {
                 if (this._showingCanvas || !this.CanvasVisible) return;
                 var show = this._canvasShow;
-                // Let native focus settle before checking where it went.
                 _ = this._window.Dispatcher.InvokeAsync(() => {
                     if (this.CanvasVisible && show == this._canvasShow && !CanvasFocus.HoldsKeyboard(this.Handle))
                         this.HideCanvas();
@@ -116,7 +112,7 @@ public sealed class FrameChild : IDisposable {
         try {
             controller.Bounds = new System.Drawing.Rectangle(System.Drawing.Point.Empty, bounds.Size);
             controller.NotifyParentWindowPositionChanged();
-            _ = ShowWindow(this.Handle, 4); // SW_SHOWNOACTIVATE
+            _ = ShowWindow(this.Handle, 4);
             controller.IsVisible = true;
             controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
             return true;
@@ -129,7 +125,7 @@ public sealed class FrameChild : IDisposable {
         if (this._controller is not { IsVisible: true } controller) return;
         var restore = returnFocus is not null && CanvasFocus.HoldsKeyboard(this.Handle) ? returnFocus : null;
         controller.IsVisible = false;
-        _ = ShowWindow(this.Handle, 0); // SW_HIDE
+        _ = ShowWindow(this.Handle, 0);
         restore?.Restore();
     }
 
@@ -175,12 +171,11 @@ public sealed class FrameChild : IDisposable {
     }
 
     private nint OnSlotMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled) {
-        if (message is 0x0047 or 0x0018 or 0x000A or 0x02E3) // WM_WINDOWPOSCHANGED, WM_SHOWWINDOW, WM_ENABLE, WM_DPICHANGED_AFTERPARENT
+        if (message is 0x0047 or 0x0018 or 0x000A or 0x02E3)
             this.QueueFollow();
         return 0;
     }
 
-    // Measure after the ribbon's own message and layout, including changes to the gear column.
     private void QueueFollow() {
         if (this._pending || this._window.IsDisposed) return;
         this._pending = true;
@@ -205,7 +200,7 @@ public sealed class FrameChild : IDisposable {
         itemEnabled && ancestorsEnabled && nativeEnabled;
 
     private static bool AncestorsEnabled(nint window) {
-        for (; window != 0; window = GetAncestor(window, 1)) // GA_PARENT excludes owners.
+        for (; window != 0; window = GetAncestor(window, 1))
             if (!IsWindowEnabled(window)) return false;
         return true;
     }
@@ -213,7 +208,7 @@ public sealed class FrameChild : IDisposable {
     private void SetEnabled(bool enabled) {
         if (this._root.IsEnabled == enabled) return;
         _ = EnableWindow(this.Handle, enabled);
-        this._root.IsEnabled = enabled; // WPF coerces the WebView's effective IsEnabled through its ancestor.
+        this._root.IsEnabled = enabled;
     }
 
     private void Follow() {
@@ -246,7 +241,6 @@ public sealed class FrameChild : IDisposable {
             }
             var firstPlacement = !this._placed.HasValue;
             this._placed = bounds;
-            // Let WPF deliver the resize to a visible visual while the native window is still hidden.
             this._root.Visibility = Visibility.Visible;
             if (!this.Place(bounds, lifted, ShowOnPosition, firstPlacement))
                 throw new Win32Exception();
@@ -261,10 +255,8 @@ public sealed class FrameChild : IDisposable {
         var flags = placement | PositionFlags(this._lifted, lifted);
         nint after = 0;
         if (!this._lifted && lifted) {
-            this._restingPredecessor = GetWindow(this.Handle, 3); // GW_HWNDPREV
-            this._restingSuccessor = GetWindow(this.Handle, 2); // GW_HWNDNEXT
-            // The tracked drawing HWND is a descendant. Its frame-child branch is not a certified canvas boundary.
-            // Raise to HWND_TOP only for the lift; the drop restores the resting position.
+            this._restingPredecessor = GetWindow(this.Handle, 3);
+            this._restingSuccessor = GetWindow(this.Handle, 2);
         } else if (this._lifted && !lifted) {
             after = this._restingPredecessor;
             if (after != 0 && GetAncestor(after, 1) != this._frame) {
@@ -274,11 +266,10 @@ public sealed class FrameChild : IDisposable {
             }
             if (after == 0 || after == this.Handle) flags |= NoZOrder;
         } else if (!lifted && firstPlacement && this._slot is { Handle: not 0 } slot) {
-            // Child HWNDs can be created behind the ribbon. On first show, insert just above its branch.
             var ribbon = slot.Handle;
             for (var parent = GetAncestor(ribbon, 1); parent != 0 && parent != this._frame;
                  parent = GetAncestor(ribbon, 1)) ribbon = parent;
-            after = GetWindow(ribbon, 3); // A null predecessor means the ribbon itself is first.
+            after = GetWindow(ribbon, 3);
             if (after != this.Handle) flags &= ~NoZOrder;
         }
         if (!SetWindowPos(this.Handle, after, bounds.X, bounds.Y, bounds.Width, bounds.Height, flags)) return false;
@@ -332,7 +323,6 @@ public sealed class FrameChild : IDisposable {
         }
     }
 
-    // The dispatcher reads the latest height. A queued open followed by a close never lifts.
     public sealed class LatestExtent(Action<Action> queue, Action<double> apply) {
         private double _height;
         private bool _queued;

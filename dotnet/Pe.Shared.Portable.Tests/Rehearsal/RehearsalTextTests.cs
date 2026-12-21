@@ -22,7 +22,6 @@ public sealed class RehearsalTextTests {
         Assert.That(RehearsalText.RedactCreated(text, [], [900001, 2000]), Is.EqualTo(text));
     }
 
-    /// <summary>Shaped like <c>PlacementRefusedException</c> (Pe.Revit.Placement, which this project cannot see).</summary>
     private sealed class PlacementLike(string message, Exception? inner = null) : InvalidOperationException(message, inner);
 
     private sealed class NoMessageConstructor() : Exception("fitting 900001 has no bounds");
@@ -31,7 +30,6 @@ public sealed class RehearsalTextTests {
 
     [Test]
     public void A_redacted_failure_keeps_its_type_so_the_wire_keeps_its_verdict_and_code() {
-        // E1 (lift3): a placement refusal stays a placement refusal, whatever its text said.
         var placement = new PlacementLike("COMMIT REFUSED (UNKNOWN: fitting 900001 has no bounds.)",
             new InvalidOperationException("raw inner 900001"));
         var redacted = RehearsalText.Redacted(placement, [Duct], [900001]);
@@ -39,7 +37,6 @@ public sealed class RehearsalTextTests {
         Assert.That(redacted.Message, Is.EqualTo($"COMMIT REFUSED (UNKNOWN: fitting {Created} has no bounds.)"));
         Assert.That(redacted.InnerException, Is.Null, "an inner exception's text is unredacted: never carried");
 
-        // A 4xx bridge refusal keeps its status and issues (the wire reads its verdict and code there).
         var bridge = BridgeOperationExceptions.Conflict($"duct {Duct} is locked",
             [BridgeOperationExceptions.Issue("$", "doc.stale-fence", "stale", null)]);
         var bridgeRedacted = (BridgeOperationException)RehearsalText.Redacted(bridge, [Duct], []);
@@ -47,7 +44,6 @@ public sealed class RehearsalTextTests {
         Assert.That(bridgeRedacted.Issues, Is.EqualTo(bridge.Issues));
         Assert.That(bridgeRedacted.Message, Is.EqualTo($"duct {Created} is locked"));
 
-        // A stray cancellation stays a cancellation.
         var cancelled = RehearsalText.Redacted(new OperationCanceledException("stopped at 900001"), [], [900001]);
         Assert.That(cancelled, Is.TypeOf<OperationCanceledException>());
         Assert.That(cancelled.Message, Is.EqualTo($"stopped at {Created}"));
@@ -69,7 +65,6 @@ public sealed class RehearsalTextTests {
 
     [Test]
     public void The_log_line_names_type_redacted_message_and_stack_never_the_raw_message() {
-        // L1 (lift3): the add-in log is served to Pea verbatim (logs.tail).
         Exception thrown;
         try {
             throw new PlacementLike($"fitting 900001 joins {Duct}");

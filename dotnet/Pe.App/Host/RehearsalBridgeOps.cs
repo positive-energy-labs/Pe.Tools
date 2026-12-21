@@ -12,14 +12,6 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.App.Host;
 
-/// <summary>
-///     Native bridge entrypoint for typed rehearsals (<c>rehearsal.native-run</c>). The host owns this key: its one
-///     caller is the host's <c>rehearsal.run</c>, which binds, keeps and re-spells every run (ts host-answers table).
-///     Delegates every rehearsal to the single owner (<see cref="RehearsalRunner" />, J1 Stage B),
-///     verifies/computes the canonical recipe SHA-256 natively, captures named system readings and optional
-///     evidence-only Space staging inside the group before rollback, and returns <see cref="RehearsalOutcome" />
-///     with measured restoration proof.
-/// </summary>
 internal static class RehearsalBridgeOps {
     [Op("rehearsal.native-run", OpSubject.Document, OpTouches.Geometry,
         Does = "Run a typed rehearsal recipe (duct-heal, duct-assign-fan, or placement-commit) through the single native rehearsal owner (Stage B: TransactionGroup + inner Commit + RollBack) when the portable legality gate admits it, collect named mechanical system readings and an optional evidence-only Space capture inside the group, roll back, and return restoration proof. Workshared documents (file-central or cloud), multi-option exploration and arbitrary scripts are refused before any transaction opens. Never commits.",
@@ -45,7 +37,6 @@ internal static class RehearsalBridgeOps {
         if (request is null)
             throw BridgeOperationExceptions.BadRequest("rehearsal.native-run requires a request body.");
 
-        // Always compute canonical recipeSha256 natively; refuse any caller-supplied hash that disagrees.
         if (!RehearsalIdentityRules.VerifyOrComputeRecipeSha256(request, out var recipeSha, out var mismatch)) {
             throw BridgeOperationExceptions.BadRequest(
                 mismatch!,
@@ -57,7 +48,6 @@ internal static class RehearsalBridgeOps {
         }
 
         if (request.Kind == RehearsalRecipeKind.Script) {
-            // Arbitrary scripts are never admitted for in-place rollback (MAP risk tier / ADR 0075 / J1 arm 5).
             var scriptSpec = new RehearsalRunSpec(
                 Name: "rehearsal.run:script",
                 RecipeKind: RehearsalRecipeKind.Script,
@@ -119,11 +109,8 @@ internal static class RehearsalBridgeOps {
                 if (request.Placement is null || string.IsNullOrWhiteSpace(request.Placement.Level))
                     throw BridgeOperationExceptions.BadRequest("placement-commit rehearsal requires placement.level.");
                 var placement = request.Placement;
-                // One absence rule with the build (PlacementBuildRules.ValidateIntentPresence): null is no solve, blank refuses.
                 if (PlacementBuildRules.ValidateIntentPresence(placement.IntentJson) is { } blankIntent)
                     throw BridgeOperationExceptions.BadRequest($"placement-commit rehearsal: {blankIntent}");
-                // A recipe that converts the current draft records which draft it converted (generation and content,
-                // read before the group opens); a build citing this run is pinned to exactly that draft.
                 var rehearsedDraft = placement.IntentJson is null && placement.ConvertDraft
                     ? DuctPlacer.CurrentDraft(doc)
                     : null;
@@ -144,8 +131,6 @@ internal static class RehearsalBridgeOps {
                         ctx.ThrowIfCancellationRequested();
                         var placer = new DuctPlacer(doc, placement.Level);
                         var parts = new List<string>();
-                        // DraftUnit.Run requires an open inner transaction (doc.IsModifiable == true); CommitStep
-                        // commits each step inside the Stage B TransactionGroup with RejectErrors + non-modal handling.
                         if (placement.IntentJson is { } intentJson) {
                             parts.Add(ctx.CommitStep("Pe Rehearsal Placement Solve", () => placer.Solve(intentJson)));
                             ctx.ThrowIfCancellationRequested();
@@ -202,12 +187,6 @@ internal static class RehearsalBridgeOps {
         return byId.Values.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id).ToList();
     }
 
-    /// <summary>
-    ///     Reuses the existing evidence-only Space capture (<see cref="Scene.Capture" /> + <see cref="SpaceStaging" />)
-    ///     INSIDE the Stage B TransactionGroup after inner commits and before rollback.
-    ///     Because inner transactions committed, <c>doc.IsModifiable</c> is false so <see cref="Scene.Capture" /> stages
-    ///     <c>snapshot.json</c> and chunks; the host stamps the ingested observation <c>origin: rehearsal</c>.
-    /// </summary>
     private static SpaceStagingReceipt? CaptureRegionInsideGroup(
         Document doc,
         RehearsalStepContext ctx,

@@ -187,7 +187,6 @@ type ProductPrepared = {
   readonly claims?: readonly Claim[];
 };
 
-/** Bind a product's authored Work, exact opening and preview through one core command. */
 export function productWorkWrite<D, P extends ProductPrepared>(
   contract: { key: string; input: z.ZodType<WorkAdmission>; writeBoundary: WriteBoundaryBinding },
   work: { route: string; schema: z.ZodType<D>; editable: readonly WorkPath[] },

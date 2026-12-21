@@ -2,10 +2,8 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Shared.Tests;
 
-/// <summary>An authored size table and Revit's export of the same table are one table; a different table is not.</summary>
 public sealed class FamilyLookupTableCsvTests {
     private const string Header = ",Key##length##feet,Out##number##general,Label##other##";
-    // Exact spelling Revit exported at exec-guid PRE 593aa0c: CRLF rows, six-decimal numbers.
     private const string Captured = Header + "\r\nr1,1.000000,10.000000,one\r\nr2,2.000000,20.000000,two\r\n";
 
     [Test]

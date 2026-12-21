@@ -6,10 +6,6 @@ export type { HomePath, StatePath } from "./store-paths.ts";
 export type At = "home" | "state";
 export type PathAt<A extends At> = { home: HomePath; state: StatePath }[A];
 
-/**
- * This machine's state root, as the kernel needs it. Minted only by `stateTree()` in
- * `service-identity.ts`, the one table of machine-state paths.
- */
 export type StateRoot = {
   readonly state: StatePath;
   readonly blobs: StatePath;
@@ -24,9 +20,7 @@ export type StateRoot = {
   readonly pluginDecisions: StatePath;
   readonly shippedPods: StatePath;
 };
-/** A proven home, bound to the machine whose blob store keeps what a write into it replaces (ADR 0037 rule 7). Minted by `stateTree(root).home(home)`. */
 export type HomeRoot = Home & { readonly machine: StateRoot };
-/** A named folder of machine state, minted by stateTree().directory(). */
 export type StateDirectory = { readonly path: StatePath; readonly machine: StateRoot };
 
 export type Stored<T> =
@@ -34,7 +28,6 @@ export type Stored<T> =
   | { kind: "missing" }
   | { kind: "kept"; reason: string };
 
-/** An append-only log in machine state, decoded one line at a time. Minted only by `LogKind.in`. */
 export type StoredLog<T> = {
   readonly schema: z.ZodType<T>;
   readonly path: StatePath;

@@ -21,7 +21,6 @@ const costs = ["Cheap", "Bounded", "Expensive", "Mutation"];
 const max = <T extends string>(values: readonly T[], order: readonly string[]): T =>
   values.reduce((a, b) => (order.indexOf(a) >= order.indexOf(b) ? a : b));
 
-/** Generation consumes the native catalog, never C# syntax or a second native effect table. */
 export function generateCommandTable(
   definitions: Readonly<Record<string, Definition>> = hostActions,
   catalog: readonly Native[] = [...hostOpCatalog, ...tsOnlyOperationCatalog],
@@ -73,7 +72,6 @@ export function generateCommandTable(
         : effect === "Read"
           ? "Bounded"
           : "Mutation",
-      // Command admission is bounded to one target; native collectors keep their own cardinality.
       cardinality: "One",
       ...(effect === "TransactRead" ? { rollsBack: true } : {}),
     };
@@ -92,7 +90,6 @@ export function generateCommandTable(
     if (boundary.phase === "preview") {
       const write = table[boundary.key];
       if (!write) throw Error(`No write row for ${key}`);
-      // Plans use the write footprint so catalog admission can check correspondence.
       row.axes.subject = write.axes.subject;
       row.axes.touches = write.axes.touches;
     }

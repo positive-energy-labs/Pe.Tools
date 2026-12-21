@@ -18,7 +18,6 @@ type SkillDirectoryCapture = (
 ) => Promise<{ members: SkillFile[]; diagnostics: { severity: string; message: string }[] }>;
 type SkillPublicationOptions = {
   productHomePath: string;
-  /** Pea's machine-state folder: the projections land under it, never in a home. */
   agent: StateDirectory;
   captureDirectory: SkillDirectoryCapture;
 };
@@ -43,10 +42,6 @@ export function builtinPeaSkillSnapshots(): SkillSnapshot[] {
   });
 }
 
-/**
- * `<home>/Skills` is the one personal source. The harness roots under Pea's machine-state folder
- * are projections of it: written, never read back as a source, and nothing here writes into a home.
- */
 export async function publishPeaSkills(
   options: SkillPublicationOptions,
   packaged: readonly SkillSnapshot[],
@@ -74,7 +69,6 @@ export async function publishPeaSkills(
     return {
       root,
       managed: result.kind === "ok" ? result.value : {},
-      // Only folders whose bytes match the product receipt may be removed.
       proven: new Set<string>(),
     };
   });
@@ -86,7 +80,7 @@ export async function publishPeaSkills(
         notices.push(
           `Skill folder ${join(root.path, name)} carries a retired product name but no matching product receipt, so it was left untouched; delete it if it is not yours.`,
         );
-      // ponytail: product skills overwrite same-named folders outright (kaitpw 2026-10-17); owed: user edits that survive product updates.
+      // TODO: 2026-12-21 Preserve local skill edits on product update before treating published folders as editable.
       else if (!receipt && !bundled.some((s) => s.name === name) && !personal.has(name))
         notices.push(
           `Skill folder ${join(root.path, name)} is not a source, so only that harness sees it; move it to ${join(canonicalRoot, name)} to publish it.`,
@@ -107,13 +101,11 @@ export async function publishPeaSkills(
     if (destinations.has(name.toLowerCase())) throw Error(`Conflicting skill projection: ${name}`);
     destinations.set(name.toLowerCase(), skill);
   }
-  // Admission completes before any destination changes.
   for (const { root, managed, proven } of projections) {
     await mkdir(root.path, { recursive: true });
     const receipt: Record<string, string> = {};
     for (const [name, skill] of destinations) {
       receipt[name] = signature(skill.files);
-      // A proven folder already holds exactly the receipt's bytes; the same receipt needs no write.
       if (proven.has(name) && managed[name] === receipt[name]) continue;
       await rm(join(root.path, name), { recursive: true, force: true });
       await writeFiles(stateDirectory(root, name), skill.files);

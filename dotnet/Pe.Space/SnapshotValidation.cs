@@ -1,15 +1,6 @@
 namespace Pe.Space;
 
 public static partial class SpaceReplay {
-    /// <summary>
-    ///     The one structural check a persisted snapshot passes before replay reads it and before composition returns it,
-    ///     singleton included: frame, basis, and every search, coverage gap, placed source and element, and focus reading
-    ///     present with defined enums, every coverage gap counting at least one element, the deferrals countable in an Int32,
-    ///     and, when the capture searched, each placement's deferral gap matched by a deferral omission. Every supplied extent (searched box,
-    ///     omission, coverage gap, placed element, focus reading) needs six finite, ordered coordinates; an absent extent
-    ///     stays unknown. Coverage reads non-overlap as proof of absence, so a
-    ///     malformed extent must be refused here rather than scoped. Null when the snapshot is sound, else the defect.
-    /// </summary>
     public static string? SnapshotDefect(SpaceObservationSnapshot? snapshot) {
         if (snapshot is null) return "Observation snapshot is missing.";
         if (snapshot.Basis is not { Fence: not null, Sources: { } basisSources } basis
@@ -38,12 +29,6 @@ public static partial class SpaceReplay {
         return null;
     }
 
-    /// <summary>
-    ///     A capture that searched records each placement's deferrals twice: a placement-wide coverage gap counting them and
-    ///     a deferral omission on its search, which withholds every box it bears on. A gap with no such omission claims the
-    ///     search covered what it deferred, and composition would then have no deferring box to prove it replaced. A capture
-    ///     with no search (focus only) has no box to launder through, so its gaps need no omission; composition retains them.
-    /// </summary>
     private static Placement? UnpairedDeferral(IReadOnlyList<SpaceSearch> searches, IReadOnlyList<CoverageGap> coverage) {
         if (searches.Count == 0) return null;
         var omitted = new HashSet<Placement>(searches.SelectMany(s => s.Omissions)

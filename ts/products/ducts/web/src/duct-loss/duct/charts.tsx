@@ -1,10 +1,3 @@
-/**
- * Lenses on the same law the wheel spins. Every chart here is log-log, because on log axes a
- * power law is a straight line and its exponent is the slope you can see: Δp runs at 1.9 against
- * cfm, −5.02 against diameter; velocity at −2 against diameter. The friction chart is the ASHRAE
- * figure the Ductulator was printed from: lines of constant diameter rising at 1/1.9, lines of
- * constant velocity falling across them. Drag on any chart and the wheel follows.
- */
 import { useRef, useState, type PointerEvent } from "react";
 
 import { C, EXP, diameterFor, read, ticks, type Face, type Range } from "./ductulator";
@@ -29,7 +22,6 @@ const M = { l: 40, r: 36, t: 10, b: 28 };
 
 const LABEL = 7.5;
 
-/** A log-log plot. Children of the law: curves, one marker, a crosshair, direct labels. */
 function LogLog({
   title,
   note,
@@ -90,9 +82,6 @@ function LogLog({
     return inside[s.labelAt === "mid" ? Math.floor(inside.length / 2) : inside.length - 1];
   };
 
-  // A direct label that would overprint one already placed is dropped, first series first (L3: words
-  // never overlap; I6: a word sits by its mark). ponytail: mono width estimate (0.6em per glyph);
-  // measure with getBBox if the chart face changes.
   const labels: { key: string; label: string; x: number; y: number; w: number }[] = [];
   for (const s of series) {
     const e = endLabel(s);
@@ -140,7 +129,6 @@ function LogLog({
             <rect x={M.l} y={M.t} width={W - M.l - M.r} height={H - M.t - M.b} />
           </clipPath>
         </defs>
-        {/* grid: decades solid, 2 and 5 faint */}
         <g stroke="var(--line)" strokeWidth={0.5}>
           {ticks(x.range, [1, 2, 5])
             .filter((t) => t.label)
@@ -298,9 +286,6 @@ export function DuctCharts({
   }));
 
   return (
-    // The four-up row follows the pane's own width, not the viewport: docked at 1600px the pane is
-    // ~690px, the lg breakpoint still held four columns, and 8-unit SVG labels drew at ~3px. One
-    // chart per row keeps them near the small type size (house law 6, L3).
     <div className="@container">
       <div className="grid gap-gutter @min-[64rem]:grid-cols-[2fr_1fr_1fr_1fr]">
         <LogLog

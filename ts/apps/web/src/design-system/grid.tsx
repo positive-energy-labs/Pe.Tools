@@ -1,9 +1,3 @@
-/**
- * `@pe/ui/grid` specimen: a seeded 350×12 MEP parameter matrix over a swatch-local stand-in for
- * Host Work. The stand-in answers each commit after a delay: it writes in-range values and refuses
- * the rest with a reason, so the grid shows async commit, refusal, Revit drift and a Pea-staged
- * edit on real rows. It is a fixture: nothing here reaches a Host or a model.
- */
 import { useCallback, useRef, useState, type ComponentProps } from "react";
 import { Section } from "@pe/ui/pane";
 import { Button, OutcomeLine } from "@pe/ui/write";
@@ -57,7 +51,6 @@ const COLUMNS: readonly (GridColumn<Row> & { rule?: Rule })[] = [
 const RULES = new Map(COLUMNS.flatMap((c) => (c.rule ? [[c.key, c.rule] as const] : [])));
 const LABELS = new Map(COLUMNS.map((c) => [c.key, c.label]));
 
-/** mulberry32: the same 350 rows on every load, so a drive can name a cell by its value. */
 function seeded(seed: number) {
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -107,9 +100,7 @@ const ROWS = seedRows(350);
 
 type Key = `${string}/${string}`;
 const keyOf = (rowId: string, columnKey: string): Key => `${rowId}/${columnKey}`;
-/** What the stand-in Host holds over the seed: writes, pending commits, Pea's staging, drift. */
 type Overlay = Partial<Omit<GridCellData, "value">> & { value?: string };
-/** Seeded marks a drive can find without scrolling: drift on row 2, Pea's staging on row 4. */
 const SEEDED: ReadonlyMap<Key, Overlay> = new Map<Key, Overlay>([
   [keyOf("row-2", "cfm"), { drift: { value: "1150" } }],
   [keyOf("row-4", "esp"), { value: "0.75", stagedBy: "pea" }],
@@ -127,7 +118,6 @@ const why = (columnKey: string, value: string): string | null => {
 };
 const HOST_DELAY = 450;
 
-/** The stand-in Host's last answer, drawn by write's one outcome line. */
 type Event = ComponentProps<typeof OutcomeLine>;
 
 function Describe({ active }: { active: GridActiveCell<Row> }) {
@@ -181,7 +171,6 @@ export function GridSpecimen() {
     [cells],
   );
 
-  /** The stand-in Host: one answer per batch after a delay, refusing out-of-range values. */
   const onCommit = async (edits: readonly GridCellEdit[]) => {
     patch(edits.map((e) => [keyOf(e.rowId, e.columnKey), { pending: true }]));
     setEvent({ kind: "busy", text: `Host writing ${edits.length} value(s)` });
@@ -201,7 +190,6 @@ export function GridSpecimen() {
         { pending: false },
       ]),
     ]);
-    // The newest refusal replaces the last; a write landing on the refused cell answers it.
     const first = bad[0];
     const next: GridRefusal | null = first
       ? {
@@ -269,7 +257,6 @@ export function GridSpecimen() {
             TSV
           </span>
         </p>
-        {/* Fixed min height (96px) so moving between cells never shifts the page under the pointer. */}
         <div className="min-h-24 border-t border-line p-gutter">
           {active ? (
             <Describe active={active} />

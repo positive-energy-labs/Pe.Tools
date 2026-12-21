@@ -1,9 +1,3 @@
-/**
- * Gate 3 for `ActionJournal.execute`: a typed `Command` bound, admitted, run on a journal-owned
- * fiber, recovered and retired, on real `:memory:` SQLite (the desktop pe.db DDL and triggers) and
- * the in-memory Revit wire (`journal-harness.ts`). No mocks: every command below is a real
- * `Command` whose run sends real steps through the journal's `StepRunner`.
- */
 import { eq, sql } from "drizzle-orm";
 import { Context, Deferred, Effect, Fiber } from "effect";
 import { describe, expect } from "vite-plus/test";
@@ -40,12 +34,9 @@ import {
   type Host,
 } from "./journal-harness.ts";
 
-/* ── Commands ──────────────────────────────────────────────────────────────────────────────── */
-
 const familiesWork: WorkKey = { binding: "document", route: "families", target: DOC };
 const cells = (...names: string[]) => names.map((name) => ["cells", name]);
 
-/** `rids`: the request ids its native steps use, so a test can hold or fault one on the wire. */
 interface Input {
   readonly rids: ReadonlyArray<string>;
   readonly claims?: ReadonlyArray<Claim>;
@@ -57,34 +48,23 @@ interface Prepared {
 }
 interface Options {
   readonly held?: HeldActionKind;
-  /** Bind mints tokens for the staged family cells at the read revision. */
   readonly retire?: boolean;
-  /** Retire only the families the op's result names. */
   readonly perFamily?: boolean;
   readonly recover?: boolean;
-  /** Run refuses before sending any step. */
   readonly refuseFirst?: boolean;
-  /** Run sends every step whatever the last one answered: only the journal can stop it. */
   readonly pressOn?: boolean;
-  /** Run catches a refused step, notes its problem here, and carries on as if nothing happened. */
   readonly swallowed?: string[];
-  /** Select or tamper with the supplied tokens before the journal verifies them. */
   readonly confirm?: (tokens: ReadonlyArray<ConfirmationToken>) => ReadonlyArray<ConfirmationToken>;
-  /** After the first step the run says so, then waits for `resume` (never: a run still going). */
   readonly pause?: {
     readonly reached: Deferred.Deferred<void>;
     readonly resume: Deferred.Deferred<void>;
   };
-  /** Bind waits on this gate, so two executes can both pass the replay pre-check first. */
   readonly bindGate?: Deferred.Deferred<void>;
-  /** Hands the run's `StepRunner` out, so a test can call it after the action settled. */
   readonly capture?: (step: StepRunner) => void;
-  /** After its steps the run interrupts itself instead of returning. */
   readonly interruptAfter?: boolean;
 }
 const refuse = (problem: string, message: string) => new Refused({ problem, message, status: 422 });
 
-/** A real typed command: one native step per request id, in order, on the test session. */
 const makeCommand = (key: string, options: Options = {}) => {
   const calls = { bind: 0, run: 0, recover: 0 };
   const confirmations = (
@@ -159,14 +139,11 @@ const makeCommand = (key: string, options: Options = {}) => {
                   ),
                 )
               : yield* native;
-            // A one-step run pauses after its step, whatever the step answered.
             if (options.pause && prepared.input.rids.length === 1) {
               yield* Deferred.succeed(options.pause.reached, undefined);
               yield* Deferred.await(options.pause.resume);
             }
             if (!sent || options.pressOn) continue;
-            // This all-or-nothing fixture can name its attempt while the outcome is unknown.
-            // The journal only accepts the confirmations after that exact attempt succeeds.
             if (sent.outcome.kind === "unknown")
               return { confirmedTokens: confirmations(prepared.tokens, sent.stepId, null) };
             if (sent.outcome.kind !== "succeeded")
@@ -202,8 +179,6 @@ const makeCommand = (key: string, options: Options = {}) => {
   );
   return { command, calls };
 };
-
-/* ── Helpers ───────────────────────────────────────────────────────────────────────────────── */
 
 const execute = (
   host: Host,
@@ -241,8 +216,6 @@ const settleWire = Effect.gen(function* () {
   for (let i = 0; i < 20; i++) yield* Effect.yieldNow;
 });
 
-/* ── Tests ─────────────────────────────────────────────────────────────────────────────────── */
-
 describe("ActionJournal.execute on in-process hosts", () => {
   effectTest(
     "1. Held synchronize and discard acts are refused 409 before any row, run, or Revit call",
@@ -279,8 +252,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         const turn = pea(run.thread, run.turn);
         const before = yield* journalRows(host);
 
-        // A Pea turn stopped after its Writer was minted: run admission reads the run book in the
-        // admission transaction itself.
         const stopped = yield* asWrite(
           host,
           turn,
@@ -334,7 +305,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         expect(conflict.message).toContain("slot-a");
         expect(yield* journalRows(host)).toEqual(rows);
         expect(host.sent).not.toContain("slot-b");
-        // Another selector is another slot (admitted; its op queues behind A in the session's serial slot).
         const other = yield* execute(
           host,
           command,
@@ -365,7 +335,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         const { command } = makeCommand("plan.apply");
         const plan = (id: string): Claim => ({ kind: "receipt", id });
 
-        // While its holder runs, the plan is claimed.
         const held = yield* host.controls.revit.holdOp("p1-a");
         yield* execute(
           host,
@@ -382,7 +351,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         yield* held.release();
         expect((yield* journal.wait("p1-a")).state).toBe("succeeded");
 
-        // After its holder succeeded, the plan stays spent: single use.
         const rows = yield* journalRows(host);
         const spent = yield* refused(
           execute(host, command, { rids: ["p1-c"], claims: [plan("plan-1")] }, { id: "p1-c" }),
@@ -392,7 +360,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         expect(yield* journalRows(host)).toEqual(rows);
         expect(host.controls.revit.executionCount(SESSION, "p1-c")).toBe(0);
 
-        // A failure that reached Revit spends the plan too.
         const failing = yield* host.controls.revit.holdOp("p2-a");
         yield* execute(
           host,
@@ -409,7 +376,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
           ),
         ).toMatchObject({ problem: "action.receipt-consumed" });
 
-        // A run refused before sending anything gives the token back.
         const unsent = makeCommand("plan.apply", { refuseFirst: true }).command;
         const refusedRun = yield* execute(
           host,
@@ -489,7 +455,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
         const parked = yield* execute(host, command, { rids: ["park-1"] }, { id: "park-1" });
 
-        // Unknown retires nothing and stays undecided.
         expect(parked).toMatchObject({ state: "unknown", retirements: "undecided" });
         expect((yield* attempts(host, "park-1"))[0]).toMatchObject({
           state: "open",
@@ -510,7 +475,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         expect(host.controls.revit.executionCount(SESSION, "park-1")).toBe(1);
         expect(calls).toEqual({ bind: 1, run: 1, recover: 0 });
 
-        // Settled: a second reconcile reads nothing more.
         yield* journal.reconcile();
         expect(host.reads).toEqual(["park-1"]);
       }),
@@ -531,7 +495,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         retirements: "undecided",
       });
 
-      // Use the retirement metadata written by the old admission code in the real SQLite row.
       yield* db.tx("test.historical-retirement", (tx) =>
         tx
           .update(commandRow)
@@ -572,7 +535,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         );
         yield* seedWork(host);
 
-        // An edit to `b` after bind survives; confirmed `a` and `c` retire.
         const declarative = makeCommand("families.apply", { retire: true }).command;
         const held = yield* host.controls.revit.holdOp("ret-1");
         yield* execute(host, declarative, { rids: ["ret-1"] }, { id: "ret-1", wait: false });
@@ -596,7 +558,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         expect(applied.state).toBe("succeeded");
         expect(yield* workDoc(host)).toEqual({ cells: { b: 20 } });
 
-        // Per family: the run confirms only the token for a successful family.
         yield* reseed;
         const perFamily = makeCommand("families.apply", { retire: true, perFamily: true }).command;
         const familyHold = yield* host.controls.revit.holdOp("ret-2");
@@ -609,7 +570,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         ]);
         expect(yield* workDoc(host)).toEqual({ cells: { b: 2, c: 3 } });
 
-        // A failed op retires nothing.
         yield* reseed;
         const failHold = yield* host.controls.revit.holdOp("ret-3");
         yield* execute(host, declarative, { rids: ["ret-3"] }, { id: "ret-3", wait: false });
@@ -618,7 +578,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         expect(yield* journal.wait("ret-3")).toMatchObject({ state: "failed", retirements: [] });
         expect(yield* workDoc(host)).toEqual(seed);
 
-        // A cancelled op retires nothing.
         const cancelHold = yield* host.controls.revit.holdOp("ret-4");
         yield* execute(host, declarative, { rids: ["ret-4"] }, { id: "ret-4", wait: false });
         yield* Deferred.await(cancelHold.started);
@@ -627,13 +586,11 @@ describe("ActionJournal.execute on in-process hosts", () => {
         expect(yield* journal.wait("ret-4")).toMatchObject({ state: "cancelled", retirements: [] });
         expect(yield* workDoc(host)).toEqual(seed);
 
-        // An op whose fate is unknown retires nothing.
         host.controls.revit.failNextExchange(SESSION, "uncertain");
         const unknown = yield* execute(host, declarative, { rids: ["ret-5"] }, { id: "ret-5" });
         expect(unknown).toMatchObject({ state: "unknown", retirements: "undecided" });
         expect(yield* workDoc(host)).toEqual(seed);
 
-        // A succeeded command with no bound cells records none.
         const plain = yield* execute(
           host,
           makeCommand("plain").command,
@@ -654,7 +611,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         const journal = Context.get(host.ctx, ActionJournal);
         const { command } = makeCommand("pair");
 
-        // A caller interrupted mid-flight does not abort the action: the journal owns the run.
         const firstHold = yield* host.controls.revit.holdOp("own-1");
         const caller = yield* Effect.forkChild(
           execute(host, command, { rids: ["own-1", "own-2"] }, { id: "own" }),
@@ -667,8 +623,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         expect(owned.steps.map((step) => step.id)).toEqual(["own-1", "own-2"]);
         expect(host.controls.revit.executionCount(SESSION, "own-2")).toBe(1);
 
-        // Cancel: the in-flight step is signalled through `RevitFleet.cancel`; the journal refuses
-        // the next step although the run presses on.
         const stubborn = makeCommand("pair", { pressOn: true }).command;
         const held = yield* host.controls.revit.holdOp("cx-1");
         const waiting = yield* Effect.forkChild(
@@ -682,7 +636,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         yield* held.release();
         const done = yield* Fiber.join(waiting);
         expect(done).toMatchObject({ state: "cancelled", cancellationRequested: true });
-        // The refused step stays on the receipt, never sent: blocked, not erased.
         expect(done.steps.map((step) => [step.id, step.state])).toEqual([
           ["cx-1", "cancelled"],
           ["cx-2", "cancelled"],
@@ -806,7 +759,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
           "unknown",
         );
 
-        // The session is gone: the `GET /op/:id` never leaves the host.
         yield* host.controls.revit.setRoster({ sessions: [], complete: true });
         yield* journal.reconcile();
         const still = (yield* as(host, human)(journal.read({ id: "gone-1" })))[0]!;
@@ -816,7 +768,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         expect((yield* attempts(host, "gone-1"))[0]).toMatchObject({ state: "open" });
         expect(yield* workDoc(host)).toEqual({ cells: { a: 1, b: 2, c: 3 } });
 
-        // Still in the open set: a reconnect settles it from the one recovery read.
         yield* host.controls.revit.addSession(session(SESSION));
         yield* journal.reconcile();
         expect(yield* journal.wait("gone-1")).toMatchObject({ state: "succeeded" });
@@ -860,7 +811,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
             ),
           );
 
-        // Another Work key: nothing retires, in either Work.
         const foreign = yield* attempt("nar-1", true, (tokens) => [
           { ...tokens[0]!, work: otherWork, valueHash: valueHashOf(9) },
         ]);
@@ -870,14 +820,12 @@ describe("ActionJournal.execute on in-process hosts", () => {
           (yield* as(host, human)(Context.get(host.ctx, WorkRead).get(otherWork))).doc,
         ).toEqual({ cells: { a: 9 } });
 
-        // A newer consumedAt (which would retire edits made after bind): nothing retires.
         const newer = yield* attempt("nar-2", true, (tokens) =>
           tokens.map((token) => ({ ...token, consumedAt: token.consumedAt + 5 })),
         );
         expect(newer).toMatchObject({ state: "succeeded", retirements: [] });
         expect(yield* workDoc(host)).toEqual(seed);
 
-        // Only the genuine token retires its cell; out-of-scope paths and unconfirmed cells stay.
         const outside = yield* attempt("nar-3", true, ([a]) => [
           a!,
           { ...a!, path: ["cells", "z"] },
@@ -888,7 +836,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         ]);
         expect(yield* workDoc(host)).toEqual({ cells: { b: 2, c: 3 }, notes: "keep" });
 
-        // A strict subset retires exactly those cells. Keep the unconfirmed token for the next run.
         let priorToken: ConfirmationToken | undefined;
         yield* attempt("nar-4", true, ([a, ...rest]) => {
           priorToken = a;
@@ -896,7 +843,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
         });
         expect(yield* workDoc(host)).toEqual({ cells: { a: 1 }, notes: "keep" });
 
-        // With no bound cells, even a genuine token from another admission retires nothing.
         expect(priorToken).toBeDefined();
         const unbound = yield* attempt("nar-5", false, () => [priorToken!]);
         expect(unbound).toMatchObject({ state: "succeeded", retirements: "none" });
@@ -928,12 +874,10 @@ describe("ActionJournal.execute on in-process hosts", () => {
           pea(run.thread, run.turn),
         );
         yield* Deferred.await(pause.reached);
-        // Step 1 landed. A run-level Stop arrives before step 2.
         yield* runs.apply({ type: "stop-requested", ...run });
         yield* Deferred.succeed(pause.resume, undefined);
         const done = yield* journal.wait("sw");
 
-        // The run book named the Stop itself, and the run swallowed it and returned success.
         expect(swallowed).toEqual(["run.stopped"]);
         expect(done).toMatchObject({ state: "incomplete", retirements: [], result: null });
         expect(done.steps.map((step) => [step.id, step.state])).toEqual([
@@ -1030,7 +974,6 @@ describe("ActionJournal.execute on in-process hosts", () => {
           resume: yield* Deferred.make<void>(),
         };
         const { command } = makeCommand("long", { retire: true, pause });
-        // Revit runs the op but its reply is lost; the run then keeps going (it never returns).
         booted.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
         yield* execute(booted, command, { rids: ["long-1"] }, { id: "long", wait: false });
         yield* Deferred.await(pause.reached);

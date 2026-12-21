@@ -13,10 +13,6 @@ import { CoverageBar } from "#/ops/coverage-bar";
 import { Issues, type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
 import { pageNote } from "./schedules";
 
-/**
- * Sample elements as named Subjects (I1): each by its Revit name with a footnote, never its id,
- * and each answers right-click with Selection Box and Select in the document the op read.
- */
 function Samples({
   label,
   handles,

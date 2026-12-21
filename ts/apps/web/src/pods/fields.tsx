@@ -24,7 +24,6 @@ function editsHiddenFromGrid(
   });
 }
 
-/** The grid can display top-level fields. The file editor can display the whole draft. */
 export function memberSheet(
   read: z.output<typeof podsValue> | undefined,
   work: FileWorkDocument | undefined,

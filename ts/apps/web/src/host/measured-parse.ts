@@ -6,12 +6,6 @@ import { callHostRpc, type HostCallOptions } from "#/host/client";
 
 export type MeasuredAnswer = MeasuredValue | { refusal: string } | null;
 
-/**
- * The measured cell's one call, owned by the Reading it was typed against. `basis` is whatever
- * identifies that Reading: when it changes — a re-read — every parse still in flight is aborted and
- * answers null, so a value read against the old Reading can never be edit against the new one.
- * The typed text is never kept; Revit's unrounded value in the requested unit comes back.
- */
 export function useMeasuredParse(basis: unknown, scope?: HostCallOptions) {
   const running = useRef<AbortController>(new AbortController());
   useEffect(() => {
@@ -25,7 +19,6 @@ export function useMeasuredParse(basis: unknown, scope?: HostCallOptions) {
       text: string,
     ): Promise<MeasuredAnswer> => {
       if (displayUnit?.refusal) return { refusal: displayUnit.refusal };
-      // The word a display unit is drawn and edited under: its symbol, else its label.
       const word = displayUnit?.typeId ? displayUnit.symbol || displayUnit.label || null : null;
       if (!displayUnit?.typeId || word === null)
         return {

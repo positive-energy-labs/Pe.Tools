@@ -60,7 +60,6 @@ import type { UpdateFact } from "./update-reader.ts";
 import { updateDiagnostic, updateDurations, type UpdateTimingsReader } from "./update-timings.ts";
 import { readUpdateStandby } from "./update-standby.ts";
 
-/** Mask a serialized outbound JSON payload without cutting escapes or producing invalid JSON. */
 export function maskSerializedSecrets(json: string): string {
   const known = orderedSecrets(diagnosticSecrets.current());
   const exact = new Set(known);
@@ -189,8 +188,6 @@ const eventFields = {
     "picture",
     "picture_error",
   ],
-  // Owner ruling 2026-10-14: Pea's own report on its tooling leaves the machine automatically while
-  // users are coworkers. It rides beside the ui_feedback exception in ADR 0018; counsel amends the ADR.
   agent_feedback: [
     "feedback_id",
     "surface",
@@ -210,10 +207,8 @@ type ExportEvent = {
   distinctId: string;
   timestamp: Date;
   properties: Record<string, unknown>;
-  /** A fixed event id, so a replayed send is the same PostHog event. */
   uuid?: string;
 };
-// Compiled Pe.App command types, never ribbon labels or authored task/Pod ids. C# emits the list.
 const commandCodes: ReadonlySet<string> = new Set(nativeCommandCodes);
 const readings = new Set(
   readingRequestSchema.options.flatMap((s) => {
@@ -233,12 +228,10 @@ const routes = new Set([
   "host",
 ]);
 const reasons = new Set<string>(receiptReasonCodeSchema.options);
-/** A failed action's closed code: the refusal it carries (`Refused` says `code: reason`), else generic. */
 const actionFault = (error: string) => {
   const code = /^(?:\w*Error: )?([a-z][a-z.-]*):/.exec(error)?.[1];
   return code && reasons.has(code) ? code : "action.failed";
 };
-/** Whole milliseconds between two ISO stamps; absent when either is unreadable. */
 const elapsed = (from: string, to: string) => {
   const ms = Date.parse(to) - Date.parse(from);
   return Number.isFinite(ms) ? Math.max(0, ms) : undefined;
@@ -252,7 +245,6 @@ const exception = (code: string, component: string, handled: boolean) => ({
   $exception_list: [{ type: code, value: code, mechanism: { handled, synthetic: true } }],
 });
 
-// The journal publishes each action transition to host_fact. Export only the fields this event owns.
 const actionTelemetry = z.object({
   id: z.string().min(1),
   key: z.string(),
@@ -296,7 +288,6 @@ function projectAction(
   );
 }
 
-/** Construct, rather than redact, the only remote event shape. Unknown identity stays local. */
 function projectReceipt(receipt: Receipt, feedback?: Record<string, unknown>): ExportEvent | null {
   const parsed = receiptSchema.safeParse(receipt);
   if (!parsed.success || !parsed.data.stamp) return null;
@@ -318,7 +309,6 @@ function projectReceipt(receipt: Receipt, feedback?: Record<string, unknown>): E
         wait_ms: body.waitMs,
       };
       break;
-    // Retired: the session engine is the one record of runs. A retained row is never sent.
     case "turn":
       return null;
     case "diagnostic": {
@@ -423,7 +413,6 @@ function projectReceipt(receipt: Receipt, feedback?: Record<string, unknown>): E
   return stamped(event, properties, new Date(r.at), stamp, r.join);
 }
 
-/** The one remote event shape: allowlisted fields, then the host's stamps. */
 function stamped(
   event: keyof typeof eventFields,
   properties: Record<string, unknown>,
@@ -455,7 +444,6 @@ function stamped(
   };
 }
 
-/** The PC and Windows account an installed host runs as (ADR 0073). */
 export type InstalledPerson = { machine_name: string; windows_user: string };
 const personName = z
   .string()
@@ -464,7 +452,6 @@ const personName = z
   .max(256)
   .regex(/^[^\p{Cc}]+$/u);
 
-/** Read by this host process from the OS, never from a caller; dev and any failure name nobody. */
 export function installedPerson(lane: Lane): InstalledPerson | null {
   if (lane !== "installed") return null;
   try {
@@ -477,10 +464,6 @@ export function installedPerson(lane: Lane): InstalledPerson | null {
   }
 }
 
-/**
- * The outbound properties: these person keys are written last, so no producer field can supply or
- * override them. Without a person they are cleared and PostHog keeps no person profile.
- */
 export function withPerson(properties: Record<string, unknown>, person: InstalledPerson | null) {
   return {
     ...properties,
@@ -500,7 +483,6 @@ export function withPerson(properties: Record<string, unknown>, person: Installe
   };
 }
 
-/** The running turn and harness behind a thread, as the host knows them when a report arrives. */
 type AgentReportContext = {
   turnId: string | null;
   provider: string | null;
@@ -508,11 +490,9 @@ type AgentReportContext = {
 };
 
 const feedbackSchema = peRoutes["feedback.submit"].body;
-/** Saved feedback is a `pe.db` `kv` row (ns `feedback`); its receipt names it by this ref. */
 const feedbackRef = (id: string) => `pe.db#feedback/${id}`;
 const diagnosticsSchema = peRoutes["diagnostics.submit"].body;
 const agentFeedbackSchema = peRoutes["agent-feedback.submit"].body;
-/** One kept agent-feedback row: the report plus the host's stamps and local joins. */
 const agentFeedbackRowSchema = agentFeedbackSchema.extend({
   feedbackId: z.uuid(),
   at: z.iso.datetime(),
@@ -638,8 +618,6 @@ export function actionDrainer(
   stamp: ReceiptStamp | null,
   enqueue: ((event: ExportEvent) => void) | undefined,
 ) {
-  // The exporter owns its cursor independently of browser delivery. Only advance after
-  // processing each receipt, so retention cannot overtake the transactional join.
   let cursor = after;
   const drainActions = Effect.fn("ReceiptExport.drainActions")(
     function* () {
@@ -707,8 +685,6 @@ export function createReceiptExport(
   const webStamp = (build: string | null | undefined) =>
     stamps.web && build === stamps.web.build ? stamps.web : null;
   const outboundProperties = z.record(z.string(), z.unknown());
-  // The client has a per-request timeout and zero retries. Serialize captureImmediate because its
-  // error listener is shared by this client, and keep the wire slot until that capture settles.
   let delivery = Promise.resolve();
   let drained = false;
   const send = client
@@ -785,8 +761,6 @@ export function createReceiptExport(
     return receipt;
   });
 
-  // The pending key and outcome commit together. Re-project from the receipt so
-  // retries obey the current allowlist. The SDK request UUID survives a lost ack.
   let deliveringUpdates = false;
   let anotherUpdate = false;
   let retryUpdates: ReturnType<typeof setTimeout> | undefined;
@@ -816,7 +790,6 @@ export function createReceiptExport(
     deliverEvent: (event: ExportEvent) => Promise<void>,
     installId: string,
   ) {
-    // A rejected request must not strand later reports.
     let cursor = "";
     let failed = false;
     while (!closing) {
@@ -855,7 +828,6 @@ export function createReceiptExport(
             }
           }
         }
-        // Also forget orphaned references after fact retention or an install reset.
         await run(
           db.tx("update.ack", (tx) =>
             tx
@@ -869,7 +841,6 @@ export function createReceiptExport(
     if (failed) throw new Error("Update diagnostics pending delivery");
   }
 
-  /** Best-effort traffic holds at most 64 slots; durable feedback keeps a row for each retry. */
   function enqueue(event: ExportEvent, delivered?: () => Promise<unknown>) {
     if (!send || closing) return;
     if (remotePending >= 64) {
@@ -948,7 +919,6 @@ export function createReceiptExport(
       await markDelivered("feedback.delivered", id);
       return { feedbackId: id, delivery: "accepted" };
     } catch (error) {
-      // Only an answered refusal proves the note was not taken; a lost connection may follow acceptance.
       return error instanceof Error && error.name === "PostHogFetchHttpError"
         ? {
             feedbackId: id,
@@ -1036,7 +1006,6 @@ export function createReceiptExport(
         .get(),
     );
     if (!attempt) return { requestId };
-    // This is the local native producer's verified request, after route-level admission.
     const [action] = yield* journal.read({ id: attempt.actionId }).pipe(
       Effect.provideService(RequestIdentity, {
         requestId,
@@ -1216,10 +1185,8 @@ export function createReceiptExport(
       })()),
   };
 }
-/** The exporter a layer built: the Promise face every producer calls until phase 5. */
 export type ReceiptExporter = ReturnType<typeof createReceiptExport>;
 
-// H bakes these into the actual host module graph and served web artifact. Missing evidence is local-only.
 declare const __PE_HOST_RECEIPT_BUILD__:
   | { version: string; build: string; commit: string }
   | undefined;
@@ -1267,13 +1234,9 @@ export function admittedReceiptStamps(
     web: admitBuild("web", servedWebStamp, install, processSessionId, lane),
   };
 }
-/** The diagnostics collection already takes `host*.log.txt` from the product logs folder. */
 export const activityExportPath = (rootPath: string) =>
   join(rootPath, productPathNames.logsDirectoryName, "host-activity.log.txt");
 
-/** ADR 0076: the whole activity record, window titles included, one JSON row per line, for the
- * diagnostics export only. Nothing here reaches PostHog. Replaced atomically so a collection
- * never reads half a file. */
 export const writeActivityExport = (db: AuthorityDb["Service"], file: string) =>
   db
     .read((tx) => readActivity(tx, 0, Number.MAX_SAFE_INTEGER))
@@ -1288,7 +1251,6 @@ export const writeActivityExport = (db: AuthorityDb["Service"], file: string) =>
       ),
     );
 
-/** One exporter, client, and action cursor per desktop host scope. */
 export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporter>()(
   "pe/ReceiptExport",
 ) {
@@ -1310,7 +1272,6 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
         const analytics =
           admitted.host && desktop.lane === host.lane ? analyticsConfig(host.lane) : null;
         const after = yield* HostFactStart;
-        // Existing Promise-shaped HTTP and startup callers enter through this layer-owned fiber set.
         const run = yield* FiberSet.makeRuntimePromise();
         const exporter = yield* Effect.acquireRelease(
           Effect.sync(() =>
@@ -1376,7 +1337,6 @@ type NativeReceiptProducer = {
   }>;
 };
 
-/** The connection admits the native incarnation and payload; raw process/session identity stays local. */
 export const acceptNativeProducer = Effect.fn("ReceiptExport.acceptNativeProducer")(function* (
   exporter: ReceiptExporter,
   producer: NativeReceiptProducer,
@@ -1398,7 +1358,6 @@ export const acceptNativeProducer = Effect.fn("ReceiptExport.acceptNativeProduce
   yield* exporter.recordEffect(fact.body, join, stamp, { id: fact.id, at: fact.at });
 });
 
-/** `readTimings` supplies the saved timing sidecar; without it only the receipt's own phases count. */
 export function recordUpdateFact(
   exporter: ReceiptExporter,
   fact: UpdateFact,

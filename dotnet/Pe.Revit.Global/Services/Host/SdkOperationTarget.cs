@@ -8,7 +8,6 @@ namespace Pe.Revit.Global.Services.Host;
 internal sealed record SdkOperationTarget(string Key, DocumentOpenFence Fence) {
     internal long? ChangeRevision { get; init; }
 
-    /// <summary>The reviewed SDK basis source, checked with <see cref="ChangeRevision" />.</summary>
     internal string? Source { get; init; }
 
     internal static SdkOperationTarget? Parse(string? json, bool required) {
@@ -33,7 +32,6 @@ internal sealed record SdkOperationTarget(string Key, DocumentOpenFence Fence) {
                     return act with { ChangeRevision = value, Source = ReadId(source) };
             }
         } catch (JsonException) {
-            // A malformed target has no usable execution fence.
         }
         throw ProductOpDispatcher.DocumentActRefused("stale-fence");
     }

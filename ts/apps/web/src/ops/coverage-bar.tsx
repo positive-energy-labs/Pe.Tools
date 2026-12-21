@@ -1,15 +1,9 @@
-/**
- * Proportions with an honest legend. Segments spend the viz ladder by index (`viz: 1..6`), never a
- * meaning role; width, order and the legend carry meaning, colour only speeds it up. An empty
- * denominator renders nothing: the caller owns its empty state.
- */
 import { useHint } from "@pe/ui/overlay";
 import { vizVar, type VizIndex } from "./primitives";
 
 export interface CoverageSegment {
   label: string;
   count: number;
-  /** Viz-ladder rung. Indexed, not named: 1..6. */
   viz: VizIndex;
 }
 
@@ -18,7 +12,6 @@ export function CoverageBar({
   total,
 }: {
   segments: readonly CoverageSegment[];
-  /** Denominator; defaults to the segment sum. A shortfall renders as an unaccounted tail. */
   total?: number;
 }) {
   const sum = segments.reduce((acc, s) => acc + s.count, 0);

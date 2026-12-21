@@ -100,7 +100,6 @@ const actions = {
 } as const satisfies Record<string, ProductCommand>;
 
 const writes = { losses: ["rules", "assumptions"] } as const;
-/** The cells a /duct-systems apply lands, from the declared `writes`; `rulingsRequest` holds one handler per cell. */
 export const ductSystemWriteSegments = Object.values(writes).flat();
 const derive = (work: unknown): DuctsRouteDocument => product.work.schema.parse(work);
 export const product = define({
@@ -134,7 +133,6 @@ export const product = define({
       "equipment tag",
     ],
   },
-  // `ducts.apply` may write a fitting's entity. This route stages no fitting write, so no cell lands there.
   homes: {
     settings: base.homes.settings,
     catalogs: base.homes.catalogs,
@@ -175,7 +173,6 @@ export const product = define({
       derive,
       preview: { key: "ducts.plan-heal", definition: actions["ducts.plan-heal"] },
     }),
-    // A rehearsal derives the same request from Work but is no plan: it carries no seal and cannot arm apply.
     ...workIntent(DUCT_SYSTEMS_ROUTE, "ducts.rehearse-heal", actions["ducts.rehearse-heal"], {
       derive,
     }),

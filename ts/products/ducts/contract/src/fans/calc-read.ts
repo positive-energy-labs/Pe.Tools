@@ -24,7 +24,6 @@ const detail = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("legs"), pathId: z.string().min(1) }),
   z.strictObject({ kind: z.literal("elements") }),
   z.strictObject({ kind: z.literal("inputs") }),
-  /** Every run and section of a fan sheet (ducts LEDGER 2026-10-29): the page's worksheet and the picture's strands. */
   z.strictObject({ kind: z.literal("worksheet") }),
 ]);
 const common = {
@@ -54,7 +53,6 @@ export const ductsRosterRequestSchema = z.strictObject({
     ),
 });
 
-/** Pea's product instructions for the pressure-drop sheet. */
 export const GUIDE_CALC_READS = {
   calc: CALC_READ,
   detail: CALC_DETAIL_READ,
@@ -87,14 +85,12 @@ const fan = fanRef.extend({
   ratedEspInWg: z.number().nullable(),
   inletPortIndex: portIndex.nullable(),
   dischargePortIndex: portIndex,
-  /** Q4: the family's connector direction set the roles and the network's ends read the other way; null when they agree. */
   directionMismatch: z
     .object({ discharge: portIndex, networkDischarge: portIndex, evidence: z.string() })
     .nullable(),
   flowCfm: z.number().nullable(),
 });
 const pathEnd = z.object({
-  /** `sibling-fan` (R-SIB): a named fan sharing the trunk; priced to the junction, 0 cfm, no blocker. */
   kind: z.enum(["terminal", "open-end", "roster-fan-port", "joins-other-fan", "sibling-fan"]),
   elementId,
   connector: portIndex.optional(),
@@ -116,7 +112,6 @@ const totals = z.object({
   requiredEspAssumedInWg: z.number().nullable(),
 });
 const leg = z.object({
-  /** How the leg was priced, as data: the engine states it on every leg. */
   evidence: legEvidenceSchema,
   id: z.string(),
   elementId,
@@ -141,7 +136,6 @@ const healProposal = z.object({
   pair: z.tuple([z.string(), z.string()]),
   gapIn: z.number().nonnegative(),
   fittingChange: z.boolean(),
-  /** The end cap a `transition` removes from the occupied target connector. */
   replaces: z.object({ elementId }).optional(),
   risk: z.string(),
   assumedLegs: z.array(leg),
@@ -151,26 +145,16 @@ const blocker = z.object({
   kind: z.enum(FAN_BLOCKER_KINDS),
   typedCloser: fanCloserSchema.optional(),
   elementId,
-  /** The element's `UniqueId:` SubjectRef code; absent only for a stand-in with no element. */
   subject: elementSubjectSchema.optional(),
   connector: portIndex.optional(),
   effectInWg: z.number().nullable(),
   closer: z.enum(["default", "heal", "ruling"]),
   proposal: healProposal.optional(),
   owner: fanRef.optional(),
-  /** R-B: the open-end blocker whose assumed heal exposed this one; a consequence, not a gap of its own. */
   causedBy: z.string().optional(),
-  /** A not-priced fitting's row in the inputs detail's `fittings` census, by key. */
   fitting: z.string().optional(),
 });
-/**
- * How one fitting (or one path through a proposed fitting) is priced: the rule and table, and
- * whether each was matched by the rule's own condition or chosen by a person (ducts LEDGER
- * 2026-10-29: `ruleAssignments` by family, then the rule's own match; `rules[key].table` swaps the
- * table). `candidates` are the rules a person may price it with; `options` the tables its rule may swap to.
- */
 const fittingPricingFields = {
-  /** Controlling priced leg, including its table inputs and interpolation boundary. */
   derivation: z.string().optional(),
   family: z.string().nullable(),
   rule: z.string().nullable(),
@@ -182,34 +166,23 @@ const fittingPricingFields = {
     z.object({ rule: z.string(), words: z.string(), tables: z.array(z.string()) }),
   ),
   lossInWg: z.number().nullable(),
-  /** Why it is not priced; null when priced. */
   unpriced: z.string().nullable(),
-  /** The typed per-path drop standing in for the table (proposed paths only). */
   typed: z.number().nullable(),
 };
-/** One path through a proposed fitting (a heal's tee, tap or transition): no element exists yet. */
 export const proposedPathSchema = z.object({
-  /** The two connectors it joins, `<elementId>:<connector>`: the proposal's identity in the model. */
   pair: z.tuple([z.string(), z.string()]),
   kind: z.enum(["join", "tee", "tap", "transition"]),
-  /** A transition has one path, `straight` (keyed `proposed:<pair>>straight`). */
   path: z.enum(["branch", "straight"]),
-  /** The main element the path continues into; null on the straight path. */
   toward: elementId.nullable(),
 });
 export const fittingPricingSchema = z.union([
   z.object({
-    /** The fitting's element id, as a string. */
     key: z.string(),
     elementId,
     proposed: z.undefined().optional(),
     ...fittingPricingFields,
   }),
   z.object({
-    /**
-     * `proposed:<pair>><toward>`: the path's identity. A proposed fitting is no element, so it has
-     * no element id; `proposed.pair` names the connectors it would join.
-     */
     key: z.string().regex(/^proposed:/),
     elementId: z.null(),
     proposed: proposedPathSchema,
@@ -290,13 +263,11 @@ export const ductsCalcResponseSchema = z.discriminatedUnion("kind", [
     ...responseBase,
     kind: z.literal("elements"),
     walkedElementIds: z.array(elementId),
-    /** Context only, never priced: each unit this fan stops at, and a short stub from each of its ports. */
     beyond: z.array(
       z.object({
         unitId: elementId,
         mark: z.string(),
         elementIds: z.array(elementId),
-        /** The duct a stub ends in, cut at the reach; keep the side toward `from`. */
         cuts: z.array(
           z.object({ id: elementId, from: z.array(z.number()), at: z.array(z.number()) }),
         ),
@@ -314,22 +285,15 @@ export const ductsCalcResponseSchema = z.discriminatedUnion("kind", [
     }),
     supply: calcBreakdownSide,
     return: calcBreakdownSide,
-    /** Every leg a run names, by leg id. */
     legs: z.record(z.string(), leg),
   }),
   z.object({
     ...responseBase,
     kind: z.literal("inputs"),
     inputs: ductsInputsSchema,
-    /**
-     * The firm layer: the file's version, or "seed" with present false when the file is absent;
-     * refused without a shared root, where the sheet runs on the seed and its firm fields are disabled.
-     */
     firm: ductFirmLineSchema,
     ends: z.array(pathEnd),
-    /** Every fitting the sheet priced, or failed to, with its rule, table and their sources. */
     fittings: z.array(fittingPricingSchema),
-    /** The ASHRAE title of every table the sheet was served (`CD3-1  Elbow, Die Stamped, 90 Degree, r/D = 1.5 (…)`), by id. */
     tableTitles: z.record(z.string(), z.string()),
     notes: z.array(calcNoteSchema),
     blockers: z.array(
@@ -378,7 +342,6 @@ export const ductsRosterResponseSchema = z.object({
       uniqueId: uniqueIdSchema,
       portIndex,
       mark: z.string(),
-      /** Display disambiguators for a duplicate mark; the UniqueId is identity, never text. */
       level: z.string().nullable().optional(),
       system: z.string().nullable().optional(),
       kind: z.enum(DUCT_UNIT_KINDS),

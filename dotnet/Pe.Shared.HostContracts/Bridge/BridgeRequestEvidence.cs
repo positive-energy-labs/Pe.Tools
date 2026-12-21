@@ -10,7 +10,6 @@ public sealed record BridgeInFlightSnapshot(
     List<BridgeInFlightRequest> Requests
 );
 
-/// <summary>Process-owned in-flight tracking until an operation completes or publishes its late settlement.</summary>
 public sealed class BridgeRequestEvidence {
     private readonly object _gate = new();
     private readonly Dictionary<string, BridgeInFlightRequest> _running = new(StringComparer.Ordinal);
@@ -18,7 +17,6 @@ public sealed class BridgeRequestEvidence {
     public long ProcessStartUtcUnixMs { get; }
 
     public BridgeRequestEvidence() {
-        // Capture both identity components from the same process handle, never from separate providers.
         using var process = Process.GetCurrentProcess();
         ProcessId = process.Id;
         ProcessStartUtcUnixMs = new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();

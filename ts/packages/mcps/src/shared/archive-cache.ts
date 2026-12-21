@@ -1,5 +1,3 @@
-// Shared by source-tree.ts, stage-t3-runtime.mjs and the installed T3 bootstrapper (copied beside
-// it), so it stays erasable TypeScript over node: builtins only.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
@@ -10,7 +8,6 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
-// Git Bash puts GNU tar first on PATH, which reads `C:` as a remote host; prefer the Windows system tar.
 export function systemTar(): string {
   if (process.platform !== "win32") return "tar";
   const system = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
@@ -23,11 +20,6 @@ export async function sha256File(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
-/**
- * Extract a SHA-256-pinned .tar.gz once into `<cacheRoot>/<sha256>` and return that directory.
- * The tree is published by one rename of a complete temp directory, so a crash leaves only a
- * `.x-*` temp. Leave other versions in place for running processes that import files lazily.
- */
 export async function extractArchiveOnce(
   archive: string,
   sha256: string,
@@ -48,8 +40,7 @@ export async function extractArchiveOnce(
     await mkdir(tree);
     await run(systemTar(), ["-xzf", resolve(archive)], { cwd: tree, windowsHide: true });
     if (!ready(tree)) throw new Error(`Archive '${archive}' is missing required files.`);
-    // Retire a damaged tree only after verifying its replacement. Windows can briefly
-    // hold freshly extracted binaries open, so allow a bounded retry for rename.
+    // FOOTGUN: Windows can hold newly extracted binaries open and temporarily block retiring the archive tree.
     for (let attempt = 0; ; attempt++) {
       try {
         if (existsSync(target)) {

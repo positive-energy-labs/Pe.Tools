@@ -50,7 +50,6 @@ async function listSessions(id: string) {
 
 async function listenerSnapshot(port: number): Promise<ListenerSnapshot> {
   if (process.platform !== "win32") throw new Error("Revit WebView2 attachment requires Windows");
-  // The caller has already validated port as an integer in the TCP port range.
   const script = [
     `$listeners = @(Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess)`,
     "$processes = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,Name)",

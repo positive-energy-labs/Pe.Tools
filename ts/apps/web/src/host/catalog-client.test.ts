@@ -9,8 +9,6 @@ test("a host-local row with a published type is read through that schema, the on
   const row = tsOnlyOperationCatalog.find((r) => r.key === "rehearsal.run")!;
   expect(row.responseSchemaJson).toBeTruthy();
   const web = await opResponseSchema("rehearsal.run");
-  // The host-local guard accepted any object; the published RehearsalAnswer refuses a bare
-  // created id, a non-UUID run and a leaked staging receipt (lift review CE-L4b).
   expect(
     web.safeParse({
       run: "not-even-a-uuid",

@@ -7,16 +7,8 @@ type ProductManifest = {
   legacy?: string[];
   payloads?: { type: string; name: string }[];
 };
-/** `Autodesk\Revit\Addins` per user and per machine, and the `Autodesk` roots holding `Revit <year>\AddIns`. */
 export type AddinRoots = { user: string; machine: string; programFiles: string[] };
 
-/**
- * Pe.Tools add-in manifests Revit can load that are not this install's own: counts and years only.
- * Candidates follow the SDK's legacy rule (MsiCommand `ComposeLegacyRemoval`): a manifest `legacy`
- * entry `addins:*\/<Name>` or `allusersaddins:*\/<Name>` names `<Addins>\<year>\<Name>.addin`, plus
- * the add-in payload's own name and its 0.6.x `00-<Name>.addin` shim. The one manifest that is this
- * product is the per-user `<year>\<Name>.addin` whose `<Assembly>` lies inside `<year>\<Name>\`.
- */
 function foreignAddins(manifest: ProductManifest, roots: AddinRoots) {
   const addin = manifest.payloads?.find((p) => p.type === "VersionedAddin")?.name;
   const named = (scope: string) =>
@@ -57,7 +49,6 @@ function foreignAddins(manifest: ProductManifest, roots: AddinRoots) {
   return { foreignAddinCount: count, foreignAddinYears: [...years] };
 }
 
-/** The installed host's boot census; an unreadable manifest or folder reports nothing, never fails boot. */
 export function installedForeignAddins(
   config: Pick<DesktopHostConfigValue, "rootPath"> = resolveDesktopHostConfig(),
 ) {

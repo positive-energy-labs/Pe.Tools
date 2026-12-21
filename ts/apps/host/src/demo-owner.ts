@@ -13,7 +13,6 @@ const fixtureSeed = z.object({
   responses: z.record(z.string(), z.unknown()),
 });
 
-/** A catalog example is data, never an alternate implementation of an operation. */
 function fixtureCall(examples: Record<string, unknown>) {
   const catalog = new Map<string, (typeof hostOpCatalog)[number]>(
     hostOpCatalog.map((op) => [op.key, op]),
@@ -71,7 +70,6 @@ function fixtureCall(examples: Record<string, unknown>) {
   };
 }
 
-/** Supplied catalog responses only. No disk, SDK, native writes, or simulated model engine. */
 export async function createDemoOwner(_parent: string, raw: unknown) {
   const seed = fixtureSeed.parse(raw);
   const call = fixtureCall(seed.responses);
@@ -91,7 +89,6 @@ export async function createDemoOwner(_parent: string, raw: unknown) {
   };
 }
 
-/** Explicit routes are more specific than the production declared route tenant; no second listener. */
 export function demoRoutes(parent = resolve(".artifacts/tmp/demos")) {
   return HttpRouter.use((router) =>
     Effect.gen(function* () {

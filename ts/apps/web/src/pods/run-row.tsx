@@ -1,13 +1,8 @@
-/**
- * A pod's run receipts on the one List. Scoped to the open member, or to the whole pod: a run made
- * from a draft (origin `SuppliedDraft`) belongs to no member, so only the pod scope can show it.
- */
 import type { RowParts } from "@pe/ui/list";
 import { OutcomeLine, type Outcome } from "@pe/ui/write";
 import type { Immutable } from "@pe/host-contracts/agent";
 import type { Run } from "#/route/pods";
 
-/** Where a run's source came from, said as the person reads it. */
 function runSource(run: Immutable<Run>, memberSha256?: string): string {
   const receipt = run.receipt;
   if (!receipt) return "receipt unreadable";
@@ -18,7 +13,6 @@ function runSource(run: Immutable<Run>, memberSha256?: string): string {
   return `${receipt.memberSha256.slice(0, 12)}${memberSha256 ? bytes : ""}`;
 }
 
-/** Receipt presentation only; the collection owns the rows. */
 export function runRow(
   run: Immutable<Run>,
   scope: "member" | "pod",
@@ -37,13 +31,11 @@ export function runRow(
           .join(" · "),
         meta: id,
       }
-    : // A crashed run leaves its folder on disk; the op reports it, not hides it.
-      { title: "receipt unreadable", sub: run.error ?? "unreadable", meta: id, failed: true };
+    : { title: "receipt unreadable", sub: run.error ?? "unreadable", meta: id, failed: true };
 }
 
 const KIND = { Succeeded: "ok", Failed: "error", Cancelled: "advisory" } as const;
 
-/** One opened run: its outcome as the one line, where it came from, and what it wrote. */
 export function RunDetail({ run, memberSha256 }: { run: Immutable<Run>; memberSha256?: string }) {
   const r = run.receipt;
   const outcome: Outcome = r

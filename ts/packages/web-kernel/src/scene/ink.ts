@@ -1,7 +1,3 @@
-/**
- * Ground tokens (`@pe/ui/ground`) as three colours, so the 3D picture is drawn in the page's own palette. Resolved
- * through the browser (light-dark, OKLCH, color-mix) to sRGB at the moment of the call.
- */
 import * as THREE from "three";
 
 let sampler: CanvasRenderingContext2D | null = null;

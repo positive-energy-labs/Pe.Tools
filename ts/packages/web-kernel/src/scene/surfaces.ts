@@ -7,8 +7,6 @@ import { withLightness } from "./oklch.ts";
 import type { Paint, PaintOf, SceneInstance, SceneMeshes } from "./types.ts";
 import { instancePositions, primitiveEdges } from "./primitives.ts";
 
-/** Stable in natural system order, independent of opening order: the first system takes rung 0,
- * the most legible. Stubs inherit an opened system's rung but never change the opened systems'. */
 export function systemPaint(meshes: SceneMeshes, base: PaintOf): PaintOf {
   const paints = new Map(meshes.instances.map((i) => [i.key, paintOf(i, base)]));
   const classes = new Map<string, Set<string>>();
@@ -39,9 +37,6 @@ export function systemPaint(meshes: SceneMeshes, base: PaintOf): PaintOf {
   };
 }
 
-/** The paint's rung is a fixed OKLCH lightness for the theme, so a third system never drifts
- * toward white and no running step exists. Past the last rung systems share it. A kind's base
- * `l` (clamped to the rung band) replaces rung 0 and keeps the rung spacing above it. */
 export function routeColour(colour: THREE.Color, paint: Paint, dark: boolean, baseL?: number) {
   const rungs = SYSTEM_LIGHTNESS[dark ? "dark" : "light"];
   const lo = Math.min(...rungs),
@@ -53,7 +48,6 @@ export function routeColour(colour: THREE.Color, paint: Paint, dark: boolean, ba
   return withLightness(colour, Math.min(hi, Math.max(lo, l)));
 }
 
-/** Batch alpha encodes the pass: zero context, negative stub, >1 envelope, else subject. */
 export function surfaceAlpha(paint: Paint, look: Look) {
   if (paint.tier === "context") return 0;
   if (paint.tier === "envelope") return 1 + look.shell.opacity;
@@ -62,7 +56,6 @@ export function surfaceAlpha(paint: Paint, look: Look) {
     : look.subject.opacity;
 }
 
-/** Cache only admitted envelopes/routes, never crease-expand the surrounding building. */
 export function surfaceEdges(
   meshes: SceneMeshes,
   allocated: (buffers: ArrayBufferLike[]) => void = () => {},
@@ -86,8 +79,6 @@ export function surfaceEdges(
   };
 }
 
-/** A seam is one solid line where two pieces meet, depth-tested like any other surface edge. It
- * never draws through a duct: no occluded pass and no dashes. Subject and stub seams share it. */
 export function routeLines(positions: number[], color: THREE.Color, look: Look) {
   const line = new LineSegments2(
     new LineSegmentsGeometry().setPositions(positions),
@@ -104,7 +95,6 @@ export function routeLines(positions: number[], color: THREE.Color, look: Look) 
   return line;
 }
 
-/** One outline draw, irrespective of the number of equipment instances. */
 export function shellLines(positions: number[], color: THREE.Color, look: Look) {
   const line = new LineSegments2(
     new LineSegmentsGeometry().setPositions(positions),
@@ -117,7 +107,6 @@ export function shellLines(positions: number[], color: THREE.Color, look: Look) 
       fog: true,
     }),
   );
-  // Duct faces must write depth before an equipment edge is tested against them.
   line.renderOrder = 2;
   return line;
 }

@@ -1,9 +1,3 @@
-/**
- * Test support: the one constructor family for the duct wire types. Each builder fills only the
- * fields the generated type requires, so a test states what its case is about and the compiler
- * catches a snapshot the host could never send. No cast lives here; the cast ratchet
- * (`tests/repo-guards/src/test-casts.guard.test.ts`) keeps new ones out of the tests.
- */
 import type { DuctSnapshot } from "./types.ts";
 import { VOCABULARY } from "./calc/scoped-snapshot.ts";
 
@@ -16,7 +10,6 @@ export type System = DuctSnapshot["systems"][number];
 export type Issue = DuctSnapshot["issues"][number];
 type Size = Pick<Connector, "shape" | "size" | "diameterIn" | "widthIn" | "heightIn">;
 
-/** A Revit-shaped UniqueId whose last block is the element id in hex, as the host mints them. */
 export const uniqueIdOf = (id: number) =>
   `6d52156a-3876-4d76-b641-341454252f26-${id.toString(16).padStart(8, "0")}`;
 
@@ -32,7 +25,6 @@ export const rect = (widthIn: number, heightIn: number): Size => ({
   heightIn,
 });
 
-/** `to` is the far element id, or `[elementId, connector]`; a bare id joins that element's connector 1. */
 export const connOf = (
   index: number,
   to: number | readonly [number, number] | null = null,
@@ -160,7 +152,6 @@ export const snapshotOf = (over: Partial<DuctSnapshot> = {}): DuctSnapshot => ({
 
 export type Evidence = NonNullable<DuctSnapshot["evidence"]>;
 
-/** A read's native evidence as `DuctWritePreflight.Read` gives it: an opening and the given facts. */
 export const evidenceOf = (over: Partial<Evidence> = {}): Evidence => ({
   opening: {
     key: "fixture",

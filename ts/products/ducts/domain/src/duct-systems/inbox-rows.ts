@@ -1,5 +1,4 @@
 import { readIndex, type ReadIndex } from "../read-index.ts";
-/** Derived inbox in loop order. Off-system findings stay in Diagnostics and never hold the ESP. */
 import { criteriaLayer, criteriaValues, type DuctsInputs } from "@pe/ducts-contract/duct-inputs";
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
@@ -101,7 +100,6 @@ export interface InboxItem {
   note: string | null;
   parts?: readonly (string | { id: number; connector?: number })[];
   verbs: readonly RowVerb[];
-  /** False on a Fix row that stands in no path (a Heal row covering only bridged joins, a heal result): it does not hold the ESP. */
   blocks?: false;
 }
 
@@ -272,16 +270,12 @@ export function triage(input: TriageInput) {
   });
 
   const heal = input.heal ?? null;
-  // Heal rows lead Fix: what Pe can make real in Revit comes before what a person must.
   const blocking = new Set(
     findings.filter((f) => bin(f) === "blocking" && pricesSystem(f)).map((f) => f.id),
   );
-  // A system offers a heal only when one of its items is the system's (2026-10-21: only what prices the
-  // chosen system blocks it). A shared group is not membership, and its id changes with the read's scope.
   const healGroups = (heal?.groups ?? []).filter(
     (g) => !scope || g.items.some((i) => i.ids.some((id) => scope.members.has(id))),
   );
-  // The title names the systems of the ends it heals, never the group's: "Heal RA 37: 5 caps".
   const healed = (g: HealGroup) =>
     healSystems(
       snapshot,
@@ -307,7 +301,6 @@ export function triage(input: TriageInput) {
     )
       continue;
     const base = { key: f.id, findingIds: f.findingIds, ids: f.elementIds, note: f.note };
-    // A Fix or Set row off the system's runs is another system's in a shared group: Diagnostics.
     const off = !pricesSystem(f);
     const offRow = ({ tone: _tone, ...item }: InboxItem): InboxItem => ({
       ...item,
@@ -328,7 +321,6 @@ export function triage(input: TriageInput) {
       continue;
     }
     if (f.grade && f.grade !== "anomalous") {
-      // Bridged, so it prices; Revit still has no join here, and the note says whose repair it is.
       diagnostics.push({
         ...base,
         group: "diagnostics",
@@ -369,7 +361,6 @@ export function triage(input: TriageInput) {
       continue;
     }
     if (f.kind === "loop") {
-      // A loop someone modelled is usually intended; it never holds the ESP, but the price is a tree's.
       diagnostics.push({
         ...base,
         group: "diagnostics",
@@ -382,7 +373,6 @@ export function triage(input: TriageInput) {
       continue;
     }
     if (f.kind === "multi-fan") {
-      // Several fans price per fan (ducts-domain `fan-sections.ts`); the split is named, never held.
       diagnostics.push({
         ...base,
         group: "diagnostics",
@@ -403,7 +393,6 @@ export function triage(input: TriageInput) {
       continue;
     }
     if (f.kind === "catalog-missing-table" || f.kind === "catalog-out-of-range") {
-      // A terminal is priceable, never required: with no drop it prices as zero and holds nothing.
       diagnostics.push({
         ...base,
         group: "diagnostics",
@@ -435,9 +424,6 @@ export function triage(input: TriageInput) {
           }),
         ),
       ];
-      // No rule prices this fitting family. It surfaces the way a grille with no catalog drop does
-      // (Diagnostics, priced as zero, a verb to state the drop; never holding the ESP back); the rules
-      // pane also lists the family to price as an existing rule.
       diagnostics.push({
         ...base,
         group: "diagnostics",
@@ -467,8 +453,6 @@ export function triage(input: TriageInput) {
       case "no-fan": {
         const all = snapshot.groups.find((g) => g.id === f.groupId)?.rootIds ?? [];
         const roots = all.filter((id) => roleNow(id) === "passive");
-        // One unit on the network: naming it the system's base equipment in Revit proposes it fan.
-        // Scoped to a system, only that system is offered; the unit and its group come from the row.
         const based =
           all.length === 1
             ? fanCandidates(snapshot, all[0]!, f.groupId!).filter(
@@ -535,7 +519,6 @@ export function triage(input: TriageInput) {
         break;
       }
       case "loop-by-inference": {
-        // The inferred join that closes the loop is the one the finding is named for.
         const join = `proximity:${f.id.slice("loop-by-inference:".length)}`;
         toFix({
           ...item,
@@ -556,8 +539,6 @@ export function triage(input: TriageInput) {
       }
       default: {
         const grade = f.grade === "anomalous";
-        // An anomalous join is a person's repair in Revit (reversed connector, cross-class): no
-        // verdict keeps it; breaking it is the one ruling, and the note says what to fix.
         toFix({
           ...item,
           title: grade
@@ -575,8 +556,6 @@ export function triage(input: TriageInput) {
     }
   }
 
-  // A join a person objected to is withheld, so its finding is gone. The objection is a person's
-  // ruling, not a blocker: it sits in Diagnostics so it can be taken back, and never holds the ESP.
   for (const [key, cell] of Object.entries(doc?.assumptions ?? {})) {
     if (!key.startsWith("proximity:") || cell.edit?.value?.kind !== "verdict") continue;
     if (cell.edit.value.verdict !== "ignore") continue;
@@ -639,8 +618,6 @@ export function triage(input: TriageInput) {
       ],
     });
   }
-  // The airflow source is the critical step: while a terminal has no flow, the first Set row asks
-  // which parameter holds them, with each candidate's coverage, before any one terminal's row.
   if (flowless.length && input.airflow) {
     const { current, options } = input.airflow;
     const at = options.find((o) => o.slot === current);
@@ -656,7 +633,6 @@ export function triage(input: TriageInput) {
       verbs: [{ kind: "airflow", current, options }, select(flowless)],
     });
   }
-  // Another system's grilles in a shared group: named, never held.
   if (othersFlowless.length)
     diagnostics.push({
       key: "flows:other-systems",
@@ -701,8 +677,6 @@ export function triage(input: TriageInput) {
     }
   }
 
-  // The unit airflow source leads the unit rows the way the terminal one leads the grilles': a
-  // unit's flow proposes its role (`unit-roles.ts`), so which parameter holds it comes first.
   if (unitFlowless.length && input.unitAirflow) {
     const { current, options } = input.unitAirflow;
     const at = options.find((o) => o.slot === current);
@@ -832,7 +806,6 @@ export interface WriteState {
   esp: number;
 }
 
-/** Only ESP waits for a clean calc; rulings, slots and flows can write any time. */
 export function espWaits(left: { fix: number; set: number }): string | null {
   if (!left.fix && !left.set) return null;
   const parts = [left.fix ? `${left.fix} to fix` : "", left.set ? `${left.set} to set` : ""];
@@ -863,7 +836,6 @@ export const inboxDamage = (row: InboxItem): string | null =>
 
 import type { StageIssue } from "../stage-issue.ts";
 export { issueAt, type StageIssue } from "../stage-issue.ts";
-/** The inbox owns identity and severity; the stage only chooses how to draw it. */
 export function stageIssues(
   rows: Pick<ReturnType<typeof inboxRows>, "fix" | "set" | "check" | "diagnostics">,
 ): StageIssue[] {

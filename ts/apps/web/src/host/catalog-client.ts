@@ -2,12 +2,6 @@ import { generatedJsonSchema } from "@pe/host-contracts/decoders";
 import type { z } from "zod";
 
 const decoders = new Map<string, Promise<z.ZodType>>();
-/**
- * The catalog entry's own response schema, decoded once per key (ADR 0028: a reading names a
- * catalog key and its schema). A row that publishes `responseSchemaJson` (every native row, and a
- * host-local row with a declared type such as `rehearsal.run`) is read through that published schema,
- * the one `GET /ops` serves; only a host-local row without one falls back to its local decoder.
- */
 export function opResponseSchema(key: string): Promise<z.ZodType> {
   let decoder = decoders.get(key);
   if (!decoder) {

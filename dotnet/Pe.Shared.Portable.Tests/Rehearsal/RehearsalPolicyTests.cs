@@ -38,36 +38,30 @@ public sealed class RehearsalPolicyTests {
         });
     }
 
-    // Exercises the exact single FactsForRecipe -> Decide path used by production (RehearsalRunner).
     [TestCase(RehearsalRecipeKind.DuctHeal, RehearsalWorksharingKind.None, 1, false, false, false,
         RehearsalRouteKind.InPlace, RehearsalMethod.InPlace, RehearsalRouteReason.None)]
     [TestCase(RehearsalRecipeKind.DuctAssignFan, RehearsalWorksharingKind.None, 1, false, false, false,
         RehearsalRouteKind.InPlace, RehearsalMethod.InPlace, RehearsalRouteReason.None)]
     [TestCase(RehearsalRecipeKind.PlacementCommit, RehearsalWorksharingKind.None, 1, false, false, false,
         RehearsalRouteKind.InPlace, RehearsalMethod.InPlace, RehearsalRouteReason.None)]
-    // Any workshared file-central document routes away from in-place (no caller-asserted additive bypass exists).
     [TestCase(RehearsalRecipeKind.DuctHeal, RehearsalWorksharingKind.FileCentral, 1, true, false, false,
         RehearsalRouteKind.DetachedWorker, RehearsalMethod.DetachedWorker, RehearsalRouteReason.WorksharedFileCentral)]
     [TestCase(RehearsalRecipeKind.DuctHeal, RehearsalWorksharingKind.FileCentral, 1, false, false, false,
         RehearsalRouteKind.Refused, null, RehearsalRouteReason.WorksharedFileCentral)]
     [TestCase(RehearsalRecipeKind.PlacementCommit, RehearsalWorksharingKind.FileCentral, 1, false, false, false,
         RehearsalRouteKind.Refused, null, RehearsalRouteReason.WorksharedFileCentral)]
-    // Cloud worksharing is unproven and never runs in place.
     [TestCase(RehearsalRecipeKind.DuctHeal, RehearsalWorksharingKind.Cloud, 1, true, false, false,
         RehearsalRouteKind.DetachedWorker, RehearsalMethod.DetachedWorker, RehearsalRouteReason.CloudWorksharingUnproven)]
     [TestCase(RehearsalRecipeKind.DuctHeal, RehearsalWorksharingKind.Cloud, 1, false, false, false,
         RehearsalRouteKind.Refused, null, RehearsalRouteReason.CloudWorksharingUnproven)]
-    // Multi-option exploration invalidates Space caches every rollback -> DetachedWorker.
     [TestCase(RehearsalRecipeKind.DuctHeal, RehearsalWorksharingKind.None, 3, true, false, false,
         RehearsalRouteKind.DetachedWorker, RehearsalMethod.DetachedWorker, RehearsalRouteReason.MultiOptionExploration)]
     [TestCase(RehearsalRecipeKind.DuctHeal, RehearsalWorksharingKind.None, 3, false, false, false,
         RehearsalRouteKind.Refused, null, RehearsalRouteReason.MultiOptionExploration)]
-    // Arbitrary scripts are never isolated by in-place rollback (MAP risk tier / ADR 0075 / J1 arm 5).
     [TestCase(RehearsalRecipeKind.Script, RehearsalWorksharingKind.None, 1, true, false, false,
         RehearsalRouteKind.DetachedWorker, RehearsalMethod.DetachedWorker, RehearsalRouteReason.ArbitraryScriptIsolation)]
     [TestCase(RehearsalRecipeKind.Script, RehearsalWorksharingKind.None, 1, false, false, false,
         RehearsalRouteKind.Refused, null, RehearsalRouteReason.ArbitraryScriptIsolation)]
-    // Read-only / open transaction / invalid option count.
     [TestCase(RehearsalRecipeKind.DuctHeal, RehearsalWorksharingKind.None, 1, true, true, false,
         RehearsalRouteKind.DetachedWorker, RehearsalMethod.DetachedWorker, RehearsalRouteReason.ReadOnlyDocument)]
     [TestCase(RehearsalRecipeKind.DuctHeal, RehearsalWorksharingKind.None, 1, false, true, false,
@@ -123,7 +117,6 @@ public sealed class RehearsalPolicyTests {
         var sameGuid = Guid.Parse("11111111-2222-3333-4444-555555555555");
         var beforeRow = new ElementVersionRow(100, "uid-100", sameGuid, -2008000, new ElementVersionBox(0, 0, 10, 10, 1, 11));
         var restoredRow = new ElementVersionRow(100, "uid-100", sameGuid, -2008000, new ElementVersionBox(0, 0, 10, 10, 1, 11));
-        // Second unsaved edit keeps the exact same VersionGuid (ElementVersionProofTests.cs:184-188) while shifting the box.
         var driftedBoxRow = new ElementVersionRow(100, "uid-100", sameGuid, -2008000, new ElementVersionBox(0, 2, 10, 10, 3, 11));
 
         var clean = RehearsalRestorationEvaluator.CompareModifiedDigests(
@@ -180,7 +173,6 @@ public sealed class RehearsalPolicyTests {
 
     [Test]
     public void Restoration_evaluator_marks_clean_opaque_rollback_confirmed_and_cancelled_with_proof() {
-        // J1 arms 3 & 4: rolled-back TransactionGroup advances Revision (+4) with opaque=true while restoring cleanly.
         var (confirmedState, confirmedRest, _) = RehearsalRestorationEvaluator.Evaluate(
             revisionBefore: 10, revisionAfter: 14, opaque: true,
             rollbackSucceeded: true, isModifiableAfter: false, residue: [], wasCancelled: false);
@@ -321,7 +313,6 @@ public sealed class RehearsalPolicyTests {
             Assert.That(confirmedObj["epoch"]?["conservativeCacheInvalidationPreserved"], Is.Null);
             Assert.That(confirmedObj["region"]?["token"]?.Value<string>(), Is.EqualTo("tok-1"));
             Assert.That(confirmedObj["createdUniqueIds"]?[0]?.Value<string>(), Is.EqualTo("uid-new-fitting-1"));
-            // A 64-bit ElementId travels as a JSON integer, never inferred from a UniqueId's spelling.
             Assert.That(confirmedObj["createdElementIds"]?[0]?.Value<long>(), Is.EqualTo(4294967297L));
             Assert.That(decoded, Is.Not.Null);
             Assert.That(decoded!.State, Is.EqualTo(RehearsalState.Confirmed));

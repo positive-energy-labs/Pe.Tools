@@ -1,21 +1,16 @@
 import type { LayoutNode } from "@pe/host-contracts/agent";
 
-/** The frame is compact below this viewport width: the Situation band leaves the bar for the drawer. */
 const COMPACT_WIDTH = 700;
 
 export type Extent = Readonly<{ width: number; height: number }>;
 export type Rect = Readonly<{ x: number; y: number; width: number; height: number }>;
-/** Everything the frame measured. The measurement adapter (`measure.ts`) is its only producer. */
 export type Measured = Readonly<{
   viewport: Extent;
-  /** The Window Controls Overlay titlebar area, the strip free for content; null in a plain tab. */
   caption: Rect | null;
-  /** Measured content floors per leaf; the tree's declared floors still hold under them. */
   minimums: Readonly<Record<string, Partial<Extent>>>;
   rail: number;
   gutter: number;
 }>;
-/** Device state the person chose: seam sizes by split id and folded leaves. */
 export type Pose = Readonly<{ sizes: Readonly<Record<string, number>>; folded: readonly string[] }>;
 export type Interaction = Readonly<{ focused: string | null; expanded: string | null }>;
 export type FrameInput = Readonly<{
@@ -28,21 +23,15 @@ type SplitMode = "fit" | "stack" | "rail";
 type SplitSolution = Readonly<{
   mode: SplitMode;
   axis: "h" | "v";
-  /** The split's extent along its own axis. */
   extent: number;
-  /** One size per child along the axis; a folded child is the rail width. */
   sizes: readonly number[];
-  /** One floor per child along the axis; a folded child's is the rail. */
   minimums: readonly number[];
   folded: readonly boolean[];
 }>;
 export type FrameSolution = Readonly<{
   splits: Readonly<Record<string, SplitSolution>>;
-  /** Every folded leaf, chosen or made by the fit, sorted. */
   folded: readonly string[];
-  /** The pose as solved: what a writer stores. Solving with it changes nothing. */
   pose: Pose;
-  /** The band's clearance from the window controls. All zero without a caption. */
   caption: Readonly<{ left: number; right: number; top: number; height: number }>;
   compact: boolean;
 }>;
@@ -55,8 +44,6 @@ const extentOf = (axis: Axis, size: number, cross: number): Extent =>
   axis === "width" ? { width: size, height: cross } : { width: cross, height: size };
 const at = (list: readonly number[], index: number) => list[index] ?? 0;
 
-/** The declared floor of a split's child along the split's axis: pane Split's (220/80), and the sized
- * side's declared lips at the measured rail and seam. */
 function declaredFloor(split: Split, index: number, measured: Measured) {
   const own = split.minSize ?? (split.axis === "h" ? 220 : 80);
   const sized = split.sized === "start" ? 0 : split.children.length - 1;
@@ -65,7 +52,6 @@ function declaredFloor(split: Split, index: number, measured: Measured) {
     : (split.minOtherSize ?? own);
 }
 
-/** A declared rail can fold a group. Implicit rails belong only to individual panes. */
 function railable(split: Split, index: number) {
   if (!split.rails) return split.children[index]?.kind === "pane";
   return (
@@ -93,7 +79,6 @@ function openGroups(tree: LayoutNode | null, closed: readonly string[] = []) {
   );
 }
 
-/** The smallest extent `node` holds along `axis` with only `open` leaves drawn. */
 function minimumExtent(
   node: LayoutNode,
   axis: Axis,
@@ -127,9 +112,7 @@ function fits(input: FrameInput, open: ReadonlySet<string>, room = input.measure
   );
 }
 
-/** Whether a root split's child can draw its floor with every sibling at its rail. ponytail: the
- *  viewport is the root's extent; a nested split of rails would need its parent's solved extent,
- *  so it keeps the preference alone. */
+// TODO: 2026-12-21 Use the parent's solved extent before allowing nested rail splits to enforce viewport floors.
 function holdsBeside(split: Split, index: number, measured: Measured) {
   const axis = along(split);
   const child = split.children[index];
@@ -141,7 +124,6 @@ function holdsBeside(split: Split, index: number, measured: Measured) {
   );
 }
 
-/** The leaves that never fold, and the order the rest open in. */
 function leafOrder(input: FrameInput) {
   const { focused, expanded } = input.history;
   const chosen = new Set(input.pose.folded);
@@ -156,17 +138,10 @@ function leafOrder(input: FrameInput) {
     for (const { id, index } of leaves)
       if (!railable(split, index)) mandatory.add(id);
       else (index === sized ? candidates : flexible).push(id);
-    // A split of rails alone keeps one side open: the one the person expanded, else the one
-    // reached for last, else an unsized side, else any; of those, first a side whose floor fits
-    // beside the others' rails, so a narrow window keeps the side it can draw. This departs from
-    // monotone widening (a wider window never folds what a narrower one left open): the narrow
-    // window keeps the side that fits, and the preferred side takes the split back once it can
-    // draw. The boundary that still holds: every other leaf, and every nested split, is monotone.
     if (
       leaves.length === split.children.length &&
       leaves.every(({ index }) => railable(split, index))
     ) {
-      // Only the frame's root split is measured against its true extent, the viewport.
       const holds = ({ index }: { index: number }) =>
         split !== input.tree || holdsBeside(split, index, input.measured);
       const preferred = [
@@ -175,7 +150,6 @@ function leafOrder(input: FrameInput) {
         ...leaves.filter(({ id }) => !chosen.has(id)),
         ...leaves,
       ].filter((leaf) => leaf !== undefined);
-      // Fit never reopens a side the person folded: it chooses among the open sides only.
       const fitting = preferred.find((leaf) => !chosen.has(leaf.id) && holds(leaf));
       mandatory.add(
         (leaves.find(({ id }) => id === expanded) ?? fitting ?? preferred[0])?.id ?? "",
@@ -193,15 +167,9 @@ function leafOrder(input: FrameInput) {
   return { mandatory, order };
 }
 
-/** Which leaves stay open. Folding depends only on whether a fixed set fits, so a wider viewport
- * opens a longer prefix of the same order and never folds what a narrower one left open. The leaf
- * the person expanded opens whatever the fit (the splits stack past it), and the room it costs
- * past the viewport is room the rest may open in, so a press that cannot fit stacks the splits
- * instead of folding what it could not displace. */
 function openLeaves(input: FrameInput) {
   const { mandatory, order } = leafOrder(input);
   const { expanded } = input.history;
-  // The responsive fit may fold individual panes. A whole column closes only on its ear.
   const open = new Set([...mandatory, ...openGroups(input.tree, input.pose.folded)]);
   if (expanded && order.includes(expanded)) open.add(expanded);
   const { tree, measured } = input;
@@ -224,7 +192,6 @@ function openLeaves(input: FrameInput) {
   return open;
 }
 
-/** Share `rest` over `indices` above their floors: equal parts, the remainder to the last. */
 function share(
   sizes: number[],
   floors: readonly number[],
@@ -264,7 +231,6 @@ function layout(
   const mode: SplitMode = folded.some(Boolean) ? "rail" : need > total ? "stack" : "fit";
   const sizes = [...minimums];
   if (mode === "stack") {
-    // The kit draws stacked children in equal rows, with one gutter between them.
     const row = Math.max(0, (extent.height - measured.gutter * (n - 1)) / n);
     node.children.forEach((child, index) => {
       sizes[index] = Math.max(total, at(minimums, index));
@@ -299,9 +265,6 @@ function layout(
   });
 }
 
-/** The width under which this frame cannot draw without crushing content: every foldable leaf
- * folded, and only measured content floors held. Declared floors are fold preferences, so they
- * stay out; an enclosing frame folds this whole frame's leaf rather than go below this. */
 export function hardFloor(input: FrameInput): number {
   return input.tree
     ? minimumExtent(
@@ -314,7 +277,6 @@ export function hardFloor(input: FrameInput): number {
     : 0;
 }
 
-/** The frame's whole arrangement as data: no DOM, no storage, no React. */
 export function solveFrame(input: FrameInput): FrameSolution {
   const { measured, tree } = input;
   const open = openLeaves(input);

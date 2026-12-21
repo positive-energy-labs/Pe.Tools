@@ -3,12 +3,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     The duct write doors, called by a test that decides and writes in one Revit turn. Such a test has no earlier
-///     proposal read to send, so it reads its targets now, natively, and its write passes the preflight to reach the
-///     check the test is about. It proves nothing about the guard: a test of the guard reads through `ducts.snapshot`
-///     first, changes the model, then calls the door directly (`DuctWriteGuardProofTests`).
-/// </summary>
 internal static class ObservedDuctWrites {
     internal static DuctApplyRequest Observed(Document doc, DuctApplyRequest request) =>
         request with {

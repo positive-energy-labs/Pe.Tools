@@ -10,7 +10,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 
-const FRAME_MAGIC = new Uint8Array([0x50, 0x45, 0x53, 0x52]); // "PESR"
+const FRAME_MAGIC = new Uint8Array([0x50, 0x45, 0x53, 0x52]);
 const PROTOCOL_VERSION = 1;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 const MAX_JSON_BYTES = 32 * 1024 * 1024;
@@ -31,19 +31,13 @@ export interface SpaceRunnerCommand {
 }
 
 export interface DesktopSpaceRunnerOptions {
-  /** Desktop host lane and roots for verified installed-root binary resolution. */
   readonly config?: Pick<DesktopHostConfigValue, "lane" | "installedRoot" | "sourceRoot"> & {
     readonly rootPath?: string;
   };
-  /** Explicit runner command override for dev/test harnesses (never searched via PATH or cwd). */
   readonly command?: SpaceRunnerCommand;
-  /** Optional private staging directory passed to `Pe.Space.Runner --serve --staging-root`. */
   readonly stagingRoot?: string;
-  /** Default per-request execution timeout in milliseconds (bounded; defaults to 30_000). */
   readonly defaultTimeoutMs?: number;
-  /** Maximum consecutive unexpected crashes before failing closed (defaults to 3). */
   readonly maxConsecutiveCrashes?: number;
-  /** Optional hook invoked immediately after child spawn with the OS child PID (for observability/tests). */
   readonly onSpawn?: (pid: number) => void;
 }
 
@@ -106,14 +100,6 @@ function resolveInstalledEntryFromManifest(
   return installedExe;
 }
 
-/**
- * Resolve the `Pe.Space.Runner` executable without EVER falling back to `cwd`, `PATH`, or an
- * unverified checkout.
- * - Explicit `command` (dev/test harnesses): requires an absolute path to an existing file.
- * - Installed lane: reads `<installedRoot>/product.payloads.json` and resolves ONLY its declared
- *   `VersionedApp` `"space"` entry under `<installedRoot>/bin/space/<entry>` — zero repo-relative paths.
- * - Dev lane without explicit `command`: checks only `<sourceRoot>/dotnet/Pe.Space.Runner/bin/...`.
- */
 export function resolveSpaceRunnerExecutable(
   options: Pick<DesktopSpaceRunnerOptions, "config" | "command">,
 ): Effect.Effect<SpaceRunnerCommand, SpaceRunnerError> {
@@ -192,11 +178,6 @@ export function resolveSpaceRunnerExecutable(
   );
 }
 
-/**
- * Encode one versioned length-framed `PESR` v1 stdin payload:
- * `[4B "PESR"][u32 version=1][u32 jsonLen][jsonUtf8][u32 chunkCount]` followed by
- * `chunkCount` records of `[u32 64][64B lowercase sha256 ascii][u32 chunkLen][chunkBytes]`.
- */
 export function encodeSpaceReplayFrame(
   request: unknown,
   chunks: ReadonlyArray<SpaceRunnerChunk>,
@@ -311,15 +292,11 @@ function signalProcessGroup(child: ChildProcess, sig: NodeJS.Signals): void {
     try {
       process.kill(-pid, sig);
       return;
-    } catch {
-      // Fall through to direct child signal.
-    }
+    } catch {}
   }
   try {
     child.kill(sig);
-  } catch {
-    // Already exited.
-  }
+  } catch {}
 }
 
 async function terminateChildProcess(child: ChildProcess, exited: Promise<void>): Promise<void> {
@@ -609,9 +586,7 @@ function spawnServeProcess(
       }
       try {
         child.stdin?.end();
-      } catch {
-        // Ignore broken pipe during shutdown.
-      }
+      } catch {}
       await raceWithTimeout(exited, KILL_GRACE_MS);
       if (!closed) await terminateChildProcess(child, exited);
     },
@@ -750,7 +725,6 @@ function createPersistentSpaceRunnerWorker(options: DesktopSpaceRunnerOptions) {
   return { replay, shutdown };
 }
 
-/** Desktop `SpaceRunner` Layer backed by one persistent `Pe.Space.Runner --serve` child process with bounded crash recovery. */
 export function desktopSpaceRunnerLayer(
   options: DesktopSpaceRunnerOptions,
 ): Layer.Layer<SpaceRunner> {

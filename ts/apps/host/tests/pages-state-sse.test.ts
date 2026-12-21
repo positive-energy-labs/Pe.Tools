@@ -55,7 +55,6 @@ async function makeTempRoot(prefix: string) {
   return dir;
 }
 
-/** Incrementally reads SSE frames (`event:` + `data:` blocks separated by `\n\n`). */
 function createSseReader(response: Response) {
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
@@ -116,7 +115,6 @@ test("two handlers sharing one canonical slug deliver live SSE events without sp
   await mkdir(projectPages, { recursive: true });
   await writeFile(join(userPages, "tour", "index.html"), "<!doctype html><title>Tour</title>");
 
-  // Models two root-tuple scopes (e.g. with vs without a project pointer) on the same state root.
   const withProject = asCaller(
     human,
     createPagesHandler([userPages, projectPages], undefined, undefined, undefined, stored),
@@ -134,7 +132,6 @@ test("two handlers sharing one canonical slug deliver live SSE events without sp
   const sse = createSseReader(sseRes);
 
   try {
-    // Wait until the stream is open by posting via the OTHER handler.
     const postRes = await withoutProject(
       new Request("http://127.0.0.1:5180/pages/tour/events", {
         method: "POST",
@@ -187,13 +184,11 @@ test("relocating a canonical slug rebinds the folder watcher cleanly without dro
   const sse = createSseReader(sseRes);
 
   try {
-    // Trigger relocation: handlerB resolves canonical slug `reloc` to homeBPages/reloc.
     const stateRes = await handlerB(new Request("http://127.0.0.1:5180/pages/reloc/state"));
     expect(stateRes.status).toBe(200);
     const stateJson = (await stateRes.json()) as { agent: Record<string, string> };
     expect(stateJson.agent).toEqual({ fresh: "from home B" });
 
-    // Existing SSE subscriber stays attached across relocation.
     const postRes = await handlerB(
       new Request("http://127.0.0.1:5180/pages/reloc/events", {
         method: "POST",
@@ -205,8 +200,6 @@ test("relocating a canonical slug rebinds the folder watcher cleanly without dro
     const msg = await sse.next((f) => f.event === "message");
     expect(JSON.parse(msg.data).event).toEqual({ type: "after-reloc" });
 
-    // Mutate a file in the OLD directory first, then a file in the NEW directory.
-    // Because the old watcher was closed on rebind, only the NEW directory emits `event: file`.
     await writeFile(join(homeAPages, "reloc", "stale.js"), "console.log('old');");
     await new Promise((ok) => setTimeout(ok, 120));
     await writeFile(join(homeBPages, "reloc", "live.js"), "console.log('new');");
@@ -232,7 +225,6 @@ test("retired export route is gone, publish validates without Edge capture, and 
     "<!doctype html><html><head><title>Strip</title></head><body>ok</body></html>",
   );
 
-  // 1. P2: preparePagePublication validates HTML with zero Edge/screenshot capture.
   const prepared = await preparePagePublication(
     [pagesRoot],
     {
@@ -260,7 +252,6 @@ test("retired export route is gone, publish validates without Edge capture, and 
     ),
   ).rejects.toThrow();
 
-  // 1b. Served pe.js omits retired pe.work and P4 pane-probe/pane-press while keeping focus-return & popover lift.
   const peJs = pageLibrary("/pages/pe.js");
   expect(peJs).toBeTruthy();
   expect(peJs).not.toContain("pe.work =");
@@ -269,7 +260,6 @@ test("retired export route is gone, publish validates without Edge capture, and 
   expect(peJs).toContain("pe.focus-return");
   expect(peJs).toContain("pe.strip-extent");
 
-  // 2. P3: POST /pages/<slug>/export is retired (405 on unknown POST under page files).
   const views = nativeViews();
   const handler = asCaller(
     human,
@@ -284,7 +274,6 @@ test("retired export route is gone, publish validates without Edge capture, and 
   );
   expect(exportRes.status).toBe(405);
 
-  // 3. P4 preserved invariants: revit-strip registration + opaque-origin CSP + per-load token, no data-load.
   const credential = views.register({ surface: "revit-strip", session: "revit-session-1" });
   const docRes = await handler(
     new Request("http://127.0.0.1:5180/pages/strip-page/", {
@@ -315,7 +304,6 @@ test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never
     '<!doctype html><title>Project Drawing</title><script type="application/json" id="pe-agent">{"ping":"project ping"}</script>',
   );
 
-  // Project-scoped handler sees `drawing` in projectPages; user-only handler does NOT have it.
   const projectHandler = createPagesHandler(
     [userPages, projectPages],
     undefined,
@@ -329,7 +317,6 @@ test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never
   const peaCaller = { kind: "pea", context: "ctx-pur024", thread: "thread-pur024" } as const;
   const userOnlyAgent = asCaller(peaCaller, userHandler);
 
-  // 0. Before project SSE opens, user-only GET /state reports missing authored HTML under userPages.
   const beforeStateRes = await userOnly(new Request("http://127.0.0.1:5180/pages/drawing/state"));
   expect(beforeStateRes.status).toBe(200);
   const beforeState = (await beforeStateRes.json()) as {
@@ -358,7 +345,6 @@ test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never
   const sse = createSseReader(sseRes);
 
   try {
-    // 1. Real project write delivers before the absent-scope GET, and project GET reads project declarations.
     await writeFile(join(projectPages, "drawing", "before.js"), "console.log('before');");
     const beforeFrame = await sse.next((f) => f.event === "file");
     expect(JSON.parse(beforeFrame.data)).toEqual({ path: "before.js" });
@@ -374,7 +360,6 @@ test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never
     expect(projectState.agent).toEqual({ ping: "project ping" });
     expect(projectState.agentError).toBeUndefined();
 
-    // 2. After project SSE opened, user-only GET /state MUST return the exact same missing-authored-HTML result (zero project leak).
     const afterStateRes = await userOnly(new Request("http://127.0.0.1:5180/pages/drawing/state"));
     expect(afterStateRes.status).toBe(200);
     const afterState = (await afterStateRes.json()) as {
@@ -384,7 +369,6 @@ test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never
     expect(afterState.agent).toEqual({});
     expect(afterState.agentError).toBe(beforeState.agentError);
 
-    // Agent event declaration check on user-only handler also stays scoped to userPages (no project leak).
     const afterAgentPost = await userOnlyAgent(
       new Request("http://127.0.0.1:5180/pages/drawing/events", {
         method: "POST",
@@ -396,7 +380,6 @@ test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never
     const afterAgentBody = (await afterAgentPost.json()) as { error?: string };
     expect(afterAgentBody.error).toBe(beforeAgentBody.error);
 
-    // 3. Next real project write MUST STILL deliver over the active SSE stream (watcher intact!).
     await writeFile(join(projectPages, "drawing", "after.js"), "console.log('after');");
     const afterFrame = await sse.next((f) => f.event === "file");
     expect(JSON.parse(afterFrame.data)).toEqual({ path: "after.js" });
@@ -479,7 +462,6 @@ test("PUR-019: POST /pe/pages/publish records pe.db home_write rows, restores on
     "<!doctype html><html><head><title>Concurrent</title></head><body>external-edit</body></html>";
 
   try {
-    // 1. New publish returns 201, writes file, records real pe.db home_write row, and undoes cleanly by seq.
     const pub1 = await fetch(`${baseUrl}/pe/pages/publish`, {
       method: "POST",
       headers: authHeaders,
@@ -510,7 +492,6 @@ test("PUR-019: POST /pe/pages/publish records pe.db home_write rows, restores on
     expect(undo1.ok).toBe(true);
     expect(existsSync(pageFile)).toBe(false);
 
-    // 2. Re-publish V1, then overwrite with V2 -> records home_write row and undo restores V1 byte-for-byte.
     const pub2 = await fetch(`${baseUrl}/pe/pages/publish`, {
       method: "POST",
       headers: authHeaders,
@@ -541,7 +522,6 @@ test("PUR-019: POST /pe/pages/publish records pe.db home_write rows, restores on
     expect(undoOverwrite.ok).toBe(true);
     expect(await readFile(pageFile, "utf8")).toBe(htmlV1);
 
-    // 3. Stale CAS / concurrent edit between prepare and run refuses with 409 page.changed without corrupting file.
     const rowsBeforeCas = (await homeWriteLog(serviceContext)).filter(
       (r) => r.at.relPath === relPath,
     );
@@ -569,7 +549,6 @@ test("PUR-019: POST /pe/pages/publish records pe.db home_write rows, restores on
         ),
     );
 
-    // Concurrent modification lands on disk after bind froze V1's SHA.
     await writeFile(pageFile, htmlConcurrent, "utf8");
 
     const dummyStep = {} as StepRunner;

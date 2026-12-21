@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.Serialization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
@@ -7,20 +8,16 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.Shared.RevitData.Rehearsal;
 
-/// <summary>
-///     Closed rehearsal execution vocabulary grounded in J1's measured rulings (ev/j1/rehearsal-findings.md).
-///     J1 Stage A (SubTransaction + doc.Regenerate() as a rehearsal) is disqualified and has no member or API.
-/// </summary>
+[Description(
+    "Closed rehearsal execution vocabulary grounded in J1's measured rulings (ev/j1/rehearsal-findings.md).\n" +
+    "J1 Stage A (SubTransaction + doc.Regenerate() as a rehearsal) is disqualified and has no member or API.\n            ")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum RehearsalMethod {
-    /// <summary>J1 Stage B: TransactionGroup + inner committed Transaction(s) + TransactionGroup.RollBack().</summary>
     [EnumMember(Value = "in-place")] InPlace,
 
-    /// <summary>Warm detached Revit worker over a saved model copy (isolated process and memory).</summary>
     [EnumMember(Value = "detached-worker")] DetachedWorker
 }
 
-/// <summary>Document worksharing posture observed before opening any rehearsal transaction.</summary>
 [JsonConverter(typeof(StringEnumConverter))]
 public enum RehearsalWorksharingKind {
     [EnumMember(Value = "none")] None,
@@ -28,7 +25,7 @@ public enum RehearsalWorksharingKind {
     [EnumMember(Value = "cloud")] Cloud
 }
 
-/// <summary>Decision of the pure portable rehearsal legality gate before any transaction opens.</summary>
+[Description("Decision of the pure portable rehearsal legality gate before any transaction opens.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum RehearsalRouteKind {
     [EnumMember(Value = "in-place")] InPlace,
@@ -36,7 +33,7 @@ public enum RehearsalRouteKind {
     [EnumMember(Value = "refused")] Refused
 }
 
-/// <summary>Machine-readable reason a rehearsal could not run in place (or was refused altogether).</summary>
+[Description("Machine-readable reason a rehearsal could not run in place (or was refused altogether).")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum RehearsalRouteReason {
     [EnumMember(Value = "none")] None,
@@ -49,10 +46,7 @@ public enum RehearsalRouteReason {
     [EnumMember(Value = "arbitrary-script-isolation")] ArbitraryScriptIsolation
 }
 
-/// <summary>
-///     Final state of one rehearsal run (ADR 0075).
-///     Only <see cref="Confirmed" /> earns "checked in Revit"; uncertain restoration is always <see cref="Incident" />.
-/// </summary>
+[Description("Final state of one rehearsal run (ADR 0075).\nOnly Confirmed earns \"checked in Revit\"; uncertain restoration is always Incident.\n            ")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum RehearsalState {
     [EnumMember(Value = "confirmed")] Confirmed,
@@ -61,7 +55,7 @@ public enum RehearsalState {
     [EnumMember(Value = "incident")] Incident
 }
 
-/// <summary>Closed vocabulary of typed rehearsal recipes; arbitrary scripts require a detached worker.</summary>
+[Description("Closed vocabulary of typed rehearsal recipes; arbitrary scripts require a detached worker.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum RehearsalRecipeKind {
     [EnumMember(Value = "duct-heal")] DuctHeal,
@@ -70,10 +64,9 @@ public enum RehearsalRecipeKind {
     [EnumMember(Value = "script")] Script
 }
 
-/// <summary>Design alternative binding for a rehearsal run (host-owned alternative id and revision).</summary>
+[Description("Design alternative binding for a rehearsal run (host-owned alternative id and revision).")]
 public sealed record RehearsalAlternativeRef(string Id, int Revision);
 
-/// <summary>Canonical identity of one rehearsal run: (run uuid, recipeSha256, alternative, opening fence + revision before).</summary>
 public sealed record RehearsalRunIdentity(
     string Run,
     string RecipeSha256,
@@ -83,10 +76,6 @@ public sealed record RehearsalRunIdentity(
     long RevisionBefore
 );
 
-/// <summary>
-///     Pure portable inputs to <see cref="RehearsalLegalityGate.Decide" />, derived from the document and the closed
-///     <see cref="RehearsalRecipeKind" /> before any Revit transaction opens. No caller-asserted mutation/script flags exist.
-/// </summary>
 public sealed record RehearsalFacts(
     RehearsalWorksharingKind Worksharing,
     RehearsalRecipeKind RecipeKind,
@@ -96,7 +85,7 @@ public sealed record RehearsalFacts(
     bool IsDocumentModifiable = false
 );
 
-/// <summary>Result of <see cref="RehearsalLegalityGate.Decide" /> before any transaction opens.</summary>
+[Description("Result of Decide before any transaction opens.")]
 public sealed record RehearsalRoute(
     RehearsalRouteKind Kind,
     RehearsalMethod? Method,
@@ -104,7 +93,7 @@ public sealed record RehearsalRoute(
     string? Detail = null
 );
 
-/// <summary>One element or document state discrepancy detected after a rehearsal rollback.</summary>
+[Description("One element or document state discrepancy detected after a rehearsal rollback.")]
 public sealed record RehearsalResidue(
     long ElementId,
     string? UniqueId,
@@ -112,15 +101,13 @@ public sealed record RehearsalResidue(
     string Detail
 );
 
-/// <summary>
-///     Restoration proof carried on every rehearsal outcome.
-///     When <see cref="Opened" /> is false (refused or cancelled before opening any TransactionGroup),
-///     <see cref="RollbackSucceeded" /> is null and <see cref="Confirmed" /> is false — no rollback happened.
-///     When <see cref="Opened" /> is true, a rolled-back Stage B TransactionGroup advances Revit's SDK Revision
-///     (+3/+4) with <see cref="Opaque" /> = true (J1 arms 3/4); <see cref="ChecksPerformed" /> names every
-///     verification that actually ran, and any failure or discrepancy sets <see cref="Confirmed" /> = false
-///     (<see cref="RehearsalState.Incident" />).
-/// </summary>
+[Description(
+    "Restoration proof carried on every rehearsal outcome.\n" +
+    "When Opened is false (refused or cancelled before opening any TransactionGroup),\n" +
+    "RollbackSucceeded is null and Confirmed is false — no rollback happened.\n" +
+    "When Opened is true, a rolled-back Stage B TransactionGroup advances Revit's SDK Revision\n" +
+    "(+3/+4) with Opaque = true (J1 arms 3/4); ChecksPerformed names every\n" +
+    "verification that actually ran, and any failure or discrepancy sets Confirmed = false\n(Incident).\n            ")]
 public sealed record RehearsalRestoration(
     bool Opened,
     long RevisionBefore,
@@ -133,11 +120,10 @@ public sealed record RehearsalRestoration(
     string? Reason = null
 );
 
-/// <summary>
-///     Data-only record of a rolled-back rehearsal epoch for one opening.
-///     Conservative rollback cache invalidation stays unchanged per MAP ("Preserve conservative rollback invalidation
-///     until proven safe to narrow"; J1 arms 3/4).
-/// </summary>
+[Description(
+    "Data-only record of a rolled-back rehearsal epoch for one opening.\n" +
+    "Conservative rollback cache invalidation stays unchanged per MAP (\"Preserve conservative rollback invalidation\n" +
+    "until proven safe to narrow\"; J1 arms 3/4).\n            ")]
 public sealed record RehearsalEpoch(
     string Run,
     string DocumentKey,
@@ -148,18 +134,17 @@ public sealed record RehearsalEpoch(
     DateTime ObservedAtUtc
 );
 
-/// <summary>Typed Placement conversion recipe for <see cref="RehearsalRecipeKind.PlacementCommit" />.</summary>
+[Description("Typed Placement conversion recipe for PlacementCommit.")]
 public sealed record PlacementRehearsalRecipe(
     string Level,
     string? IntentJson = null,
     bool ConvertDraft = true
 );
 
-/// <summary>
-///     Request to run one typed native rehearsal recipe through the single rehearsal owner.
-///     <see cref="RecipeSha256" /> is optional verification input only: the native owner always computes the canonical
-///     recipe hash and refuses a mismatch (<c>rehearsal.recipe-sha-mismatch</c>).
-/// </summary>
+[Description(
+    "Request to run one typed native rehearsal recipe through the single rehearsal owner.\n" +
+    "RecipeSha256 is optional verification input only: the native owner always computes the canonical\n" +
+    "recipe hash and refuses a mismatch (rehearsal.recipe-sha-mismatch).\n            ")]
 public sealed record RehearsalRunRequest(
     RehearsalRecipeKind Kind,
     string? Run = null,
@@ -173,17 +158,16 @@ public sealed record RehearsalRunRequest(
     IReadOnlyList<long>? SystemIds = null
 );
 
-/// <summary>
-///     Wire outcome of one rehearsal run. Authoritative C# DTO projected to TypeScript for host storage and trial isolation.
-///     <see cref="Method" /> is null whenever no rehearsal ran (e.g. refused before opening any transaction).
-///     <see cref="Region" /> holds the evidence-only Space staging receipt captured inside the group before rollback;
-///     the host stamps it <c>origin: rehearsal</c> and excludes it from every observed lookup.
-///     <see cref="CreatedUniqueIds" /> lists trial-created UniqueIds so host write admission refuses them (<c>rehearsal.not-reality</c>);
-///     <see cref="CreatedElementIds" /> lists the same elements' ElementIds, so the host re-spells a created ElementId from
-///     what Revit observed rather than inferring it from a UniqueId's spelling.
-///     <see cref="PlacementDraft" /> is the draft a placement-commit recipe that converts the current draft found before
-///     it ran (null for every other recipe): a build citing the run is pinned to exactly that generation and content.
-/// </summary>
+[Description(
+    "Wire outcome of one rehearsal run. Authoritative C# DTO projected to TypeScript for host storage and trial isolation.\n" +
+    "Method is null whenever no rehearsal ran (e.g. refused before opening any transaction).\n" +
+    "Region holds the evidence-only Space staging receipt captured inside the group before rollback;\n" +
+    "the host stamps it origin: rehearsal and excludes it from every observed lookup.\n" +
+    "CreatedUniqueIds lists trial-created UniqueIds so host write admission refuses them (rehearsal.not-reality);\n" +
+    "CreatedElementIds lists the same elements' ElementIds, so the host re-spells a created ElementId from\n" +
+    "what Revit observed rather than inferring it from a UniqueId's spelling.\n" +
+    "PlacementDraft is the draft a placement-commit recipe that converts the current draft found before\n" +
+    "it ran (null for every other recipe): a build citing the run is pinned to exactly that generation and content.\n            ")]
 public sealed record RehearsalOutcome(
     string Run,
     string RecipeSha256,

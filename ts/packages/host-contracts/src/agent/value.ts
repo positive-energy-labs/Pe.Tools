@@ -9,17 +9,10 @@ export type ReadingLoad = Readonly<{
   slow?: string;
 }>;
 
-/**
- * The stateless read door (Seam 1): `reads.value` taking `{read, args}`. The host keeps nothing per
- * reader. `seq` is the last fact the host had committed before it evaluated; `deps` is every
- * canonical dep the evaluation took (immutable inputs contribute none). A reader holds both and
- * re-reads when `/feed` carries a later fact naming one of its deps (`staleUnder`), or on a gap.
- */
 export const statelessReadRequest = z.strictObject({
   read: z.string().min(1),
   args: z.unknown(),
 });
-/** The input lane a value was read on: live, a fixture, or a recording at one point. */
 const ranOnSchema = sourceProvenanceSchema;
 export type RanOn = SourceProvenance;
 export const statelessReadResponse = <S extends z.ZodType>(value: S) =>
@@ -39,7 +32,6 @@ export interface StatelessRead<D = unknown> {
   evaluation: string;
 }
 
-/** The Works a read took, from its `work:` deps: what a Timeline steps beside the owner. */
 export const readWorks = (deps: readonly FeedDep[]): WorkKey[] =>
   deps.flatMap((dep) => {
     const key = dep.startsWith("work:") ? parseWorkKey(dep.slice("work:".length)) : null;

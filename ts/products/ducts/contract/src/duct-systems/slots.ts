@@ -21,7 +21,6 @@ export type DesignSlotRead = {
 
 const criteria = sheetCells(product);
 
-/** Pure /duct-systems design sheet slot; shared by Host, Pea, and Browser. */
 export const designCalcSlot = {
   draft: true,
   bindings: {

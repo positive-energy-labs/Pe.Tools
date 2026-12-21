@@ -1,6 +1,5 @@
 const browserSkillName = "use-browser";
 
-/** The operator guide for both CLI entry points. No browser connection required. */
 export function renderBrowserGuide(command: "pe-browser" | "pea browser" = "pe-browser"): string {
   return `---
 name: ${browserSkillName}

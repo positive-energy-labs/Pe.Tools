@@ -2,18 +2,12 @@ using Newtonsoft.Json;
 
 namespace Pe.Revit.Takeoff;
 
-// Pipeline step 3's write side: accepted rooms become persistent, editable Room Region FRs inside
-// their Zoning Region; held residue becomes visible held-residue FRs. FR-only — Spaces are out of
-// the critical path (LEDGER). Identity is geometric, never rank: reruns re-bind existing
-// regions by label-point containment + area +/-20% (the proven anchor law) and NEVER touch a
-// designer's existing region — propose, never overwrite.
 public sealed record RegionProvenance(
     string? Zone,
     string RunId,
     string SourceRoomId,
     double SourceSqft)
 {
-    // The solver's original answer is projected from its trace. The model carries its locator and the native geometry hash.
     [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
     public Pe.Revit.Partition.Room? Partition { get; init; }
     [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
@@ -23,20 +17,15 @@ public sealed record RegionProvenance(
     [JsonProperty("r10")]
     public TakeoffRhvacLink? Rhvac { get; init; }
 
-    // /rooms: SHA256 hex of the region's own loops at creation, and of the knee-slice evidence under it.
-    // A blob written before them reads both as null.
     public string? GeometryHash { get; init; }
     public string? WallHash { get; init; }
 
     [JsonProperty("flags")]
     public List<string> Flags { get; init; } = [];
 
-    // rooms.merge: the regions a person combined into this one. Absent on every other region.
     [JsonProperty("mergedFrom", NullValueHandling = NullValueHandling.Ignore)]
     public List<string>? MergedFrom { get; init; }
 
-    // Unknown provenance keys, including legacy `resolutions` (old human dismissals), survive read-modify-write untouched.
-    // Nothing reads them; no migrator, no silent discard.
     [JsonExtensionData]
     public IDictionary<string, Newtonsoft.Json.Linq.JToken> Unknown { get; init; } = new Dictionary<string, Newtonsoft.Json.Linq.JToken>();
 
@@ -47,8 +36,6 @@ public sealed record RegionProvenance(
     [JsonIgnore]
     internal bool OriginalUnavailable => this.OriginalTrace != null && this.Partition == null;
 
-    // The data text, fail-closed. The envelope version is the only gate: data that holds its own version, under
-    // either spelling an earlier build wrote (`version` on a region, `v` on a zone), is refused.
     public static RegionProvenance FromJson(string json)
     {
         RegionProvenance provenance;
@@ -72,15 +59,11 @@ public sealed record ExistingRegion(long ElementId, string UniqueId, List<List<d
 
 public sealed record ZoneRebind(
     IReadOnlyList<(RoomResult Room, ExistingRegion Existing)> Matched,
-    IReadOnlyList<RoomResult> Unmatched,          // new this run — candidates to create
-    IReadOnlyList<ExistingRegion> Orphaned);      // existing regions no run room claims
+    IReadOnlyList<RoomResult> Unmatched,
+    IReadOnlyList<ExistingRegion> Orphaned);
 
 public static class ZoneMaterializer
 {
-    // Pure geometric re-binding, unit-testable without Revit. A room claims an existing region
-    // when its label point lies inside the region's polygon and areas agree within +/-20%.
-    // Ambiguity (two rooms claiming one region) resolves to the closest area ratio; the loser
-    // stays unmatched rather than guessing.
     public static ZoneRebind Rebind(
         IReadOnlyList<RoomResult> rooms, IReadOnlyList<ExistingRegion> existing)
     {
@@ -111,7 +94,6 @@ public static class ZoneMaterializer
             existing.Where(e => !takenRegions.Contains(e)).ToList());
     }
 
-    // Reads every FR on the view stamped with this zone's provenance and the given role.
     internal static List<ExistingRegion> ReadExisting(Document doc, View view, RoomsRegionRecord record, string? zone, string role)
     {
         var found = new List<ExistingRegion>();
@@ -132,8 +114,6 @@ public static class ZoneMaterializer
     public sealed record MaterializeResult(
         int Created, int Held, int Rebound, int Orphaned, List<string> Failures);
 
-    // First run creates proposals. A rerun is read/propose-only: it rebinds the new result to the
-    // accepted baseline and reports unmatched/orphaned facts without creating or overwriting FRs.
     internal static MaterializeResult Materialize(
         Document doc, View view, RoomsRegionRecord record, double elevation, string zone, string runId,
         IReadOnlyList<RoomResult> accepted, IReadOnlyList<ResidueResult> held,
@@ -154,7 +134,7 @@ public static class ZoneMaterializer
             try
             {
                 var loops = Kernel.ToLoops(room.Polygon, room.Holes, elevation);
-                if (loops.Count == 0) continue;   // under 1 sf: nothing to draw
+                if (loops.Count == 0) continue;
                 var region = FilledRegion.Create(doc, frType.Id, view.Id, loops);
                 record.Regions.Add(region.UniqueId, new(TakeoffRecords.RoleRoomRegion, new RoomFields(Type: "hall"),
                     new RegionProvenance(zone, runId, room.Id, room.RawSqft)
@@ -164,7 +144,6 @@ public static class ZoneMaterializer
             }
             catch (Exception ex)
             {
-                // Drop, don't mangle: a room Revit rejects stays visible as a failure, never bent.
                 failures.Add($"{room.Id}: {ex.Message}");
             }
         }
@@ -175,7 +154,7 @@ public static class ZoneMaterializer
                 try
                 {
                     var loops = Kernel.ToLoops(residue.Polygon, residue.Holes, elevation);
-                    if (loops.Count == 0) continue;   // under 1 sf: nothing to draw
+                    if (loops.Count == 0) continue;
                     var region = FilledRegion.Create(doc, frType.Id, view.Id, loops);
                     record.Regions.Add(region.UniqueId, new(TakeoffRecords.RoleHeldResidue, new RoomFields(),
                         new RegionProvenance(zone, runId, residue.Id, residue.RawSqft) { Partition = residue.Partition }));

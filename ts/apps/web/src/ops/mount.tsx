@@ -19,21 +19,14 @@ import * as contracts from "@pe/host-contracts/agent/reads/ops";
 import { Operation } from "./workspace";
 import { outputRenderers } from "./renderers";
 
-/** The original receipt's controls: each takes the receipt in view and runs on the host. */
 const receiptControls = ["action.read", "action.cancel"] as const;
 const HOST: ExecutionTarget = { kind: "host" };
 type Workspace = z.infer<typeof contracts.opsData>;
 
-/**
- * /ops as a plain file route (ADR 0067, Contract 3). The operation is the subject (`?op=`), the
- * receipt in view is `?actionId=`; the catalog and receipts are one host reading, read again when a
- * command's receipt moves.
- */
 export function OpsRoute() {
   const place = usePlace("ops");
   const { page, patch: set } = place;
   const target: ExecutionTarget = place.target ?? { kind: "host" };
-  // The Place's own link text: the scope its subject is stated under (`useRouteSubject`).
   const search = new URLSearchParams(place.search).toString();
   const reading = useRead(contracts.workspace, { actionId: page.actionId }, { target });
   const data = reading.data;
@@ -89,13 +82,11 @@ function OpsBody({
   op: string;
   actionId: string;
   target: ExecutionTarget;
-  /** Why a read cannot run now: the catalog is still being read, or was refused. */
   refusal: string | null;
   onReceipt: (id: string) => void;
   onChanged: () => void;
 }) {
   const [failure, setFailure] = useState<string | null>(null);
-  // Receipt controls are not journaled commands: the send door picks their transport from the handle.
   const control = useCommand(submitCommand);
   const receipts = useMemo(
     () =>

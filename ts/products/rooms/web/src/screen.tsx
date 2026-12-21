@@ -198,7 +198,6 @@ export function RoomsScreen({
     [raster, regions],
   );
 
-  // The plan, the region list and the sheet light one another through one attention scope.
   const attentionSelected = useMemo(
     () => Atom.make<ReadonlySet<SubjectKey>>(pickedSet),
     [pickedSet],

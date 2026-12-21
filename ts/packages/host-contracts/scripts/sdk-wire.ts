@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-// Project the SDK types that product contracts compose with Zod. The SDK decodes its own envelopes.
 const input = fileURLToPath(
   import.meta.resolve("@pe/revit-client/source/generated/pe-revit-contract"),
 ).replace(/\\/g, "/");
@@ -31,7 +30,6 @@ function shape(type: ts.Type): Shape {
     return { literal: checker.typeToString(type) === "true" };
   if (type.isUnion()) return { union: type.types.map(shape) };
   if (type.flags & ts.TypeFlags.String) return "string";
-  // The SDK's opaque key is a JSON string. Its generated unique-symbol brand is type-only.
   if (
     type.aliasSymbol?.name === "DocumentKey" &&
     type.isIntersection() &&

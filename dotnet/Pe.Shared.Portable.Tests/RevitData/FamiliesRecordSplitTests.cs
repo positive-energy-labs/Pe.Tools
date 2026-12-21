@@ -5,12 +5,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Shared.Portable.Tests.RevitData;
 
-/// <summary>
-///     Contract-level proof for <c>mk-w2-4</c>: authored family snapshots (<see cref="AuthoredFamilySnapshot" />)
-///     and matrix reading outputs (<see cref="FamilySnapshotRecord" />) are distinct, mutually non-assignable
-///     types with disjoint wire property shapes so neither C# nor structurally typed TypeScript can cross-feed
-///     Matrix outputs back into <see cref="LoadedFamiliesMatrixRequest.Snapshots" />.
-/// </summary>
 [TestFixture]
 public sealed class FamiliesRecordSplitTests {
     private static FamilyParameterSnapshot SampleParameter(string name, string value) => new(
@@ -57,19 +51,16 @@ public sealed class FamiliesRecordSplitTests {
         var matrixProps = typeof(FamilySnapshotRecord).GetProperties().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
 
         Assert.Multiple(() => {
-            // Authored snapshots carry AuthoredParameters and zero project-side decoration.
             Assert.That(authoredProps, Does.Contain(nameof(AuthoredFamilySnapshot.AuthoredParameters)));
             Assert.That(authoredProps, Does.Not.Contain(nameof(FamilySnapshotRecord.Parameters)));
             Assert.That(authoredProps, Does.Not.Contain(nameof(FamilySnapshotRecord.PlacedInstanceCount)));
             Assert.That(authoredProps, Does.Not.Contain(nameof(FamilySnapshotRecord.ScheduleNames)));
 
-            // Matrix output records carry project-enriched Parameters, PlacedInstanceCount, ScheduleNames, never AuthoredParameters.
             Assert.That(matrixProps, Does.Contain(nameof(FamilySnapshotRecord.Parameters)));
             Assert.That(matrixProps, Does.Contain(nameof(FamilySnapshotRecord.PlacedInstanceCount)));
             Assert.That(matrixProps, Does.Contain(nameof(FamilySnapshotRecord.ScheduleNames)));
             Assert.That(matrixProps, Does.Not.Contain(nameof(AuthoredFamilySnapshot.AuthoredParameters)));
 
-            // Neither record's property set is a subset of the other (prevents structural cross-assignment in TS).
             Assert.That(authoredProps.IsSubsetOf(matrixProps), Is.False);
             Assert.That(matrixProps.IsSubsetOf(authoredProps), Is.False);
         });
@@ -129,7 +120,6 @@ public sealed class FamiliesRecordSplitTests {
             Assert.That(roundtrippedRequest.Snapshots, Has.Count.EqualTo(1));
             Assert.That(roundtrippedRequest.Snapshots![0].AuthoredParameters.Single().Definition.Identity.Name, Is.EqualTo("Width"));
 
-            // Raw JSON wire check: authored snapshot emits no project fields; matrix record emits no AuthoredParameters.
             var authoredObj = JObject.Parse(JsonConvert.SerializeObject(authored));
             Assert.That(authoredObj["AuthoredParameters"], Is.Not.Null);
             Assert.That(authoredObj["Parameters"], Is.Null);

@@ -35,7 +35,6 @@ export const rosterOrder = (rows: readonly FanPort[]) =>
 type Labelled = { mark: string; uniqueId: string; portIndex: number } & Partial<
   Pick<FanPort, "level" | "system">
 >;
-/** A duplicate mark is told apart by where it is (level, then system), else by its order; never by its key. */
 export const fanLabel = (fan: Labelled, rows: readonly Labelled[]) => {
   const twins = rows.filter((row) => row.mark === fan.mark && row.uniqueId !== fan.uniqueId);
   const where = (["level", "system"] as const).find(

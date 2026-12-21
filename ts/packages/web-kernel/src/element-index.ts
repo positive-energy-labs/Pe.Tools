@@ -2,26 +2,17 @@ import { createContext, useContext } from "react";
 import { decode, subjectCode, type UniqueId } from "@pe/host-contracts/agent";
 import type { SubjectKey } from "./attention.tsx";
 
-/** The attention key of a Revit element; refuses an integer-only ElementId. */
 export const elementKey = (uniqueId: string) =>
   subjectCode({ keyKind: "UniqueId", key: uniqueId as UniqueId }) as SubjectKey;
-/** The UniqueId an element key names, or null for any other kind of key. */
 export const elementUniqueId = (key: SubjectKey) => {
   const ref = decode(key);
   return ref.ok && ref.value.keyKind === "UniqueId" ? ref.value.key : null;
 };
 
-/**
- * ElementId <-> UniqueId for the elements one pane shows (ADR 0035 rule 2). The attention bus
- * keys on UniqueId; an ElementId stays the renderer's and Revit select call's payload, never
- * identity, and exists only through this index (an id it does not know has no key and lights nothing).
- */
 export type ElementIndex = {
   uniqueIdOf(id: number): string | null;
   keyOf(id: number): SubjectKey | null;
-  /** The keys of the ids this pane knows; the rest light nothing. */
   keysOf(ids: Iterable<number>): SubjectKey[];
-  /** NaN when the key is not an element this pane shows. */
   idOf(key: string): number;
 };
 

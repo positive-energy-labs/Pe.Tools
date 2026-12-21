@@ -4,40 +4,26 @@ using Pe.Revit.Extensions.FamParameter.Formula;
 namespace Pe.Revit.Extensions.FamDocument;
 
 public enum ParameterEdgeKind {
-    /// <summary>From reads To in its formula text.</summary>
     Formula,
-    /// <summary>From is the dimension's family label; the dimension drives geometry.</summary>
     DimensionLabel,
-    /// <summary>From is the array's count label.</summary>
     ArrayLabel,
-    /// <summary>From is associated to an element parameter (connector, nested instance, form, ...).</summary>
     ElementAssociation,
-    /// <summary>From is a family-type selector holding To as its per-type value.</summary>
     FamilyTypeSelector
 }
 
-/// <summary>One directed edge out of a family parameter. ElementId is the driven element (or the referenced parameter).</summary>
 public sealed record ParameterGraphEdge(string From, string To, ParameterEdgeKind Kind, long ElementId, string ElementKind, string Detail) {
     public string Line => $"{this.From} -[{this.Kind}]-> {this.To} (id {this.ElementId}, {this.ElementKind}) {this.Detail}".TrimEnd();
 }
 
 public sealed record ParameterGraphNode(long Id, string Name, string Storage, bool IsInstance, string? Formula);
 
-/// <summary>
-///     What a family parameter is wired to right now: formula readers, labelled dimensions and arrays, element-parameter
-///     associations, family-type selections. Built from the same dependents discovery the transfer path uses
-///     (<see cref="FormulaDependencies" />, <see cref="FamilyParameterGetAssociated" />), so a graph edge and a transfer
-///     decision cannot disagree.
-/// </summary>
 public sealed record ParameterDependencyGraph(IReadOnlyList<ParameterGraphNode> Nodes, IReadOnlyList<ParameterGraphEdge> Edges) {
     public int ParamParamEdges => this.Edges.Count(edge => edge.Kind is ParameterEdgeKind.Formula);
     public int ParamElementEdges => this.Edges.Count(edge => edge.Kind is not ParameterEdgeKind.Formula);
 
-    /// <summary>Distinct elements a parameter drives through a dimension or array label: the geometry the solver must satisfy.</summary>
     public int GeometrySinks => this.Edges.Where(edge => edge.Kind is ParameterEdgeKind.DimensionLabel or ParameterEdgeKind.ArrayLabel)
         .Select(edge => edge.ElementId).Distinct().Count();
 
-    /// <summary>Longest formula chain. Revit rejects circular formulas, so a memoized walk with a path guard terminates.</summary>
     public int FormulaDepth {
         get {
             var reads = this.Edges.Where(edge => edge.Kind is ParameterEdgeKind.Formula)
@@ -61,7 +47,6 @@ public sealed record ParameterDependencyGraph(IReadOnlyList<ParameterGraphNode> 
     public string ToText() => string.Join(Environment.NewLine,
         [$"# {this.Sizes}", .. this.Edges.Select(edge => edge.Line).OrderBy(line => line, StringComparer.Ordinal)]);
 
-    /// <summary>Edge-level delta, the form that answers "what did this op just rewire".</summary>
     public static string Delta(ParameterDependencyGraph before, ParameterDependencyGraph after) {
         var old = before.Edges.Select(edge => edge.Line).ToHashSet(StringComparer.Ordinal);
         var now = after.Edges.Select(edge => edge.Line).ToHashSet(StringComparer.Ordinal);
@@ -98,7 +83,6 @@ public sealed record ParameterDependencyGraph(IReadOnlyList<ParameterGraphNode> 
         }
         foreach (var dimension in new FilteredElementCollector(document).OfClass(typeof(Dimension)).Cast<Dimension>()) {
             FamilyParameter? label;
-            // Native dimensions that cannot be labeled throw rather than answering null.
             try { label = dimension.FamilyLabel; } catch (Autodesk.Revit.Exceptions.InvalidOperationException) { continue; }
             if (label is null) continue;
             edges.Add(new ParameterGraphEdge(label.Definition.Name, $"Dimension:{dimension.Id.Value()}", ParameterEdgeKind.DimensionLabel,
@@ -112,7 +96,6 @@ public sealed record ParameterDependencyGraph(IReadOnlyList<ParameterGraphNode> 
         return new ParameterDependencyGraph(nodes, edges);
     }
 
-    /// <summary>Resolve the element ids Revit names in a posted failure into something readable.</summary>
     public static string Describe(FamilyDocument document, params long[] ids) =>
         string.Join("; ", ids.Select(id => Describe(document, id)));
 

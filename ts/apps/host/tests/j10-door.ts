@@ -1,4 +1,3 @@
-/** The J10 Timeline read as tests drive it: a local human caller on a loopback desktop host. */
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import { expect } from "vite-plus/test";
 import { mintContext } from "../src/page-identity.ts";

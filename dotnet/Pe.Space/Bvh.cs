@@ -2,24 +2,7 @@ using System.Numerics;
 
 namespace Pe.Space;
 
-/// <summary>
-///     Flat binary tree over one partition's triangles. Binned surface-area-heuristic splits (16 bins on the widest
-///     centroid axis) partition the triangle permutation in place, up to 8 triangles per leaf; a median select takes over
-///     where centroids collapse or the tree runs deep. Leaves read a leaf-ordered copy of the triangles, so a leaf
-///     scan is sequential memory with no index gather. The caller owns the triangle array and must keep it
-///     unchanged for the lifetime of the index; returned indices are always into the caller's array.
-/// </summary>
-/// <remarks>
-///     Exception to "indexing never retains a second mesh" (<see cref="ITriangle" />): the leaf-ordered copy is
-///     one more mesh of <typeparamref name="T" /> (packed stays packed), bought for leaf-scan locality. The
-///     boundary that still holds: nothing here widens or retains doubles per triangle beyond the build.
-/// </remarks>
 public sealed class Bvh<T> where T : struct, ITriangle {
-    /// <summary>
-    ///     Double bounds retain the input precision. <c>Count</c> above zero
-    ///     means a leaf of that many entries at <c>Start</c>; otherwise the right child sits at
-    ///     <c>-Count</c> and the left child is the next node.
-    /// </summary>
     private struct Node {
         public double MinX, MinY, MinZ, MaxX, MaxY, MaxZ;
         public int Start;
@@ -28,11 +11,8 @@ public sealed class Bvh<T> where T : struct, ITriangle {
 
     private const int LeafMax = 8;
     private const int Bins = 16;
-    // Past this depth every split is a median, which halves: depth stays under SahDepth + log2(int.MaxValue / LeafMax),
-    // so a 64-slot traversal stack always suffices (pending <= depth + 1). Depth is still measured, not assumed.
     private const int SahDepth = 32;
     private const int StackSlots = 64;
-    // Subtrees at least this large build their two children on separate threads; below it a thread costs more than it saves.
     private const int ParallelMin = 16_384;
 
     private readonly T[] _tris;
@@ -55,8 +35,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
         var n = tris.Length;
         if (n == 0) return new Bvh<T>(tris, [], [], [], 0, 0);
 
-        // Per-triangle bounds and centroids once, flat. Centroids keep the captured format's own rounding
-        // (Triangle3.Centroid), so packed meshes split where their float centroids lie.
         var b = new double[n * 6];
         var c = new double[n * 3];
         var ids = new int[n];
@@ -85,7 +63,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
         return new Bvh<T>(tris, leafTris, ids, root.Items, root.Count, depth);
     }
 
-    /// <summary>Growable node buffer; one per parallel subtree, spliced into its parent with index fix-up.</summary>
     private sealed class NodeList(int capacity) {
         public Node[] Items = new Node[capacity];
         public int Count;
@@ -95,7 +72,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
             return this.Count++;
         }
 
-        /// <summary>Appends <paramref name="sub" /> (local indices from 0) at this list's end; internal right-child links shift.</summary>
         public void Splice(NodeList sub) {
             var offset = this.Count;
             if (offset + sub.Count > this.Items.Length)
@@ -107,8 +83,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
         }
     }
 
-    /// <summary>One thread's build state: shared flat inputs plus private bin scratch. Disjoint ranges of
-    /// <c>Ids</c> are partitioned concurrently, so output is identical with or without threads.</summary>
     private sealed class Builder(double[] bounds, double[] centroids, int[] ids) {
         private readonly int[] _binCount = new int[Bins];
         private readonly double[] _binBox = new double[Bins * 6];
@@ -116,7 +90,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
 
         private Builder Fork() => new(bounds, centroids, ids);
 
-        /// <summary>Builds [start, start+count) into <paramref name="list" /> in pre-order; returns the subtree's depth.</summary>
         public int Split(NodeList list, int start, int count, int depth) {
             var self = list.Add();
             double mnx = double.MaxValue, mny = double.MaxValue, mnz = double.MaxValue;
@@ -144,7 +117,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
             double dx = cxx - cnx, dy = cxy - cny, dz = cxz - cnz;
             var half = depth < SahDepth ? this.SahPartition(start, count, cnx, cny, cnz, dx, dy, dz) : -1;
             if (half <= 0 || half >= count) {
-                // Collapsed centroids or deep tree: median on the widest centroid axis, which always halves.
                 var axis = dx >= dy && dx >= dz ? 0 : dy >= dz ? 1 : 2;
                 half = count / 2;
                 this.Select(start, start + count - 1, start + half, axis);
@@ -168,8 +140,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
                 rightDepth = this.Split(list, start + half, count - half, depth + 1);
             }
 
-            // A right child is never the root and never the node after its parent, so -right is always
-            // at most -2 and can never be mistaken for a leaf count.
             list.Items[self].Count = -right;
             return Math.Max(leftDepth, rightDepth);
         }
@@ -179,9 +149,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
             return bin < 0 ? 0 : bin >= Bins ? Bins - 1 : bin;
         }
 
-        /// <summary>Binned SAH along the widest centroid axis, then an in-place partition by the chosen plane. Returns
-        /// the left count, or -1 when the centroids have no spread. Binning all three axes was measured on a real
-        /// 213,851-triangle scene: same query times, 35% slower build.</summary>
         private int SahPartition(int start, int count, double cnx, double cny, double cnz, double dx, double dy, double dz) {
             var axis = dx >= dy && dx >= dz ? 0 : dy >= dz ? 1 : 2;
             var extent = axis == 0 ? dx : axis == 1 ? dy : dz;
@@ -209,7 +176,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
                 if (bounds[bo + 5] > this._binBox[o + 5]) this._binBox[o + 5] = bounds[bo + 5];
             }
 
-            // Right sweep: area of bins [s, Bins) for every s; then a left sweep prices every plane.
             double rx0 = double.MaxValue, ry0 = double.MaxValue, rz0 = double.MaxValue;
             double rx1 = double.MinValue, ry1 = double.MinValue, rz1 = double.MinValue;
             for (var s = Bins - 1; s > 0; s--) {
@@ -244,7 +210,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
 
             if (bestSplit < 0) return -1;
 
-            // Hoare-style in-place partition: bins below bestSplit to the left.
             int lo = start, hi = start + count - 1;
             while (lo <= hi) {
                 if (Bin(centroids[(ids[lo] * 3) + axis], min, scale) < bestSplit) { lo++; continue; }
@@ -261,11 +226,8 @@ public sealed class Bvh<T> where T : struct, ITriangle {
             return (ex * ey) + (ey * ez) + (ez * ex);
         }
 
-        /// <summary>In-place quickselect: ids[nth] holds the nth smallest centroid on <paramref name="axis" />, with
-        /// smaller-or-equal to its left and larger-or-equal to its right.</summary>
         private void Select(int lo, int hi, int nth, int axis) {
             while (hi > lo) {
-                // Median of three as pivot keeps sorted or mirrored input off the quadratic path.
                 var mid = lo + ((hi - lo) / 2);
                 double a = this.Key(lo, axis), b = this.Key(mid, axis), c = this.Key(hi, axis);
                 var pivot = a < b ? (b < c ? b : a < c ? c : a) : (a < c ? a : b < c ? c : b);
@@ -287,13 +249,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
         private double Key(int k, int axis) => centroids[(ids[k] * 3) + axis];
     }
 
-    /// <summary>
-    ///     Nearest triangle to the segment p0..p1 whose distance is under <paramref name="radius" />.
-    ///     Returns -1 when nothing is inside the radius. Distances are exact segment-to-triangle,
-    ///     computed in double. acceptPrim gates on the PrimRow index; filtering
-    ///     there rather than after the answer is what keeps a filtered-out nearest element from
-    ///     turning into a false CLEAR.
-    /// </summary>
     public int ClosestToSegment(
         Vec3 p0,
         Vec3 p1,
@@ -345,15 +300,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
         return best;
     }
 
-    /// <summary>
-    ///     Nearest triangle to an oriented box, by signed box distance, under
-    ///     <paramref name="cap" />. Returns -1 when nothing is closer than the cap.
-    ///     Nodes are pruned against the box's world bounds grown by the best distance so far, which
-    ///     is valid because the world AABB contains the box: a triangle within d of the box is
-    ///     within d of its AABB. Once the best is negative the growth is zero and only nodes that
-    ///     actually overlap the box survive. The nearer child is visited first, so the best distance
-    ///     shrinks before the farther subtree is tested.
-    /// </summary>
     public int ClosestToBox(
         in Obb box,
         double cap,
@@ -402,8 +348,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
         return best;
     }
 
-    /// <summary>Pushes both children of inner node <paramref name="i" />, the one whose box is nearer the query box last,
-    /// so it pops first. Order only; every pop still prunes against the current best.</summary>
     private void PushNearFirst(Span<int> stack, ref int pending, int i,
         double qx0, double qy0, double qz0, double qx1, double qy1, double qz1) {
         var left = i + 1;
@@ -425,14 +369,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
         return (gx * gx) + (gy * gy) + (gz * gz);
     }
 
-    /// <summary>
-    ///     The first triangle a ray meets, exactly. Moller-Trumbore per candidate through the same
-    ///     routine SegmentTriangle's pierce case uses, so nothing new is trusted here.
-    ///     <paramref name="direction" /> need not be a unit vector; <paramref name="distance" /> comes
-    ///     back in feet along it. False when nothing is hit inside maxDistance.
-    ///     Nodes are pruned against the ray segment's bounds, then by slab entry: a node the ray enters
-    ///     beyond the best hit so far cannot hold a nearer hit. The nearer-entry child is visited first.
-    /// </summary>
     public bool FirstHitAlongRay(
         Vec3 origin,
         Vec3 direction,
@@ -455,7 +391,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
 
         double sx0 = Math.Min(origin.X, end.X), sy0 = Math.Min(origin.Y, end.Y), sz0 = Math.Min(origin.Z, end.Z);
         double sx1 = Math.Max(origin.X, end.X), sy1 = Math.Max(origin.Y, end.Y), sz1 = Math.Max(origin.Z, end.Z);
-        // Inverse direction for slab entry; an axis the ray does not move along contributes no bound.
         double ix = unit.X != 0 ? 1 / unit.X : double.PositiveInfinity;
         double iy = unit.Y != 0 ? 1 / unit.Y : double.PositiveInfinity;
         double iz = unit.Z != 0 ? 1 / unit.Z : double.PositiveInfinity;
@@ -470,7 +405,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
             if (node.MaxX < sx0 || node.MinX > sx1
                 || node.MaxY < sy0 || node.MinY > sy1
                 || node.MaxZ < sz0 || node.MinZ > sz1) continue;
-            // Slack covers slab rounding: a node is skipped only when it is clearly past the best hit.
             if (best < double.PositiveInfinity && this.Entry(i, origin, ix, iy, iz) > best + (1e-9 * (1 + best))) continue;
 
             if (node.Count > 0) {
@@ -503,7 +437,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
         return true;
     }
 
-    /// <summary>Distance along the unit ray at which it enters node <paramref name="i" />'s box (never below zero).</summary>
     private double Entry(int i, Vec3 o, double ix, double iy, double iz) {
         ref var n = ref this._nodes[i];
         var t = 0.0;
@@ -515,13 +448,9 @@ public sealed class Bvh<T> where T : struct, ITriangle {
 
     public Triangle3 Triangle(int i) => this._tris[i].AsTriangle();
 
-    /// <summary>Scene context keeps its float centroid and rounding allowance. The centroid ball encloses the whole
-    /// candidate triangle, so a crossing interior cannot be lost. Retained geometry can extend
-    /// at most radius + twice that triangle's centroid radius from the exact focus surface.</summary>
     public bool WithinPackedTriangle(Vector3 a, Vector3 b, Vector3 c, double radius) {
         var centre = (a + b + c) / 3f;
         var reach = Math.Max(Vector3.Distance(centre, a), Math.Max(Vector3.Distance(centre, b), Vector3.Distance(centre, c)));
-        // Float input rounding can only broaden this gate, never reject boundary contact.
         var cap = radius + reach + Math.Max(1, Math.Max(Math.Abs(centre.X), Math.Max(Math.Abs(centre.Y), Math.Abs(centre.Z)))) * Math.Pow(2, -21);
         var box = Aabb.Empty.Include(centre);
         Span<int> stack = this._depth < StackSlots - 1 ? stackalloc int[StackSlots] : new int[this._depth + 2];
@@ -541,7 +470,6 @@ public sealed class Bvh<T> where T : struct, ITriangle {
     }
 
 
-    /// <summary>Nodes through maxDepth inclusive, post-order with the root last.</summary>
     public List<BvhNode> Walk(int maxDepth) {
         if (maxDepth < 0) throw new ArgumentOutOfRangeException(nameof(maxDepth));
         var nodes = new List<BvhNode>();

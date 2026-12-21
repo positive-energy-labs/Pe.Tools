@@ -10,25 +10,13 @@ using System.Security.Cryptography;
 
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>
-///     Writes every synchronize attempt into the private Revit-to-host spool (ADR 0074, J5). The SDK's
-///     <c>Observed</c> <see cref="DocumentChangeKind.Synchronized" /> change is the only signal: each one mints an
-///     occurrence UUID and writes one immutable <c>&lt;uuid&gt;.sync.json</c> (Before/After basis, native status,
-///     synchronizer, gaps) before any digest work, then the physical digest bytes and a <c>&lt;uuid&gt;.capture.json</c>
-///     naming the capture outcome. The host imports and is the only deleter; Revit never rereads, dedups or prunes.
-///     The root is the host's own (<c>&lt;state&gt;/cache/sync-spool</c>, host <c>sync-handoff.ts</c>), resolved like
-///     Space staging through <see cref="ProductRuntimeLayout.Cache" />.
-/// </summary>
 public static class SyncDigestStore {
-    /// <summary>The spool bound. Above it Revit stops writing and the next occurrence carries a <c>spool-full</c> gap.</summary>
     internal const int MaxOccurrences = 1024;
     internal const long MaxBytes = 512L * 1024 * 1024;
     internal static string? RootOverride;
-    /// <summary>Test seam: throw from inside digest collection to prove a failed capture is recorded.</summary>
     internal static Action<Autodesk.Revit.DB.Document>? CollectFault;
     internal static string Root => RootOverride ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("sync-spool");
 
-    /// <summary>Every SDK change of an opening. Sandbox edits were rolled back and carry no evidence.</summary>
     public static void Observe(TrackedDocument tracked, DocumentChange change, bool sandbox) {
         try {
             if (change.Kind == DocumentChangeKind.Edit && !sandbox && !change.Complete)
@@ -39,10 +27,6 @@ public static class SyncDigestStore {
         }
     }
 
-    /// <summary>
-    ///     At startup, off the API thread: captures owed by Revit processes that have since died are settled as failed.
-    ///     The host never times a capture out (<c>sync-handoff.ts</c>); this is the only place a capture is declared lost.
-    /// </summary>
     public static void SettleAbandoned() => Task.Run(() => {
         try {
             var settled = SyncOccurrences.SettleAbandoned(Root);
@@ -73,7 +57,6 @@ public static class SyncDigestStore {
             Log.Warning("Sync spool is full at {Root}; occurrence {Id} dropped and carried as a gap", root, id);
             return;
         }
-        // The occurrence lands before any digest work: a crash below still leaves this sync on record.
         try { StoredFile.WriteAtomic(Path.Combine(root, SyncOccurrences.OccurrenceFile(id)), Json(occurrence)); }
         catch (Exception error) {
             ledger.Note(l => l.Dropped(after));
@@ -106,7 +89,6 @@ public static class SyncDigestStore {
             return;
         }
         var baseline = ledger.Read(l => l.BaselineContentId);
-        // Bytes, hash and both files off the API thread; the next sync of this opening waits for it (Settle).
         ledger.Write(Task.Run(() => {
             try {
                 var contentId = ElementVersionDigests.ContentId(digest);
@@ -124,12 +106,10 @@ public static class SyncDigestStore {
         }));
     }
 
-    /// <summary>A capture that retained nothing leaves the baseline where it was and names the lost interval.</summary>
     private static void Finish(OpeningLedger ledger, string root, SyncCapture capture, long after) {
         ledger.Note(l => l.Lost(after));
         try { StoredFile.WriteAtomic(Path.Combine(root, SyncOccurrences.CaptureFile(capture.Id)), Json(capture)); }
         catch (Exception error) {
-            // The occurrence waits in the spool; once this process is gone a later Revit settles it as failed.
             Log.Warning(error, "Sync {Id} capture outcome could not be written", capture.Id);
         }
     }
@@ -168,7 +148,6 @@ public static class SyncDigestStore {
         return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
     }
 
-    /// <summary>One opening's gap ledger plus its in-flight digest write. Owned by the SDK opening.</summary>
     private sealed class OpeningLedger {
         private readonly SyncGapLedger _ledger = new();
         private Task _write = Task.CompletedTask;
@@ -177,7 +156,6 @@ public static class SyncDigestStore {
         public T Read<T>(Func<SyncGapLedger, T> read) { lock (this._ledger) return read(this._ledger); }
         public void Write(Task write) => this._write = write;
 
-        /// <summary>A later occurrence never names its gaps while an earlier capture can still land.</summary>
         public void Settle() {
             try { this._write.GetAwaiter().GetResult(); }
             catch (Exception error) { Log.Warning(error, "Earlier sync digest write faulted"); }

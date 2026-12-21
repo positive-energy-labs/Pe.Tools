@@ -15,8 +15,6 @@ public static class FamilyModelUnitValidation {
             var spec = Spec(name, parameter);
             return spec is not null && spec != SpecTypeId.Number && spec != SpecTypeId.Int.Integer && UnitUtils.IsMeasurableSpec(spec);
         }).ToList();
-        // A declared mappingUnit is judged against the spec the shared definition supplies, which parse could not see, and against Revit's own
-        // units for it. An existing family-owned destination with neither dataType nor sharedSpecId is judged when the mapping runs.
         foreach (var (name, parameter) in resolved.Parameters) {
             if (parameter.MappingUnit is not { } symbol || Spec(name, parameter) is not { } spec) continue;
             try { _ = MappingUnit.Resolve(spec, symbol); }

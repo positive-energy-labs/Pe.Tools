@@ -1,32 +1,17 @@
-/** Direct hosted parsing; ADR 0052 removes the outward hold. */
 export const LLAMA_CLOUD_KEY_VAR = "LLAMA_CLOUD_API_KEY";
 
-/**
- * LlamaParse runs at agentic_plus only (kaitpw, 2026-11-11). On a struck ASI 7 schedule, agentic markdown invented
- * cells on every row and agentic text carried strikes only by accident; our documents are all that hard or harder,
- * so a cheaper tier is not an option. Agent ledger, 2026-11-11 Decided line.
- */
 export const LLAMA_TIER = "agentic_plus";
 
 interface LlamaParseWork {
   file: File;
-  /** Comma-separated 1-based pages, "1-5" or "2,7-9" (LlamaParse `page_ranges.target_pages`). Omit for every page. */
   targetPages?: string;
-  /** Result sections to return; the SDK refuses an empty list. */
   expand: string[];
-  /** Extracted images to keep, e.g. ["screenshot", "embedded", "layout"]. */
   imagesToSave?: Array<"screenshot" | "embedded" | "layout">;
 }
-/** The file and page range for a locally recorded upload attempt (ADR 0052). */
 export interface LlamaSend {
   fileName: string;
   pages: string;
 }
-/**
- * Credentials stay inside the parser call. `recordAttempt` must succeed before uploading; a node caller
- * passes `noteLlamaSend(machine)` (`llama-key.ts`). The caller names the machine state because the
- * host and a Pea tool process resolve theirs differently, and this module imports nothing node-only.
- */
 export type LlamaParseRequest = LlamaParseWork & {
   apiKey: string;
   recordAttempt: (send: LlamaSend) => void;
@@ -35,10 +20,6 @@ export type LlamaParseRequest = LlamaParseWork & {
 type LlamaCloudClient = InstanceType<(typeof import("@llamaindex/llama-cloud"))["default"]>;
 export type LlamaParseResult = Awaited<ReturnType<LlamaCloudClient["parsing"]["parse"]>>;
 
-/**
- * Upload and return the finished job. The key is never logged, and a failure that quotes it (a
- * service that echoes the credential it refused) has it cut out before the message leaves here.
- */
 export async function parseWithLlamaCloud(request: LlamaParseRequest): Promise<LlamaParseResult> {
   try {
     return await upload(request);
@@ -49,9 +30,7 @@ export async function parseWithLlamaCloud(request: LlamaParseRequest): Promise<L
 }
 
 async function upload(request: LlamaParseRequest): Promise<LlamaParseResult> {
-  // Dynamic import keeps the SDK out of the client bundle and out of hosts that never parse.
   const { default: LlamaCloud } = await import("@llamaindex/llama-cloud");
-  // No automatic upload retry: the bytes may already have arrived.
   const client = new LlamaCloud({ apiKey: request.apiKey });
   request.recordAttempt({ fileName: request.file.name, pages: request.targetPages ?? "all pages" });
   const job = await client.parsing.create(
@@ -67,7 +46,7 @@ async function upload(request: LlamaParseRequest): Promise<LlamaParseResult> {
   const result = await client.parsing.waitForCompletion(
     job.id,
     { expand: request.expand },
-    { timeout: 10 * 60 }, // seconds: the SDK poll deadline (core/polling.js), not milliseconds
+    { timeout: 10 * 60 },
   );
   if (result.job.status !== "COMPLETED") {
     throw new Error(result.job.error_message ?? `Parse job ${result.job.status}`);

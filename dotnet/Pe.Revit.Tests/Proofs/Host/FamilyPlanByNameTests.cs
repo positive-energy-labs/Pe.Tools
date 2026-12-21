@@ -3,10 +3,6 @@ using Pe.Shared.HostContracts.Operations;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     families.plan names its families (seam-domains-families-plan-by-name): a name resolves to the id loaded at plan, the sealed id
-///     carries to apply, and a reload between them refuses by name. A leftover cell keyed by the same name plans again after a reload.
-/// </summary>
 [TestFixture]
 public sealed class FamilyPlanByNameTests {
     private const string FamilyName = "PE Plan By Name";
@@ -67,7 +63,6 @@ public sealed class FamilyPlanByNameTests {
         } finally { RevitFamilyFixtureHarness.CloseDocument(project); }
     }
 
-    /// <summary>What the host sends: the plan's sealed id keys the hash and the plan's name.</summary>
     private static FamilyFoundryApplyReceipt Apply(string spec, FamilyFoundryFamilyPlanData plan, Document project, string directory, string run) {
         var id = plan.FamilyId!.Value;
         return FamilyFoundryBridgeOps.ApplyFamilies(spec, new Dictionary<long, string> { [id] = plan.PlanHash }, project, null, null,

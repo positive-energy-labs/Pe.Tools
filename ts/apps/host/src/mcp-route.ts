@@ -14,19 +14,9 @@ import { requireHostMount } from "./command-registry.ts";
 import { instrumentHostMcp } from "./mcp-analytics.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 
-/*
- * `/pe/mcp`: Pea's MCP door (ADR 0072, P-009). It sits outside the in-process Pe door
- * (`app.ts` mounts it beside `peInnerRoutes`), and every tool call reaches Pe through
- * `inProc.handle` under the verified identity of the HTTP request that carried that call: no
- * ambient async context, no minted context tokens, and no loopback `127.0.0.1` HTTP.
- */
-
-// Every version the SDK negotiates: T3's engines connect here over HTTP with their own version
-// (Codex's is older than the SDK's latest), and the SDK answers each in the version it agreed.
 const supported = (version: unknown) =>
   typeof version === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(version);
 
-/** A T3 thread keeps one session across its turns, both owner (Pea) and read-only client turns. */
 const t3ThreadOf = (caller: Caller): string | undefined => {
   if (caller.kind === "pea") return caller.thread;
   if (
@@ -38,7 +28,6 @@ const t3ThreadOf = (caller: Caller): string | undefined => {
   return undefined;
 };
 
-/** Who may keep using a session: a paired device, a T3 thread, else the exact transport opener. */
 const principalKey = (caller: Caller) => {
   const device =
     caller.kind === "human" || caller.kind === "external-mcp" ? caller.device : undefined;
@@ -50,13 +39,11 @@ const principalKey = (caller: Caller) => {
 const error = (status: number, message: string) =>
   Response.json({ jsonrpc: "2.0", id: null, error: { code: -32000, message } }, { status });
 
-/** One JSON-RPC message's id, when it is a request (a notification has none). */
 const rpcIdOf = (body: unknown): string | number | undefined => {
   const id = body && typeof body === "object" && "id" in body ? body.id : undefined;
   return typeof id === "string" || typeof id === "number" ? id : undefined;
 };
 
-/** Dispatch an invocation's private origin inside the host, retaining its verified caller. */
 const inProcHandler = (door: InProcDoor, identity: RequestIdentityValue) => (request: Request) => {
   const url = new URL(request.url);
   return door.fetch(identity)(url.pathname + url.search, request);
@@ -65,20 +52,14 @@ const inProcHandler = (door: InProcDoor, identity: RequestIdentityValue) => (req
 type McpServer = Awaited<ReturnType<typeof createPeaMcpServer>>;
 type Session = {
   readonly principal: string;
-  /**
-   * The identity every tool call of a non-T3 session runs under: an external MCP client (preserving
-   * paired `device` when the opener was a paired device; unpaired clients stay strictly read-only).
-   */
   readonly external: RequestIdentityValue["caller"] | undefined;
   readonly externalReadOnly: boolean;
-  /** In-flight requests of this session, by JSON-RPC id: whose identity a tool call runs under. */
   readonly hops: Map<string | number, RequestIdentityValue>;
   readonly transport: WebStandardStreamableHTTPServerTransport;
   readonly server: McpServer;
   readonly analytics: ReturnType<typeof instrumentHostMcp> | undefined;
 };
 
-/** The identity one tool call runs under: the hop's own, with the engine's call id on Pea's run. */
 const callIdentity = (
   session: Session,
   hop: RequestIdentityValue,
@@ -91,7 +72,6 @@ const callIdentity = (
       readOnly: session.externalReadOnly || hop.readOnly,
     });
   const caller = hop.caller;
-  // T3's bearer proves the run; the engine's call id only names a call inside it.
   const named =
     engineCallId && caller.kind === "pea" && caller.run
       ? Object.freeze({ ...caller, run: Object.freeze({ ...caller.run, engineCallId }) })
@@ -110,8 +90,6 @@ function createMcpDoor(
   };
   return {
     async fetch(request: Request, identity: RequestIdentityValue): Promise<Response> {
-      // A browser never holds an MCP session: its requests carry fetch metadata a page can forge
-      // the rest of, so refuse them before any session is read (cross-site POSTs to loopback).
       if (request.headers.has("origin") || request.headers.has("sec-fetch-site"))
         return error(403, "A browser cannot open or use an MCP session.");
       const protocol = request.headers.get("mcp-protocol-version");
@@ -151,13 +129,10 @@ function createMcpDoor(
         )
           return error(400, "Unsupported MCP protocol version.");
         const t3 = t3ThreadOf(identity.caller) !== undefined;
-        // A paired client person reads Pe; it is never promoted to an MCP caller context.
         if (!t3 && identity.caller.kind === "human" && identity.readOnly)
           return error(403, "A client session reads Pe; it cannot open an MCP session.");
         if (!t3 && identity.caller.kind !== "human" && identity.caller.kind !== "anonymous")
           return error(403, `A ${identity.caller.kind} caller cannot open an MCP session.`);
-        // T3's thread bearer already named Pea or a read-only t3-client; any other opener becomes
-        // an external MCP client of its own, labelled with the client it said it was.
         const info = (body.params as { clientInfo?: { name?: unknown } }).clientInfo;
         const openerDevice = identity.caller.kind === "human" ? identity.caller.device : undefined;
         const external: Session["external"] = t3
@@ -170,7 +145,6 @@ function createMcpDoor(
             });
         const externalReadOnly = !openerDevice || identity.readOnly;
         const hops: Session["hops"] = new Map();
-        // Filled once the session object exists; tool calls only arrive after `connect`.
         let opened: Session | undefined;
         const server = await createPeaMcpServer({
           t3: identity.caller.kind === "pea",
@@ -212,12 +186,9 @@ function createMcpDoor(
           throw cause;
         }
       }
-      // HTTP disconnect does not cancel admitted work. The SDK owns protocol cancellation.
       const live = session;
       const rpcId = rpcIdOf(body);
       if (rpcId !== undefined) {
-        // One JSON-RPC message per POST: its id names this request's identity to the tool call
-        // it carries. A client reusing an in-flight id would mix two callers: refuse it.
         if (live.hops.has(rpcId)) return error(409, "That JSON-RPC id is already in flight.");
         live.hops.set(rpcId, identity);
       }
@@ -239,13 +210,11 @@ function createMcpDoor(
   };
 }
 
-/** Pea's MCP door over the host's in-process Pe door. */
 export const mcpRoute = (inProc: InProcDoor) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
       const telemetry = Option.getOrUndefined(yield* Effect.serviceOption(ReceiptExport));
       const server = Option.getOrUndefined(yield* Effect.serviceOption(HttpServer.HttpServer));
-      // Model-facing links name the host's real loopback address; calls never use it.
       const publicBaseUrl = () =>
         `http://127.0.0.1:${server && server.address._tag !== "UnixPathAddress" ? server.address.port : 0}`;
       const door = createMcpDoor(inProc, publicBaseUrl, telemetry);

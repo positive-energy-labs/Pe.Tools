@@ -1,29 +1,9 @@
-/**
- * The Ductulator's geometry. The wheel is a circular slide rule for the friction-chart power law
- *
- *     Δp = 0.109136 · Q^1.9 / D^5.02        (in. wg / 100 ft; Q cfm, D in)
- *
- * On a log scale that is a sum, and a sum on a circle is a rotation. Give the friction ring a pitch
- * of K°/decade and the cfm ring opposite it 1.9K; spin the clear top disk by −5.02K·log₁₀D and every
- * cfm reads its Δp straight across. Velocity V = 576Q/(πD²) is the same trick with exponent 2 on
- * D, so its cfm ring runs at 2.51K and the SAME spin lines it up. One rotation, two laws, no
- * arithmetic — that is the instrument.
- *
- * Fixed scales live on the base plate; cfm and diameter scales live on the clear disk. A `Face`
- * is one printing of the wheel: its pitch and the spans each ring carries. Spans are chosen so no
- * ring laps itself at that pitch; the velocity-side cfm ring runs 2.51K per decade, so it carries
- * fewer decades than the friction-side one.
- */
-
 export const EXP = { cfm: 1.9, diameter: 5.02, velocityDiameter: 2 } as const;
 export const C = 0.109136;
 
 export type Range = readonly [number, number];
 export type Face = {
-  /** Friction ring pitch, degrees per decade. Every other pitch derives from it. */
   K: number;
-  /** Where each pair of scales is zeroed, degrees clockwise from twelve. Paired rings share an
-   *  origin so the read-across is exact; the values are taste (where the scales sit). */
   origin: { frictionPair: number; velocityPair: number };
   range: {
     friction: Range;
@@ -60,12 +40,10 @@ export const FACES = {
 } as const satisfies Record<string, Face>;
 export type FaceKey = keyof typeof FACES;
 
-/** Where the base plate's round-duct window sits. */
 export const WINDOW = 180;
 
 const log = Math.log10;
 
-/** Everything angular about one face. */
 export function geometry(f: Face) {
   const pitch = {
     friction: f.K,
@@ -78,13 +56,11 @@ export function geometry(f: Face) {
     pitch,
     spinOf: (D: number) => -pitch.diameter * log(D),
     diameterOf: (spin: number) => 10 ** (-spin / pitch.diameter),
-    /** Angles on the BASE plate. */
     base: {
       friction: (dp: number) => f.origin.frictionPair + f.K * (log(dp) - log(C)),
       velocity: (V: number) =>
         f.origin.velocityPair + pitch.velocity * (log(V) - log(576 / Math.PI)),
     },
-    /** Angles on the clear DISK, before it is spun. */
     disk: {
       cfmFriction: (Q: number) => f.origin.frictionPair + pitch.cfmFriction * log(Q),
       cfmVelocity: (Q: number) => f.origin.velocityPair + pitch.cfmVelocity * log(Q),
@@ -95,19 +71,15 @@ export function geometry(f: Face) {
   };
 }
 
-/** What the wheel says for a cfm at a diameter — the power law itself. */
 export const read = (Q: number, D: number) => ({
   friction: (C * Q ** EXP.cfm) / D ** EXP.diameter,
   velocity: (576 * Q) / (Math.PI * D * D),
 });
-/** The law inverted: the diameter that gives this Δp at this cfm. */
 export const diameterFor = (Q: number, friction: number) =>
   ((C * Q ** EXP.cfm) / friction) ** (1 / EXP.diameter);
 
-/** Huebscher: the round duct equivalent to a × b. */
 const equivalent = (a: number, b: number) => (1.3 * (a * b) ** 0.625) / (a + b) ** 0.25;
 
-/** The rectangular slots: for each side `a`, the side `b ≥ a` that matches D (bisection). */
 export function rectSides(D: number, sides = [4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 30, 36]) {
   return sides.flatMap((a) => {
     let lo = a;
@@ -122,7 +94,6 @@ export function rectSides(D: number, sides = [4, 6, 8, 10, 12, 14, 16, 18, 20, 2
   });
 }
 
-/** Log-scale tick marks between min and max: 1 2 3 … labelled, finer unlabelled. */
 export function ticks([min, max]: Range, labelled = [1, 2, 3, 4, 5, 6, 8]) {
   const out: { v: number; major: boolean; label?: string }[] = [];
   for (let dec = Math.floor(log(min)); dec <= Math.ceil(log(max)); dec++) {
@@ -142,5 +113,4 @@ const short = (v: number) =>
 
 export const clamp = (v: number, [lo, hi]: Range) => Math.min(hi, Math.max(lo, v));
 
-/** Shortest signed distance between two angles. */
 export const wrap = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;

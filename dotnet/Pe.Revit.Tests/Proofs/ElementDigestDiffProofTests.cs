@@ -6,11 +6,6 @@ using System.IO;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     J5 · Revisit a sync, native half (driver-run on windows-desk). A disposable central and two private locals
-///     in a temp folder; every sync goes through the SDK <c>Observed</c> stream into <see cref="SyncDigestStore" />'s
-///     spool (redirected to a temp root). The host half is <c>ts/apps/host/tests/sync-handoff.test.ts</c>.
-/// </summary>
 public sealed class ElementDigestDiffProofTests {
     [Test]
     public void Every_sync_attempt_spools_its_own_occurrence_outcome_and_gap(UIApplication uiApplication) {
@@ -89,7 +84,6 @@ public sealed class ElementDigestDiffProofTests {
             document.SynchronizeWithCentral(new TransactWithCentralOptions(), options);
             var added = Occurrences().Except(known).ToArray();
             Assert.That(added, Has.Length.EqualTo(1), "One synchronize, one occurrence file.");
-            // The digest write runs off the API thread; its capture lands shortly after.
             var deadline = DateTime.UtcNow.AddSeconds(30);
             while (!File.Exists(Path.Combine(spool, SyncOccurrences.CaptureFile(added[0]))) && DateTime.UtcNow < deadline)
                 Thread.Sleep(50);

@@ -124,7 +124,6 @@ async function claimServiceHost(
             await handle.release();
           } finally {
             credentialRegistry.release(claimSlot, serviceFile.token);
-            // Reconcile the receipt slot with the SDK's compare-and-delete, including a successor.
             receipt(
               appBase,
               descriptor.name,
@@ -147,7 +146,6 @@ function authorizeShutdownFor(handle: ServiceHostHandle) {
     isAuthorizedShutdown(headers, body, () => reveal(handle.serviceFile.token));
 }
 
-/** Owns service receipt discovery, claims, and the lifetime of their credentials. */
 export const serviceCredentials = {
   readServiceFile,
   discoverService,

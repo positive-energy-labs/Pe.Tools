@@ -49,7 +49,6 @@ public sealed class ElectricalConnectorParameterCensusTests {
             transaction.RollBack();
         } finally {
             document.Close(false);
-            // Runs in finally: a failed evidence write is logged, never thrown, so it cannot replace the test's own failure.
             try {
                 File.WriteAllText(Path.Combine(output, "electrical-connector-parameter-census.json"), rows.ToString());
             } catch (Exception ex) {

@@ -6,7 +6,6 @@ const toolDir = dirname(fileURLToPath(import.meta.url));
 
 export default {
   root: toolDir,
-  // Chromium only: no Tailwind lowering of light-dark() (see apps/web/vite.config.ts).
   plugins: [tailwindcss({ optimize: false })],
   cacheDir: process.env.HOST_WORLD_VITE_CACHE_DIR,
   server: {

@@ -1,9 +1,6 @@
 module.exports = {
   hooks: {
     readPackage(pkg) {
-      // Packages that publish React typings import "react" from their .d.ts files, yet many do not
-      // declare @types/react. The shared store has no hoisting to hide that: their types fall to
-      // `any`. Declare what they use, as the packages that get this right already do.
       if (
         pkg.peerDependencies?.react &&
         !pkg.peerDependencies["@types/react"] &&

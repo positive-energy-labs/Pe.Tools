@@ -64,15 +64,12 @@ export async function chromeExecutable(explicit?: string): Promise<string> {
 }
 
 function checkoutChromium(): string {
-  // Resolve the checkout's Playwright cache through Node's loader. Installed bundles use system Chrome.
   const require = createRequire(import.meta.url);
   const playwright: typeof import("playwright-core") = require("playwright-core");
   return playwright.chromium.executablePath();
 }
 
 export async function activeEndpoint(profile: string): Promise<string> {
-  // ChromeDevTools/chrome-devtools-mcp BrowserManager.ts: explicit userDataDir discovery.
-  // Only this endpoint file is read, never profile credentials or preferences.
   const [port, path] = (await readFile(join(profile, "DevToolsActivePort"), "utf8"))
     .trim()
     .split(/\r?\n/);
@@ -105,8 +102,7 @@ function vanishedOrProtected(code: string | undefined): boolean {
 }
 
 async function linuxSingletonInUse(profile: string): Promise<boolean> {
-  // Chromium can rewrite argv as one process-title string. Its singleton gives us an exact
-  // profile identity even then. Check the listener as well, since a stale lock can name a reused PID.
+  // FOOTGUN: Chromium can collapse argv into a single process title. Matching separate flags then misses the running profile.
   try {
     const lock = await readlink(join(profile, "SingletonLock"));
     const owner = /^(.*)-([1-9]\d*)$/.exec(lock);
@@ -136,7 +132,6 @@ async function linuxSingletonInUse(profile: string): Promise<boolean> {
 }
 
 async function linuxProfileInUse(profile: string): Promise<boolean> {
-  // An absent directory cannot be the active browser's canonical profile.
   const canonical = await realpath(profile).catch((error) => {
     if (errnoCode(error) === "ENOENT") return undefined;
     throw error;
@@ -160,7 +155,6 @@ async function linuxProfileInUse(profile: string): Promise<boolean> {
         : `${await readlink(join(processDir, "cwd"))}/${value}`;
       if ((await realpath(path)) === canonical) return true;
     } catch (error) {
-      // Processes can exit during the census, and other users' executable links are protected.
       if (!vanishedOrProtected(errnoCode(error))) throw error;
     }
   }
@@ -172,7 +166,6 @@ export async function assertProfileAvailable(
   guardianDirectory: string,
 ): Promise<void> {
   if (process.platform === "win32") {
-    // Always use the native Win32 guardian census (no PowerShell spawn and no WMI dependency).
     await assertPackagedProfileAvailable(profile, guardianDirectory);
     return;
   }
@@ -197,7 +190,6 @@ export async function assertProfileAvailable(
 
 const quoteWindows = (arg: string) =>
   `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
-/** Start a Windows process outside every job of this process; returns its pid. See Guardian.cs. */
 export async function createOutsideJob(
   directory: string,
   command: string,
@@ -246,7 +238,7 @@ export async function launchGuarded(config: GuardianConfig): Promise<Guardian> {
   let child: ChildProcess;
   if (process.platform === "win32") {
     const executable = await windowsGuardianExecutable(config.directory);
-    // libuv's Windows child job must not kill the guardian with its keeper.
+    // FOOTGUN: On Windows, libuv's child job kills a guardian that remains attached when the keeper exits.
     child = spawn(
       executable,
       [

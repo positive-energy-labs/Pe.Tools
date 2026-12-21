@@ -52,13 +52,11 @@ function seedAttemptState(step: ActionReceipt["steps"][number]): OpAttemptState 
   }
 }
 
-/** The state directory whose `pe.db` holds a test's action journal (`path` names a file in it). */
 const journalFixture = (path: string) => stateFixture(dirname(path));
 const updateFixture = (path: string) =>
   updateAdmissionKind.in(stateFixture(dirname(path)), basename(path));
 export const ledgerFixture = (path: string) =>
   ledgerKind.in(stateFixture(dirname(path)), basename(path));
-/** Seed one stored Work row in the `pe.db` of `directory`, as a past host left it (test setup). */
 export const seedWorkFixture = (
   directory: string,
   work: { route: string; address: string; doc: unknown },
@@ -77,17 +75,9 @@ export const seedWorkFixture = (
       })
       .run(),
   );
-/** The `pe.db` a test state directory holds (the same handle the journal and Work store use). */
 const peDbFixture = (directory: string) => sharedPeDb(join(directory, "pe.db"));
-/** The publication order a test directory's `pe.db` holds. */
 const hostFactsFixture = (directory: string) =>
   new HostFacts(() => peDbFixture(directory), Date.now);
-/**
- * Seed a test directory's `pe.db` directly with stored historical rows and opaque-id mappings, as a
- * past host left them. Under P29-CONTRACT.md A1/A3/A5/C5/D, live `writeJournal` must reject
- * uncorroborated native terminals without a wire-minted token, so historical test DBs are seeded
- * directly as stored rows rather than routed through live `writeJournal`.
- */
 async function seedJournal(
   directory: string,
   stored: readonly unknown[],
@@ -190,7 +180,6 @@ async function seedJournal(
   });
   return db;
 }
-/** Everything the journal committed, as text: equal digests mean no write happened between them. */
 const journalDigest = (directory: string) => {
   const raw = peDbFixture(directory).raw;
   return JSON.stringify({
@@ -200,7 +189,6 @@ const journalDigest = (directory: string) => {
     mappings: raw.prepare("SELECT key, value FROM kv WHERE ns = 'opaque' ORDER BY key").all(),
   });
 };
-/** The newest stored receipt of one action, as the journal wrote it. */
 const storedAction = (directory: string, id: string) => {
   const row = peDbFixture(directory)
     .raw.prepare("SELECT receipt_json FROM command WHERE id = ?")
@@ -210,7 +198,6 @@ const storedAction = (directory: string, id: string) => {
     (JSON.parse(row.receipt_json) as { revision: number; body: { value: Record<string, unknown> } })
   );
 };
-/** Seed from journal-shaped entries (`{ mapping }` / `{ receipt }`, objects or JSON text); a `{ version }` header is ignored. */
 const seedJournalEntries = (directory: string, entries: readonly unknown[]) => {
   const parsed = entries.map((entry) =>
     typeof entry === "string"
@@ -223,17 +210,14 @@ const seedJournalEntries = (directory: string, entries: readonly unknown[]) => {
     parsed.flatMap((entry) => ("mapping" in entry ? [entry.mapping as [string, string]] : [])),
   );
 };
-/** Copy a test directory's `pe.db` as it stands (a consistent snapshot, as a crash would leave it). */
 const snapshotPeDb = (directory: string, to: string) =>
   peDbFixture(directory).raw.prepare("VACUUM INTO ?").run(to);
-/** Crash a test directory's `pe.db` back to a snapshot: the live handle is dropped, the next open reads it. */
 const restorePeDb = (directory: string, from: string) => {
   const path = join(directory, "pe.db");
   closeSharedPeDb(path);
   for (const suffix of ["", "-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true });
   copyFileSync(from, path);
 };
-/** Close every shared `pe.db` handle, then remove a test's temp root (Windows refuses `EBUSY` otherwise). */
 async function removeTestRoot(directory: string) {
   closeAllSharedPeDbs();
   await rm(directory, { recursive: true, force: true });

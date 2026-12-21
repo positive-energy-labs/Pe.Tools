@@ -4,62 +4,31 @@ using Pe.Shared.HostContracts.Scripting;
 
 namespace Pe.Shared.Scripting.Execution;
 
-/// <summary>One commit Revit reported in the run's document, in order.</summary>
 public sealed record ScriptCommit(
     IReadOnlyList<string> Transactions, IReadOnlyList<long> Added, IReadOnlyList<long> Modified, IReadOnlyList<long> Deleted);
 
-/// <summary>
-///     One failure as Revit raised it. <paramref name="CommitsBefore" /> is how many commits, in any document,
-///     the run had seen when it was raised: Revit commits in order on one thread, so its transaction committed
-///     only if the very next commit carries its name. <paramref name="Dismissed" /> is a warning the host's own
-///     handling acknowledged.
-/// </summary>
 public sealed record ScriptRaisedFailure(
     string Message, string Severity, string DefinitionId, IReadOnlyList<long> ElementIds, string Transaction,
     int CommitsBefore, bool Dismissed = false);
 
-/// <summary>
-///     One commit the run made in a document it was not run on. The run's sibling fence rolled it back, so
-///     nothing changed there (RevitScriptExecutionService SiblingFence).
-/// </summary>
 public sealed record ScriptFencedCommit(string Document, IReadOnlyList<string> Transactions, int Elements);
 
-/// <summary>How a write run's transactions sit in Revit's undo list.</summary>
-/// <param name="Undo">The one entry's name, when the run's transactions are one entry.</param>
-/// <param name="Ungrouped">Why they are separate entries, when they are.</param>
-/// <param name="RolledBack">The run did not finish and its group was rolled back: nothing it committed is in the document.</param>
+public sealed record ScriptOpenedDocumentCommit(string Document, IReadOnlyList<string> Transactions);
+
 public sealed record ScriptUndo(string? Undo = null, string? Ungrouped = null, bool RolledBack = false);
 
-/// <summary>
-///     What a script run tells the person and Pea about its changes: the result's `changes` and `failures`, from
-///     plain facts with no Revit type in them, so the words are tested without Revit.
-/// </summary>
 public static class ScriptChangeLedger {
     public const int IdCap = 2000;
 
-    /// <summary>
-    ///     Calls Revit refuses while a transaction group is open on the document they act on ("Operation is not
-    ///     permitted when there is any open transaction phase"; Save and SaveAs proven on fresh Revit 2025,
-    ///     2026-11-14; EditFamily and LoadFamily are allowed). A script that makes one runs ungrouped.
-    ///     ponytail: matched by member name in the script's own sources, so `stream.Save()` also ungroups a run, and
-    ///     a save inside a called library is not seen and fails with Revit's words. Bind the symbol if either bites.
-    /// </summary>
+    // FOOTGUN: With a transaction group open on its document, Revit refuses Save, SaveAs and SynchronizeWithCentral.
     private static readonly HashSet<string> RefusedInGroup = new(StringComparer.Ordinal) { "Save", "SaveAs", "SynchronizeWithCentral" };
 
-    /// <summary>
-    ///     The first call in <paramref name="sources" /> that Revit refuses inside a transaction group; null when
-    ///     there is none. The caller passes the entrypoint's dependency closure (ScriptSourceClosure), never the
-    ///     whole Pod: a helper the entrypoint uses that saves must ungroup it, and a sibling script that saves must not.
-    /// </summary>
+    // TODO: 2026-12-21 Bind save calls to symbols if stream.Save ungroups a run or a library save escapes source detection.
     public static string? GroupRefusal(ScriptSourceSet sources) => sources.Files
         .SelectMany(file => CSharpSyntaxTree.ParseText(file.Content).GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
         .Select(call => call.Expression is MemberAccessExpressionSyntax member ? member.Name.Identifier.ValueText : null)
         .FirstOrDefault(name => name is not null && RefusedInGroup.Contains(name));
 
-    /// <summary>
-    ///     The names <paramref name="sources" /> gives a `new Transaction(document, "name")` that are not in
-    ///     <paramref name="committed" />: the candidates for a transaction a script left open, which Revit does not name.
-    /// </summary>
     public static List<string> StartedNotCommitted(ScriptSourceSet sources, IEnumerable<string> committed) => sources.Files
         .SelectMany(file => CSharpSyntaxTree.ParseText(file.Content).GetRoot().DescendantNodes().OfType<ObjectCreationExpressionSyntax>())
         .Where(creation => creation.Type.ToString().EndsWith("Transaction", StringComparison.Ordinal))
@@ -68,8 +37,6 @@ public static class ScriptChangeLedger {
         .Select(literal => literal.Token.ValueText)
         .Distinct(StringComparer.Ordinal).Except(committed, StringComparer.Ordinal).ToList();
 
-    /// <summary>What a run says when its script ended with a transaction still open on <paramref name="document" />.</summary>
-    /// <param name="candidates">The names from <see cref="StartedNotCommitted" />.</param>
     public static string LeakedWords(string document, IReadOnlyList<string> candidates) =>
         $"The script ended with a transaction still open on '{document}', and the run could not end it: Revit ends a transaction only through the script's own Transaction object. "
         + (candidates.Count == 0 ? "Revit does not name the open transaction. "
@@ -77,14 +44,9 @@ public static class ScriptChangeLedger {
         + "What that transaction changed is not committed, and Revit discards it when the run returns. "
         + "Start every transaction in a `using` block, so that a throw ends it.";
 
-    /// <param name="committed">The transaction names of every commit the run saw, in order, in any document.</param>
-    /// <remarks>
-    ///     ponytail: a commit that changed no element raises no change event, so a warning in one reads RolledBack.
-    ///     Read the event's own rollback notice if that ever misleads.
-    /// </remarks>
+    // FOOTGUN: Revit emits no DocumentChanged for a commit without element changes, so its warning can appear rolled back.
     public static List<ScriptFailure> Failures(
         ScriptPermissionMode mode, IReadOnlyList<IReadOnlyList<string>> committed, IReadOnlyList<ScriptRaisedFailure> raised) => raised
-        // Revit may hand one failure of one attempt to several readers (a preprocessor, then the event); it is one failure.
         .GroupBy(failure => (failure.Transaction, failure.CommitsBefore, failure.DefinitionId, failure.Message, Elements: string.Join(",", failure.ElementIds)))
         .Select(group => group.First() with { Dismissed = group.Any(failure => failure.Dismissed) })
         .Select(failure => new ScriptFailure(failure.Message, failure.Severity, failure.DefinitionId, failure.ElementIds.ToList(),
@@ -96,10 +58,6 @@ public static class ScriptChangeLedger {
                 : ScriptFailureOutcome.RolledBack))
         .ToList();
 
-    /// <summary>
-    ///     The <c>failures</c> rows for what the sibling fence rolled back, in the host's words: Revit raised none
-    ///     of these, so they carry no definition id and no element ids (the ids belong to another document).
-    /// </summary>
     public static List<ScriptFailure> FencedFailures(IReadOnlyList<ScriptFencedCommit> fenced) => fenced
         .Select(commit => new ScriptFailure(
             $"A script changes only the document it runs on. This run committed {Quoted(commit.Transactions)} in '{commit.Document}' " +
@@ -108,7 +66,6 @@ public static class ScriptChangeLedger {
             "Error", "", [], string.Join(", ", commit.Transactions), ScriptFailureOutcome.RolledBack))
         .ToList();
 
-    /// <summary>One sentence for every fenced commit of a run; empty when there is none.</summary>
     public static string FencedWords(IReadOnlyList<ScriptFencedCommit> fenced) {
         if (fenced.Count == 0) return "";
         var documents = fenced.Select(commit => commit.Document).Distinct(StringComparer.Ordinal).Select(title => $"'{title}'");
@@ -116,13 +73,6 @@ public static class ScriptChangeLedger {
                $"which it was not run on. {(fenced.Count == 1 ? "That was" : "Those were")} rolled back: a script changes only the document it runs on.";
     }
 
-    /// <summary>
-    ///     Why Revit refused a save during a run, naming every hold the run has: Revit's exception does not say
-    ///     which document it refused, so the words blame neither hold alone. Null when the run holds nothing,
-    ///     so the refusal is not the run's doing.
-    /// </summary>
-    /// <param name="targetHold">Why the run's own document has a transaction or group open; null when it has none.</param>
-    /// <param name="siblings">The titles of the other open documents the run's fence holds.</param>
     public static string? SaveRefusedWords(string? targetHold, IReadOnlyList<string> siblings) {
         if (targetHold is null && siblings.Count == 0) return null;
         var holds = new List<string>();
@@ -138,50 +88,35 @@ public static class ScriptChangeLedger {
     private static string Quoted(IReadOnlyList<string> names) =>
         names.Count == 0 ? "a transaction" : string.Join(", ", names.Select(name => $"'{name}'"));
 
-    /// <param name="failures">The failures Revit raised (<see cref="Failures" />), without the fence's own rows.</param>
-    /// <param name="overlapped">Another call's window was open during this run, so a commit here may be that call's.</param>
-    /// <param name="fenced">What the run committed in documents it was not run on, which was rolled back.</param>
-    /// <param name="failed">The script did not finish: it threw, timed out or was cancelled.</param>
-    /// <param name="target">The title of the document the run ran on; every count and "nothing changed" speaks for it alone.</param>
-    /// <param name="elsewhere">What the run committed in a document it opened itself, which no rollback of the run covers.</param>
-    /// <remarks>
-    ///     A run whose group was rolled back (<see cref="ScriptUndo.RolledBack" />) is not kept: like a ReadOnly
-    ///     run, its lists are what it had committed, and none of that is in the document.
-    /// </remarks>
     public static ScriptChanges Changes(
-        ScriptPermissionMode mode, IReadOnlyList<ScriptCommit> commits, IReadOnlyList<ScriptFailure> failures, ScriptUndo undo,
+        ScriptPermissionMode mode, IReadOnlyList<ScriptCommit> targetCommits, IReadOnlyList<ScriptFailure> raisedFailures, ScriptUndo undo,
         bool overlapped = false, IReadOnlyList<ScriptFencedCommit>? fenced = null, bool failed = false,
-        string? target = null, IReadOnlyList<ScriptFencedCommit>? elsewhere = null) {
-        // Net over the run, in commit order: added then modified is added; added then deleted is nothing.
+        string? targetDocument = null, IReadOnlyList<ScriptOpenedDocumentCommit>? openedDocumentCommits = null) {
         HashSet<long> added = [], modified = [], deleted = [];
-        foreach (var commit in commits) {
+        foreach (var commit in targetCommits) {
             foreach (var id in commit.Added) { _ = added.Add(id); }
             foreach (var id in commit.Modified) { if (!added.Contains(id)) _ = modified.Add(id); }
             foreach (var id in commit.Deleted) { if (!added.Remove(id)) { _ = modified.Remove(id); _ = deleted.Add(id); } }
         }
 
-        // A WriteTransaction script that does not finish never commits the host's one transaction: Revit rolls it back.
         var kept = mode != ScriptPermissionMode.ReadOnly && !undo.RolledBack && !(failed && mode == ScriptPermissionMode.WriteTransaction);
-        // A ReadOnly run commits under the guard's own name, which names nothing the script did.
-        var transactions = mode == ScriptPermissionMode.ReadOnly ? [] : commits.SelectMany(commit => commit.Transactions).ToList();
+        var transactions = mode == ScriptPermissionMode.ReadOnly ? [] : targetCommits.SelectMany(commit => commit.Transactions).ToList();
         static ScriptChangedIds Bound(HashSet<long> ids) => new(ids.OrderBy(id => id).Take(IdCap).ToList(), ids.Count);
         var grouped = kept && added.Count + modified.Count + deleted.Count != 0;
-        // One commit is one undo entry whether or not a group held it; it carries the script's own name for it.
-        var entry = !grouped ? null : undo.Undo ?? (commits.Count == 1 ? commits[0].Transactions.FirstOrDefault() : null);
+        var entry = !grouped ? null : undo.Undo ?? (targetCommits.Count == 1 ? targetCommits[0].Transactions.FirstOrDefault() : null);
         var ungrouped = grouped && entry is null ? undo.Ungrouped ?? "the run was not grouped." : null;
         return new ScriptChanges(Bound(added), Bound(modified), Bound(deleted), transactions, kept,
-            Summary(mode, added.Count, modified.Count, deleted.Count, commits.Count, failures, entry, ungrouped, undo.RolledBack, failed,
-                target is null ? "the run's document" : $"'{target}'")
-            + (failed && elsewhere is { Count: > 0 } ? " " + ElsewhereWords(elsewhere) : "")
+            Summary(mode, added.Count, modified.Count, deleted.Count, targetCommits.Count, raisedFailures, entry, ungrouped, undo.RolledBack, failed,
+                targetDocument is null ? "the run's document" : $"'{targetDocument}'")
+            + (failed && openedDocumentCommits is { Count: > 0 } ? " " + OpenedDocumentWords(openedDocumentCommits) : "")
             + (fenced is { Count: > 0 } ? " " + FencedWords(fenced) : "")
             + (overlapped ? " Another call ran at the same time; these may include its changes." : ""),
             entry, ungrouped, overlapped);
     }
 
-    /// <summary>One sentence for what a failed run committed in documents it opened itself: no rollback of the run reaches them.</summary>
-    private static string ElsewhereWords(IReadOnlyList<ScriptFencedCommit> elsewhere) {
-        var documents = elsewhere.Select(commit => commit.Document).Distinct(StringComparer.Ordinal).Select(title => $"'{title}'");
-        return $"The run also committed {elsewhere.Count} transaction{(elsewhere.Count == 1 ? "" : "s")} in {string.Join(", ", documents)}, "
+    private static string OpenedDocumentWords(IReadOnlyList<ScriptOpenedDocumentCommit> openedDocumentCommits) {
+        var documents = openedDocumentCommits.Select(commit => commit.Document).Distinct(StringComparer.Ordinal).Select(title => $"'{title}'");
+        return $"The run also committed {openedDocumentCommits.Count} transaction{(openedDocumentCommits.Count == 1 ? "" : "s")} in {string.Join(", ", documents)}, "
                + "which the script opened itself. That was not rolled back, and a save the script made of such a document stands.";
     }
 
@@ -207,7 +142,6 @@ public static class ScriptChangeLedger {
         var entry = undo is not null ? $" One undo entry: '{undo}'."
             : ungrouped is not null ? $" {commits} undo entries, not one: {ungrouped}"
             : "";
-        // A run Revit could not roll back (ungrouped, or a transaction left open) keeps what it committed.
         var lead = failed ? $"The script did not finish, and what it had committed is still in {where}:" : "Changed";
         return $"{lead} {counts} in {commits} transaction{(commits == 1 ? "" : "s")}.{entry}{rolledBack}";
     }

@@ -30,7 +30,6 @@ test("real loopback HTTP refuses a foreign checkout before routing", async () =>
   );
   const scope = Scope.makeUnsafe();
   try {
-    // Node listens before Effect installs the router. Await both before probing ownership.
     // effect-edge: island, phase 5
     await Effect.runPromise(
       Layer.buildWithScope(HttpRouter.serve(routes).pipe(Layer.provide(services)), scope),

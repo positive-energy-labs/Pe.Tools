@@ -5,10 +5,6 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     A Region is admission, never the read (spatial ledger, 2026-11-02): Probe and a scene's focus keep their own
-///     reach, and every geometry prepare reports its acquisition cost.
-/// </summary>
 public sealed class SpaceRegionAdmissionProofTests {
     private static readonly Filter Ribbons = new(Kinds: [PrimKind.Curve2D]);
 
@@ -17,7 +13,6 @@ public sealed class SpaceRegionAdmissionProofTests {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             var floor = Blocks(doc, out var ceiling, out _);
-            // The room box sits between the slabs: the floor top is at z 1 and the ceiling underside at z 10, both outside it.
             var region = new Region("box", Box: [-5, -5, 2, 5, 5, 8]).Resolve(doc);
             var at = new XYZ(0.5, 0.5, 5);
             region.AdmitProbe(at);
@@ -151,7 +146,6 @@ public sealed class SpaceRegionAdmissionProofTests {
         } finally { familyDoc.Close(false); GeometryLedger.Closed(PeDocumentIdentity.KeyOf(doc).Value); doc.Close(false); }
     }
 
-    /// <summary>A lower block, one 10 ft above it, and one far away; returns the lower block's id.</summary>
     private static long Blocks(Document doc, out long over, out long far) {
         long under;
         using var transaction = new Transaction(doc, "Region admission blocks");

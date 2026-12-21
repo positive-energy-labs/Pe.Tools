@@ -4,19 +4,6 @@ using Pe.Shared.HostContracts.Scripting;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     What a script run tells the person and Pea, on real Revit (pods slice 6, defect D5): the element ids it
-///     changed in every mode, one undo entry for a run that commits several transactions, and Revit's own words
-///     for a commit it rolled back. The words themselves are tested without Revit in ScriptChangeLedgerTests.
-///     Every test writes only to a blank project under a temp folder. `Undo` is set only when Revit assimilated
-///     the run's group; that one Ctrl+Z then takes the run back is not provable here (Revit runs a posted Undo
-///     only after the whole test run), so a person or a driven session proves it.
-///     Mutants, each run red once (2026-11-14). "added ids dropped": `new ObservedIds([], ...)` in
-///     OperationMonitor.OnDocumentChanged; the walls are in no list. "no group": throw in place of
-///     `new TransactionGroup(document, undoName)` in ExecuteInUndoGroup; `Undo` is not the run's name.
-///     "failures unheard": delete `application.FailuresProcessing += run.OnFailuresProcessing;`; the rolled-back
-///     run carries no failure.
-/// </summary>
 [TestFixture]
 public sealed class ScriptChangesTests {
     private const string TwoTransactions = """
@@ -56,8 +43,6 @@ public sealed class ScriptChangesTests {
         TestContext.Out.WriteLine(result.Changes!.Summary);
     }
 
-    // D5, found on a real session: a script's Transaction.Commit() answered RolledBack with no exception and no
-    // words, because a handler outside the script rolled the failure back. Here the test failure guard is that handler.
     [Test]
     public void A_commit_revit_rolled_back_is_reported_in_revits_words(UIApplication uiApplication) {
         var document = OpenBlankProject(uiApplication, "rolled-back");
@@ -137,8 +122,6 @@ public sealed class ScriptChangesTests {
         });
     }
 
-    // Revit refuses Save and SaveAs on a document while a transaction group is open on it, so a script that makes
-    // such a call runs ungrouped. The call here saves nothing in Revit; it only carries the name the host reads.
     [Test]
     public void A_script_revit_would_refuse_inside_a_group_runs_ungrouped_and_says_so(UIApplication uiApplication) {
         var document = OpenBlankProject(uiApplication, "ungrouped");
@@ -155,7 +138,6 @@ public sealed class ScriptChangesTests {
         });
     }
 
-    // The shape of a family heal: EditFamily and LoadFamily back, which Revit allows inside the run's undo group.
     [Test]
     public void A_family_round_trip_runs_inside_the_undo_group(UIApplication uiApplication) {
         var document = OpenBlankProject(uiApplication, "family-round-trip");
@@ -193,8 +175,6 @@ public sealed class ScriptChangesTests {
         });
     }
 
-    // A warning under the host-owned transaction is read by the host's preprocessor and may reach the event too.
-    // It is one failure, acknowledged, and its transaction goes on.
     [Test]
     public void A_warning_in_a_host_owned_write_is_dismissed_once_and_the_write_is_kept(UIApplication uiApplication) {
         var document = OpenBlankProject(uiApplication, "warning");
@@ -222,9 +202,6 @@ public sealed class ScriptChangesTests {
         });
     }
 
-    // What document-profiler's ViewOpenProbe does in NoTransaction: activate a view, close a view tab, export an
-    // image. The run's undo group must change nothing about those calls, so the same script runs grouped and
-    // ungrouped (the XElement.Save line only carries the name that ungroups it) and must answer the same.
     [Test]
     public void The_undo_group_changes_nothing_about_view_activation_view_close_and_image_export(UIApplication uiApplication) {
         const string script = """
@@ -266,7 +243,6 @@ public sealed class ScriptChangesTests {
     private static string Words(ExecuteRevitScriptData result) =>
         string.Join("; ", result.Diagnostics.Select(diagnostic => $"{diagnostic.Stage} {diagnostic.Severity}: {diagnostic.Message}"));
 
-    /// <summary>A blank project this test owns, saved under a temp folder and made the active document.</summary>
     private static Document OpenBlankProject(UIApplication uiApplication, string name) {
         var path = Path.Combine(RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("script-changes-" + name), "Changes.rvt");
         var blank = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);

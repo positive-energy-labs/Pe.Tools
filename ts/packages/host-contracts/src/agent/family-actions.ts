@@ -16,7 +16,6 @@ import { parameterLinksReadingSchema } from "./parameter-links.ts";
 import { workKeySchema } from "./route-state.ts";
 import { podDraftSourceSchema, podMemberSchema, podMemberSourceSchema } from "./settings.ts";
 
-/** Native evidence is preserved; semantic callers consume the command result, never its steps. */
 const familyNativeApplyResultSchema = z.looseObject({
   receipts: z.array(ffReceiptSchema.loose()),
   diagnostics: z.array(diagnosticSchema.loose()),
@@ -58,7 +57,6 @@ export const familyCaptureSchema = z.object({
   key: workKeySchema,
   capturedAt: z.string(),
   provenance: z.discriminatedUnion("kind", [
-    // Historical readings remain inspectable; mutation requires a captured native process.
     z.object({
       kind: z.literal("live"),
       target: documentActTargetSchema,
@@ -67,7 +65,6 @@ export const familyCaptureSchema = z.object({
     z.object({ kind: z.literal("file") }),
   ]),
   reading: z.discriminatedUnion("kind", [
-    // Route readings live beside Family's, in the same owner, under the route's own WorkKey.
     z.object({ kind: z.literal("parameter-links"), value: parameterLinksReadingSchema }),
     z.object({
       kind: z.literal("spec"),
@@ -76,9 +73,6 @@ export const familyCaptureSchema = z.object({
   ]),
 });
 export type FamilyCapture = z.infer<typeof familyCaptureSchema>;
-/**
- * The capture writer and saved spec asset reader share the Pod folder.
- */
 export const FAMILY_MEMBER_DIR = "settings/family/";
 const planSourceSchema = z.union([podMemberSourceSchema.strict(), podDraftSourceSchema.strict()]);
 const applySourceSchema = z.strictObject({
@@ -110,8 +104,6 @@ export const familyActions = {
     needs: "project-document",
     effect: "command",
     input: z.strictObject({ work: workHandleSchema, readId: z.uuid() }),
-    // The summary, not the matrix: a receipt is one reading frame (gate-ef940d36: 2.95 MB against 2 MiB).
-    // The bound matrix is read through route:families.view.
     result: familiesObservationSummarySchema,
   },
   "families.cancel-read": {
@@ -161,14 +153,9 @@ export const familyActions = {
     input: z
       .object({
         source: planSourceSchema.optional(),
-        /**
-         * Plan only these families of the scope, by NAME (a generated one-family member); absent =
-         * the scope. The library resolves each name against the open document at plan.
-         */
         familyNames: z.array(z.string().min(1)).nonempty().optional(),
         executionOptions: familyExecutionOptionsSchema.optional(),
       })
-      // Exclusions are read from the reviewed Work, never sent; a stale caller sending them refuses.
       .strict(),
     result: familyPlanResultSchema,
   },

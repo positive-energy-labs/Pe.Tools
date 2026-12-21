@@ -20,20 +20,10 @@ const cache = new WeakMap<Capture<CalcSnapshot>, Map<string, Map<string, Assumed
 const designed = (unit: Graph["all"][number]) =>
   !isSegment(unit) && unit.facts.some((f) => f.key === "fanFlow" && f.value != null && f.value > 0);
 
-/**
- * No equipment crossing: each roster fan is surveyed at its own paired ports, each side bounded
- * by the sheet's own walk rules (R-A owners, merges cut by `terminateMerges`, roster-fan stops), so
- * a fan is credited only with the terminals its own walk reaches, never every terminal on a
- * shared connected network (Chadds FC-23, RV-25 and RV-7 each read 1355 cfm before, 2026-10-28).
- * An ERV is credited only with terminals on its own discharge side; with none it is unknown
- * (absent from the result), never another fan's sum and never its Revit connector flow.
- */
 export function assumedFanFlows(
   snapshot: Capture<CalcSnapshot>,
   roster: readonly FanPort[],
-  /** A terminal's resolved design flow (`inputs.terminals`). */
   terminalCfm: (elementId: number) => number | null,
-  /** A digest of the resolved terminal flows, so one snapshot caches per inputs variant. */
   cfmKey: string,
   options: Omit<WalkOptions, "roster" | "owners">,
 ): Map<string, AssumedFlow> {
@@ -75,8 +65,6 @@ export function assumedFanFlows(
     const others = new Set<string>();
     for (const connector of new Set(sides)) {
       const w = walkFrom(g, unit, connector, { ...options, roster, owners: owners.get(unit.id) });
-      // R-SIB needs no pass here: the walk already stops at every roster fan, so a sibling end
-      // never credits a terminal, and the borrow below keeps its own intake-direction gate.
       terminateMerges(w, roster);
       const terminals = new Map<number, number | null>();
       const sideReceiving = new Set<string>();
@@ -86,10 +74,6 @@ export function assumedFanFlows(
           const flow = terminalCfm(n.id);
           terminals.set(n.id, flow);
         }
-        // Borrow only where this unit's discharge lands on another unit's intake (MUAS into an ERV inlet).
-        // Other units on a shared trunk are co-sources or co-sinks, not receivers: Chadds' ERVs RV-11 and
-        // RV-23 share an exhaust riser and an OA trunk with five more, and borrowed 3164 cfm each.
-        // Port direction is family metadata (Q1: a tie-break only); it gates an assumed value, never a total.
         const reached = e.end.connector == null ? undefined : g.byId.get(e.end.elementId);
         const reachedDir =
           reached && !isSegment(reached)
@@ -108,7 +92,6 @@ export function assumedFanFlows(
           sideReceiving.add(`${e.end.fan.unitId}:${e.end.fan.portIndex}`);
         }
       }
-      // An ERV supplies only what its own discharge reaches; its intake side credits nothing.
       if (!erv || connector === fan.portIndex) terminalSides.push(terminals);
       bySide.set(`port:${fan.unitId}:${connector}`, {
         unitId: fan.unitId,
@@ -118,7 +101,6 @@ export function assumedFanFlows(
         receiving: sideReceiving,
       });
     }
-    // The two sides carry the same fan flow; never sum supply and return demand twice.
     const sum = (m: Map<number, number | null>) =>
       [...m.values()].reduce<number>((a, v) => a + (v ?? 0), 0);
     const served =
@@ -133,8 +115,6 @@ export function assumedFanFlows(
     const unit = g.byId.get(fan.unitId);
     if (!unit || designed(unit)) continue;
     const terminals = new Map(direct.get(ref));
-    // Side-stream fans may serve terminals through a named receiving fan. One hop only;
-    // terminals are deduplicated, and the fan-port stop rule remains intact in every walk.
     if (!terminals.size)
       for (const other of receiving.get(ref) ?? [])
         for (const [id, flow] of direct.get(other) ?? []) terminals.set(id, flow);
@@ -158,9 +138,6 @@ export function assumedFanFlows(
   for (const [key, side] of bySide) {
     const unit = g.byId.get(side.unitId)!;
     if (designed(unit)) continue;
-    // A side with no terminals carries its paired side's flow: one stream passes through the fan.
-    // Only a fan with no terminals on either side (MUAS feeding ERVs) borrows the receiving fans' flow;
-    // borrowing per side pushed a big ERV's 3164 cfm through RV-11's 4 in discharge (569 implausible).
     const paired = side.terminals.size
       ? side.terminals
       : (direct.get(side.ref) ?? new Map<number, number | null>());
@@ -183,7 +160,6 @@ export function assumedFanFlows(
         source: "unit connector flowCfm (assumed); served terminal sum unavailable",
       });
   }
-  // A snapshot is immutable for a read; bound alternative inputs/ruling combinations.
   if (variants.size >= 8) variants.delete(variants.keys().next().value!);
   variants.set(key, result);
   return result;

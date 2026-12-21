@@ -3,7 +3,6 @@ import type { Protocol } from "devtools-protocol";
 import type { CdpClient } from "./cdp.ts";
 import { BrowserError } from "./errors.ts";
 
-// A mapped shape accepts named DTO interfaces without requiring an index signature.
 type JsonData<T> = T extends null | boolean | number | string
   ? T
   : T extends (...args: never[]) => unknown
@@ -13,7 +12,6 @@ type JsonData<T> = T extends null | boolean | number | string
       : never;
 
 export interface Evaluation {
-  /** Self-contained browser callback. Pass Node values explicitly as JSON arguments. */
   evaluate<Args extends unknown[], Result>(
     callback: (
       ...args: Args
@@ -22,7 +20,6 @@ export interface Evaluation {
   ): Promise<Awaited<Result>>;
 }
 
-/** Runs unchanged in Node and Chrome. Descriptors avoid getters and toJSON hooks. */
 function jsonData(value: unknown, path = "$", ancestors = new Set<object>()): unknown {
   const invalid = (reason: string, at = path): never => {
     throw Object.assign(new Error(`${at}: ${reason}`), { path: at });
@@ -64,7 +61,6 @@ function jsonData(value: unknown, path = "$", ancestors = new Set<object>()): un
   }
 }
 
-/** Each adapter supplies its own transport, including the guardian's forwarded transport. */
 export function evaluator(sendRaw: CdpClient["sendRaw"]): Evaluation["evaluate"] {
   return (async (callback: (...args: unknown[]) => unknown, ...args: unknown[]) => {
     let source: string;
@@ -74,7 +70,6 @@ export function evaluator(sendRaw: CdpClient["sendRaw"]): Evaluation["evaluate"]
       source = Function.prototype.toString.call(callback);
       if (/\{\s*\[native code\]\s*\}$/.test(source))
         throw new Error("Native and bound callbacks cannot be serialized");
-      // Parse only; never invoke the callback in Node. This does not detect captured variables.
       new Script(`(${source})`);
       phase = "arguments";
       argumentsJson = JSON.stringify(jsonData(args));
@@ -90,7 +85,6 @@ export function evaluator(sendRaw: CdpClient["sendRaw"]): Evaluation["evaluate"]
         },
       );
     }
-    // Validation must happen in Chrome before returnByValue drops unsupported properties.
     const response = (await sendRaw("Runtime.evaluate", {
       expression: `(async () => { const value = await (${source})(...JSON.parse(${JSON.stringify(argumentsJson)})); try { return {ok:true,value:(${jsonData.toString()})(value)}; } catch (error) { return {ok:false,message:error.message,path:error.path}; } })()`,
       returnByValue: true,

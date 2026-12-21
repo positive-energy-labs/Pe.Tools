@@ -5,23 +5,15 @@ import type { Calc } from "./types.ts";
 import { accessoryWrites } from "./accessory-writes.ts";
 
 const MINTED = Symbol("fan write request");
-/** The wire payload; only this mint supplies its hidden symbol capability, omitted by JSON. */
 export type FanWriteRequest = DuctsApplyInput & { readonly [MINTED]: true };
 export interface FanWriteContext {
-  /** Stamped at plan and reused at apply, so unchanged inputs seal identically. */
   appliedAt: string;
-  /** Resolved names: requiredEsp null means none, encoded as "" in native overrides (R3). */
   slots: DuctsApplyInput["slots"];
-  /** P-060: caller builds this map from the other cohort units' current sheets, keyed by unit id.
-   * Type-owned ESP requires every peer complete and equal to `claim` at six decimal in-wg (the
-   * complete claim's written precision). Missing/incomplete/unequal peers refuse the whole write.
-   * The active unit uses the claim argument; instance-owned ESP needs no peer entry. */
   peerClaims: ReadonlyMap<number, DomainClaim>;
   rulings: Pick<NonNullable<DuctsApplyInput["store"]>, "roles">;
   storeDeletes: Pick<NonNullable<DuctsApplyInput["storeDeletes"]>, "roles">;
 }
 
-/** Date.parse alone loses 100-ns freshness: normalize the zone at whole seconds, then retain all seven fractional digits. */
 const instantTicks = (value: string): bigint | null => {
   const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,7}))?(Z|[+-]\d{2}:\d{2})$/.exec(
     value,
@@ -37,7 +29,6 @@ const sameInstant = (a: string, b: string): boolean => {
   return ticks !== null && ticks === instantTicks(b);
 };
 
-/** No derived flow and no row outside the fan's walk, except its native ESP cohort. */
 export function mintWriteRequest(
   claim: CompleteClaim,
   sheet: Calc,
@@ -120,7 +111,6 @@ export function mintWriteRequest(
         const authored = (kind === "terminal" ? slots.terminalFlow : slots.fanFlow) ?? undefined;
         const observed = n.flowParameter;
         const slot = authored ?? observed;
-        // The authored slot must be the one observed on this element, never a fallback to a different parameter.
         if (!observed || slot !== observed)
           throw Error(
             `Element ${n.id} has no observed airflow parameter '${slot ?? ""}'; refresh its flow slot before preview`,

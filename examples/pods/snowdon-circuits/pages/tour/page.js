@@ -1,4 +1,3 @@
-/* Portable circuit worksheet. Shared state is the Page event log. */
 (async () => {
 await pe.uiReady;
 const { h, createRoot, useState, Fragment, HintHost } = pe.ui;
@@ -26,7 +25,6 @@ const Page = createInstruments({
     redraw(kernel.state);
   },
   onState: state => {
-    // "system" names no scheme (Chrome keeps it as a custom ident and paints light), so it clears the inline value and the stylesheet's light dark follows the system.
     document.documentElement.style.colorScheme = state.theme === 'system' ? '' : state.theme;
     history.replaceState(null, '', location.pathname + location.search + '#' + new URLSearchParams({ tab: state.tab, theme: state.theme, target: state.target }));
     window.pageState = { state };

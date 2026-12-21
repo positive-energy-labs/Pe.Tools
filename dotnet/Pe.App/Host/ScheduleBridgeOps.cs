@@ -21,7 +21,6 @@ using SharedScheduleProfile = Pe.Shared.RevitData.Schedules.ScheduleProfile;
 
 namespace Pe.App.Host;
 
-/// <summary>Schedule definitions (capture one as a spec, apply a spec as a new schedule) and reviewed cell values (`schedule.cells.apply`).</summary>
 internal static class ScheduleBridgeOps {
     [Op("schedule.capture", OpSubject.View, OpTouches.Metadata, Does = "Capture one schedule's definition (fields, sort/group, filters, header groups, view template) as a schedule spec. Never captures cell values.", Title = "Capture Schedule", Finds = ["schedule", "capture", "spec", "definition"], Cost = OpCost.Bounded)]
     private static ScheduleSpecCaptureData Capture(ScheduleSpecCaptureRequest request, ProjectDocument document, CancellationToken cancellationToken) {
@@ -31,11 +30,6 @@ internal static class ScheduleBridgeOps {
         return new ScheduleSpecCaptureData(schedule.Name, CaptureSpec(schedule));
     }
 
-    /// <summary>
-    ///     The one reviewed-cell write edge. The domain compares every reviewed target against a fresh read inside its
-    ///     transaction and answers per cell; a refused cell is an answer, never a reason to retry by parameter name.
-    ///     The host journal seals this exact request as the step input before dispatch.
-    /// </summary>
     [Op("schedule.cells.apply", OpSubject.Elements, OpTouches.Metadata, Internal = true, Does = "Write reviewed schedule cells by their exact reviewed bindings (target element id, parameter id, storage, read-only, hasValue, raw value) in one transaction. Stale, missing, blocked, or conflicting evidence refuses per cell; results keep the request cell index and each cell's own target index. CurrentBinding targets carry native element label, UniqueId, parameter name, instance/type scope and formatted before value for write review.", Title = "Apply Schedule Cells", Finds = ["schedule", "cells", "apply", "binding", "reviewed", "write"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
     private static ScheduleCellApplyData ApplyCells(ScheduleCellApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
@@ -66,17 +60,12 @@ internal static class ScheduleBridgeOps {
         }
     }
 
-    /// <summary>The spec a capture writes: the authored profile plus the `$schema` that says what it is.</summary>
     internal static string CaptureSpec(ViewSchedule schedule) {
         var spec = JObject.Parse(JsonConvert.SerializeObject(schedule.CaptureAuthoredScheduleProfile(), RevitJsonFormatting.CreateRevitIndentedSettings()));
         spec.AddFirst(new JProperty("$schema", SettingsSchemaUrl.Path(ScheduleManagerSettingsRegistration.Profiles)));
         return spec.ToString(Formatting.Indented);
     }
 
-    /// <summary>
-    ///     The one apply edge for bridge ops: new schedule, then the run in the source pod. The profile is
-    ///     read here from the exact JSON the run records, so the recorded input is what the engine consumed.
-    /// </summary>
     internal static (ScheduleSpecAppliedData Data, ScheduleCreationResult Result) ApplySpec(Document document, string specJson, PodComposedSource composed, ScriptPodPreparationService? pods = null, Action<bool>? commitRisk = null) {
         var source = composed.Root;
         var (run, inputOutputs) = EngineEdge.StartRun(composed, new {
@@ -93,14 +82,12 @@ internal static class ScheduleBridgeOps {
             result = RevitDialogs.NoModal(handled, () => {
                 using var transaction = new Transaction(document, $"Apply Schedule: {spec.Name}");
                 _ = transaction.Start();
-                // The verdict's other half: warnings are resolved and recorded here, never shown.
                 var options = transaction.GetFailureHandlingOptions();
                 _ = options.SetFailuresPreprocessor(PeToolsFailureHandling.CreatePreprocessor(handled));
                 _ = options.SetClearAfterRollback(true);
                 _ = options.SetForcedModalHandling(true);
                 transaction.SetFailureHandlingOptions(options);
                 var created = document.ApplyScheduleProfile(spec);
-                // A commit may have landed even if the turn later fails to return a result.
                 mayHaveCommitted = true;
                 commitRisk?.Invoke(true);
                 var status = transaction.Commit();
@@ -113,7 +100,6 @@ internal static class ScheduleBridgeOps {
                 return created;
             });
         } catch (Exception exception) when (!mayHaveCommitted) {
-            // No schedule committed. Preserve the original failure if the receipt cannot be saved.
             _ = PodRuns.SettleReceiptIn(run, PodReceipt.ForSource(source, "schedule.apply", null, PodRunOutcome.Failed, inputOutputs, exception.Message),
                 EngineEdge.WarningsOutput(handled));
             throw;

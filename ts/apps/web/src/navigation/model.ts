@@ -16,7 +16,6 @@ const byPath = new Map<string, (typeof routeManifest)[number]>(
 const routePath = (key: string) => byKey.get(key)?.path ?? builtinRoutePath(key);
 const CATALOGUE = TOOLS;
 
-/** Home and the shell's route icons. Without the global field, the pressed icon is the location. */
 export function shellButtons(shell: SurfaceShell, pathname: string) {
   return [
     { path: shell.home.path, label: shell.home.label, iconKey: null },
@@ -32,7 +31,6 @@ export function locationLabel(path: string) {
     : (byPath.get(path)?.title ?? appRouteByPath(path)?.title ?? path);
 }
 
-/** The URL is an explicit destination, never a carry-forward of another route's thread/target. */
 export function admittedDestination(destination: string, origin: string): string | null {
   try {
     const url = new URL(destination, origin);

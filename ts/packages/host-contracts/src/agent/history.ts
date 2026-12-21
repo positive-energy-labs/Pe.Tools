@@ -11,7 +11,6 @@ export const historyPoseSchema = z.object({
     .max(16384)
     .refine((href) => href.startsWith("/") && !href.startsWith("//")),
 });
-/** One read a Page answered at a point: keyed by `(read, args, document)` (`key`), never by reader. */
 export const historyBindingSchema = z.object({
   instance: z.string(),
   read: z.string(),
@@ -54,7 +53,6 @@ export const recordedWorkSchema = z.object({
   revision: z.number(),
   doc: z.unknown(),
 });
-/** Replay admission is host-owned, using the same resolver as opening a pane. */
 export const historyListSchema = z.object({
   points: z.array(historyPointSchema),
   unavailable: z.array(z.object({ point: z.string(), instance: z.string(), reason: z.string() })),

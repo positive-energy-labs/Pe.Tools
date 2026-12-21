@@ -7,7 +7,6 @@ internal static class Program {
     [STAThread]
     private static int Main(string[] args) {
         try {
-            // Every launcher (installed host, dev host, dev-tray supervisor and script) tells the tray its owner.
             var (lane, root, rest) = ProductRuntimeLayout.ParseOwnerArguments(args);
             if (rest is ["aps", ..])
                 return ApsCommand.Run(lane, root, rest, Console.In, Console.Out);

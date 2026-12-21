@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Pe.Shared.RevitData;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
@@ -508,7 +509,7 @@ public record ScheduleRenderedCellIssue(
     string Message
 );
 
-/// <summary>Why a schedule cell has no writable parameter behind it.</summary>
+[Description("Why a schedule cell has no writable parameter behind it.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum ScheduleCellBindingBlocker {
     None,
@@ -519,12 +520,11 @@ public enum ScheduleCellBindingBlocker {
     ReadOnlyParameter
 }
 
-/// <summary>
-///     The write surface behind one rendered schedule cell: which element(s) a cell edit would
-///     write to, and through which parameter. A type-parameter column resolves to the shared type
-///     element, so <see cref="TargetElementIds" /> makes write fan-out explicit — one id shared by
-///     every row of that type — instead of a per-instance surprise.
-/// </summary>
+[Description(
+    "The write surface behind one rendered schedule cell: which element(s) a cell edit would\n" +
+    "write to, and through which parameter. A type-parameter column resolves to the shared type\n" +
+    "element, so TargetElementIds makes write fan-out explicit — one id shared by\n" +
+    "every row of that type — instead of a per-instance surprise.\n            ")]
 public record ScheduleCellBinding(
     int ColumnNumber,
     List<long> TargetElementIds,

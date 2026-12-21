@@ -4,13 +4,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     A family READ never leaves a Revit dialog to the user (project-a hold 4b: `revit.matrix.loaded-families` blocked 6 min on a
-///     failure the EditFamily gate had already rejected). Old_Template's 'PE - Title Block' makes the gate reject "some dimensions
-///     were not copied" on EditFamily, and Revit then shows `Dialog_Revit_DocWarnDialog`: the same shape. The process-wide test
-///     guard is suspended so only product handling acts; this test answers any dialog itself so the run cannot hang.
-///     Invariant (domains-opus ruling 2): the copy stays refused by name AND the product answers and names the dialog.
-/// </summary>
 [TestFixture]
 public sealed class MatrixReadNoModalProofTests {
     private const string TitleBlock = "PE - Title Block";
@@ -31,7 +24,6 @@ public sealed class MatrixReadNoModalProofTests {
             var seen = new List<string>();
             void OnDialog(object? _, DialogBoxShowingEventArgs args) {
                 seen.Add(args.DialogId);
-                // The census answer (RevitDialogs.KnownDialogs): DocWarnDialog's Cancel is IDABORT.
                 _ = args.OverrideResult(args.DialogId == "Dialog_Revit_DocWarnDialog" ? 3 : (int)TaskDialogResult.Cancel);
             }
             LoadedFamiliesMatrixData data;
@@ -57,10 +49,6 @@ public sealed class MatrixReadNoModalProofTests {
         }
     }
 
-    /// <summary>
-    ///     PROBE (hold 88746ed regression): the EditFamily gate's policy on the title block, with and without ClearAfterRollback.
-    ///     Prints what the policy recorded, whether EditFamily threw, and whether a copy came back. No verdict asserted.
-    /// </summary>
     [TestCase(false)]
     [TestCase(true)]
     public void Probe_the_gate_policy_with_and_without_clear_after_rollback(bool clear) {
@@ -109,7 +97,6 @@ public sealed class MatrixReadNoModalProofTests {
         }
     }
 
-    /// <summary>The matrix read as the host op runs it.</summary>
     private static LoadedFamiliesMatrixData Read(Document project, LoadedFamiliesFilter filter) =>
         Pe.Revit.Global.Services.Host.RevitDataRequestService.ReadLoadedFamiliesMatrix(project, filter, null, false, null);
 }

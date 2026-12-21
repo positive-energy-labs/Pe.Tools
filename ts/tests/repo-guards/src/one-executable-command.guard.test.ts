@@ -1,8 +1,3 @@
-/**
- * Wave 2 Phase 2b guard (`B1-Executor` Shape E-B): enforces ONE executable command path
- * (`@pe/host-core` `Command<I, P>` + `ActionJournal.execute`) with ZERO legacy allowlists and
- * pins that all retired legacy executor/runner/wrapper modules and exports stay deleted.
- */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";

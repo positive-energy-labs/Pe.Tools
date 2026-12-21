@@ -10,13 +10,8 @@ using System.Text;
 
 namespace Pe.Shared.RevitData;
 
-/// <summary>Axis-aligned model-space box in internal feet, as Revit's <c>get_BoundingBox(null)</c> reports it.</summary>
 public sealed record ElementVersionBox(double MinX, double MinY, double MinZ, double MaxX, double MaxY, double MaxZ);
 
-/// <summary>
-///     One non-type element at one saved version. <c>ElementId</c> and <c>UniqueId</c> are the same pair every
-///     handle in this package carries. <c>VersionGuid</c> is Revit's <c>Element.VersionGuid</c>.
-/// </summary>
 public sealed record ElementVersionRow(
     long ElementId,
     string UniqueId,
@@ -25,14 +20,6 @@ public sealed record ElementVersionRow(
     ElementVersionBox? Box
 );
 
-/// <summary>
-///     The elements of one document at one version. Document identity is the first three fields of
-///     <see cref="RevitDocumentSummary" />. <c>Element.VersionGuid</c> is a valid identity only at a save boundary
-///     (it does not tick per transaction), so <c>HasUnsavedChanges</c> says when the rows may be older than the model.
-///     <c>Scope</c> names which elements were read (<see cref="ElementVersionDigests.PhysicalScope" /> for sync
-///     captures, <see cref="ElementVersionDigests.AllElementsScope" /> for an explicit diagnostic read); two digests of
-///     different scopes are never compared.
-/// </summary>
 public sealed record ElementVersionDigest(
     string DocumentKey,
     string Title,
@@ -46,16 +33,8 @@ public sealed record ElementVersionDigest(
     int SchemaVersion = ElementVersionDigests.SchemaVersion
 );
 
-/// <summary>Missing change evidence between two revisions of one opening. A null <c>FromRevision</c> is open:
-/// nothing earlier in this opening was retained.</summary>
-/// <param name="Reason"><c>opening</c>, <c>incomplete-edit</c>, <c>capture-lost</c> or <c>spool-full</c>.</param>
 public sealed record SyncGap(long? FromRevision, long ToRevision, string Reason, int Count = 1);
 
-/// <summary>
-///     One synchronize attempt, whatever its outcome, written to the private spool before any digest work
-///     (ADR 0074). <c>Id</c> is the occurrence identity; nothing derives it from content. <c>Synchronizer</c> is
-///     the Revit user who synchronized, never who made the edits the sync carried.
-/// </summary>
 public sealed record SyncOccurrence(
     Guid Id,
     DateTimeOffset At,
@@ -68,17 +47,9 @@ public sealed record SyncOccurrence(
     string Schema = SyncOccurrences.OccurrenceSchema
 );
 
-/// <summary>
-///     The Revit process that owes an occurrence its capture. A pid alone is reused; a pid with its start time
-///     (to the millisecond) names one process, so a capture is declared lost only when that process is gone.
-/// </summary>
 public sealed record SyncWriter(int Pid, DateTimeOffset StartedAt) {
     public static SyncWriter Current { get; } = Of(Process.GetCurrentProcess());
 
-    /// <summary>
-    ///     Provably gone: no process holds the pid, or the one that does started at another instant. A process whose
-    ///     start time cannot be read (another user's) is not provably gone.
-    /// </summary>
     public bool IsGone() {
         Process process;
         try { process = Process.GetProcessById(this.Pid); }
@@ -97,12 +68,6 @@ public sealed record SyncWriter(int Pid, DateTimeOffset StartedAt) {
         new(process.Id, DateTimeOffset.FromUnixTimeMilliseconds(new DateTimeOffset(process.StartTime).ToUnixTimeMilliseconds()));
 }
 
-/// <summary>
-///     What became of one occurrence's capture, written after the digest bytes (or after the failure). Kept apart
-///     from the native <see cref="SyncOccurrence.Status" />: <c>captured</c>, <c>no-change</c> (captured, content
-///     equal to this opening's previous retained capture), <c>skipped</c> (a named policy), <c>failed</c> (an error)
-///     or <c>unworkshared</c>. <c>Sha256</c> addresses the digest bytes; <c>ContentId</c> is observed inventory only.
-/// </summary>
 public sealed record SyncCapture(
     Guid Id,
     string Outcome,
@@ -125,24 +90,16 @@ public static class SyncOccurrences {
     public const string Failed = "failed";
     public const string Unworkshared = "unworkshared";
 
-    /// <summary>Spool file names: one occurrence, its digest bytes, then its capture outcome, all named by the UUID.</summary>
     public static string OccurrenceFile(Guid id) => $"{id:D}.sync.json";
     public static string DigestFile(Guid id) => $"{id:D}.digest.json.gz";
     public static string CaptureFile(Guid id) => $"{id:D}.capture.json";
 
-    /// <summary>Stored spelling: defaults are written, so <c>schema</c> and gap counts are always present.</summary>
     public static byte[] Json(object value) {
         using var text = new StringWriter();
         RevitDataJson.CreateStoredSerializer().Serialize(text, value);
         return Encoding.UTF8.GetBytes(text.ToString());
     }
 
-    /// <summary>
-    ///     Write the failed outcome of every occurrence in <paramref name="root" /> whose capture never landed and whose
-    ///     writer process is provably gone. The writer is the only other author of that file, so nothing can land after
-    ///     this; a live writer's occurrence waits, however long its capture takes. Several Revits may settle at once:
-    ///     the outcome file is create-only, so the first one wins. Returns the settled occurrence ids.
-    /// </summary>
     public static IReadOnlyList<Guid> SettleAbandoned(string root) {
         if (!Directory.Exists(root)) return [];
         var settled = new List<Guid>();
@@ -158,7 +115,6 @@ public static class SyncOccurrences {
                 StoredFile.WriteAtomic(Path.Combine(root, CaptureFile(occurrence.Id)), Json(capture));
                 settled.Add(occurrence.Id);
             } catch (IOException error) {
-                // Another Revit settled it first, or the host already imported and removed the occurrence.
                 Log.Debug(error, "Sync {Id} was settled elsewhere", occurrence.Id);
             }
         }
@@ -166,11 +122,6 @@ public static class SyncOccurrences {
     }
 }
 
-/// <summary>
-///     Per-opening change evidence between retained captures. Every sync is unknown until a retained capture
-///     succeeds: only <see cref="Retained" /> advances the baseline; everything else leaves a named gap for the
-///     next occurrence. Pure, so it tests without Revit.
-/// </summary>
 public sealed class SyncGapLedger {
     private const int MaxGaps = 32;
     private readonly List<SyncGap> _gaps = [];
@@ -178,16 +129,12 @@ public sealed class SyncGapLedger {
 
     public string? BaselineContentId { get; private set; }
 
-    /// <summary>An edit whose element evidence was lost (SDK <c>Complete == false</c>).</summary>
     public void Incomplete(long fromRevision, long toRevision) => this.Add(new SyncGap(fromRevision, toRevision, "incomplete-edit"));
 
-    /// <summary>A sync whose capture was not retained (failed, skipped, or never written).</summary>
     public void Lost(long toRevision) => this.Add(new SyncGap(this._baseline, toRevision, "capture-lost"));
 
-    /// <summary>Syncs the bounded spool refused to hold.</summary>
     public void Dropped(long toRevision) => this.Add(new SyncGap(this._baseline, toRevision, "spool-full"));
 
-    /// <summary>The gaps the next occurrence carries: an open interval first when nothing was retained yet.</summary>
     public IReadOnlyList<SyncGap> Pending(long toRevision) =>
         this._baseline is null ? [new SyncGap(null, toRevision, "opening"), .. this._gaps] : [.. this._gaps];
 
@@ -203,7 +150,6 @@ public sealed class SyncGapLedger {
             this._gaps[^1] = last with { ToRevision = Math.Max(last.ToRevision, gap.ToRevision), Count = last.Count + gap.Count };
             return;
         }
-        // Bounded: the oldest two collapse into one wider gap, never silently vanish.
         if (this._gaps.Count == MaxGaps) {
             var (a, b) = (this._gaps[0], this._gaps[1]);
             this._gaps.RemoveRange(0, 2);
@@ -218,13 +164,6 @@ public static class ElementVersionDigests {
     public const string PhysicalScope = "physical-v1";
     public const string AllElementsScope = "all-elements";
 
-    /// <summary>
-    ///     Observed inventory identity: SHA-256 over the scope name and, per row sorted by <c>UniqueId</c> (ordinal),
-    ///     the unique ID, the version GUID and the box quantized to whole micro-feet. Document key, path, saves,
-    ///     Source and numeric IDs are excluded, so two locals of one central agree. Equal IDs mean equal observed
-    ///     inventory, never the same version or a parent. The host recomputes it from the stored bytes
-    ///     (<c>sync-digest.ts</c>); quantizing with <c>floor(x * 1e6 + 0.5)</c> keeps both languages bit-identical.
-    /// </summary>
     public static string ContentId(ElementVersionDigest digest) {
         var text = new StringBuilder(digest.Scope).Append('\n');
         foreach (var row in digest.Rows.OrderBy(r => r.UniqueId, StringComparer.Ordinal)) {
@@ -234,11 +173,6 @@ public static class ElementVersionDigests {
         return HashUtf8(text.ToString());
     }
 
-    /// <summary>
-    ///     Canonical content digest for one element row (UniqueId, VersionGuid, CategoryId, and box quantized to
-    ///     whole micro-feet via the exact quantization used by <see cref="ContentId" />). Used to verify modified
-    ///     elements across a rehearsal rollback even when a second unsaved edit leaves <c>VersionGuid</c> unchanged.
-    /// </summary>
     public static string RowContentId(ElementVersionRow row) {
         var text = new StringBuilder();
         AppendRow(text, row);
@@ -258,7 +192,6 @@ public static class ElementVersionDigests {
         return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "").ToLowerInvariant();
     }
 
-    /// <summary>Gzipped JSON, streamed row by row so no whole-document string is ever held.</summary>
     public static void Write(Stream stream, ElementVersionDigest digest) => WriteStored(stream, digest);
 
     public static ElementVersionDigest Read(Stream stream) =>

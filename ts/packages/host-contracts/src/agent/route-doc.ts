@@ -14,7 +14,6 @@ export type RouteRefusal = {
   revision?: number;
 };
 
-/** Stable JSON for comparing the raw command input across retransmissions. */
 export function canonicalRouteInput(input: unknown): string {
   const serialized = JSON.stringify(sortJson(input ?? {}));
   if (serialized === undefined) throw new TypeError("command input is not JSON");

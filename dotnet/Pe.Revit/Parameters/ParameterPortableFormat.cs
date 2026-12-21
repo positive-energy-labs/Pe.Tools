@@ -2,7 +2,6 @@ using System.Globalization;
 
 namespace Pe.Revit.Parameters;
 
-/// <summary>Explicit-unit capture from raw internal doubles; independent of document display options.</summary>
 public static class ParameterPortableFormat {
     public static Func<double, string> ForSpec(ForgeTypeId spec) {
         if (spec == SpecTypeId.Number || !UnitUtils.IsMeasurableSpec(spec))

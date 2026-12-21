@@ -1,9 +1,3 @@
-/**
- * Opt-in output renderers, op key to component. A renderer exists only when it draws what the
- * response schema cannot: a drawing, a pivot, a join across arrays. Everything else is the raw
- * receipt. Both the ops result pane and `ActionReceiptView` read this map, so a chat receipt
- * draws the same view as a run.
- */
 import type { ComponentType } from "react";
 
 import type { OpViewProps } from "#/ops/registry";

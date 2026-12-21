@@ -1,10 +1,3 @@
-/**
- * J6 · Fork a decision, through the real desktop host doors: a loopback host over its own on-disk
- * pe.db, cache and CAS, a scripted Revit wire that answers two schedule readings and counts every
- * exchange, and a second boot over the same state after the disposable cache is deleted.
- *
- * Live Work is checked straight from pe.db (`subject` rows), never through the doors under test.
- */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,14 +25,12 @@ const human = mintContext({ kind: "human", via: "local" });
 const q = encodeURIComponent;
 const routeState = (route: string) => `/pe/route-state/${route}/apply?target=${q(DOC)}`;
 
-/** Every live Work row of the document, exactly as pe.db holds it. */
 const liveRows = (host: { dbPath: string }) =>
   peDbAll<{ kind: string; revision: number; json: string }>(
     host,
     "SELECT kind, revision, doc_json AS json FROM subject WHERE scope_key LIKE ? ORDER BY kind",
     `%${DOC}`,
   );
-/** Every alternative row and every live Work row: what a refused stage must leave byte-identical. */
 const durableRows = (host: { dbPath: string }) => ({
   kv: peDbAll(host, "SELECT ns, key, value FROM kv WHERE ns LIKE 'alternative%' ORDER BY ns, key"),
   subject: peDbAll<{ scope_key: string }>(
@@ -92,7 +83,6 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
   const stateRoot = mkdtempSync(join(tmpdir(), "pe-j6-"));
   let host = await boot(stateRoot);
   try {
-    // ── Two views of one project, read once; a takeoffs Work edit and a staged note. ──
     const grid = await read(host, groupedSchedule.scheduleId);
     const equipment = await read(host, equipmentView.scheduleId);
     const room = (value: string, expectedRevision: number) =>
@@ -120,7 +110,6 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
 
     const point = await post(host, "/pe/history", { kind: "captured", document: DOC });
 
-    // ── Three named layouts from the one point; B stages the MCA through the grouped view. ──
     const fork = (name: string) =>
       post(host, "/pe/alternatives", {
         document: DOC,
@@ -138,7 +127,6 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
       into: { kind: "alternative", alternativeId: b.alternativeId, expectedRevision: 0 },
     });
     expect(staged.revision).toBe(1);
-    // A cached reading never stages into a grouped `<varies>` row.
     const refusedStage = await post(
       host,
       "/pe/targets/stage",
@@ -154,7 +142,6 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     expect(refusedStage.error.details.resolution.code).toBe("grouped-varies");
     await room("Mech 101 (temp)", 1);
 
-    // ── Restart with the disposable cache gone: readings are evidence, not Work. ──
     await host.close();
     for (const name of ["cache.db", "cache.db-wal", "cache.db-shm"])
       rmSync(join(host.stateDir, name), { force: true });
@@ -172,7 +159,6 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
       "Layout C",
     ]);
 
-    // ── Restore, the existing single-route door, still restores one Work from the point. ──
     const restored = await host.http(
       routeState("takeoffs"),
       {
@@ -186,7 +172,6 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     );
     expect(restored.status, restored.text).toBe(200);
 
-    // ── By hand through the second view (re-read): the same target, and an unrelated note. ──
     const equipmentAgain = await read(host, equipmentView.scheduleId);
     const live = async (row: number, column: number, value: string) => {
       const rows = liveRows(host).find((r) => r.kind === "parameter-values");
@@ -201,7 +186,6 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     expect(canonicalTargetKey(hand.resolution.target)).toBe(canonicalTargetKey(target));
     await live(5, 2, "check belt");
 
-    // ── Adopt B: the exact conflict, no partial write, no Revit call. ──
     const before = liveRows(host);
     const wire = host.wire.count();
     const adopt = (resolutions: unknown[], status: number) =>
@@ -224,13 +208,11 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
       current: { kind: "value", value: { value: "5.5 A" } },
       affected: [...SVZ24_INSTANCES].sort((x, y) => x - y),
     });
-    // The conflict names both views from B's own evidence, though the cache lost them.
     expect(new Set(conflict.occurrences.map((o: { reading: string }) => o.reading))).toEqual(
       new Set([grid, equipment]),
     );
     expect(liveRows(host)).toEqual(before);
 
-    // ── Resolve explicitly and retry. ──
     const adopted = await adopt(
       [
         {
@@ -247,14 +229,12 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     expect(values[canonicalTargetKey(target)]?.value).toBe("6.1 A");
     expect(Object.values(values).map((v) => v.value)).toContain("check belt");
     expect(host.wire.count()).toBe(wire);
-    // Takeoffs keeps its restored value: adoption never touched Work B left alone.
     const takeoffs = liveRows(host).find((r) => r.kind === "takeoffs")!;
     expect(takeoffs).toEqual(before.find((r) => r.kind === "takeoffs"));
     expect(JSON.parse(takeoffs.json).edits["room-1:name"].edit).toMatchObject({
       value: "Mech 101",
     });
 
-    // ── The fork and its siblings stand. ──
     const bAfter = await get(host, `/pe/alternatives/${b.alternativeId}`);
     expect(bAfter.revision).toBe(1);
     expect(bAfter.adoptions).toHaveLength(1);
@@ -295,13 +275,11 @@ test("J6 stage: a reading of one document never writes into another document's a
       409,
     );
     expect(error.details).toMatchObject({ problem: "selection.document-mismatch", status: 409 });
-    // Refused before any write: no revision, no evidence, no Work row moved.
     expect(durableRows(host)).toEqual(before);
     const yAfter = await get(host, `/pe/alternatives/${y.alternativeId}`);
     expect(yAfter).toEqual(y);
     expect(yAfter.latest).toBe(0);
 
-    // Adopting Y now carries nothing of DOC into the other document's live Work.
     await post(host, `/pe/alternatives/${y.alternativeId}/adopt`, { expectedRevision: 0 });
     const otherRows = durableRows(host).subject.filter((row) => row.scope_key.includes(other));
     expect(JSON.stringify(otherRows)).not.toContain("type-svz24");
@@ -311,7 +289,6 @@ test("J6 stage: a reading of one document never writes into another document's a
   }
 }, 120_000);
 
-// Core `j6-alternatives.test.ts` holds every adoption kind; the mixed one holds the HTTP report.
 test("owner-preland-6: HTTP and Timeline report adopted-with-skips", async () => {
   const kind = "adopted-with-skips";
   const root = mkdtempSync(join(tmpdir(), "pe-adopt-"));

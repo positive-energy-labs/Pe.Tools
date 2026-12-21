@@ -4,7 +4,6 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Space;
 
-/// <summary>Outcome of native spatial capture (<see cref="Scene.Capture" />).</summary>
 public sealed class SceneCaptureResult {
     internal SceneCaptureResult(SceneArtifact artifact, SpaceSnapshot.Export export, SceneWork work) => (this.Artifact, this.Export, this.Work) = (artifact, export, work);
     public SceneArtifact Artifact { get; }
@@ -12,12 +11,7 @@ public sealed class SceneCaptureResult {
     internal SceneWork Work { get; }
 }
 
-/// <summary>Bounded native evidence capture for <c>revit.detail.space-scene</c>.
-/// Capture stages immutable evidence only; pictures are projected on demand by <see cref="SceneProjector" />.</summary>
 public static class Scene {
-    /// <summary>Captures immutable native evidence (basis, searched boxes, focus readings, placed elements, chunks)
-    /// and stages <c>snapshot.json</c> + chunks for every retainable capture outside a transaction.
-    /// Does NOT project or encode a PSC1 picture.</summary>
     public static SceneCaptureResult Capture(
         Document document, SceneRequest request, System.Threading.CancellationToken cancellationToken = default, SpaceStaging? staging = null
     ) {
@@ -26,7 +20,6 @@ public static class Scene {
         return Read(document, request, cancellationToken, staging, null, new SceneAcquisition()).Capture!;
     }
 
-    /// <summary>Single direct picture read: projects PSC1 directly in Revit into private staging (no snapshot or geometry chunks).</summary>
     public static SceneArtifact WritePicture(Document document, SceneRequest request, System.Threading.CancellationToken cancellationToken) {
         using var staging = SpaceStaging.Begin();
         using var vertices = new MemoryStream();
@@ -37,7 +30,6 @@ public static class Scene {
         return artifact with { Evidence = artifact.Evidence with { Staging = staging.Complete() } };
     }
 
-    /// <summary>One bridge turn. Only a terminal read hands its private staging to the host.</summary>
     public static SceneArtifact ReadSlice(Document document, SceneRequest request, System.Threading.CancellationToken cancellationToken) {
         var (plan, staging) = request.Resume is { } token
             ? SpaceAcquisitionStore.Resume(token)
@@ -103,7 +95,6 @@ public static class Scene {
             throw new ArgumentException("sliceMaxMilliseconds must be a finite positive number.");
 
         var budget = new SceneBudget(request.MaxTriangles, cancellationToken, request.SliceMaxElements, request.SliceMaxMilliseconds);
-        // The API hold spans this WHOLE synchronous callback including staging write + staging.Complete().
         var apiHold = budget.BeginApiHold();
         var phases = new Dictionary<string, double>();
         T Timed<T>(string phase, Func<T> work) {
@@ -249,7 +240,6 @@ public static class Scene {
             plan.ObservedAt = world.BuiltUtc;
             foreach (var p in world.Partitions)
                 plan.Sources.Add(p.Placement, new(p.DocumentKey, p.LinkInstanceId, p.Data));
-            // Resolve requested focus (UniqueIds joined with ElementIds); absent UniqueIds record ConfirmedAbsent.
             var resolvedFocusElements = new List<(Partition Source, Element Element)>();
             var resolvedFocusIds = new HashSet<(Placement, long)>();
 
@@ -273,7 +263,6 @@ public static class Scene {
                 if (focus?.Placement?.LinkUniqueId is not { Length: > 0 } || string.IsNullOrWhiteSpace(focus.SubjectUniqueId))
                     throw new ArgumentException("Linked focus requires a placement and a subject UniqueId.");
                 var source = world.Partitions.SingleOrDefault(p => p.Placement == focus.Placement && p.DocumentKey == focus.DocumentKey);
-                // An unread placement is not evidence that the subject is absent.
                 if (source is not null) ResolveFocus(source, focus.SubjectUniqueId);
             }
             foreach (var id in ids) {
@@ -296,7 +285,6 @@ public static class Scene {
                 var run = ReadRun(element, source.Transform);
                 if (run is not null) box = run.Bounds();
                 var searchBox = box.Expand(effectivePadding);
-                // Snapshot captures plan axis-aligned boxes matching SpaceSearch; direct pictures keep oriented run reach.
                 var reachCorners = request.Picture && run is not null
                     ? SceneProjector.RunReachCorners(run, effectivePadding).Select(v => new XYZ(v.X, v.Y, v.Z)).ToArray()
                     : searchBox.Corners();
@@ -327,7 +315,6 @@ public static class Scene {
             var focusBoxes = new List<Aabb>();
             var focusRunBoxes = new List<Aabb>();
             var focusEmits = writer is not null ? new List<(Partition Source, Element Element, Aabb Bounds, SceneRun? Run, SceneOrientedBox? Box, SpaceAcquisitionStore.CapturedGeometry? Mesh)>() : null;
-            // 1. Acquire focus elements and record FocusReadings.
             if (writer is not null && !overview)
                 foreach (var g in resolvedFocusElements.Where(e => e.Source.Kind != SourceKind.Host).GroupBy(e => e.Source))
                     ResolveLinkIfc(g.Key);
@@ -401,8 +388,6 @@ public static class Scene {
                 foreach (var t in captured.Triangles) focusMeshTris.Add(t.AsTriangle());
                 drawnFocusCount++;
             }
-            // If only legacy numeric ElementIds were requested and none produced geometry, keep legacy error;
-            // UniqueId focus with ConfirmedAbsent still stages a valid snapshot with ConfirmedAbsent readings.
             if (ids.Count > 0 && uniqueIds.Count == 0 && drawnFocusCount == 0 && request.Bounds is null)
                 throw new ArgumentException("None of the requested elementIds produced a visible host representation.");
 
@@ -433,8 +418,6 @@ public static class Scene {
                 plan.ProjectedTriangles = writtenTris;
             }
 
-            // Inventory every loaded placement before spending context budget. Only ids and managed
-            // values cross the yield, in collector order for overview and proximity order for meshes.
             var members = new List<SceneAcquisitionCursor.Member>();
             if (context != SceneContextRepresentation.None && plannedReach.Count > 0) {
                 foreach (var planned in plans) {
@@ -554,8 +537,6 @@ public static class Scene {
             world.AcquisitionRequested = !overview;
             world.Reused = plan.SessionHit && !plan.GeometryRead;
 
-            // A terminal limit records every remaining member, even in a later placement.
-            // A yield records none of them and never seals a partial observation.
             if (!yielding) {
                 foreach (var member in cursor.Pending) {
                     budget.Check();
@@ -569,7 +550,6 @@ public static class Scene {
             var searches = new List<SpaceSearch>();
             if (!yielding && context != SceneContextRepresentation.None && plan.Boxes.Count > 0) {
                 var omissions = world.OmissionsFor(world.Partitions);
-                // A stopped read may leave candidates it never recorded: withhold the host whole, still one deferral per placement.
                 if (limit is not null && !omissions.Any(o => o.Box is null))
                     omissions = SpaceCoverage.CollapseDeferrals([.. omissions, new Omission(host.Placement, null, CoverageReason.Deferred, null)]);
                 var captureRules = new SpaceCaptureRules(
@@ -579,9 +559,6 @@ public static class Scene {
                     [],
                     [],
                     AcquisitionRequested: !overview);
-                // One search records every omission once; each of its boxes answers for the ones that bear on it
-                // (SpaceCoverage.ScopeTo). Per-box lists once repeated an omission per overlapping focus member box,
-                // members × omissions past the runner's frame and Revit's heap.
                 if (request.Bounds is { } explicitBox) {
                     searches.Add(new SpaceSearch([explicitBox], detail, captureRules, omissions));
                     if (!overview) {
@@ -599,8 +576,6 @@ public static class Scene {
                     ? new InvalidOperationException($"Scene acquisition stopped ({limit}) before a representation could be published.")
                     : new ArgumentException("No representation fits this scope and triangle budget.");
 
-            // The ledger snapshot is needed only for a sealed capture. Do not copy all prior
-            // tessellation identities into every progress report.
             if (yielding) world.Acquisition = null;
             var evidence = Timed("evidence", () => world.EvidenceFor(world.Partitions, Filter.Default));
             SpaceSnapshot.Export? export = null;
@@ -625,7 +600,6 @@ public static class Scene {
 
             phases["finishStaging"] = clock.Elapsed.TotalMilliseconds - stagingStart;
 
-            // Close the API hold ONLY AFTER staging completes, measuring the full synchronous native callback exit.
             apiHold.Dispose();
             phases["ledger"] = world.Partitions.Sum(p => p.LedgerMilliseconds);
             var basisValidations = world.Partitions.Count(p => p.HasValidatedBasis);
@@ -669,7 +643,6 @@ public static class Scene {
                 evidence.Sources.Count, evidence.Sources.Count(s => s.Availability != SceneSourceState.Loaded),
                 0, context == SceneContextRepresentation.None ? "focus" : "context",
                 work, completeness, levelReceipt);
-            // Capture draws NO unused PSC1 picture; Artifact ref is empty until Pe.Space projects on demand.
             var sceneEvidence = SceneEvidence.From(evidence, new SceneArtifactReference("", "", 0)) with {
                 Staging = stagingReceipt
             };
@@ -687,8 +660,6 @@ public static class Scene {
         }
     }
 
-    /// <summary>Single-pass direct picture write: captures native evidence and emits PSC1 vertices directly
-    /// without staging snapshot/chunks or running a second projection pass (<see cref="WritePicture" /> and Revit tests).</summary>
     public static SceneMetadata Write(Document document, SceneRequest request, Stream vertices,
         System.Threading.CancellationToken cancellationToken = default, SpaceStaging? staging = null) =>
         Write(document, request, vertices, cancellationToken, staging, onRecorded: null);

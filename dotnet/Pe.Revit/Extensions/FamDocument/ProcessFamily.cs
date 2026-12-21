@@ -13,11 +13,6 @@ public static class FamilyDocumentProcessFamily {
             : $"Family loading failed: {string.Join("; ", messages)}";
     }
 
-    /// <summary>
-    ///     Opens an independent family copy for a read, handles only failures raised by EditFamily on the
-    ///     source document, and always closes the copy. Only the known non-destructive family-constraint warning
-    ///     is acknowledged; every other warning or error rolls back and refuses the read.
-    /// </summary>
     public static T ReadFamilyCopy<T>(this Document source, Family family, Func<FamilyDocument, T> read,
         ICollection<(bool IsError, string Message)> diagnostics) {
         if (source == null) throw new ArgumentNullException(nameof(source));
@@ -36,16 +31,9 @@ public static class FamilyDocumentProcessFamily {
         }
     }
 
-    /// <summary>
-    ///     The one gate for opening a loaded family for edit (F-J3-7): read, preview and apply open under the same
-    ///     failure policy, so a family plan can open, apply can open. `UnstableConstraintInFamily` is acknowledged
-    ///     and recorded; any other open-time failure refuses by name instead of reaching a Revit dialog.
-    /// </summary>
     public static Document OpenFamilyForEdit(this Document source, Family family, ICollection<(bool IsError, string Message)> diagnostics) =>
         source.HandleFamilyCopyFailures(family, () => source.EditFamily(family), diagnostics);
 
-    /// <summary>Shared EditFamily failure policy. The caller captures ownership inside open;
-    /// diagnostics can reject the operation after native creation has returned.</summary>
     public static T HandleFamilyCopyFailures<T>(this Document source, Family family, Func<T> open,
         ICollection<(bool IsError, string Message)> diagnostics) {
         var firstDiagnostic = diagnostics.Count;
@@ -73,9 +61,6 @@ public static class FamilyDocumentProcessFamily {
         throw new InvalidOperationException("Document is not a family document");
     }
 
-    /// <summary>
-    ///     Ensures the family has at least one type. If no types exist, creates a default type.
-    /// </summary>
     public static FamilyDocument EnsureDefaultType(this FamilyDocument famDoc) {
         var fm = famDoc.FamilyManager;
 
@@ -94,10 +79,6 @@ public static class FamilyDocumentProcessFamily {
         return famDoc;
     }
 
-    /// <summary>
-    ///     Executes callbacks with one transaction per callback, passing optional context and aggregating results.
-    ///     This is the core transaction management method - all other processing methods should use this.
-    /// </summary>
     public static FamilyDocument Process<TContext, TOutput>(
         this FamilyDocument famDoc,
         TContext context,
@@ -167,9 +148,6 @@ public static class FamilyDocumentProcessFamily {
         return $"{description} [{failureGuid}]";
     }
 
-    /// <summary>
-    ///     Saves a variant of the family document to a given path with result capture.
-    /// </summary>
     public static FamilyDocument ProcessAndSaveVariant<TOutput>(
         this FamilyDocument famDoc,
         string outputDirectory,
@@ -181,20 +159,16 @@ public static class FamilyDocumentProcessFamily {
         var originalFamilyName = Path.GetFileNameWithoutExtension(famDoc.Document.Title);
         var createdFamPath = Path.Combine(outputDirectory, $"{originalFamilyName}{suffix}.rfa");
 
-        // First Assimilate the transaction group to "close" transaction-related stuff
         using var tGroup = new TransactionGroup(famDoc, "Process And Save Variant");
         _ = tGroup.Start();
         result = callback.Invoke(famDoc);
         _ = tGroup.Assimilate();
 
-        // Then save the new document, this turns the current document into the new document
         famDoc.SaveAs(createdFamPath,
             new SaveAsOptions { OverwriteExistingFile = true, Compact = true, MaximumBackups = 1 });
 
-        // Undo the transaction group to revert to old file state
         QuickAccessToolBarService.performMultipleUndoRedoOperations(true, 1);
 
-        // Restore the original document path only when the family started from a real file.
         if (!string.IsNullOrWhiteSpace(originalFamPath))
             famDoc.SaveAs(originalFamPath, new SaveAsOptions { OverwriteExistingFile = true, Compact = true });
 

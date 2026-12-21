@@ -166,7 +166,6 @@ test("installed update timings measure a roster session when its SDK ID arrives"
               type: "roster",
               roster: { sessions: [session] },
             });
-          // A process start is observable before SDK identity arrives. Boundary ties are ambiguous.
           expect(await window(-1000, 1000)).toMatchObject({
             downloadToHandoffMs: 1000,
             handoffToInstallMs: 1000,

@@ -6,10 +6,6 @@ using System.Diagnostics;
 
 namespace Pe.Revit.FamilyFoundry;
 
-/// <summary>
-///     Fluent pipeline for family processing. Owns context lifecycle and returns populated results via out parameter.
-///     Supports project mode (with Load) and family-doc mode (in-place processing).
-/// </summary>
 public readonly struct FamilyProcessingPipeline {
     internal FamilyProcessingPipeline(
         FamilyDocument famDoc,
@@ -24,33 +20,21 @@ public readonly struct FamilyProcessingPipeline {
         this.Context = context;
     }
 
-    /// <summary>The open family document</summary>
     public FamilyDocument FamDoc { get; }
 
-    /// <summary>The project document (null in family-doc-only mode)</summary>
     public Document? ProjectDoc { get; }
 
-    /// <summary>Original family before processing (null in family-doc mode)</summary>
     public Family? SourceFamily { get; }
 
-    /// <summary>Family after Load() call (null before Load() or in family-doc mode)</summary>
     public Family? LoadedFamily { get; }
 
-    /// <summary>Processing context for this pipeline (created by StartPipeline)</summary>
     public FamilyProcessingContext Context { get; }
 
-    // /// <summary>Whether this pipeline is in family-doc-only mode (no project context)</summary>
-    // public bool IsFamilyDocMode => this.ProjectDoc == null;
 
-    /// <summary>Whether Load() has been called</summary>
     public bool IsLoaded => this.LoadedFamily != null;
 }
 
 public static class FamilyProcessingPipelineExtensions {
-    /// <summary>
-    ///     Starts pipeline in project mode. Creates context, executes configure lambda, captures timing/exceptions.
-    ///     Call famDoc.Close() after pipeline completes.
-    /// </summary>
     public static FamilyDocument StartPipeline(
         this FamilyDocument famDoc,
         Document projectDoc,
@@ -85,11 +69,6 @@ public static class FamilyProcessingPipelineExtensions {
         return famDoc;
     }
 
-    /// <summary>
-    ///     Starts pipeline in family-doc mode for in-place processing. Creates context, executes configure lambda, captures
-    ///     timing/exceptions.
-    ///     Load() and Close() not available in this mode.
-    /// </summary>
     public static FamilyDocument StartPipeline(
         this FamilyDocument famDoc,
         Action<FamilyProcessingPipeline> configure,
@@ -121,10 +100,6 @@ public static class FamilyProcessingPipelineExtensions {
         return famDoc;
     }
 
-    /// <summary>
-    ///     Execute action with project document and family. Uses SourceFamily before Load(), LoadedFamily after.
-    ///     No-op in family-doc mode.
-    /// </summary>
     public static FamilyProcessingPipeline TapProject(
         this FamilyProcessingPipeline pipeline,
         Action<Document, Family> action
@@ -138,7 +113,6 @@ public static class FamilyProcessingPipelineExtensions {
         return pipeline;
     }
 
-    /// <summary>Execute action with the family document. Works in both project and family-doc modes.</summary>
     public static FamilyProcessingPipeline TapFamilyDoc(
         this FamilyProcessingPipeline pipeline,
         Action<FamilyDocument> action
@@ -147,10 +121,6 @@ public static class FamilyProcessingPipelineExtensions {
         return pipeline;
     }
 
-    /// <summary>
-    ///     Execute operations with automatic transaction management. Each callback runs in its own transaction.
-    ///     Logs stored in Context.OperationLogs.
-    /// </summary>
     public static FamilyProcessingPipeline Process<TContext>(
         this FamilyProcessingPipeline pipeline,
         Func<FamilyDocument, TContext, List<OperationLog>>[] callbacks,
@@ -185,7 +155,6 @@ public static class FamilyProcessingPipelineExtensions {
         return pipeline;
     }
 
-    /// <summary>Save family to directories returned by getSaveLocations. Empty list = no-op.</summary>
     public static FamilyProcessingPipeline SaveToPaths(
         this FamilyProcessingPipeline pipeline,
         Func<FamilyDocument, List<string>> getSavePaths
@@ -194,10 +163,6 @@ public static class FamilyProcessingPipelineExtensions {
         return pipeline;
     }
 
-    /// <summary>
-    ///     Load family into project document. Only valid in project mode. Can only be called once.
-    ///     Null options uses DefaultFamilyLoadOptions.
-    /// </summary>
     public static FamilyProcessingPipeline Load(
         this FamilyProcessingPipeline pipeline,
         IFamilyLoadOptions? options = null
@@ -241,10 +206,6 @@ public static class FamilyProcessingPipelineExtensions {
             : new List<OperationLog> { loadLog };
     }
 
-    /// <summary>
-    ///     Collect pre-processing snapshot. Runs project collectors (if available) then family doc collectors.
-    ///     First collector wins per snapshot field. Call before Process(). Null queue = no-op.
-    /// </summary>
     public static FamilyProcessingPipeline CollectPreSnapshot(
         this FamilyProcessingPipeline pipeline,
         SnapshotCapturePipeline? collectorQueue
@@ -266,10 +227,6 @@ public static class FamilyProcessingPipelineExtensions {
         return result;
     }
 
-    /// <summary>
-    ///     Collect post-processing snapshot. Runs project collectors (if available) then family doc collectors.
-    ///     First collector wins per snapshot field. Call after Process(). Null queue = no-op.
-    /// </summary>
     public static FamilyProcessingPipeline CollectPostSnapshot(
         this FamilyProcessingPipeline pipeline,
         SnapshotCapturePipeline? collectorQueue
@@ -291,10 +248,6 @@ public static class FamilyProcessingPipelineExtensions {
         return result;
     }
 
-    /// <summary>
-    ///     Low-level snapshot collection with custom storage via setSnapshot action.
-    ///     Prefer CollectPreSnapshot() or CollectPostSnapshot() for typical use.
-    /// </summary>
     private static FamilyProcessingPipeline CollectSnapshot(
         this FamilyProcessingPipeline pipeline,
         SnapshotCapturePipeline collectorQueue,

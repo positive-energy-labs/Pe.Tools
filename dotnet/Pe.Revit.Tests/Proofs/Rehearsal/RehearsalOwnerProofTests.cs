@@ -17,17 +17,6 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.Revit.Tests.Rehearsal;
 
-/// <summary>
-///     J9 native rehearsal owner proofs (compile-verified on Linux; owed for post-restoration R25 execution).
-///     Exercises the single Stage B owner (<see cref="RehearsalRunner" />) and <see cref="RehearsalBridgeOps" />:
-///     (1) in-place duct-heal rehearsal materializes edits, collects named system readings + Space staging inside the
-///         group, rolls back, verifies restoration (including modified-element content digests), and emits epoch data;
-///     (2) in-place placement-commit rehearsal runs Solve/Commit via CommitStep, reads merged system, and restores;
-///     (3) legality gate refuses file-central workshared docs before opening any transaction (0 borrowed, unopened stamp);
-///     (4) dirty document edited twice before rehearsal (unchanged VersionGuid) verifies modified-element content digests;
-///     (5) cooperative cancellation mid-recipe stops before step 2, rolls back step 1, and returns Cancelled with proof;
-///     (6) rehearsal.run refuses a caller-supplied recipeSha256 that disagrees with the canonical recipe hash.
-/// </summary>
 [TestFixture]
 public sealed class RehearsalOwnerProofTests {
     [Test]
@@ -41,10 +30,6 @@ public sealed class RehearsalOwnerProofTests {
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             $"Autodesk\\RVT {app.VersionNumber}\\Templates\\English-Imperial\\Mechanical-Default.rte"));
         try {
-            // Use an open round Supply Air duct (with a Caps routing rule) and cap one open end while leaving the
-            // other open. Closing an equipment-less, terminal-less 5-duct ring into a closed loop dissolves Revit's
-            // auto-generated MechanicalSystem at commit; capping one end of an open run keeps the MechanicalSystem
-            // intact so Stage B captures real post-commit system readings before rollback.
             Duct duct;
             using (var tx = new Transaction(doc, "rehearsal owner proof: open supply duct")) {
                 _ = tx.Start();
@@ -142,7 +127,6 @@ public sealed class RehearsalOwnerProofTests {
                 system.Add(set);
                 systemId = system.Id.Value();
             });
-            // Save before Solve so DraftIdentity binds the saved file key (SaveAs intentionally re-keys and invalidates drafts).
             f.Doc.SaveAs(Path.Combine(root, "placement.rvt"));
             _ = f.Solve(f.Intent(terminals: [terminal]));
             f.Doc.Save();
@@ -177,16 +161,12 @@ public sealed class RehearsalOwnerProofTests {
         }
     }
 
-    // owner-preland-3: a rehearsal of "convert the current draft" records the draft it converted (generation and
-    // content); a build pinned to it refuses a dragged draft under the same generation and a re-solved draft, and
-    // converts exactly the rehearsed one.
     [Test]
     public void Convert_current_draft_rehearsal_pins_the_build_to_the_rehearsed_draft(UIApplication ui) {
         var root = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("rehearsal-draft-pin");
         try {
             using var f = new PlacementFixture(ui, root);
             var terminal = f.Terminal();
-            // Save before Solve so DraftIdentity binds the saved file key (SaveAs re-keys and invalidates drafts).
             f.Doc.SaveAs(Path.Combine(root, "pin.rvt"));
             var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
             var levelKey = f.Level.Id.Value().ToString();
@@ -216,16 +196,13 @@ public sealed class RehearsalOwnerProofTests {
 
             f.Solve(f.Intent(terminals: [terminal]));
             var g1 = Rehearse();
-            // The same generation, dragged after the rehearsal: new content.
             f.Edit(() => ElementTransformUtils.MoveElement(f.Doc, f.Placeholders.First().Id, new XYZ(0, 0.5, 0)));
             Assert.That(DuctPlacer.CurrentDraft(f.Doc)!.Generation, Is.EqualTo(g1.Generation));
             Assert.That(DuctPlacer.CurrentDraft(f.Doc)!.Digest, Is.Not.EqualTo(g1.Digest));
             Refused(g1, "dragged after the rehearsal");
-            // Re-solved after the rehearsal: a new generation.
             f.Solve(f.Intent(terminals: [terminal]));
             Assert.That(f.Record!.Generation.ToString("D"), Is.Not.EqualTo(g1.Generation));
             Refused(g1, "re-solved after the rehearsal");
-            // The rehearsed draft itself converts.
             var g2 = Rehearse();
             var converted = Build(g2);
             Assert.That(converted.State, Is.EqualTo(PlacementBuildState.Converted), converted.Report);
@@ -260,7 +237,6 @@ public sealed class RehearsalOwnerProofTests {
                 ModelPathUtils.ConvertUserVisiblePathToModelPath(local));
             doc = app.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(local), new OpenOptions());
             WorksharingUtils.RelinquishOwnership(doc, new RelinquishOptions(true), new TransactWithCentralOptions());
-            // RelinquishOwnership marks the local dirty in R25; save local so the test starts clean before the refused call.
             doc.Save();
             Assert.That(doc.IsModified, Is.False, "relinquished local must start clean before refused rehearsal");
 
@@ -307,7 +283,6 @@ public sealed class RehearsalOwnerProofTests {
             var (left, right) = DuctHealPinnedProofTests.Ring(doc);
             doc.SaveAs(Path.Combine(dir, "dirty-twice.rvt"));
 
-            // Edit twice without saving so left's VersionGuid stops advancing (ElementVersionProofTests.cs:184-188).
             void EditComment(string text) {
                 using var t = new Transaction(doc, "Dirty user edit");
                 _ = t.Start();

@@ -10,14 +10,6 @@ import {
   type DocumentKey,
 } from "@pe/host-contracts/agent";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-/**
- * Zero-mock driven-fix witnesses for D-003 and D-004:
- * - D-003: real `@pe/product-catalog/client/actions` (`runSemanticAction`) against a live cutover
- *   host (`settings.adopt` + Stage + `settings.apply`) verifies `receipt.input` equals
- *   `admission.input` verbatim (no double-wrapping), Stage+Save persists to disk, and replay with
- *   a different `target` still fails `intentSha` conflict.
- * - A booted ReadDoor reads project settings, catalogs, raster output and timelines.
- */
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
 import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
 import { createHash, randomUUID } from "node:crypto";
@@ -92,7 +84,6 @@ import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
 import { readMember } from "../src/settings.ts";
 import { settle } from "./effect-test.ts";
 
-/** A local person's admitted identity, as the door mints it per request. */
 const localWriter = () => ({
   requestId: randomUUID(),
   caller: { kind: "human" as const, via: "local" as const },
@@ -104,7 +95,6 @@ const DOC_FENCE = { incarnationId: "inc-d003", openId: "open-1", keyEpoch: 1 };
 const SESSION_ID = "revit-d003-session";
 const encoder = new TextEncoder();
 
-// Minimal valid 1x1 transparent PNG bytes.
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
   "base64",
@@ -631,7 +621,6 @@ test("RHVAC local writes reach one journal-owned contribution and act on real te
     doors: [],
   };
   const rhvacRunner = Layer.succeed(RhvacRunner, {
-    // Replace the Windows application lane with file operations. Admission and evidence use the desktop Host layer.
     run: ({ op, input, expectedVersion }) =>
       Effect.try({
         try: () => {
@@ -1069,7 +1058,6 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
       }
       if (key === "revit.matrix.loaded-families") {
         if (!args.phase && !args.snapshots) cachedAtReadback = (await latest())?.id ?? null;
-        // This fake Revit records no edits: every relevance Check finds nothing since its basis.
         result =
           args.phase === "Check"
             ? {
@@ -1104,7 +1092,6 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     const work = bindWork("families", DOC_KEY);
     const store = makeFamiliesHeavyStore(Context.get(host.serviceContext, HeavyReadCache));
     latest = () => store.latestFamilies(work);
-    // A partial apply readback cannot establish the opening and revision for a new review.
     const readScope = async (revision: number) => {
       const reading = await client.execute("families.read", {
         work: { key: work, revision },
@@ -1244,9 +1231,6 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
   }
 });
 
-// A batch Apply is one native step per family. Revit advances the SDK revision on each write, so the
-// second step can only carry the basis the first step returned: its own earlier write is no foreign
-// edit, whether the host roster lags it or has already delivered it; an edit after it still is.
 for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as const)
   test(`Families batch Apply chains each step on the basis the previous one returned (${mode})`, async () => {
     const names = ["Supply Diffuser", "Transfer Grille"];
@@ -1283,7 +1267,6 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
         placedInstanceCount: 0,
       })),
     });
-    // The Revit side: one SDK revision, advanced by every committed write.
     let revision = 1;
     let seq = 0;
     const basis = () => ({ key: DOC_KEY, source: DOC_KEY, fence: DOC_FENCE, revision });
@@ -1366,7 +1349,6 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
           };
         if (key === "families.apply") {
           const selected = Object.values(args.familyNames) as string[];
-          // ProductOpDispatcher.ResolveSdkDocument: the reviewed basis must be the current one.
           const stale = target.changeRevision !== revision || target.source !== DOC_KEY;
           applied.push({ names: selected, reviewed: target.changeRevision, refused: stale });
           if (stale)
@@ -1377,9 +1359,8 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
               touched: { kind: "none" },
             });
           revision++;
-          // Observed in the API turn the step finished in (ReviewedStepBasis).
           const evidence = { documentKey: DOC_KEY, revision, after: basis() };
-          if (mode.startsWith("foreign")) revision++; // someone edits right after the step
+          if (mode.startsWith("foreign")) revision++;
           if (mode.endsWith("delivered")) await deliver();
           return reply({
             verdict: "ok",
@@ -1482,8 +1463,6 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
         ).doc,
       );
       if (mode.startsWith("foreign")) {
-        // Step 1 landed and retired; step 2 met the foreign edit and changed nothing: Revit refused
-        // it, or the host did before sending once its roster showed the edit.
         expect(applied).toEqual([
           { names: [names[0]], reviewed: 1, refused: false },
           ...(mode === "foreign" ? [{ names: [names[1]], reviewed: 2, refused: true }] : []),
@@ -1517,7 +1496,6 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
       });
       expect(after.cells[cells[0]!]?.edit).toBeUndefined();
       expect(after.cells[cells[1]!]?.edit).toBeUndefined();
-      // Leaf 1's readback keeps the reviewed capture time, so leaf 2 reads back too.
       expect(await store.latestFamilies(work)).toMatchObject({
         readback: { verifiedFamilies: names.map((name) => ({ name })) },
       });
@@ -1962,7 +1940,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
         }
         nextSnapshot = obsoleteAt;
         const raced = adoption();
-        // Surface a premature HTTP failure instead of hanging on a snapshot that never dispatched.
         await Promise.race([
           held.promise,
           raced.then(() => {
@@ -2017,7 +1994,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       expect(workRes.status).toBe(200);
       const workEnv = (await workRes.json()) as { revision: number };
 
-      // 1. Adopt empty firm settings file via real action-client (`assertIdentity` checks receipt.input === admission.input)
       const adoptId = randomUUID();
       const adoptInput = {
         sha256: null,
@@ -2039,7 +2015,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
         expect("target" in adoptReceipt.input).toBe(false);
       }
 
-      // Replaying the same id with identical key+input but a DIFFERENT target must still be refused (target stays in intentSha).
       const mismatchRes = await fetch(`${host.baseUrl}/actions`, {
         method: "POST",
         headers: {
@@ -2055,7 +2030,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       });
       expect(mismatchRes.status).toBe(409);
 
-      // 2. Stage a real declared ducts setting edit on the adopted Work
       const afterAdopt = (await (
         await fetch(
           `${host.baseUrl}/pe/route-state/settings?file=${encodeURIComponent("firm/Settings/ducts.json")}`,
@@ -2089,7 +2063,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       const staged = (await stageRes.json()) as { ok: boolean; revision: number };
       expect(staged.ok).toBe(true);
 
-      // 3. Save (`settings.apply`) via real action-client and verify persistence on disk
       const applyInput = { work: { key: fileWork, revision: staged.revision } };
       const applyReceipt = await runSemanticAction(
         "settings.apply",
@@ -2112,7 +2085,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       ) as { designFriction: number };
       expect(persisted.designFriction).toBe(0.09);
 
-      // Verify staged edit was retired from RouteWorkspace so Save re-disables cleanly.
       const afterApply = (await (
         await fetch(
           `${host.baseUrl}/pe/route-state/settings?file=${encodeURIComponent("firm/Settings/ducts.json")}`,
@@ -2147,7 +2119,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       const workUrl = `${host.baseUrl}/pe/route-state/settings?file=${encodeURIComponent("firm/Settings/ducts.json")}`;
       const applyUrl = `${host.baseUrl}/pe/route-state/settings/apply?file=${encodeURIComponent("firm/Settings/ducts.json")}`;
 
-      // 1. Adopt settings basis.
       const work0 = (await (await fetch(workUrl)).json()) as { revision: number };
       const adoptReceipt = await runSemanticAction(
         "settings.adopt",
@@ -2160,7 +2131,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       );
       expect(adoptReceipt.state).toBe("succeeded");
 
-      // 2. Stage edit A on fields[""].
       const afterAdopt = (await (await fetch(workUrl)).json()) as { revision: number };
       const editA = JSON.stringify({ designFriction: 0.09 }, null, 2);
       const editB = JSON.stringify({ designFriction: 0.14 }, null, 2);
@@ -2181,9 +2151,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       const stagedA = (await stageARes.json()) as { ok: boolean; revision: number };
       expect(stagedA.ok).toBe(true);
 
-      // 3. Before post-run retirement runs, enqueue a real Work write of edit B on the exact same
-      //    cell as soon as `settings.apply` publishes the updated basis (strictly after `consumedAt`
-      //    and strictly before the journal's settle transaction retires the cells it consumed).
       const workspace = host.readRuntime.workspace!;
       let editBWrite: Promise<unknown> | undefined;
       const author = await settle(
@@ -2192,8 +2159,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
         ),
       );
       unsubscribe = workspace.subscribe((event) => {
-        // The basis publication is the one change past edit A; the door announces it on its
-        // write tail, so edit B queues there ahead of the run's own readback and its settle.
         if (editBWrite || event.route !== "settings" || event.revision !== stagedA.revision + 1) {
           return;
         }
@@ -2206,7 +2171,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
         });
       });
 
-      // 4. Run settings.apply consuming edit A at `stagedA.revision`.
       const applyReceipt = await runSemanticAction(
         "settings.apply",
         { work: { key: fileWork, revision: stagedA.revision } },
@@ -2221,7 +2185,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       const editBResult = (await editBWrite) as { ok?: boolean };
       expect(editBResult.ok).toBe(true);
 
-      // 5. Assert edit A landed on disk AND edit B is STILL staged in Work (not erased by retirement).
       const persisted = JSON.parse(
         readFileSync(join(host.firmHome, "Settings", "ducts.json"), "utf8"),
       ) as { designFriction: number };
@@ -2271,7 +2234,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       );
       expect(adopted.state).toBe("succeeded");
 
-      // Pea stages a settings edit from its own open turn (the host holds one live context at a time).
       await settle(Context.get(host.serviceContext, RunRegistry).open(peaRun, [], false));
       const afterAdopt = (await (await fetch(workUrl)).json()) as { revision: number };
       const peaToken = mintContext({
@@ -2300,7 +2262,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       const written = (await staged.json()) as { ok: boolean; revision: number };
       expect(written.ok).toBe(true);
 
-      // The stored edit names Pea (with its thread) as the actor; the adopt before it names no Pea.
       const edits = await settle(
         Context.get(host.serviceContext, WorkRead)
           .history(fileWork)
@@ -2385,7 +2346,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
     const host = await bootLiveHost({ revit: true, seedProjectHome: true });
     const cliToken = mintContext({ kind: "human", via: "cli" });
     try {
-      // Seed real firm + project settings and a real project-tier duct catalog on disk.
       mkdirSync(join(host.firmHome, "Settings"), { recursive: true });
       writeFileSync(
         join(host.firmHome, "Settings", "ducts.json"),
@@ -2419,14 +2379,12 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
         return body as { value: any; seq: number; deps: string[] };
       };
 
-      // 1. "work-timeline" (built-in work.timeline)
       const fileWork = bindFile({ home: "firm", path: "Settings/ducts.json" });
       const workTimeline = await postRead("work.timeline", { works: [fileWork] });
       expect(Array.isArray(workTimeline.value.rows)).toBe(true);
       expect(workTimeline.value).toHaveProperty("undo");
       expect(workTimeline.value).toHaveProperty("redo");
 
-      // 2. "shell-timeline" (built-in shell.timeline)
       const shellTimeline = await postRead("shell.timeline", { document: DOC_KEY });
       expect(Array.isArray(shellTimeline.value.events)).toBe(true);
 
@@ -2462,7 +2420,6 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
         expect(staleUnder(settingsRead, feedFactSchema.parse(fact))).toBe(true);
       }
 
-      // 9. "home:*" (resolves projectHome from DocumentKey, NOT args.pointer)
       const withDocCatalogs = await postRead("ducts.catalogs", { target: DOC_KEY });
       expect(Object.keys(withDocCatalogs.value.tables)).toContain("price-lbp-15a");
       const withoutDocCatalogs = await postRead("ducts.catalogs", { target: null });

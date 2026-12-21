@@ -1,4 +1,3 @@
-// tests/do-sqlite-compat.typecheck.ts — compile-only; no runtime import of either driver.
 import type { DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import type { NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
 import { Effect, Layer, Option, Stream } from "effect";
@@ -17,7 +16,6 @@ declare const durable: DrizzleSqliteDODatabase;
 declare const node: NodeSQLiteDatabase;
 export const fromDurable: CoreDb = durable;
 export const fromNode: CoreDb = node;
-// A transaction handle is a CoreDb too, so `read` and `tx` callbacks share one type.
 node.transaction((tx) => {
   const asCore: CoreDb = tx;
   return asCore;

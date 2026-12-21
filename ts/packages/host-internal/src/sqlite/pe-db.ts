@@ -53,13 +53,10 @@ export interface PeDb {
   readonly path: string;
   readonly fencePath: string;
   readonly epoch: string;
-  /** Attempts dispatched under another incarnation are open, never redelivered. */
   readonly incarnation: string;
   readonly db: DrizzleDb;
-  /** SQLite status and diagnostic pragmas. Data queries use `db`. */
   readonly raw: OpenedSqliteDatabase["raw"];
   admission(): PeDbAdmission;
-  /** A resend older than this explicit operator acknowledgment is refused. */
   discardedAt(): string | null;
   resetDiscardFence(): void;
   transaction<A>(label: string, fn: (tx: PeDbTransaction) => A): A;
@@ -67,7 +64,6 @@ export interface PeDb {
   close(): void;
 }
 
-/** Sibling of the directory containing pe.db, keyed by directory and database filename. */
 export function peDbFencePath(path: string): string {
   const resolved = resolve(path);
   const dir = dirname(resolved);
@@ -122,9 +118,7 @@ const writeFence = (
   } finally {
     try {
       fsOps.rmSync(temp, { force: true });
-    } catch {
-      /* Preserve the primary write or rename failure. */
-    }
+    } catch {}
   }
 };
 
@@ -181,12 +175,10 @@ function recoverFence(
   let fence = readFence(fencePath);
   const fencePending = pending !== null;
   let wroteFence = false;
-  // A committed schema discard can finish replacing only the fence it observed.
   if (fence.kind === "ok" && pending === "replace:" + fence.epoch) fence = { kind: "missing" };
   if (fence.kind === "missing") {
     const record: Exclude<Fence, { kind: "missing" }> = fencePending
-      ? // First boot (or retry after a transient fence write failure before any command could run).
-        { kind: "ok", epoch }
+      ? { kind: "ok", epoch }
       : { kind: "unreadable", reason: "The discard fence was missing." };
     try {
       writeFence(
@@ -195,8 +187,6 @@ function recoverFence(
         fsOps,
       );
     } catch (error) {
-      // Leave fence_pending intact on a transient first-boot write failure so a later open can
-      // complete initialization once the parent directory is writable, while failing closed now.
       return closed(String(error));
     }
     fence = record;
@@ -205,8 +195,6 @@ function recoverFence(
   if (fence.kind === "unreadable") return closed(fence.reason);
   if (fence.epoch !== epoch)
     return closed("The database its fence names was replaced. Earlier commands may have run.");
-  // If a prior boot renamed the fence file before its parent-dir fsync failed, fence_pending
-  // is still set: re-run the parent-dir fsync on THIS open before clearing it.
   if (!wroteFence && fencePending) {
     try {
       fsyncParentDir(fencePath, fsOps);
@@ -221,8 +209,6 @@ function recoverFence(
   return admitted;
 }
 
-// Rebuild in place under SQLite's exclusive file lock. A crash leaves either the old
-// schema or the complete new authority with its replay cutoff, never an unfenced empty file.
 function discardIncompatibleSchema(path: string, fencePath: string) {
   const raw = new DatabaseSync(toNamespacedPath(resolve(path)));
   try {
@@ -253,7 +239,6 @@ function discardIncompatibleSchema(path: string, fencePath: string) {
   }
 }
 
-/** Open FULL/WAL authority, verify triggers, and open dead-incarnation dispatches for recovery. */
 export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
   const fenceFs = options?.fenceFs ?? defaultFenceFs;
   const fencePath = peDbFencePath(path);
@@ -272,8 +257,6 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
     const { db, raw } = opened;
     applyEmbeddedMigrations(raw, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
     const boot = syncTransaction(db, "boot", (tx) => {
-      // Only interrupted writers leave claims across host lifetimes. Deleting the uncommitted
-      // payloads also drops their claims. Committed geometry has no pending rows.
       tx.delete(geometryChunk)
         .where(
           inArray(geometryChunk.sha, tx.select({ sha: pendingGeometry.sha }).from(pendingGeometry)),
@@ -292,8 +275,6 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
         .run();
       return { epoch, fencePending };
     });
-    // Commit the minted epoch before writing the external fence so a boot rollback never leaves
-    // an orphan fence file that permanently locks out the next open.
     let admission = recoverFence(fencePath, db, boot.epoch, boot.fencePending, fenceFs);
     const transaction = <A>(label: string, fn: (tx: PeDbTransaction) => A) => {
       if (opened.isClosed)
@@ -344,12 +325,6 @@ export interface OfflineFenceResetResult {
   readonly fencePath: string;
 }
 
-/**
- * Offline operator reset door (P31). Acquires an immediate SQLite WAL/SHM exclusive lock
- * (`PRAGMA busy_timeout = 0; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE`) without running
- * `openPeDb`'s incarnation sweep, so a live host's `dispatched` attempts are never altered and
- * any open connection immediately refuses the reset.
- */
 export function resetPeDbDiscardFenceOffline(
   path: string,
   options?: OpenPeDbOptions,
@@ -410,9 +385,7 @@ export function resetPeDbDiscardFenceOffline(
     if (inTx) {
       try {
         raw.exec("ROLLBACK;");
-      } catch {
-        /* Preserve the primary error. */
-      }
+      } catch {}
     }
     throw error;
   } finally {
@@ -421,7 +394,6 @@ export function resetPeDbDiscardFenceOffline(
 }
 
 const shared = new Map<string, ReturnType<typeof openPeDb>>();
-/** The process's one handle per database path. */
 export function sharedPeDb(path: string): PeDb {
   const key = resolve(path);
   let db = shared.get(key);

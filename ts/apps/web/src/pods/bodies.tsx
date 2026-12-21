@@ -25,10 +25,8 @@ import { RunDetail, runRow } from "./run-row";
 import { decode, subjectCode, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
 import { podMemberSchema } from "@pe/host-contracts/agent";
 type Closer = AuthorData["unresolved"][number];
-/** A Pod member as a subject: keyKind `name`, the tuple `[pod, path]` (ADR 0035 rule 2). */
 const podMemberCode = (member: PodMember): SubjectRefCode =>
   subjectCode({ keyKind: "name", key: [member.pod, member.path] });
-/** The member a subject code names, or null for any other subject. */
 export const podMemberOfCode = (code: string | undefined): PodMember | null => {
   const ref = code === undefined ? null : decode(code);
   if (!ref?.ok || ref.value.keyKind !== "name" || ref.value.key.length !== 2) return null;

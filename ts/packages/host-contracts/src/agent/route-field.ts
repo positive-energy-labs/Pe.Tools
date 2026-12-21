@@ -2,22 +2,6 @@ import { z } from "zod";
 import { INVALID, type Codec } from "./page-keys.ts";
 import type { JsonValue } from "./places.ts";
 
-/**
- * A route's address: one set of field definitions, each typed with its default and its string
- * codec, and each saying on its own which projections hold it (ledger
- * `docs/features/design-system/LEDGER.md`, 2026-10-21 authorization: URL and Pea are separate axes).
- *
- * - `share: false` keeps a draft out of every built link.
- * - `agent`: Pea reads the key on a leased view (`read`), or reads and sets it (`set`).
- * - `document`: the document a Place is on owns the value. When the Place moves to another
- *   document, the value resets to its default (nothing is remembered per document).
- * - `subject` / `onSubject`: a stored change to the route's subject moves each `onSubject` field
- *   the same write did not name: a pose framed for one subject is not another's (ADR 0027 rule 7).
- *
- * The fields in route-manifest.ts feed every projection in route-address.ts. Contracts are
- * pure: no router, no DOM. Nothing here is Work, so no transition replays a native action.
- */
-
 interface Access {
   share?: false;
   agent?: "read" | "set";
@@ -27,7 +11,6 @@ interface Access {
 }
 
 export interface RouteField<S extends z.ZodType = z.ZodType> extends Access {
-  /** The typed value; it accepts `undefined` (its default, or absent). */
   schema: S;
   codec: Codec<z.output<S>>;
 }
@@ -39,11 +22,6 @@ const bare = (schema: z.ZodType): z.ZodType =>
     : schema;
 
 export const textCodec: Codec<string> = { encode: (value) => value, decode: (text) => text };
-/**
- * A link spells a value by its type, and only at the link edge (an opener, Ctrl+L, a Page's link):
- * text for a string or an enum, digits for a number, `true`/`false` for a boolean, and JSON for
- * anything structured. A Place stores the value itself (`places.ts`), never this text.
- */
 type LinkSpelling = "text" | "number" | "boolean" | "json";
 const SPELLINGS = {
   text: textCodec,
@@ -58,7 +36,6 @@ const SPELLINGS = {
   },
 };
 
-/** The spelling a value of `schema` has in a link: its type's. */
 function spellingOf(schema: z.ZodType): LinkSpelling {
   const inner = bare(schema);
   const type = inner.def.type;
@@ -68,27 +45,22 @@ function spellingOf(schema: z.ZodType): LinkSpelling {
   return values.length && values.every((v) => typeof v === "string") ? "text" : "json";
 }
 
-/** The codec that writes `spelling`, checking JSON against `schema`. */
 function spellingCodec<S extends z.ZodType>(spelling: LinkSpelling, schema: S): Codec<z.output<S>> {
   return (spelling === "json" ? jsonCodec(schema) : SPELLINGS[spelling]) as Codec<z.output<S>>;
 }
 
-/** The one link codec a field of `schema` has unless its declaration names its own. */
 export const codecOf = <S extends z.ZodType>(schema: S) =>
   spellingCodec(spellingOf(schema), schema);
 
-/** Top-level collection values require a collection constructor. Objects may contain arrays. */
 type ScalarSchema<S extends z.ZodType> =
   Extract<z.output<S>, readonly unknown[]> extends never ? S : never;
 type Primitive = string | number | boolean | bigint | symbol | null | undefined;
 
-/** Primitive assignability also preserves schemas whose enum keys are still generic. */
 export function field<S extends z.ZodType<Primitive>, const A extends Access>(
   schema: S,
   access: A,
   codec?: Codec<z.output<S>>,
 ): RouteField<S> & A;
-/** Structured scalar values take JSON unless they bring a codec; top-level collections use their own constructors. */
 export function field<S extends z.ZodType, const A extends Access>(
   schema: ScalarSchema<S>,
   access: A,
@@ -110,39 +82,25 @@ export type Resolve = (
 export type Fields = Record<string, RouteField>;
 
 export interface RouteDeclaration<F extends Fields = Fields> {
-  /** The link target; the web file route of the same path owns it. */
   path: `/${string}`;
   title: string;
   fields: F;
-  /** The web folder of the builtin declared at this key; absent for a route no builtin owns. */
   module?: string;
-  /**
-   * A rule between fields: the key that breaks it and why, or null. `transition` (a person's move
-   * and Pea's alike) refuses a named key that breaks it and resets an unnamed one to its default;
-   * `read` (a forgiving URL read) resets either.
-   */
   conflict?: (page: Record<string, unknown>) => { key: string; error: string } | null;
-  /** Present when the route leases a mounted view to Pea; its `agent` fields are the lease. */
   agent?: {
-    /** What the person sees, and the rule Pea follows when it sets a key. */
     policy: string;
-    /** Search words Pea finds the view by, beside its title. */
     finds?: readonly string[];
-    /** Input words beside the keys that `resolve` turns into keys. */
     words?: z.ZodObject<Record<string, z.ZodString>>;
-    /** Turns the patch Pea wrote into one the lease can take, or refuses it by name. */
     resolve?: Resolve;
   };
 }
 
-/** A text field: empty by default. */
 export const text = (max = 200) => z.string().max(max).default("");
 
 export const keysWhere = (fields: Fields, keep: (field: RouteField) => boolean) =>
   Object.keys(fields).filter((key) => keep(fields[key]!));
 export const setKeys = (fields: Fields) => keysWhere(fields, (field) => field.agent === "set");
 
-/** Structured Page values have one JSON spelling. */
 const jsonCodec = <S extends z.ZodType>(schema: S): Codec<z.output<S>> => ({
   encode: JSON.stringify,
   decode: (text) => {

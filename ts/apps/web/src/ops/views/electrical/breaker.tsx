@@ -54,7 +54,7 @@ function extractBreakerCells(body: Rec): BreakerCell[] | undefined {
         const cell = cells[j];
         if (!cell) break;
         const header = asString(cell.columnHeaderText) ?? "";
-        if (CKT_HEADER.test(header) && numberIndexes.includes(j)) break; // crossed the spine
+        if (CKT_HEADER.test(header) && numberIndexes.includes(j)) break;
         const textValue = asString(cell.displayText)?.trim();
         if (!textValue) continue;
         if (!load && /load|descr|name/i.test(header)) load = textValue;

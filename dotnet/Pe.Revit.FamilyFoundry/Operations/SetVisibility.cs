@@ -3,7 +3,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>Associate `IS_VISIBLE_PARAM` of a form, nested instance or detail to a Yes/No family parameter (live-proven).</summary>
 public sealed class SetVisibility((string Slug, string Section, string Parameter)[] bindings, FamilyModel model) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public static void ApplyViews(GenericForm form, FamilyModelVisibilityViews? desired) {
         if (desired is null) return;

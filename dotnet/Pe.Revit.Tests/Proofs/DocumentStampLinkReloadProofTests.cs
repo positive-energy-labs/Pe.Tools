@@ -4,7 +4,6 @@ using static Pe.Revit.Tests.ElementVersionProofTests;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Observes a loaded link before and after a save to its source path and an explicit reload.</summary>
 public sealed class DocumentStampLinkReloadProofTests {
     [Test]
     public void ReloadUpdatesTheLinkedVersionAndSaveCountAndReportsTheHostLinkType(UIApplication uiApplication) {
@@ -37,8 +36,6 @@ public sealed class DocumentStampLinkReloadProofTests {
             var before = Read(linkBefore.GetElement(uniqueId), "link before");
             using var beforeStamp = Document.GetDocumentVersion(linkBefore);
 
-            // Revit returns the read-only link if the same process opens its exact path.
-            // Save a writable byte copy, then install that revision at the original link path.
             var writablePath = Path.Combine(directory, "source-edit.rvt");
             File.Copy(sourcePath, writablePath);
             source = application.OpenDocumentFile(writablePath);

@@ -8,7 +8,6 @@ describe("Family Foundry read-costs LRU cap (P-084 / P-093)", () => {
       prior[`fam-${i}:1`] = { ms: 100 + i, types: 1 };
     }
 
-    // Refresh fam-0:1 (moves it to most-recent) and add two new families (fam-512, fam-513).
     const merged = mergeCostFamilies(prior, {
       "fam-0:1": { ms: 55, types: 1 },
       "fam-512:2": { ms: 200, types: 2 },
@@ -17,10 +16,8 @@ describe("Family Foundry read-costs LRU cap (P-084 / P-093)", () => {
 
     const keys = Object.keys(merged);
     expect(keys).toHaveLength(MAX_COST_FAMILIES);
-    // fam-1 and fam-2 were the two oldest untouched entries and must be evicted.
     expect(merged["fam-1:1"]).toBeUndefined();
     expect(merged["fam-2:1"]).toBeUndefined();
-    // fam-0 was refreshed so it survives at the tail with its updated timing, along with new entries.
     expect(merged["fam-0:1"]).toEqual({ ms: 55, types: 1 });
     expect(merged["fam-3:1"]).toEqual({ ms: 103, types: 1 });
     expect(merged["fam-512:2"]).toEqual({ ms: 200, types: 2 });

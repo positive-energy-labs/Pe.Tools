@@ -3,11 +3,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.Extensions.FamDocument.SetValue;
 
-/// <summary>
-///     Registry for ParamCoercionStrategy implementations.
-///     Allows runtime registration of custom coercion strategies and dynamic discovery of available strategies.
-///     Strategies are cached as singletons for performance.
-/// </summary>
 public static class ParamCoercionStrategyRegistry {
     private static readonly Dictionary<string, ICoercionStrategy> _instances = new();
     private static readonly object _lock = new();
@@ -16,8 +11,6 @@ public static class ParamCoercionStrategyRegistry {
         Register(MappingStrategy.Strict.ToString(), new Strict());
         Register(MappingStrategy.CoerceByStorageType.ToString(), new CoerceByStorageType());
 
-        // CoerceMeasurableToNumber with fallback to CoerceByStorageType
-        // Tries unit conversion first, falls back to raw value copy if no mapping exists
         Register(MappingStrategy.CoerceMeasurableToNumber.ToString(), new CompositeStrategy(
             new CoerceMeasurableToNumber(),
             new CoerceByStorageType()
@@ -26,21 +19,10 @@ public static class ParamCoercionStrategyRegistry {
         Register(nameof(MappingStrategy.CoerceElectrical), new CoerceElectrical());
     }
 
-    /// <summary>
-    ///     Register a new coercion strategy instance (singleton).
-    /// </summary>
-    /// <param name="name">Strategy name (should match enum value for C# usage)</param>
-    /// <param name="instance">Strategy instance to register</param>
     public static void Register(string name, ICoercionStrategy instance) {
         lock (_lock) _instances[name] = instance;
     }
 
-    /// <summary>
-    ///     Get a coercion strategy instance by name (cached singleton).
-    /// </summary>
-    /// <param name="name">Strategy name</param>
-    /// <returns>Cached strategy instance</returns>
-    /// <exception cref="KeyNotFoundException">Thrown if strategy name is not registered</exception>
     public static ICoercionStrategy Get(string name) {
         if (!_instances.TryGetValue(name, out var instance)) {
             throw new KeyNotFoundException(
@@ -50,18 +32,9 @@ public static class ParamCoercionStrategyRegistry {
         return instance;
     }
 
-    /// <summary>
-    ///     Get all registered strategy names.
-    /// </summary>
-    /// <returns>Collection of strategy names</returns>
     public static IEnumerable<string> GetAllNames() => _instances.Keys;
 }
 
-/// <summary>
-///     Registry for ValueCoercionStrategy implementations.
-///     Allows runtime registration of custom coercion strategies and dynamic discovery of available strategies.
-///     Strategies are cached as singletons for performance.
-/// </summary>
 public static class ValueCoercionStrategyRegistry {
     private static readonly Dictionary<string, ICoercionStrategy> _instances = new();
     private static readonly object _lock = new();
@@ -70,8 +43,6 @@ public static class ValueCoercionStrategyRegistry {
         Register(MappingStrategy.Strict.ToString(), new Strict());
         Register(MappingStrategy.CoerceByStorageType.ToString(), new CoerceByStorageType());
 
-        // CoerceMeasurableToNumber with fallback to CoerceByStorageType
-        // Tries unit conversion first, falls back to raw value copy if no mapping exists
         Register(MappingStrategy.CoerceMeasurableToNumber.ToString(), new CompositeStrategy(
             new CoerceMeasurableToNumber(),
             new CoerceByStorageType()
@@ -80,21 +51,10 @@ public static class ValueCoercionStrategyRegistry {
         Register(nameof(MappingStrategy.CoerceElectrical), new CoerceElectrical());
     }
 
-    /// <summary>
-    ///     Register a new coercion strategy instance (singleton).
-    /// </summary>
-    /// <param name="name">Strategy name (should match enum value for C# usage)</param>
-    /// <param name="instance">Strategy instance to register</param>
     public static void Register(string name, ICoercionStrategy instance) {
         lock (_lock) _instances[name] = instance;
     }
 
-    /// <summary>
-    ///     Get a coercion strategy instance by name (cached singleton).
-    /// </summary>
-    /// <param name="name">Strategy name</param>
-    /// <returns>Cached strategy instance</returns>
-    /// <exception cref="KeyNotFoundException">Thrown if strategy name is not registered</exception>
     public static ICoercionStrategy Get(string name) {
         if (!_instances.TryGetValue(name, out var instance)) {
             throw new KeyNotFoundException(
@@ -104,9 +64,5 @@ public static class ValueCoercionStrategyRegistry {
         return instance;
     }
 
-    /// <summary>
-    ///     Get all registered strategy names.
-    /// </summary>
-    /// <returns>Collection of strategy names</returns>
     public static IEnumerable<string> GetAllNames() => _instances.Keys;
 }

@@ -23,12 +23,6 @@ public sealed class ProductPreferences {
     )]
     public string ParamServiceCollectionId { get; set; } = "";
 
-    /// <summary>
-    ///     A firm-level id, read from the firm home's <c>Settings\preferences.json</c> (ADR 0037), else a refusal
-    ///     naming why. Never a silent default, and no per-user copy: the user home holds no preferences file.
-    ///     The firm home is configured in Settings or uses the literal default; <paramref name="homes" /> is the
-    ///     injection point for a test that must not read this machine's home. Read only: nothing is created.
-    /// </summary>
     public static string FirmId(Func<ProductPreferences, string> pick, string name, ProductHomes? homes = null) {
         homes ??= ProductPathing.Homes();
         var firmPath = homes.FirmPreferencesPath

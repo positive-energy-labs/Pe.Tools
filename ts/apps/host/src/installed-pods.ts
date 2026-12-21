@@ -1,9 +1,3 @@
-/**
- * First-run bootstrap of shipped example Pods (folders beside the executable or checkout
- * `examples/pods/`). Copies directly via `HomesService.apply` so every write/delete stamps real
- * `home_write.seq` undo history, completes fresh bootstrap in < 2 s, preserves user-edit/deletion
- * detection and vendored settings/captures, and cleanly applies upstream file deletions.
- */
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, readdir, rmdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";

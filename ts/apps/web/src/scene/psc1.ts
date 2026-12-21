@@ -1,7 +1,3 @@
-/**
- * PSC1, the scene artifact `revit.detail.space-scene` writes: "PSC1", a u32 metadata length, the
- * metadata JSON, padding to 4 bytes, then float32 xyz positions, nine per triangle, unindexed.
- */
 import { SceneMeshes, type SceneInstance } from "@pe/web-kernel/scene/types";
 
 import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
@@ -9,7 +5,6 @@ import type { Bounds, ScenePrimitive } from "@pe/web-kernel/scene/types";
 import { assertLevels } from "./levels";
 import { sceneElementKey } from "./proposed";
 
-/** The artifact's metadata, as the op declares it. */
 export type Psc1Metadata = RevitDetailSpaceScene.Artifact.SceneMetadata;
 export const SCENE_FORMAT = "space-scene-v6";
 
@@ -24,7 +19,7 @@ const COMPLETENESS_CLASSES = { exact: true, approximate: true, limited: true } s
   true
 >;
 
-const MAGIC = 0x31435350; // "PSC1" little-endian
+const MAGIC = 0x31435350;
 const MAX_TRIANGLES = 3_000_000;
 const validBounds = (b: Bounds) =>
   b &&
@@ -44,8 +39,6 @@ function primitiveOf(e: Psc1Metadata["elements"][number]): ScenePrimitive | unde
       !b ||
       !Object.hasOwn(BOX_FRAMES, b.frame) ||
       ![b.center, b.axisX, b.axisY, b.axisZ, b.halfSize].every(vector) ||
-      // Overview AABBs can be planar (Chadds insulation 14492245). Preserve their
-      // native bounds without inventing thickness; exact oriented boxes still require volume.
       b.halfSize.some((n) => n < 0 || (n === 0 && b.frame !== "bounds"))
     )
       throw Error("Invalid oriented box dimensions");
@@ -67,7 +60,6 @@ function primitiveOf(e: Psc1Metadata["elements"][number]): ScenePrimitive | unde
         1 - 1e-6
     )
       throw Error("Invalid oriented box frame");
-    // Bounds drive culling and picking. They must enclose the same frame that is drawn.
     for (let i = 0; i < 3; i++) {
       const extent = axes.reduce((sum, a, j) => sum + Math.abs(a[i]!) * b.halfSize[j]!, 0);
       const min = [e.bounds.minX, e.bounds.minY, e.bounds.minZ][i]!;
@@ -92,7 +84,6 @@ function primitiveOf(e: Psc1Metadata["elements"][number]): ScenePrimitive | unde
     !vector(r.crossSectionXAxis)
   )
     throw Error("Invalid scene primitive");
-  // A centreline path cannot certify a curved body's containment. Those elements must carry meshes.
   if ("path" in r && r.path != null) throw Error("Curved scene runs require native meshes");
   const axis = r.crossSectionXAxis,
     delta = r.end.map((n, i) => n - r.start[i]!);
@@ -184,14 +175,11 @@ export function decodeScene(buffer: ArrayBuffer): {
       throw Error("Invalid scene category id");
     const h = e.handle,
       link = h.linkInstanceId ?? null;
-    // ADR 0035 rule 2: identity is the UniqueId seen through the link's UniqueId; `documentKey`
-    // stays on the instance as observation basis (the element menu's document scope), not identity.
     if (link !== null && !h.linkInstanceUniqueId)
       throw Error("Linked scene element has no link UniqueId");
     const source = byPlacement.get(h.linkInstanceUniqueId ?? null);
     return {
       key: sceneElementKey(h, metadata.evidence.documentKey),
-      // A linked element's id means nothing to the host document's selection.
       revitId: link === null ? h.elementId : null,
       sourceElementId: h.elementId,
       ...(source?.sdkSource && source.documentKey === h.documentKey
@@ -212,7 +200,6 @@ export function decodeScene(buffer: ArrayBuffer): {
   return {
     metadata,
     metadataBytes: length,
-    // Copy only the vertex slice so the parsed metadata JSON prefix is not pinned in RAM.
     meshes: new SceneMeshes(new Float32Array(buffer.slice(offset)), metadata.bounds, instances),
   };
 }

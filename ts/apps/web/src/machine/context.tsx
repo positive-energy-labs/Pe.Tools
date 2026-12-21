@@ -6,16 +6,13 @@ export interface OpenOutcome {
   refusal?: { message: string };
 }
 export interface OpenOwner {
-  /** The control whose command is in flight, or null. */
   busy(): string | null;
-  /** One control's send: `request` is the command's input; a `refusal` refuses it unsent. */
   control(
     id: string,
     input: { request: Readonly<Record<string, unknown>>; refusal?: string | null },
   ): { run(): Promise<OpenOutcome> };
 }
 export const OpenOwnerContext = createContext<OpenOwner | null>(null);
-/** The browser root supplies the companion owner without making route source closures import it. */
 export const OpenControlsFactory = createContext<ComponentType<{ children: ReactNode }> | null>(
   null,
 );

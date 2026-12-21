@@ -29,7 +29,6 @@ test("the dev tray host recovers after a competing supervisor outlasts the first
     { flag: "wx" },
   );
 
-  // Exact backend child entry used by dev-watch.ts. IPC lets this test retire only its own child.
   const host = spawn(process.execPath, ["scripts/run-t3-pe.ts", "--frontend", "--no-tray"], {
     cwd,
     env: {
@@ -70,8 +69,6 @@ test("the dev tray host recovers after a competing supervisor outlasts the first
       await rm(lock);
     }
 
-    // Fail immediately if the tray's backend dies. Otherwise wait for the same PID to own the
-    // receipt and answer at the published endpoint, then for its frontend to come up.
     const recovered = expect
       .poll(
         async () => {

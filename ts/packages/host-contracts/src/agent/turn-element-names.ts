@@ -6,7 +6,6 @@ export const TURN_ELEMENT_NAME_MAX_LENGTH = 512;
 export const TURN_ELEMENT_UNIQUE_ID_MAX_LENGTH = 256;
 const elementIdSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
-/** The caller supplies ids, never a replacement document or session. */
 export const turnElementNamesRequestSchema = z.strictObject({
   kind: z.literal("turn-element-names"),
   thread: z.string().min(1).max(200),
@@ -14,13 +13,11 @@ export const turnElementNamesRequestSchema = z.strictObject({
   ids: z.array(elementIdSchema).max(TURN_ELEMENT_NAMES_LIMIT),
 });
 
-/** Exact open lifetimes confirmed by the turn receipts. */
 export const turnElementNamesSnapshotSchema = z
   .strictObject({
     thread: z.string().min(1).max(200),
     turnId: z.string().min(1).max(200),
     targets: z.array(documentActTargetSchema).max(32).readonly(),
-    /** False when the number of evidenced lifetimes exceeds the read bound. */
     complete: z.boolean(),
   })
   .readonly();
@@ -41,7 +38,6 @@ export const turnElementNameSchema = z.discriminatedUnion("state", [
   }),
 ]);
 
-/** The read result carries provenance and grants no execution authority. */
 export const turnElementNamesObservationSchema = z.strictObject({
   snapshot: turnElementNamesSnapshotSchema,
   observedAt: z.iso.datetime(),

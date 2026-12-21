@@ -35,8 +35,6 @@ const sdkSessionTargetSchema = z.union([sdkSessionSelectionSchema, sdkSessionRef
 export const HOST_RPC_DOCUMENT_FENCE_HEADER = "x-pe-document-fence";
 
 type TargetHeaders = Readonly<Record<string, string | undefined>>;
-/** Local operations can intersect SDK, bridge and document selectors. Native reads execute on one
- * address, so lower-priority headers (and, for key-only reads, the fence) are never evaluated. */
 function decodeTargetHeaders<K extends string, S>(
   headers: TargetHeaders,
   keyOf: (decoded: string) => K,
@@ -68,7 +66,6 @@ function decodeTargetHeaders<K extends string, S>(
   };
 }
 
-// The Pe asset doors historically accept any nonempty lookup key until a fence binds it.
 const assetLookupKey = (key: string) => {
   if (!key) throw Error("Pass one document key");
   return key;
@@ -100,7 +97,6 @@ export function readExecutionTarget(
   return selection && { kind: "sdk-session", selection };
 }
 
-/** Translate the SDK roster and lineage from a `@pe/host-core` `FleetRoster` snapshot. */
 const shellRoster = Effect.fnUntraced(function* (roster: FleetRoster) {
   const sessions = yield* listBridgeSessions(Effect.succeed(roster));
   const documents = roster.documents.map((doc) => ({
@@ -163,7 +159,6 @@ export function resolveSessionInRoster(
   return Effect.succeed({ sessionId: result.sessionId, document: result.document });
 }
 
-/** Fleet arrivals and document lineage advance the same shell inventory. */
 export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
   fleet: RevitFleet["Service"],
   shell: ShellState,

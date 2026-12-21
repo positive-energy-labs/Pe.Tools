@@ -1,8 +1,4 @@
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
-/**
- * `revit.context.view-image`: the picture itself, from the host's captures store. The response
- * names the registered sha; an unregistered taking (a sheet, an uncropped view) is still kept, in the picture store.
- */
 import type { RevitContextViewImage } from "@pe/host-contracts/generated";
 import { captureUrl } from "@pe/host-contracts/agent";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";

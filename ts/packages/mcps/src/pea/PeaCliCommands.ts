@@ -197,8 +197,6 @@ export class PeaCliCommands {
         "pea find --mention doc:<document key>",
       ].join("\n"),
       run: async (ctx) => {
-        // The URL is disclosed BEFORE the fetch (on stderr, so --json stays one object): a bare
-        // `fetch failed` with no URL was the 2026-08-19/20 dead end.
         const hostBaseUrl = resolveHostBaseUrl(
           asOptionalString(ctx.values.host) ?? this.options.hostBaseUrl,
         );
@@ -216,7 +214,6 @@ export class PeaCliCommands {
           console.log(JSON.stringify(mentionOf(row, catalog), null, 2));
           return;
         }
-        // Same filter as pe_find: a human-only row is the person's press, never offered.
         const rows = findCapabilities(
           catalog.capabilities.filter((row) => row.principal.includes("pea")),
           {
@@ -568,8 +565,6 @@ const commonArgs = {
   host: {
     type: "string",
     description: "Host base URL (default: this worktree's live host service file).",
-    // No eager default: resolution happens per command run, so a stopped host cannot crash
-    // module load, and the URL is re-discovered fresh on every invocation.
   },
   bridgeSessionId: {
     type: "string",
@@ -643,7 +638,6 @@ function parseOptionalJson(value: unknown, file: unknown): unknown {
   return JSON.parse(path ? readFileSync(path, "utf8") : text!);
 }
 
-/** Failure stdout is diagnostic evidence, not a source/assembly/data dump; actionId recovers the receipt. */
 function scriptFailureDiagnostics(value: unknown) {
   if (!value || typeof value !== "object") return undefined;
   const result = Object.fromEntries(

@@ -1,9 +1,3 @@
-/**
- * The J8 world (MAP J8) for the browser journey's seed (`scripts/j8-seed.ts`): one host duct and
- * one fan seen through two link placements (east at identity, west shifted 30 ft), plus the J8
- * proposals — move the east fan into the aisle at x = 14, replace the duct with a run at x = 24 and
- * add a pipe that crosses it.
- */
 import { encodeSolidBoxChunk, IDENTITY } from "./space-fixtures.ts";
 import {
   DOC,
@@ -18,8 +12,6 @@ import {
 export { DOC, FENCE };
 export const basis = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
 const shift = (dx: number) => [...IDENTITY.slice(0, 12), dx, 0, 0, 1];
-/** The roster Revit reports while the J8 world is read: host revision 9, the link at 5 placed east
- * (identity) and west (30 ft), exactly as its capture records them. */
 export const J8_ROSTER = {
   revision: 9,
   links: [linkPlacement("east", IDENTITY), linkPlacement("west", shift(30))],

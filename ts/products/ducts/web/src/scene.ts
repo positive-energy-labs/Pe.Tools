@@ -1,8 +1,3 @@
-/**
- * The /ducts scene: the snapshot indexed once per read, and the subject's elements with every fact
- * the encodings read. The model picture's meshes are Revit's (`scene/`); this is what its
- * annotations, its centrelines layer and the schematic draw.
- */
 import type { DuctNode, EncodingFacts, Issue, Segment, SegmentFacts } from "./encoding.tsx";
 import type { Leg, Place, SubjectCut } from "./legs.ts";
 import { runsOf, type Calc } from "@pe/ducts-domain/calc-runs";
@@ -18,17 +13,13 @@ interface NodeFacts extends EncodingFacts {
 }
 
 export interface Scene {
-  /** Connector facts for retained subject/stub mesh owners, separate from subject annotations. */
   graphOf: (ids: Iterable<number>) => DuctGraph;
   segments: readonly SegmentFacts[];
   nodes: readonly NodeFacts[];
-  /** Issues with a point; each is one marker. */
   issues: readonly Issue[];
-  /** The subject scene's cut (`subjectScene`); absent for a group scene. */
   subject?: SubjectDrawn;
 }
 
-/** The snapshot indexed once per read: every view and every scope reads these maps. */
 export interface DuctIndex {
   snapshot: DuctSnapshot;
   levels: readonly Level[];
@@ -36,10 +27,8 @@ export interface DuctIndex {
   issuesOf: ReadonlyMap<number, Issue[]>;
   segmentsOf: ReadonlyMap<string, Segment[]>;
   nodesOf: ReadonlyMap<string, DuctNode[]>;
-  /** The level a model z sits on: the highest at or below it. */
   levelAt: (z: number) => Level | null;
   levelOf: (issue: Issue) => number | null;
-  /** Pe's loss per element, in-wg, from `lossesOf`; empty until the tables are read. */
   loss: ReadonlyMap<number, number>;
 }
 
@@ -49,15 +38,8 @@ const push = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
   else map.set(key, [value]);
 };
 
-// Pricing replaces changed results; scopes only read this projection of an immutable result.
 const lossCache = new WeakMap<object, Map<number, number>>();
 
-/**
- * Pe's loss per element from the fan calcs. A shared duct is on every fan's calc at its total flow,
- * so its loss is the same on each (MAP invariant 6). An element's legs on one path are in series
- * and add (a duct's intervals); across paths they are alternatives (a fitting's branch and straight
- * legs, the same duct on two fans' calcs) and the largest is drawn, never a sum.
- */
 function lossesOf(calcs: readonly Calc[]): Map<number, number> {
   const cached = lossCache.get(calcs);
   if (cached) return cached;
@@ -86,7 +68,6 @@ export function indexOf(
   const nodesOf = new Map<string, DuctNode[]>();
   const nodeById = new Map(snapshot.nodes.map((node) => [node.id, node]));
   for (const node of snapshot.nodes) if (node.groupId) push(nodesOf, node.groupId, node);
-  // Equipment is cut out of every group (groupId null); a group draws its roots.
   for (const group of snapshot.groups)
     for (const root of group.rootIds) {
       const node = nodeById.get(root);
@@ -107,7 +88,6 @@ export function indexOf(
 const pointOf = (index: DuctIndex, id: number) =>
   index.loss.has(id) ? { drop: index.loss.get(id)! } : undefined;
 
-/** The groups' elements (a system's: every group it is in), filtered by `keep`, with every fact the encodings read. */
 export function sceneOf(
   index: DuctIndex,
   groups: readonly string[],
@@ -125,7 +105,6 @@ export function sceneOf(
       issues: index.issuesOf.get(segment.id) ?? [],
       pressure: pointOf(index, segment.id),
     }));
-  // A unit roots every group its ports reach: drawn once.
   const nodes: NodeFacts[] = [
     ...new Map(
       groups.flatMap((group) => index.nodesOf.get(group) ?? []).map((node) => [node.id, node]),
@@ -137,7 +116,6 @@ export function sceneOf(
       issues: index.issuesOf.get(node.id) ?? [],
       pressure: pointOf(index, node.id),
     }));
-  // An issue is keyed by element (ducts LEDGER 2026-10-29): drawn when its element's group is.
   const drawn = new Set(
     groups
       .flatMap((group) => [
@@ -156,31 +134,18 @@ export function sceneOf(
   return { segments, nodes, issues, graphOf: (ids) => drawnGraph(index.snapshot, ids) };
 }
 
-/** The subject scene's authored layers, resolved against the facts, as the drawing reads them. */
 export interface SubjectDrawn {
   cut: SubjectCut;
-  /** The leg each subject element lies on. */
   legOf: ReadonlyMap<number, Leg>;
-  /** The place at an element id (the first, where a level crossing and a node share one). */
   placeOf: ReadonlyMap<number, Place>;
-  /** A model point for any subject id: a node's point or a segment's middle vertex; null if unknown. */
   pointOf: (id: number) => number[] | null;
-  /** Each gap with the model points it spans: the end of `after`, the start of `before`. */
   gaps: readonly { after: number; before: number; from: number[]; to: number[] }[];
-  /** Each break a proximity inference bridges, spanning the same points a gap would. */
   inferred: readonly (SubjectCut["inferred"][number] & { from: number[]; to: number[] })[];
-  /** Each omission with one model polyline from `after` through the skipped elements to `before`. */
   omissions: readonly { after: number; before: number; skipped: number[]; line: number[][] }[];
-  /** The levels the subject touches, lowest first. */
   levels: readonly Level[];
-  /** Each subject element's level id (null when the snapshot names none). */
   levelAt: ReadonlyMap<number, number | null>;
 }
 
-/**
- * The subject scene: the ordered ids' elements from `snapshotById`, no group, with the cut the
- * picture pins.
- */
 export function subjectScene(index: DuctIndex, ids: readonly number[], cut: SubjectCut): Scene {
   const { nodes: nodeById, segments: segmentById } = snapshotById(index.snapshot);
   const legOf = new Map<number, Leg>();
@@ -220,7 +185,6 @@ export function subjectScene(index: DuctIndex, ids: readonly number[], cut: Subj
   };
   const gaps = cut.gaps.flatMap(span);
   const inferred = cut.inferred.flatMap(span);
-  // Each skipped segment runs from whichever end is nearer the point before it.
   const omissions = cut.omissions.map(({ after, before, skipped }) => {
     const line: number[][] = [];
     const near = (p: number[]) => {

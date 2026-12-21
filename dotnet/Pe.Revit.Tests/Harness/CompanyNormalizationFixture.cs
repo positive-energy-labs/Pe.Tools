@@ -4,7 +4,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Test-only patches from the company mechanical mapping fragment. Unsupported policy fails explicitly.</summary>
 internal static class CompanyNormalizationFixture {
     public static FamilyPatch Convert(MapParamsSettings mappings, IEnumerable<string> selectedSharedNames) {
         var parameters = new JObject();

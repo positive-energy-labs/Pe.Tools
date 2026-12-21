@@ -4,12 +4,6 @@ import type { ProductCommand } from "../product.ts";
 import { ANY_ROUTE, workWriteCommands } from "../write-intent.ts";
 import { SHEET_COMMANDS } from "./sheet.ts";
 
-/*
- * Slice 7, the sheet slot (ADR 0035 rule 3; ADR 0030 rule 4): one plan/apply pair every sheet reaches
- * Revit through, builtin or Pod, bound to no one owner. The handle names the route; the host derives the
- * writes from that route's sheet bindings (a `parameter` binding through the generic parameter-value
- * leaves, a product record through its own writer).
- */
 const sheetActions = {
   [SHEET_COMMANDS.plan]: {
     native: ["revit.detail.parameter-values"],
@@ -42,7 +36,6 @@ declare module "../handle.ts" {
   interface ProductCommands extends Readonly<typeof sheetCommands> {}
 }
 
-/** The plan writes nothing. Apply's footprint comes from the product owning the admitted Work. */
 export const sheetWritesFor = (
   writes: ProductCommand["writes"] | undefined,
 ): Readonly<Record<string, ProductCommand["writes"]>> =>

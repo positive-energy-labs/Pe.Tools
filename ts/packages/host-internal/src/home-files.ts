@@ -1,10 +1,4 @@
 import { firmSettingsDir, homes, type projectHomeAcceptance } from "./target-homes.ts";
-/**
- * The host's file inputs (ADR 0031 rule 1): the firm files, and each home a product reads itself. A
- * body reads them through this service so a test or a recording can answer instead of the disk. A
- * firm file is kept as read (absent, unreadable, or its JSON); `ctx.firm` decodes it against the
- * owner's schema and seed, so the recording holds the input, never a derived fallback.
- */
 import { Context, Effect, Layer } from "effect";
 import { existsSync, readFileSync, watch } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
@@ -16,11 +10,9 @@ import { firmOwner, type FirmFile } from "./firm-file.ts";
 import { sha256Hex } from "@pe/host-contracts/node/kinds";
 import type { SettingTierRead } from "@pe/host-contracts/agent";
 
-/** Logical ContentStore address, derived from the tier and resolved desktop root. */
 export const desktopHomeId = (tier: string, root: string) =>
   `home_${sha256Hex(`${tier}\0${resolve(root)}`).slice(0, 16)}`;
 
-/** An accepted pointer is the only input. Work and ribbon use publicId, Homes uses storageId. */
 export function desktopProject(
   home: Extract<ReturnType<typeof projectHomeAcceptance>, { kind: "bound" }>,
 ) {
@@ -35,10 +27,6 @@ export function desktopProject(
   } as const;
 }
 
-/**
- * The one reader of a `Settings/<owner>.json` file, in any home: absent (no hash and no error), or
- * its hash with its JSON object. A file that is not a JSON object is kept and reported, never used.
- */
 export function readSettingsFile(path: string): Pick<SettingTierRead, "sha256" | "json" | "error"> {
   let bytes: Buffer;
   try {
@@ -59,12 +47,7 @@ export function readSettingsFile(path: string): Pick<SettingTierRead, "sha256" |
   }
 }
 
-/**
- * A home whose files the kernel cannot read as cells: its product's reader, given every tier's
- * home. `implement()` takes one for each declared home file that names no cell path.
- */
 export type HomeReader<T = unknown> = {
-  /** The recorded input name. Recordings pin it, so it does not follow a rename of the home. */
   readonly name: string;
   readonly schema: z.ZodType<T>;
   readonly read: (homes: readonly Home[], source: typeof desktopHomeDirectorySource) => Promise<T>;
@@ -86,10 +69,6 @@ function buildReaderLookup(
   }
   return lookup;
 }
-/**
- * Node filesystem source for reading product-owned home directories (such as `Catalogs/`).
- * Keeps `node:*` FS/path access inside `@pe/host-internal` so product hosts stay zero-Node.
- */
 const isContainedIn = (base: string, candidate: string): boolean => {
   const rel = relative(base, candidate);
   return Boolean(rel && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
@@ -197,14 +176,8 @@ const requireReader = (readers: ReadonlyMap<string, DeclaredHomeReader>, home: s
   return reader;
 };
 
-/**
- * Firm files are the firm tier of a tiered value (ADR 0037 rule 8), at
- * `<firm home>/Settings/<owner>.json`; null on a machine with no firm home.
- */
 export const firmRootPath = (): string | null => firmSettingsDir();
-/** One owner's firm file, through the one settings-file reader (`tiered-settings.ts`); a malformed file is a visible error. */
 function readFirmFile(root: string | null, owner: string): FirmFile {
-  // No firm home: the file has no home, so the read refuses rather than seeding silently.
   if (root === null) return { refused: "no-shared-root" };
   const path = join(root, `${firmOwner.parse(owner)}.json`);
   const { sha256: _sha256, ...file } = readSettingsFile(path);
@@ -225,7 +198,6 @@ export class HomeFiles extends Context.Service<
   HomeFiles,
   {
     readonly firm: (owner: string) => Effect.Effect<FirmFile>;
-    /** A product-read home across every tier, with the project home `pointer` names. */
     readonly home: (name: string, pointer: string | null | undefined) => Effect.Effect<unknown>;
     readonly subscribe?: (changed: (name: string) => void) => () => void;
   }
@@ -262,8 +234,6 @@ export class HomeFiles extends Context.Service<
               homes.map((home) => [name, join(home.root, directory)] as const),
             ),
           ].map(([name, path]) => {
-            // A filesystem hint (including an ancestor change) is not a changed input.
-            // Compare the producer's answer so absent files and access metadata stay quiet.
             const read =
               name === "firm"
                 ? async () => {
@@ -293,7 +263,6 @@ export class HomeFiles extends Context.Service<
                 })
                 .catch(failed);
             };
-            // Watch an existing ancestor: absence, directory creation and atomic replacement still notify.
             const bind = (path: string | null) => {
               if (path === null) {
                 watchedPath = path;
@@ -323,7 +292,6 @@ export class HomeFiles extends Context.Service<
               watchedPath = path;
             };
             bind(path);
-            // A missing drive supplies no filesystem hints. Retry on the firm probe cadence.
             const probe =
               name === "firm"
                 ? setInterval(() => {

@@ -52,7 +52,6 @@ const ACTION_ID_HEADER = "x-pe-action-id";
 const NOT_DISPATCHED_HEADER = "x-pe-not-dispatched";
 const isUuid = (id: string) => z.uuid().safeParse(id).success;
 
-/** Mint a Place opening identity from `/pe/places` for capabilities that open a tool or Page. */
 export const readPlaceOpening = async (hostBaseUrl: string, requestId?: string) => {
   const { hostStart, ticket } = await createPeClient(hostBaseUrl, fetch).call("places.get", {});
   return {
@@ -62,7 +61,6 @@ export const readPlaceOpening = async (hostBaseUrl: string, requestId?: string) 
   };
 };
 
-/** Unwrap a Host Do outcome into its result value or throw the typed refusal / detached error. */
 export function unwrapDoOutcome(key: string, outcome: CapabilityActOutcome): unknown {
   if (outcome.kind === "refused") {
     if (outcome.code === "capability.pending" && outcome.actionId)
@@ -80,7 +78,6 @@ export function unwrapDoOutcome(key: string, outcome: CapabilityActOutcome): unk
     : actionResult(outcome.result.receipt);
 }
 
-/** Compare explicit CLI/MCP arguments against a pending outbox request (throws on mismatch). */
 export function assertPendingDoMatch(
   actionId: string | undefined,
   pending: CliDoOutboxRecord["request"],
@@ -137,8 +134,6 @@ const sendDoFetch = (
     { body },
     {
       signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
-      // Cold Revit opens take minutes. Give the journal the caller's wait budget,
-      // reserving time for the receipt to arrive before the HTTP client aborts.
       headers: {
         ...headers,
         ...((body.key === "op:instances.open" || body.key === "op:instances.start") && {
@@ -165,7 +160,6 @@ async function parseDoResponse(res: Response) {
   };
 }
 
-/** Send one Host Do request directly (UUID in `body.id`, legacy non-UUID in `x-pe-action-id`). */
 export async function callHostDoRaw(
   hostBaseUrl: string,
   body: HostDoWireBody,
@@ -178,7 +172,6 @@ export async function callHostDoRaw(
   return parsed.outcome;
 }
 
-/** Shared out-of-process CLI/MCP Do runner with atomic caller-bound `do-outbox` custody. */
 export async function cliDo(o: {
   hostBaseUrl: string;
   actionId?: string;
@@ -246,11 +239,9 @@ export async function cliDo(o: {
   }
 }
 
-/** Send one Host Do request directly and unwrap its execution result. */
 export const callHostDo = async (hostBaseUrl: string, body: HostDoWireBody, timeoutMs = 30_000) =>
   unwrapDoOutcome(body.key, await callHostDoRaw(hostBaseUrl, body, timeoutMs));
 
-/** Convert a flat session/document scope into a typed Host Do target. */
 export const doTarget = (s: HostSessionScope): ExecutionTarget | undefined =>
   s.documentKey
     ? {
@@ -335,7 +326,6 @@ export const bootstrapScriptWorkspace = (
 export const scriptClientTimeoutMs = (timeoutSeconds: number | undefined): number =>
   ((timeoutSeconds ?? 600) + 90) * 1000;
 
-/** Shared CLI content sourcing: exactly one of --script-content, --file, or --stdin. */
 export async function resolveCliScriptContent(values: {
   scriptContent?: unknown;
   file?: unknown;

@@ -1,4 +1,3 @@
-/** Sheet presentation on the kernel's in-memory Work journal; the route owns no undo stack. */
 import { z } from "zod";
 import { decode } from "@pe/host-contracts/agent";
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
@@ -9,7 +8,6 @@ export const editMetaSchema = z.strictObject({
   rowKey: z.string().nullable().optional(),
   clear: z.boolean().optional(),
   was: z.string().optional(),
-  /** A numeric row may have no underlying source after clear; retain its identity in the journal. */
   row: z
     .object({
       label: z.string(),
@@ -37,7 +35,6 @@ const NOUNS: Record<string, string> = {
   fittingDrops: "path drop",
 };
 
-/** A short name for an edit made outside the inputs list (a worksheet cell, a ledger closer). */
 export function editLabel(
   edits: DuctsCalcEdits & Partial<Record<string, Readonly<Record<string, unknown>> | undefined>>,
   nameOf: (subject: string) => string | null,

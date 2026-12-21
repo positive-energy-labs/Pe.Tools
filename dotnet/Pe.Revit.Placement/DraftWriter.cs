@@ -2,17 +2,10 @@ using Pe.Shared.RevitData.Placement;
 
 namespace Pe.Revit.Placement;
 
-// Draft: placeholders are THE draft medium (mep-sketch's insight) — visible, user-draggable,
-// disposable. Commit converts whatever marked placeholders are in the model via
-// ConvertDuctPlaceholders (elbows/taps come from the conversion), then places takeoff fittings
-// against the trunk and connects the solve's target connectors. Every step is fail-fast: the
-// caller's DraftUnit rolls a partial conversion back, so nothing here logs a failure and moves on.
 internal static class Draft
 {
-    public const double Setback = 0.15; // ft left short of an occupied terminal connector (1.8 in)
+    public const double Setback = 0.15;
 
-    // ---------- DRAFT: placeholder ducts per path piece, Marks "<key>#<n>" keep chains ordered ----------
-    // Returns exactly the placeholders it made: the members DraftIdentity.Record binds.
     public static List<Duct> Materialize(Document doc, SolveDto s, Action<string> say)
     {
         var made = new List<Duct>();
@@ -56,8 +49,6 @@ internal static class Draft
             if (idx == 0) s.Incomplete = $"No placeable segment in {p.Key}. Adjust the route and re-solve.";
         }
         doc.Regenerate();
-        // Exactly the placeholders made here, each still in the model as a tagged placeholder. Other placeholders,
-        // whatever their tag, are not this draft's and are not counted.
         if (made.Count == 0 || made.Select(d => d.Id).Distinct().Count() != made.Count
             || made.Any(d => doc.GetElement(d.Id) is not Duct { IsPlaceholder: true } live
                 || live.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() != TK.Marker))
@@ -66,11 +57,9 @@ internal static class Draft
         return made;
     }
 
-    // ---------- the live draft: each chain's exact centreline, read from the recorded placeholders ----------
     public static Dictionary<string, double[][]> Live(IEnumerable<Duct> placeholders) => Chains(placeholders).ToDictionary(c => c.Key,
         c => new[] { Xyz(c.Value[0].a) }.Concat(c.Value.Select(x => Xyz(x.b))).ToArray());
 
-    // The whole drafted chain of a staged or solved path, in Materialize's piece order.
     public static double[][] Polyline(PathDto p)
     {
         var points = p.Points3 is { Count: > 1 } ? p.Points3.ToList() : p.Points.Select(q => new[] { q[0], q[1], p.ZFt }).ToList();
@@ -100,22 +89,16 @@ internal static class Draft
         return chains;
     }
 
-    // ---------- COMMIT: the recorded placeholders -> connected real ducts + fittings ----------
-    // Returns the log and every element this conversion owns: the converted ducts, every fitting conversion emitted
-    // and every takeoff placed here. Only these are the route's own; an unrecorded tagged duct is never touched.
     public static (List<string> Log, List<Element> Owned) CommitConvert(Document doc, SolveDto s, IReadOnlyList<Duct> phs)
     {
         var log = new List<string>();
 
-        // Solve owns replacement; DraftIdentity already refused a converted, copied or changed draft.
-        // chains from the CURRENT model state (hand-dragged placeholders are honored)
         if (phs.Count == 0)
             throw new PlacementRefusedException("no placeholder draft in the model — call Solve() (or run a verbs session) first", failureKind: PlacementFailureKind.StaleDraft);
         RefuseForeignTerminals(doc, s);
         var chains = Chains(phs);
         log.Add($"COMMIT: {phs.Count} placeholders in {chains.Count} chains [{string.Join(", ", chains.Keys)}]");
 
-        // elbow-connect consecutive pieces (ConvertDuctPlaceholders then emits the elbow fittings)
         int elbowOk = 0;
         foreach (var pair in chains)
         {
@@ -134,7 +117,6 @@ internal static class Draft
         doc.Regenerate();
         log.Add($"JOINTS: {elbowOk}/{phs.Count - chains.Count} placeholder elbows connected");
 
-        // convert to real ducts + fittings
         var phIds = phs.Select(d => d.Id).ToList();
         var outIds = MechanicalUtils.ConvertDuctPlaceholders(doc, phIds);
         doc.Regenerate();
@@ -143,7 +125,7 @@ internal static class Draft
         {
             var e = doc.GetElement(id);
             if (e == null) continue;
-            TK.Tag(e);   // conversion re-ids everything; re-stamp (mep-sketch finding)
+            TK.Tag(e);
             owned.Add(e);
         }
         doc.Regenerate();
@@ -154,10 +136,6 @@ internal static class Draft
         IEnumerable<Duct> Mine() => owned.OfType<Duct>();
         log.Add($"CONVERT: in={phIds.Count} out={outIds.Count} (ducts={ducts} fittings={fits})");
 
-        // takeoffs: when the branch chain start sits exactly ON a trunk leg centerline,
-        // ConvertDuctPlaceholders emits the tap fitting itself (proven live). Whether it did is read from the
-        // connectors (a physical chain from the branch end to a trunk duct), never from fitting positions;
-        // NewTakeoffFitting is the fallback for gapped/hand-dragged junction geometry.
         var trunk = TrunkDucts(Mine(), s, chains);
         var reals = Mine()
             .Select(d => (d, ln: (d.Location as LocationCurve)?.Curve as Line))
@@ -170,7 +148,7 @@ internal static class Draft
             branchCount++;
             if (!chains.TryGetValue(p.Key, out var branch))
                 throw new PlacementRefusedException($"takeoff {p.Key}: the branch has no drafted members.", failureKind: PlacementFailureKind.JointFailure);
-            var start = branch[0].a;   // the live (possibly dragged) branch start, not the solved point
+            var start = branch[0].a;
             if (ChainToTrunk(Mine(), own, branch[^1].b, trunk) is { } tap) { converted++; log.Add($"  takeoff {p.Key}: tap emitted by conversion (fitting {tap.Id.Value()})"); continue; }
             var host = reals.FirstOrDefault(r => DistToSeg(start, r.a, r.b) < 0.1
                 && Math.Abs(r.a.Z - r.b.Z) < 0.05
@@ -187,13 +165,12 @@ internal static class Draft
         doc.Regenerate();
         log.Add($"TAKEOFFS: {converted + takeoffs}/{branchCount} ({converted} taps from conversion, {takeoffs} takeoff fittings)");
 
-        // terminal connections (only when the terminal connector is free)
         foreach (var p in s.Paths.Where(p => p.Kind == "branch" && p.TerminalId != 0))
         {
             var tc = DraftIdentity.Target(doc, p);
             if (p.Occupied) { log.Add($"  connect {p.Key}: terminal already connected -> near-connect (duct ends {Setback * 12:F1} in short)"); continue; }
             if (!p.Connect) { log.Add($"  connect {p.Key}: connect=false (drop ends near terminal)"); continue; }
-            if (tc.IsConnected) continue; // conversion may already have made the joint; verified below
+            if (tc.IsConnected) continue;
             reals = Mine()
                 .Select(d => (d, ln: (d.Location as LocationCurve)?.Curve as Line))
                 .Where(x => x.ln != null)
@@ -210,8 +187,6 @@ internal static class Draft
             log.Add($"  connect {p.Key}: CONNECTED");
         }
         doc.Regenerate();
-        // Joint truth is the connectors after Regenerate, never a failure message processed later
-        // at the outer commit: each requested terminal must hold exactly its own duct end, both ways.
         foreach (var path in s.Paths.Where(p => p.Kind == "branch" && p.TerminalId != 0))
         {
             var terminal = DraftIdentity.Target(doc, path);
@@ -221,14 +196,12 @@ internal static class Draft
             if (attached != (path.Connect && !path.Occupied) || terminal.IsConnected != (path.Occupied || path.Connect))
                 throw new PlacementRefusedException($"connect {path.Key}: actual terminal connection disagrees with the draft.", failureKind: PlacementFailureKind.JointFailure);
         }
-        // Every branch is one physical chain from its end duct through its elbows and its takeoff to a trunk duct.
         foreach (var path in s.Paths.Where(p => p.Kind == "branch"))
             if (ChainToTrunk(Mine(), own, chains[path.Key][^1].b, trunk) == null)
                 throw new PlacementRefusedException($"branch {path.Key}: no physical connector chain from its end to the trunk.", failureKind: PlacementFailureKind.JointFailure);
         return (log, owned);
     }
 
-    // The converted trunk ducts: every converted duct lying on the live trunk centreline.
     static HashSet<ElementId> TrunkDucts(IEnumerable<Duct> converted, SolveDto s, Dictionary<string, List<(int idx, Duct ph, XYZ a, XYZ b)>> chains)
     {
         var key = s.Paths.Single(p => p.Kind == "trunk").Key;
@@ -240,9 +213,6 @@ internal static class Draft
             .Select(d => d.Id).ToHashSet();
     }
 
-    /// <summary>The fitting that joins the branch to a trunk duct, walking from the converted duct whose free or
-    /// terminal end sits at <paramref name="end" /> through physical connectors proven from both sides; null unless
-    /// every hop has exactly one way onward among this conversion's own elements and the walk reaches a trunk duct.</summary>
     static Element? ChainToTrunk(IEnumerable<Duct> converted, HashSet<ElementId> mine, XYZ end, HashSet<ElementId> trunk)
     {
         var current = (Element?)converted
@@ -258,7 +228,7 @@ internal static class Draft
                 .Select(r => r.Owner).Where(o => o.Id != previous)
                 .GroupBy(o => o.Id).Select(g => g.First()).ToList();
             if (onward.Any(o => trunk.Contains(o.Id)))
-                return current is Duct ? null : current;   // the trunk is met through a takeoff or tap fitting
+                return current is Duct ? null : current;
             if (onward.Count != 1) return null;
             previous = current.Id;
             current = onward[0];
@@ -271,10 +241,7 @@ internal static class Draft
             .Where(c => c.Domain == Domain.DomainHvac && c.ConnectorType is ConnectorType.End or ConnectorType.Curve)
         ?? [];
 
-    // Revit 2025 joins a Supply Air run to a Return Air terminal without throwing (J7 live run), so Commit refuses
-    // the mismatch before anything mutates. The drafted system type is the run's classification: a free duct end
-    // reads UndefinedSystemType (Connector.DuctSystemType is computed from connections), while a terminal's
-    // connector carries its family's classification. Neutral terminals (Global, Fitting, undefined) join any run.
+    // FOOTGUN: Revit 2025 connects supply duct to a return terminal without throwing, leaving a mismatched system.
     static void RefuseForeignTerminals(Document doc, SolveDto s)
     {
         var run = (doc.GetElement(s.SystemTypeId.ToElementId()) as MechanicalSystemType)?.SystemClassification
@@ -303,7 +270,6 @@ internal static class Draft
         _ => null,
     };
 
-    // Clearance sizes every run from the solve, so a size the draft cannot hold refuses instead of drafting another.
     static void SetSize(Duct d, PathDto p)
     {
         if (p.Shape == "rect")
@@ -336,8 +302,6 @@ internal static class Draft
     {
         var cm = fi?.MEPModel?.ConnectorManager;
         if (cm == null) return null;
-        // Multi-connector equipment (fans: intake + discharge + non-duct stubs) — prefer the FREE
-        // HVAC end connector; "first HVAC" used to grab an already-connected intake side.
         Connector free = null, any = null;
         foreach (Connector c in cm.Connectors)
         {

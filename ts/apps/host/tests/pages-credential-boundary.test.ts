@@ -91,7 +91,7 @@ test("Page load pressure evicts the oldest load and export redacts retired crede
   const oldest = loads[0]!;
   const next = loads[1]!;
   const raw = reveal(oldest);
-  expect(pageLoadOf(oldest)).not.toBeNull(); // Access does not move insertion order.
+  expect(pageLoadOf(oldest)).not.toBeNull();
   const newest = mintPageLoad(page, null);
   expect(credentialRegistry.find(raw)).toBeUndefined();
   expect(pageLoadOf(oldest)).toBeNull();

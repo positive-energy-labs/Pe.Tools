@@ -3,9 +3,7 @@ using System.Globalization;
 
 namespace Pe.Revit.DocumentData.Parameters;
 
-/// <summary>The one read of <see cref="ParameterTarget" /> evidence, shared by schedule bindings and parameter edits.</summary>
 public static class ParameterTargets {
-    /// <summary>Evidence for <paramref name="parameter" /> on <paramref name="source" />; <paramref name="fallbackName" /> is used only when the definition has no name.</summary>
     public static ParameterTarget Read(Element source, Parameter parameter, string? fallbackName = null) =>
         new(source.Id.Value(), parameter.Id.Value(),
             SafeName(parameter) ?? fallbackName,

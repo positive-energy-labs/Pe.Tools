@@ -1,4 +1,3 @@
-/** Call transport policy is authored on catalog entries, shared by both clients. */
 export interface CallPolicy {
   canonicalSession?: boolean;
   hostOnly?: boolean;

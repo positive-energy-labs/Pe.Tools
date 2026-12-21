@@ -1,9 +1,3 @@
-/**
- * The one owner of `subject` + `work_edit` rows (a repo guard holds every other module to it).
- * `subject.doc_json` is the bare Work document; each `work_edit` row is one `WorkEditRecord`.
- * Every function runs inside the caller's sync `AuthorityDb` transaction; a domain refusal is a
- * returned `Refused`, never a throw.
- */
 import { and, asc, eq, inArray, isNull, lt, max, ne, sql } from "drizzle-orm";
 import {
   shellTimelineActor,
@@ -16,7 +10,6 @@ import {
   type WorkKey,
   type WorkPath,
 } from "@pe/host-contracts/agent";
-// The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
 import { documentLineage } from "../../../host-internal/src/sqlite/schema-revit.ts";
 import { subject, workEdit } from "../../../host-internal/src/sqlite/schema-work.ts";
 import type { CoreDb } from "../ports.ts";
@@ -33,35 +26,25 @@ import {
   workAddress,
 } from "./json.ts";
 
-/** Retained edits per Work; older edits fall off (their revisions then retire nothing). */
 const RETAINED_EDITS = 256;
-/**
- * A key that held Work and now holds none (its Work moved by Save As, or its route retired). The
- * row stays so the key's revisions never repeat: a retirement bound to an earlier Work at this key
- * (`consumedAt`) can then never match a later one (ABA, P-113).
- */
 const VACANT = "null";
 
 type Routes = Pick<WorkRoutes["Service"], "check" | "schemaVersion">;
 type Change = WorkEditRecord["changes"][number];
-/** A stored edit with its row id and its author (`work_edit.by`, for own-step undo). */
 type Row = WorkEdit & { readonly id: number; readonly author: string | null };
 export interface Stored {
   readonly id: number | null;
   readonly doc: unknown;
   readonly revision: number;
-  /** The highest revision this key ever held; the next write is `floor + 1`, never reused. */
   readonly floor: number;
 }
 
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, message, status });
 
-/** The person or Pea a caller writes for: a Page writes for its initiator. */
 const actingFor = (caller: Caller): Caller =>
   caller.kind === "page" && caller.initiator ? caller.initiator : caller;
 
-/** Who wrote an edit, for "undo your own step": a Pea thread, a person, or the caller itself. */
 export const authorOf = (caller: Caller): string => {
   const actor = actingFor(caller);
   return actor.kind === "pea"
@@ -71,7 +54,6 @@ export const authorOf = (caller: Caller): string => {
       : `${actor.kind}:${canonicalJson(actor)}`;
 };
 
-/** The actor a Work edit records (P-088): a Pea-authored write is Pea's. */
 const workActor = (caller: Caller): ShellTimelineActor => shellTimelineActor(actingFor(caller));
 
 const where = (key: WorkKey) =>
@@ -89,11 +71,6 @@ const subjectRow = (db: CoreDb, key: WorkKey) =>
     .where(where(key))
     .get();
 
-/**
- * The Work as stored, or absent at revision 0. A vacant key, or a row written under another schema
- * stamp than the route's current one, reads as absent (no migration): the next put replaces it and
- * its edits, numbering on from the key's `floor`.
- */
 export function readWork(db: CoreDb, key: WorkKey, routes: Routes): Stored {
   const row = subjectRow(db, key);
   const floor = row?.revision ?? 0;
@@ -123,7 +100,6 @@ const rows = (db: CoreDb, subjectId: number): Row[] =>
       record: workEditRecordSchema.parse(JSON.parse(json)),
     }));
 
-/** The Work's retained edits, oldest first; none when the Work reads as absent. */
 export function workHistory(db: CoreDb, key: WorkKey, routes: Routes): WorkEdit[] {
   const stored = readWork(db, key, routes);
   return stored.id === null
@@ -131,7 +107,6 @@ export function workHistory(db: CoreDb, key: WorkKey, routes: Routes): WorkEdit[
     : rows(db, stored.id).map(({ revision, base, record }) => ({ revision, base, record }));
 }
 
-/** Writes the next revision of a Work and appends its edit, in the caller's transaction. */
 function commit(
   db: CoreDb,
   key: WorkKey,
@@ -157,7 +132,6 @@ function commit(
     .onConflictDoUpdate({ target: [subject.kind, subject.scopeKey], set })
     .returning({ id: subject.id })
     .get()!;
-  // A Work that read as absent (vacant, or another schema stamp) starts its history over.
   if (stored.id === null)
     db.delete(workEdit).where(eq(workEdit.subjectId, id)).returning({ id: workEdit.id }).all();
   const last = db
@@ -199,11 +173,6 @@ const changesBetween = (before: unknown, after: unknown): Change[] =>
     after: valueAt(after, path),
   }));
 
-/**
- * Every put, or none: each is fenced, applied and checked before the first row is written, so one
- * refusal leaves every Work exactly as it was. A key may appear once. A Work naming an element a
- * rehearsal created is refused (`rehearsal.not-reality`): live Work addresses real elements only.
- */
 export function putWorks(
   db: CoreDb,
   puts: ReadonlyArray<{ readonly key: WorkKey; readonly update: WorkPut }>,
@@ -213,7 +182,6 @@ export function putWorks(
 ): Stored[] | Refused {
   if (new Set(puts.map(({ key }) => workAddress(key))).size !== puts.length)
     return refuse("work.invalid", "One publication names each Work once", 422);
-  // A validated next revision of each Work, not yet written; no record when nothing changed.
   const prepared: { key: WorkKey; stored: Stored; doc: unknown; record: WorkEditRecord | null }[] =
     [];
   for (const { key, update } of puts) {
@@ -227,7 +195,6 @@ export function putWorks(
             stored.doc,
           )
         : update.doc;
-    // `null` is a vacant key's mark, never a Work document.
     if (doc === undefined || doc === null)
       return refuse("work.invalid", "A Work document must be a JSON value other than null", 422);
     const invalid = routes.check(key.route, doc) ?? notReality(doc);
@@ -265,12 +232,6 @@ const rewrite = (db: CoreDb, edit: Row, record: WorkEditRecord) =>
     .returning({ id: workEdit.id })
     .all();
 
-/**
- * Steps one edit back (an undo, or a redo of a restore): writes each change's `before` over its
- * `after`. `restoreOf` names the edit; omitted, the caller's own latest live `apply`. The Timeline
- * chooses which step; this enforces the fence, that no confirmed Revit write consumed it, that no
- * later publication touched its paths, and that its values have not moved since.
- */
 export function restoreWork(
   db: CoreDb,
   key: WorkKey,
@@ -339,13 +300,6 @@ export function restoreWork(
   );
 }
 
-/**
- * Retires the staged cells a confirmed Revit write consumed (WorkCommit.tla Retire), in the
- * journal's settle transaction only. A path written after `consumedAt` survives untouched, and so
- * does any path whose history no longer reaches back to `consumedAt`: unknown is never retired.
- * Every consumed edit is stamped with the receipt, so no restore can undo it. `fulfilled` names
- * every confirmed path, so a replay retires nothing twice.
- */
 export function retireWork(
   db: CoreDb,
   key: WorkKey,
@@ -398,7 +352,6 @@ export function retireWork(
   return { revision: next.revision, retired, fulfilled };
 }
 
-/** The current Work of one document, for a checkpoint: bare document and revision per route. */
 export function documentWorks(
   db: CoreDb,
   document: DocumentKey,
@@ -426,11 +379,9 @@ export function documentWorks(
     });
 }
 
-/** A listing reads at most this many Works and this many document bytes in total. */
 const LIST_ROWS = 2000;
 const LIST_BYTES = 32 * 1024 * 1024;
 
-/** Every stored Work, for the census; stale-stamped rows are listed so the census can say so; vacant keys are not. */
 export function listWorks(
   db: CoreDb,
   routes: Routes,
@@ -477,7 +428,6 @@ export function listWorks(
   return { records, truncated };
 }
 
-/** Empties every Work of retired routes, unread (their schema is gone); each key stays vacant. */
 export function retireRoutes(db: CoreDb, routes: ReadonlyArray<string>, now: number): void {
   if (!routes.length) return;
   const ids = db
@@ -499,16 +449,9 @@ export interface WorkMove {
   readonly route: string;
   readonly fromAddress: string;
   readonly toAddress: string;
-  /** The source revision the caller compared against; a moved source refuses the whole Save As. */
   readonly expectedRevision: number;
 }
 
-/**
- * One Save As: compare every source and vacant destination, then rekey every route's Work and
- * record each lineage event, in the caller's one transaction. A refused compare moves nothing
- * (WorkCommit.tla NoSplit). Revisions stay monotonic per key (P-113): the source is left vacant one
- * past its last revision, and a Work moved onto a vacant key numbers on above that key's floor.
- */
 export function moveWorks(
   db: CoreDb,
   input: { readonly lineages: readonly string[]; readonly moves: readonly WorkMove[] },
@@ -581,7 +524,6 @@ export function moveWorks(
   return true;
 }
 
-/** Lineage events whose move landed but whose shell install has not settled them. */
 export const landedMoves = (db: CoreDb): string[] =>
   db
     .select({ lineageId: documentLineage.lineageId })

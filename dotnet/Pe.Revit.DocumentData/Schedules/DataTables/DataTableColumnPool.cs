@@ -2,12 +2,6 @@ using Pe.Shared.RevitData.Schedules;
 
 namespace Pe.Revit.DocumentData.Schedules.DataTables;
 
-/// <summary>
-///     The fixed shared-parameter column pool behind synthetic data tables. Pool identity is these
-///     GUIDs — never regenerate them; documents bind against them and parameter-links address cells
-///     through them. All params bind as instance parameters on the dummy data-table category, so no
-///     placed model element ever carries them (key elements only exist one-per-table-row).
-/// </summary>
 public static class DataTableColumnPool {
     public const BuiltInCategory Category = BuiltInCategory.OST_GenericModel;
     private const string SharedGroupName = "Pe Data Tables";
@@ -41,11 +35,6 @@ public static class DataTableColumnPool {
             ? Columns.FirstOrDefault(column => column.Guid == shared.GuidValue)
             : null;
 
-    /// <summary>
-    ///     Ensures every pool parameter exists as a shared instance project parameter bound to the
-    ///     data-table category. Idempotent; must run inside an open transaction. Returns the pool
-    ///     column to shared-parameter-element id map.
-    /// </summary>
     public static Dictionary<Guid, ElementId> EnsureBound(Document document) {
         var resolved = new Dictionary<Guid, ElementId>();
         var boundAny = false;

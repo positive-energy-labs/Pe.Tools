@@ -61,7 +61,6 @@ export function value<T>(outcome: ReadingOutcome<T, string>): T {
   return outcome.value;
 }
 
-// Own the published postimage, including nested arrays and records the source may later mutate.
 export const immutable = <T>(value: T): T => {
   const copy = structuredClone(value);
   function freeze(node: unknown) {
@@ -73,6 +72,5 @@ export const immutable = <T>(value: T): T => {
   return copy;
 };
 
-// What an Inventory read fences on. `sessions` is a Revit sample, so a read holds across it.
 export const inventoryIdentity = ({ Inventory: { outcome } }: HostCut) =>
   outcome.kind === "success" && [outcome.value.documents, outcome.value.saveAs];

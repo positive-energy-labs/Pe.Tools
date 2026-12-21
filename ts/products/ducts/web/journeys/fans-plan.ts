@@ -1,6 +1,5 @@
 import type { Page } from "../../../../tests/e2e/cdp.ts";
 
-/** Plan through the visible control and return the popover's text once it names an outcome. */
 export async function plan(page: Page) {
   await page.click(/^plan Write to Revit$/);
   return page.until(

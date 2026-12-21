@@ -3,23 +3,12 @@ using Pe.Shared.HostContracts.Scripting;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     A script run is fenced to the document it runs on (D14), through the real execution service on real Revit:
-///     with a second project open, what the script commits there is gone after the run and the result says so,
-///     while the target's change is kept or discarded as its mode says. The platform facts are in
-///     SiblingFenceProofTests, and the words in ScriptChangeLedgerTests.
-///     Mutant, run red once (2026-11-14). "no fence": `continue;` as the first statement of the loop in
-///     SiblingFence.Raise, so no sibling is held: 5 of the 6 tests fail (ReadOnly answers the old PERSISTED
-///     error naming the sibling), and only the run-opened document test, which needs no fence, passes.
-/// </summary>
 [TestFixture]
 public sealed class ScriptSiblingFenceTests {
     private const string Original = "__pe_original__";
     private const string SiblingChanged = "__pe_sibling_changed__";
     private const string TargetChanged = "__pe_target_changed__";
 
-    // Activator stands in for a called library: policy refuses `new Transaction` in a ReadOnly or WriteTransaction
-    // script's own source, and a library the script calls is not read by policy.
     private static string CommitOnSibling(string siblingTitle) => $$"""
         var sibling = app.Application.Documents.Cast<Document>().First(each => each.Title == "{{siblingTitle}}");
         using (var transaction = (Transaction)Activator.CreateInstance(typeof(Transaction), sibling, "Rename sibling")!) {
@@ -57,7 +46,6 @@ public sealed class ScriptSiblingFenceTests {
         Console.WriteLine($"[PE_SIBLING_FENCE_RUN] {mode}: {result.Status}; {result.Changes?.Summary}; sibling modified={sibling.IsModified}; {Words(result)}");
         Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), Words(result));
         Assert.Multiple(() => {
-            // The commit happened inside the run: without these two lines a green test proves nothing.
             Assert.That(result.Output, Does.Contain("sibling commit Committed"));
             Assert.That(result.Output, Does.Contain("sibling inside " + SiblingChanged));
             Assert.That(sibling.ProjectInformation.Name, Is.EqualTo(Original), "the sibling's change is gone");
@@ -111,9 +99,6 @@ public sealed class ScriptSiblingFenceTests {
         }
     }
 
-    // Revit refuses Save on a document with a transaction group open (SiblingFenceProofTests), so a run cannot
-    // save a sibling. The script fails on Revit's exception and the result says why in plain words. The script's
-    // own source calls Save, so the run is ungrouped and only the fence holds anything.
     [Test]
     public void A_save_of_a_sibling_is_refused_and_the_result_says_why(UIApplication uiApplication) {
         var (target, sibling) = OpenPair(uiApplication);
@@ -136,8 +121,6 @@ public sealed class ScriptSiblingFenceTests {
         });
     }
 
-    // F-W18-3: a Save the run's own undo group refuses must not be blamed on the fence. The delegate stands in for
-    // a library: the script's own source has no Save call for the host to read, so the run stays grouped.
     [Test]
     public void A_save_of_the_runs_own_document_refused_by_its_undo_group_names_that_group(UIApplication uiApplication) {
         var (target, sibling) = OpenPair(uiApplication);
@@ -156,8 +139,6 @@ public sealed class ScriptSiblingFenceTests {
         });
     }
 
-    // Revit opens no transaction group on a document that has a transaction open. A sibling the run cannot fence
-    // refuses the run by name, before the script is entered.
     [Test]
     public void A_sibling_that_cannot_be_fenced_refuses_the_run_by_name(UIApplication uiApplication) {
         var (target, sibling) = OpenPair(uiApplication);
@@ -192,7 +173,6 @@ public sealed class ScriptSiblingFenceTests {
     private static string Words(ExecuteRevitScriptData result) =>
         string.Join("; ", result.Diagnostics.Select(diagnostic => $"{diagnostic.Stage} {diagnostic.Severity}: {diagnostic.Message}"));
 
-    /// <summary>Two saved blank projects this test owns: the active target, and a sibling open beside it.</summary>
     private static (Document Target, Document Sibling) OpenPair(UIApplication uiApplication) {
         var token = Guid.NewGuid().ToString("N").Substring(0, 8);
         Document Open(string role, bool activate) {

@@ -7,13 +7,11 @@ using Newtonsoft.Json;
 
 namespace Pe.Revit.Global.Lib.Mep;
 
-/// <summary>Consumes host-priced results. Revit recalculation never runs a second loss engine.</summary>
 public sealed class PeLossServer : IDuctFittingAndAccessoryPressureDropServer {
     public static readonly Guid Id = new("5e1f0c0e-7e10-4c0e-9e1f-0000c0ef0001");
     private static readonly Guid SchemaId = DuctLossResult.Owner.Guid;
     public const string ResultsField = "Results";
 
-    /// <summary>Registers and activates the server once per process.</summary>
     public static void Register() {
         var service = (MultiServerService)ExternalServiceRegistry.GetService(ExternalServices.BuiltInExternalServices.DuctFittingAndAccessoryPressureDropService);
         if (!service.IsRegisteredServerId(Id)) service.AddServer(new PeLossServer());
@@ -28,7 +26,6 @@ public sealed class PeLossServer : IDuctFittingAndAccessoryPressureDropServer {
     public static bool IsRegistered =>
         ((MultiServerService)ExternalServiceRegistry.GetService(ExternalServices.BuiltInExternalServices.DuctFittingAndAccessoryPressureDropService)).IsRegisteredServerId(Id);
 
-    /// <summary>The entity holds only host-priced results; old table-pricing entities are not accepted.</summary>
     public static Schema Schema() => Autodesk.Revit.DB.ExtensibleStorage.Schema.Lookup(SchemaId) ?? Build();
 
     private static Schema Build() {
@@ -52,13 +49,12 @@ public sealed class PeLossServer : IDuctFittingAndAccessoryPressureDropServer {
     public bool Calculate(DuctFittingAndAccessoryPressureDropData data) {
         var entity = data.GetDuctFittingAndAccessoryData().GetEntity();
         if (!entity.IsValid()) return false;
-        // The schema cannot gain fields, so the version rides inside the text: the owner envelope (ADR 0032 rule 7).
         var results = DuctLossResult.Decode(entity.Get<string>(ResultsField));
         if (results is null) Log.Warning("Pe loss server: host results are not a version {Version} envelope; reapply losses from Pe", DuctLossResult.Owner.Version);
         if (results is not { Count: > 0 } || results.Any(r => !Valid(r))) return false;
         var items = data.GetPresureDropItems();
         var coefficients = new List<double>();
-        // TODO: docs/features/ducts/LEDGER.md: prove native Pv matching for elbows, transitions and both tap legs in a controlled Revit test.
+        // TODO: 2026-12-21 Verify native velocity pressure on elbows, transitions and both tap legs before extending the loss server.
         foreach (var item in items) {
             var pv = UnitUtils.ConvertFromInternalUnits(item.VelocityPressure, UnitTypeId.InchesOfWater60DegreesFahrenheit);
             var matches = results.Where(r => Math.Abs(r.VelocityPressureInWg - pv) <= 1e-7 * Math.Max(1, Math.Abs(pv)))

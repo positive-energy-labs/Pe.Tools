@@ -347,7 +347,6 @@ public sealed class EnrichedParameterData {
 }
 
 public sealed class CacheParametersServiceSettings : IParametersTokenProvider {
-    // Firm-level ids: the firm home's Settings\preferences.json, else a refusal (ADR 0037).
     public string GetAccountId() => ProductPreferences.FirmId(p => p.Bim360AccountId, nameof(ProductPreferences.Bim360AccountId));
     public string GetGroupId() => ProductPreferences.FirmId(p => p.ParamServiceGroupId, nameof(ProductPreferences.ParamServiceGroupId));
     public string GetCollectionId() =>

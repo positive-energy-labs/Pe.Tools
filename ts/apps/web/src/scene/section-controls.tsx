@@ -133,7 +133,6 @@ export function SectionControls({
   );
 }
 
-/** A feet field: Enter or blur commits a finite value inside its bounds; anything else is dropped. */
 function Feet(p: {
   label: string;
   value: number;
@@ -207,7 +206,6 @@ function moveSectionFace(
   };
 }
 
-/** Face motion previews locally; only pointer release publishes the authored section to Page. */
 export function SectionHandles({
   section,
   subject,
@@ -284,7 +282,6 @@ export function SectionHandles({
               onPointerUp={(e) => end(e)}
               onPointerCancel={(e) => end(e, true)}
               onLostPointerCapture={(e) => end(e, true)}
-              // Capture: the stage binds Escape on its own element, which a bubbling stop would miss.
               onKeyDownCapture={(e) => {
                 if (e.altKey || e.ctrlKey || e.metaKey) return;
                 if (!["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp", "Escape"].includes(e.key))

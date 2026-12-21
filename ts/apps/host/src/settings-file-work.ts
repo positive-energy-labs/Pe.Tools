@@ -1,8 +1,3 @@
-/**
- * The Settings route's file Work doors (route:settings, ADR 0071 Seam 3): `settings.adopt` records a
- * tier file's saved bytes as its Work's basis, `settings.apply` lands the staged edits on that basis
- * through the tier writer (`writeSettingTier`) and confirms retirement via `home-write` evidence.
- */
 import { readFileSync } from "node:fs";
 import { Context, Effect } from "effect";
 import {
@@ -39,7 +34,6 @@ export interface SettingsFileDependencies {
   readonly workspace?: RouteWorkspace;
 }
 
-/** A Settings file Work's tier file: its declared owner, its tier, and the pointer its home names. */
 const settingsFileOf = Effect.fn("SettingsFile.resolve")(function* (
   file: FileAddress,
   fleet: Pick<RevitFleet["Service"], "roster">,
@@ -64,14 +58,12 @@ const settingsFileOf = Effect.fn("SettingsFile.resolve")(function* (
   };
 });
 
-/** The tier file as it stands: its path and exact bytes (`null` when absent). */
 function settingsFileBytes(at: { owner: string; tier: SettingTier; pointer: string | null }) {
   const read = readTier(at.tier, at.owner, at.pointer);
   if (read.path === null) throw productRefusal(read.notFound ?? `No ${at.tier} home`);
   if (read.error !== undefined)
     throw productRefusal(`${read.path} can't be read, so it is kept as it is: ${read.error}`);
   const bytes = read.sha256 === null ? null : readFileSync(read.path, "utf8");
-  // One read answers both: a file replaced between the two reads refuses rather than mixing them.
   if (bytes !== null && sha256Hex(bytes) !== read.sha256)
     throw productRefusal(`${read.path} changed while it was read; read it again.`);
   return { path: read.path, sha256: read.sha256, rawContent: bytes };
@@ -83,10 +75,6 @@ const isObject = (value: unknown): value is Json =>
 const same = (a: unknown, b: unknown) =>
   a === undefined || b === undefined ? a === b : canonicalRouteInput(a) === canonicalRouteInput(b);
 
-/**
- * The declared setting changes a candidate makes over its basis (`null` deletes). Any difference
- * no declared setting of this owner and tier accepts refuses, so Apply never drops an edit silently.
- */
 function settingChanges(
   name: string,
   owner: SettingOwner,
@@ -114,7 +102,6 @@ function settingChanges(
       `No declared ${name} setting is at ${path.join(".")}; nothing was written.`,
     );
   };
-  // `written` is the tier writer's own stamp, never an authored setting.
   const { written: _was, ...was } = before;
   const { written: _now, ...now } = after;
   visit([], was, now);
@@ -137,11 +124,6 @@ const parseJsonObject = (text: () => string) => {
   return json;
 };
 
-/**
- * route:settings' file Work doors (ADR 0071 Seam 3). `settings.adopt` records the file's saved bytes
- * as the Work's basis; `settings.apply` lands the staged edits through `writeSettingTier` (`HomesService.apply`),
- * confirming retirement with exact `home-write` evidence so concurrent edits survive untouched.
- */
 export function settingsFileExecutors(
   fleet: Pick<RevitFleet["Service"], "roster">,
   deps: SettingsFileDependencies = {},
@@ -195,7 +177,6 @@ export function settingsFileExecutors(
               key: handle.key,
               by: ctx.by,
               admissionId: ctx.admissionId,
-              // An absent file is a basis too: its edits stage over `{}` and Apply creates it.
               basis: {
                 file: handle.key.file,
                 rawContent: saved.rawContent ?? "{}",
@@ -325,9 +306,6 @@ export function settingsFileExecutors(
               },
             })),
           );
-          // The written bytes are the next basis; a writer racing in between leaves the basis unset.
-          // Post-confirm basis publish is best-effort (bounded CAS retries) so an already-committed
-          // file write + confirmed home-write retirement never falsely settles as failed/notDispatched.
           const bytes = yield* productTry("settings.read", () => readFileSync(p.path, "utf8")).pipe(
             Effect.orElseSucceed(() => null),
           );
@@ -346,8 +324,6 @@ export function settingsFileExecutors(
             ],
             5,
           ).pipe(Effect.orElseSucceed(() => null));
-          // Drain RouteWorkspace's serialized tail so any concurrent edit queued on basis publication
-          // lands before ActionJournal's settle transaction retires consumed cells.
           yield* productIO("work.view", () => deps.workspace!.view(p.key, "settings")).pipe(
             Effect.orElseSucceed(() => undefined),
           );

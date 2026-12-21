@@ -8,15 +8,9 @@ import { inputsFor, withFamilyFlipped, withPeersRead } from "../../inputs.fixtur
 import { suggestRoster } from "../../roster.ts";
 import { toGrids } from "../../loss-grid.ts";
 import { accessoryWrites } from "./accessory-writes.ts";
-// u2-x1, controlled dev, 2026-11-02. Local non-workshared capture after doc save --worksets strip:
-// whole fan at 13:35:42 UTC (openId 4aa7f43036de49e2915b37ad52388c9c), accepted join after cold
-// restart (openId 456b7bf06d4144049574c8931b72c446). Same saved copy, before any pricing writes.
 it.each([raw, live])(
   "tap census retains the controlling path instead of the last visited path",
   (capture) => {
-    // Q4 (kaitpw 2026-11-16): MUAS-1's family reads c2 out, c1 in, against its network. Before Q4 the ends chose
-    // the roles and this capture priced as recorded; now the family does, so the roles the numbers below were
-    // certified under are stated on the capture. The roster still comes from the capture as read.
     const acquired = capture as unknown as CalcSnapshot;
     const snapshot = toCapture(withPeersRead(withFamilyFlipped(acquired, 14577391)));
     const r = suggestRoster(acquired);

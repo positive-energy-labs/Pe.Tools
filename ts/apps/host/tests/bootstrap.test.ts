@@ -21,8 +21,6 @@ import { makeRevitLaunchStep, classifyRevitCliReply } from "../src/local/contrib
 import { bootstrapEvidence, sdkEnvelope } from "../src/local/sdk-cli-step.ts";
 import { effectTest } from "./effect-test.ts";
 
-// --root redirects Addins, but Windows still uses a machine-wide Revit census and
-// the user's known folders for signing. Keep routine runs off that desktop.
 const bootstrapTest = effectTest.skipIf(process.platform !== "linux", "Linux scratch CLI");
 beforeAll(() => {
   const prior = process.env.PeDevSignDisabled;

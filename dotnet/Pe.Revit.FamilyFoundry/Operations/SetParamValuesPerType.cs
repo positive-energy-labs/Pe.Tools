@@ -7,13 +7,6 @@ using Newtonsoft.Json.Linq;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>
-///     Sets parameter values on a per-type basis.
-///     Handles two scenarios:
-///     1. Explicit per-type values from SetKnownParamsSettings.PerTypeAssignmentsTable
-///     2. Fallback for GlobalAssignments value entries that failed SetParamValues
-///     Values are context-aware but must NOT contain parameter references.
-/// </summary>
 public class SetParamValuesPerType(SetKnownParamsSettings settings)
     : TypeOperation<SetKnownParamsSettings>(settings) {
     public override string Description =>
@@ -122,7 +115,6 @@ public class SetParamValuesPerType(SetKnownParamsSettings settings)
         return new OperationLog(this.Name, groupContext.TakeSnapshot());
     }
 
-    /// <summary>A measured `{ value, unit }` converts through the one unit door and is set as internal units.</summary>
     private static IReadOnlyDictionary<string, string> SetMeasured(FamilyDocument famDoc, FamilyParameter parameter, string value, string unit) {
         var internalValue = UnitValueResolver.ToInternal(value, unit, parameter.Definition.GetDataType());
         famDoc.FamilyManager.Set(parameter, internalValue);

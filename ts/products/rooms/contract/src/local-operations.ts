@@ -1,9 +1,6 @@
 import { Schema } from "effect";
 
-// The extract schemas mirror dotnet/Pe.Revit.Takeoff/Rhvac/extract-rhvac.ps1.
-
 const rhvacPathRequestSchema = Schema.Struct({
-  /** Absolute host-visible path to the .r10 project file. */
   path: Schema.String,
 });
 export type RhvacPathRequest = Schema.Schema.Type<typeof rhvacPathRequestSchema>;
@@ -24,10 +21,6 @@ const rhvacAssemblyCatalogSchema = Schema.Struct({
 });
 export type RhvacAssemblyCatalogData = Schema.Schema.Type<typeof rhvacAssemblyCatalogSchema>;
 
-/**
- * Everything about a room except its autonumber PK. A room being INSERTED has no PK yet — Jet
- * assigns it — so the insert lane takes these fields alone and reports the assigned identifier back.
- */
 const rhvacRoomFields = {
   number: Schema.Number,
   name: Schema.String,
@@ -40,7 +33,6 @@ const rhvacRoomFields = {
   equipmentSensibleBtuh: Schema.Number,
   equipmentLatentBtuh: Schema.Number,
   ventilationCfm: Schema.Number,
-  /** Stored RHVAC calc outputs — read-only, ignored on save. */
   loads: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   floors: Schema.Array(
     Schema.Struct({
@@ -60,7 +52,6 @@ const rhvacRoomFields = {
   ),
   walls: Schema.Array(
     Schema.Struct({
-      /** 1-based wall ordinal — glass/doors point at this via wallReference. */
       index1: Schema.Number,
       assembly: Schema.String,
       uValue: Schema.Number,
@@ -91,17 +82,14 @@ const rhvacRoomFields = {
   ),
 } as const;
 
-/** A room being inserted: no `identifier` yet — Jet's COUNTER assigns it. */
 const rhvacInsertRoomSchema = Schema.Struct(rhvacRoomFields);
 export type RhvacInsertRoomData = Schema.Schema.Type<typeof rhvacInsertRoomSchema>;
 
 const rhvacRoomSchema = Schema.Struct({
-  /** Room autonumber PK — the edit lane's row target; distinct from `number`. */
   identifier: Schema.Number,
   ...rhvacRoomFields,
 });
 
-/** Weak .r10 identity: file name plus a stamp over project/client titles. */
 const rhvacFileIdentitySchema = Schema.Struct({
   fileName: Schema.String,
   projectTitle: Schema.String,
@@ -119,41 +107,22 @@ const rhvacExtractSchema = Schema.Struct({
 export type RhvacExtractData = Schema.Schema.Type<typeof rhvacExtractSchema>;
 
 const rhvacSyncRequestSchema = Schema.Struct({
-  /** The .r10 to sync IN PLACE — behind a lock check, a working copy, and a timestamped backup. */
   targetPath: Schema.String,
-  /** New rooms. Their assigned `identifier`s come back in the result. */
   inserts: Schema.Array(rhvacInsertRoomSchema),
-  /** Existing rooms, targeted by `identifier`; written back whole. */
   updates: Schema.Array(rhvacRoomSchema),
-  /**
-   * Systems the rooms reference. An existing `number` is left exactly as the engineer has it
-   * (never renamed); a missing one is seeded by cloning the lowest-numbered System row and
-   * overriding number + name only. See eval/rhvac/template/SYSTEM-INSERT-PROBE.md.
-   */
   systems: Schema.optional(
     Schema.Array(Schema.Struct({ number: Schema.Number, name: Schema.String })),
   ),
-  /** Delete the template's blank Room (Identifier 1) — only if it is still untouched. */
   deleteUntouchedSeedRoom: Schema.optional(Schema.Boolean),
-  /** Validate and keep the working copy without swapping the target. */
   whatIf: Schema.optional(Schema.Boolean),
 });
 export type RhvacSyncRequest = Schema.Schema.Type<typeof rhvacSyncRequestSchema>;
 
-/**
- * Weak by necessity: an .r10 carries NO GUID or stable id anywhere (probed — Project is 9 free-text
- * columns, Client 9, Version 6 build numbers). `stamp` hashes the engineer-facing project + client
- * titles, so it survives copying or renaming the FILE and changes when the project is retitled.
- * All four parts are reported so a caller pairing {fileIdentity, roomIdentifier} into Revit
- * provenance can detect drift rather than silently trust a match.
- */
 const rhvacSyncResultSchema = Schema.Struct({
   targetPath: Schema.String,
-  /** Null when nothing was swapped (whatIf). */
   backupPath: Schema.NullOr(Schema.String),
   swapped: Schema.Boolean,
   fileIdentity: rhvacFileIdentitySchema,
-  /** Every requested system, with `seeded` false for ones that already existed. */
   systems: Schema.Array(
     Schema.Struct({
       number: Schema.Number,
@@ -162,7 +131,6 @@ const rhvacSyncResultSchema = Schema.Struct({
       seeded: Schema.Boolean,
     }),
   ),
-  /** Room number -> the Jet-assigned autonumber PK, read back after the insert. */
   insertedRooms: Schema.Array(
     Schema.Struct({ number: Schema.Number, name: Schema.String, identifier: Schema.Number }),
   ),
@@ -172,10 +140,6 @@ const rhvacSyncResultSchema = Schema.Struct({
     action: Schema.Literals(["deleted", "kept", "not-requested"]),
     reason: Schema.String,
   }),
-  /**
-   * Room rows whose assembly was in neither the target file nor the preset catalog: that category was
-   * written as one explicit zero row (no load), never a guessed material. Surface these.
-   */
   assemblyFallbacks: Schema.Array(
     Schema.Struct({
       roomNumber: Schema.Number,
@@ -186,27 +150,22 @@ const rhvacSyncResultSchema = Schema.Struct({
   ),
   roomsBefore: Schema.Number,
   roomsAfter: Schema.Number,
-  /** The safety envelope's own transcript (lock check, census, validation, swap). */
   log: Schema.String,
 });
 export type RhvacSyncResult = Schema.Schema.Type<typeof rhvacSyncResultSchema>;
 
 const rhvacLaunchResultSchema = Schema.Struct({
   path: Schema.String,
-  /** True once the shell accepted the open; RHVAC's own startup is not awaited. */
   launched: Schema.Boolean,
 });
 export type RhvacLaunchResult = Schema.Schema.Type<typeof rhvacLaunchResultSchema>;
 
-/** The legal-options source for the `.r10` binding: every .r10 in one folder. */
 const rhvacListRequestSchema = Schema.Struct({
-  /** Absolute host-visible folder. */
   dir: Schema.String,
 });
 export type RhvacListRequest = Schema.Schema.Type<typeof rhvacListRequestSchema>;
 const rhvacListDataSchema = Schema.Struct({
   dir: Schema.String,
-  /** False when the folder does not exist or is unreadable — an empty list then means "no folder", not "no files". */
   exists: Schema.Boolean,
   files: Schema.Array(
     Schema.Struct({ name: Schema.String, path: Schema.String, modifiedUnixMs: Schema.Number }),
@@ -219,7 +178,6 @@ const rhvacRoomMapSchema = Schema.Struct({
   skip: Schema.Array(Schema.Struct({ oracleNumber: Schema.Number, reason: Schema.String })),
 });
 
-/** Raw takeoff snapshots next to the .r10 — the client parses the TSV texts itself. */
 const rhvacTakeoffDataSchema = Schema.Struct({
   tsvs: Schema.Array(
     Schema.Struct({ name: Schema.String, text: Schema.String, sha256: Schema.String }),
@@ -228,7 +186,6 @@ const rhvacTakeoffDataSchema = Schema.Struct({
 });
 export type RhvacTakeoffData = Schema.Schema.Type<typeof rhvacTakeoffDataSchema>;
 
-/** Each local operation once: its schemas, its catalog row, and for a mutation the files it writes. */
 export const localOperations = {
   "takeoffs.saved": {
     request: Schema.Struct({

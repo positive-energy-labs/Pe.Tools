@@ -1,7 +1,6 @@
 import { use, useId, type ReactNode, type Ref } from "react";
 import { OverlayContext, face } from "./popover.tsx";
 
-/** The one hint face. Inside an overlay it anchors to the parent box and opens clear of it (L98). */
 const Tip = (p: { id?: string; ref?: Ref<HTMLSpanElement>; parent?: string; text?: string }) => (
   <span
     {...{ id: p.id, ref: p.ref, popover: "hint", role: "tooltip" }}
@@ -12,7 +11,6 @@ const Tip = (p: { id?: string; ref?: Ref<HTMLSpanElement>; parent?: string; text
   </span>
 );
 
-/** Hint on a `<button>`/`<a>`: native `interestfor`, delays in CSS. A short word, never a sentence. */
 export function Hint(p: { text: string; trigger: (t: { interestfor: string }) => ReactNode }) {
   const [id, at] = [useId(), use(OverlayContext)];
   return (
@@ -23,20 +21,12 @@ export function Hint(p: { text: string; trigger: (t: { interestfor: string }) =>
   );
 }
 
-/** Hint on anything that cannot carry `interestfor` (SVG mark, cell, span). Needs `<HintHost/>`. No text, no hint. */
 export const useHint = (t?: string | null) =>
   t ? { "data-hint": t, "aria-description": t, tabIndex: 0 } : {};
 
 type Sourced = Event & { source: Element; newState?: string };
 const el = (e: Event) => e.target as HTMLElement;
 
-/**
- * The app's one hover controller, mounted once by the frame (inline; listeners attach when its tip
- * mounts). It opens `useHint` targets at the native 350/200 ms with hover grace, pins hover cards on
- * press (L183), and owns the still-pointer rule for every hint (L184): after a press a hint waits
- * for a real move or a key. Chrome 159 never re-fires a cancelled `interest`, so the next real move
- * opens that native hint from here.
- */
 export const HintHost = () => (
   <>
     <Tip ref={host} />
@@ -44,7 +34,6 @@ export const HintHost = () => (
   </>
 );
 
-// Module-level, so React runs it once per mount and its returned cleanup once per unmount.
 function host(tip: HTMLSpanElement) {
   const frame = tip.nextElementSibling as HTMLElement;
   const ac = new AbortController();
@@ -66,7 +55,6 @@ function host(tip: HTMLSpanElement) {
       const interestId = target?.getAttribute("interestfor");
       shown = text ? tip : interestId ? document.getElementById(interestId) : null;
       if (!target || !shown) return;
-      // showPopover({source}) throws for SVG and anchor-name on <g> is ignored (spike row 2)
       const rect = target.getBoundingClientRect();
       frame.style.left = `${rect.x}px`;
       frame.style.top = `${rect.y}px`;
@@ -77,7 +65,6 @@ function host(tip: HTMLSpanElement) {
     }, delay);
   };
 
-  // A cut text (`data-cut`: a list title, an outcome line) hints its whole text while it is cut.
   const under = (node: Element) => {
     const cut = node.closest?.<HTMLElement>("[data-cut]");
     if (cut) {
@@ -110,7 +97,6 @@ function host(tip: HTMLSpanElement) {
     focusout: () => {
       aim(null);
     },
-    // No movement: the layout moved under a still pointer.
     pointermove: (e: PointerEvent) => {
       if (!e.movementX && !e.movementY) return;
       const target = under(el(e));
@@ -123,7 +109,6 @@ function host(tip: HTMLSpanElement) {
       e.preventDefault();
       muted = e.source;
     },
-    // A press on a hover card's trigger pins it; a second press unpins and closes it.
     command: (e: Sourced) => {
       if (!e.source.matches("[interestfor][command=show-popover]")) return;
       const target = el(e);

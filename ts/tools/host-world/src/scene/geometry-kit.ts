@@ -6,7 +6,6 @@ export function tagPickable(obj: THREE.Object3D, partId: string) {
   });
 }
 
-/** Architectural mass with crisp Revit-style drafting edges. */
 export function makeArchBox(
   w: number,
   h: number,
@@ -47,7 +46,6 @@ export function makeArchBox(
   return { group, mesh, mat, edges };
 }
 
-/** Architectural cylinder (journal drum, rotunda tower, API piston). */
 export function makeArchCylinder(
   rTop: number,
   rBot: number,
@@ -81,7 +79,6 @@ export function makeArchCylinder(
   return { group, mesh, mat };
 }
 
-/** Translucent quarantine frame around a hostile Revit bay. */
 export function makeIsolationCage(
   w: number,
   h: number,
@@ -114,7 +111,6 @@ export function makeIsolationCage(
   return { group, lineMat, glassMat };
 }
 
-/** Conveyor / bridge rail connecting two 3D points with animated chevron beads. */
 export interface AnimatedTrack {
   group: THREE.Group;
   curve: THREE.CatmullRomCurve3;
@@ -174,7 +170,6 @@ export function makeTrack(
   };
 }
 
-/** Update sliding beads along an AnimatedTrack. */
 export function tickTrack(track: AnimatedTrack, timeSec: number) {
   const n = track.beads.length;
   for (let i = 0; i < n; i++) {
@@ -189,7 +184,6 @@ export function tickTrack(track: AnimatedTrack, timeSec: number) {
   }
 }
 
-/** Square-section member spanning two points (bridge column, truss diagonal, chord). */
 export function makeStrut(
   a: THREE.Vector3,
   b: THREE.Vector3,
@@ -211,7 +205,6 @@ export function makeStrut(
   return group;
 }
 
-/** Flat drafting plate carrying a crisp numeral, lying face-up. */
 export function makeGlyphPlate(
   text: string,
   size: number,
@@ -238,7 +231,6 @@ export function makeGlyphPlate(
   return { mesh, setInk };
 }
 
-/** Expanding ring marking an arrival on the scene's motion clock. */
 export interface Pulse {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
@@ -278,10 +270,6 @@ export function tickPulse(p: Pulse, dt: number, life = 0.75) {
   p.mat.opacity = 0.85 * (1 - p.age);
 }
 
-/**
- * Operation capsule. Reads are a flat wafer disc; writes are a tall cartridge wearing an OpenFence collar.
- * Group origin sits at the capsule's base so waypoints are surface heights.
- */
 export interface TicketVisual {
   group: THREE.Group;
   wafer: THREE.Group;
@@ -334,10 +322,6 @@ export function makeTicketVisual(edgeColor: number): TicketVisual {
   return { group, wafer, cartridge, bodyMat, ringMat };
 }
 
-/**
- * Document folio on a stand: a stack of drawing sheets (one per Save-As epoch plus revision, capped)
- * under a cover sheet, and an amber binder clip while Work is staged against it.
- */
 const FOLIO_MAX_SHEETS = 5;
 
 export interface DocVisual {
@@ -386,7 +370,6 @@ export function makeDocVisual(
     group.add(m);
     sheets.push(m);
   }
-  // Title-block stripe on the cover sheet: the drafting-sheet cue.
   const stripe = new THREE.Mesh(
     new THREE.BoxGeometry(0.07, 0.006, D * 0.86),
     new THREE.MeshBasicMaterial({ color: pal.edge }),
@@ -394,7 +377,6 @@ export function makeDocVisual(
   stripe.position.set(W / 2 - 0.13, 0.02, 0);
   sheets[0]!.add(stripe);
 
-  // Binder clip: amber means staged Work; the cap turns Pea green when a Pea owns that Work.
   const clipMat = new THREE.MeshStandardMaterial({
     color: pal.caution,
     roughness: 0.35,
@@ -418,7 +400,6 @@ export function makeDocVisual(
   }
   group.add(clip);
 
-  // Damage halo when a mutant leaks Pea's sandbox edits into this document.
   const damageMat = new THREE.MeshBasicMaterial({
     color: pal.alarm,
     transparent: true,
@@ -446,7 +427,6 @@ export function makeDocVisual(
   return dv;
 }
 
-/** Restack a folio to `count` sheets (cover on top) and seat the clip on the cover's back edge. */
 export function setFolioSheets(dv: DocVisual, count: number) {
   const n = Math.max(1, Math.min(FOLIO_MAX_SHEETS, count));
   const layer = (k: number) => new THREE.Vector3(-0.04 * k, 0.12 + 0.045 * k, 0.035 * k);

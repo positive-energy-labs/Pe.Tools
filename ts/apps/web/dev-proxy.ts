@@ -20,7 +20,6 @@ import {
 import { hostServiceName, checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
 import { checkoutRoot } from "./checkout-paths.ts";
 
-/** Web-only exception: borrow another checkout's reads, never its host lifecycle or writes. */
 export function readHostCheckout(): string | undefined {
   const configured = process.env.PE_WEB_READ_HOST_CHECKOUT?.trim();
   if (!configured) return;
@@ -54,7 +53,6 @@ function readHostRequest(method: string, url: string, body?: unknown): boolean {
     const key = read?.key;
     return (
       typeof key === "string" &&
-      // The optional evaluation adapter calls a native apply preview, which can transact.
       !(path === "/family/readings" && read?.input?.evaluate === true) &&
       Object.hasOwn(path === "/family/readings" ? familyReads : scheduleReads, key)
     );
@@ -84,7 +82,6 @@ function readHostRequest(method: string, url: string, body?: unknown): boolean {
   );
 }
 
-// This read adapter performs temporary family placement; neither GET nor POST is a safety signal.
 const readsOnly = (requests: ReadingRequest[]) =>
   requests.every(
     (request) =>
@@ -113,18 +110,12 @@ const API_ONLY_PREFIX_DOORS = [
   "pages",
 ] as const;
 
-/** Dual document + JSON API prefix doors: app navigation enters Vite, API calls hit the host. */
 const DUAL_PREFIX_DOORS = ["ops"] as const;
 
-/**
- * Non-app prefix doors excluded from SPA navigation and intercepted in borrowed mode,
- * but not broadly proxied by Vite (only exact `/actions` subpaths below are proxied).
- */
 const NON_APP_EXTRA_PREFIX_DOORS = ["admin", "actions"] as const;
 
 const PROXY_ACTION_SUBPATHS = ["recover", "resume", "cancel"] as const;
 
-/** API-only reading doors under document-owned route prefixes (`/family`, `/families`, `/schedules`). */
 const API_ONLY_READING_DOORS = [
   "family/readings",
   "families/readings",
@@ -137,7 +128,6 @@ const prefixDoorPattern = (doors: readonly string[]) => `^/(?:${doors.join("|")}
 
 const exactDoorPattern = (doors: readonly string[]) => `^/(?:${doors.join("|")})(?:\\?|$)`;
 
-// T3's document namespace and the root-relative HTTP and WebSocket doors its browser uses.
 const T3_DOOR_PATTERN = [
   prefixDoorPattern(["_t3", "api", "ws"]),
   exactDoorPattern(["\\.well-known/t3/environment"]),
@@ -194,9 +184,6 @@ function isCheckoutRequest(
   return (
     hasValidCheckoutMarker(req, authority) &&
     req.headers.host === authority &&
-    // A Page runs on an opaque origin (ADR 0062 rule 7), so its doors arrive as `Origin: null`. This
-    // ingress passes it through unchanged and the host decides: the Page its live load names, or
-    // refused. The authority check above still stops a rebound name.
     (req.headers.origin === undefined ||
       req.headers.origin === "null" ||
       req.headers.origin === `http://${authority}`)
@@ -205,7 +192,6 @@ function isCheckoutRequest(
 
 function isCheckoutT3Request(req: IncomingMessage): boolean {
   if (!isCheckoutRequest(req) || req.headers.origin === "null") return false;
-  // Keep a path routed as T3 inside T3's namespace after the backend normalizes it.
   const base = "http://127.0.0.1";
   const flatten = (path: string) => path.replaceAll("\\", "/").replace(/\/{2,}/g, "/");
   try {
@@ -241,7 +227,6 @@ function localhostRedirectLocation(
   return `http://127.0.0.1:${localPort}${parsed.pathname}${parsed.search}`;
 }
 
-/** Vite is a local checkout frontend, never a second tailnet ingress. */
 export function checkoutIngress(): Plugin {
   const install: NonNullable<Plugin["configureServer"]> = (server) => {
     server.middlewares.use(async (req, res, next) => {
@@ -255,7 +240,6 @@ export function checkoutIngress(): Plugin {
   };
 }
 
-/** API and document paths overlap; only real document requests enter the app shell. */
 function isAppNavigation(req: Pick<IncomingMessage, "method" | "headers" | "url">) {
   return (
     req.method === "GET" &&
@@ -284,7 +268,6 @@ async function checkoutMiddleware(
   const target = process.env[hostProcessIdentity.hostBaseUrlVariable];
   const readOnly = readHostCheckout() !== undefined;
   const navigation = isAppNavigation(req);
-  // This middleware owns every host door in borrowed mode, before Vite's general proxy.
   if (readOnly && !navigation && BORROWED_HOST_DOOR_RE.test(req.url ?? "")) {
     try {
       let body: string | undefined;
@@ -298,8 +281,6 @@ async function checkoutMiddleware(
         let bytes = 0;
         for await (const chunk of req) {
           bytes += Buffer.byteLength(chunk);
-          // Whole-building reads enumerate element ids (Chadds exceeds 64 KiB); admission still
-          // checks generated read-only operation metadata before anything reaches the host.
           if (bytes > 1_048_576) throw Error("Read request exceeds 1 MiB.");
           chunks.push(Buffer.from(chunk));
         }
@@ -333,17 +314,12 @@ async function checkoutMiddleware(
           ].includes(key)
         )
           headers.set(key, value);
-      // The app's own reads cross as the host's origin; a Page's keep `Origin: null`, which with
-      // its load is how the host names a Page (ADR 0062 rule 7). Rewriting it would make the Page
-      // an anonymous browser request, and a person-shaped one if a Page ever carried a cookie.
       headers.set("origin", req.headers.origin === "null" ? "null" : new URL(target!).origin);
       if (req.headers.referer)
         headers.set("referer", new URL(new URL(req.headers.referer).pathname, target).href);
       res.setTimeout(0);
       const controller = new AbortController();
       res.on("close", () => controller.abort());
-      // Node fetch has its own response-header deadline. Borrowed native reads obey the same
-      // reader-owned lifetime as the normal proxy, so use the socket transport without a timer.
       const upstream = await new Promise<IncomingMessage>((resolve, reject) => {
         const outgoing = request(
           new URL(req.url!, target),
@@ -375,7 +351,6 @@ async function checkoutMiddleware(
     return;
   }
   if (target && navigation) {
-    // Vite serves the SPA document. Its navigation must visit the host's existing human mint.
     const headers = new Headers({ [HOST_RUNTIME_SERVICE_HEADER]: checkoutServiceName() });
     for (const key of [
       "accept",
@@ -414,20 +389,16 @@ async function checkoutMiddleware(
   next();
 }
 
-/** TanStack owns Pe documents and server-function routes. T3 serves its own browser surface. */
 export function devHostProxy(target: string): Record<string, ProxyOptions> {
   const serviceName = checkoutServiceName();
   const proxy: ProxyOptions = {
     target,
     ws: true,
-    // A native read has no response deadline; the downstream reader owns its lifetime.
     timeout: 0,
     proxyTimeout: 0,
     configure(proxy) {
-      // Bind each request, not a prior health probe: the port can change owners between them.
       proxy.on("proxyReq", (outgoing, _req, response) => {
         outgoing.setHeader(HOST_RUNTIME_SERVICE_HEADER, serviceName);
-        // A completed POST body is not a departed reader. Watch the response socket.
         response.once("close", () => {
           if (!response.writableFinished) outgoing.destroy();
         });
@@ -444,11 +415,7 @@ export function devHostProxy(target: string): Record<string, ProxyOptions> {
         socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       });
     },
-    // /ops is both a document and a JSON API. Sending document navigation
-    // to the backend would redirect back here forever.
     bypass(req, res) {
-      // Pe binds its own requests to the compiled runtime. T3 uses its own browser session
-      // on the same checkout origin, including after the marked Pe sign-in redirects into it.
       if (T3_DOOR_RE.test(req.url ?? "")) {
         if (isCheckoutT3Request(req)) return;
         if (res) {
@@ -458,8 +425,6 @@ export function devHostProxy(target: string): Record<string, ProxyOptions> {
         return false;
       }
       if (isAppNavigation(req)) return req.url;
-      // A Page navigation and its <script>/<link>/<img> loads cannot carry a header. The host
-      // writes its own marker into the pe.js it serves, so every door a Page calls is marked.
       if (
         (req.method === "GET" || req.method === "HEAD") &&
         /^\/pages(?:\/|\?|$)/.test(req.url ?? "") &&
@@ -468,8 +433,6 @@ export function devHostProxy(target: string): Record<string, ProxyOptions> {
         )
       )
         return;
-      // A Page's CORS preflight cannot carry the marker either; it grants nothing, and the
-      // request it clears still needs the marker here.
       if (req.method === "OPTIONS" && req.headers["access-control-request-method"]) return;
       if (
         (req.headers.origin || req.headers["sec-fetch-site"]) &&
@@ -488,7 +451,6 @@ export function devHostProxy(target: string): Record<string, ProxyOptions> {
   };
   return {
     [DEV_HOST_PROXY_PATTERN]: { ...proxy, changeOrigin: true },
-    // T3 validates its browser cookie against the request origin, including on WebSocket upgrade.
     [T3_DOOR_PATTERN]: proxy,
   };
 }

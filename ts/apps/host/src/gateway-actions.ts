@@ -79,7 +79,6 @@ import {
 type AttemptHost = FileSystem.FileSystem | Path.Path | HttpClient.HttpClient;
 const attemptHostLayer = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici);
 
-/** A host-leaf operation, run on the journal-owned attempt fiber with the journal's services. */
 type GatewayLocalContext = {
   receiptId: string;
   settingPath?: string;
@@ -597,8 +596,6 @@ export function gatewayExecutor(
             ),
           );
           if (finalStep === null) {
-            // The final scripting.execute step was never dispatched because the model-probe step
-            // went unknown; settle the persisted probe step so the row never stays parked forever.
             const probe = yield* recovery.opState(prepared.sessionId, prepared.probeStepId!);
             yield* stepResult({ ...probe, stepId: prepared.probeStepId! });
             return yield* productRefusal(

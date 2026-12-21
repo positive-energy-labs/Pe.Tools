@@ -52,8 +52,6 @@ for (const key of [
 try {
   await mkdir(join(root, "home"), { recursive: true });
   await mkdir(join(root, "firm"), { recursive: true });
-  // Seed a saved `/takeoffs` Place bound to Doc A in `pe.db` (simulating a reopened Place from a
-  // prior Revit session) so Invariant 6 can prove SPA retained-Place isolation under `?at=` (N1).
   const docAPlaceId = randomUUID();
   const hostDir = new URL("../../apps/host/", import.meta.url);
   execFileSync(
@@ -128,7 +126,6 @@ writeKvJson(
     const initialResponse = await fetch(origin, { signal: AbortSignal.timeout(180_000) });
     assert.ok(initialResponse.ok, `Checkout frontend returned HTTP ${initialResponse.status}`);
     assert.match(await initialResponse.text(), /<html\b/);
-    // Exercise the generated source in a fresh JS realm, as a sandboxed Page loads it.
     const wire = execFileSync(
       process.execPath,
       [
@@ -227,9 +224,7 @@ writeKvJson(
                   };
                   if (typeof parsed.read === "string") readName = parsed.read;
                   if (typeof parsed.args?.kind === "string") readKind = parsed.args.kind;
-                } catch {
-                  // Ignore non-JSON bodies.
-                }
+                } catch {}
               }
               try {
                 const pathname = new URL(url).pathname;
@@ -240,9 +235,7 @@ writeKvJson(
                 } else if (pathname === "/feed") {
                   feedResponses.push({ url, status });
                 }
-              } catch {
-                // Ignore invalid URLs.
-              }
+              } catch {}
             }
           }
           if (built && method === "Network.eventSourceMessageReceived") {
@@ -282,8 +275,6 @@ writeKvJson(
           console.error("Last browser observation", observed, click);
           throw error;
         }
-        // P-038a / D-001 real-Chromium witness: /settings makes zero /pe/reading calls and
-        // has bounded /pe/reads/value traffic with no idle re-subscribe storm.
         const settingsNav = await page.send("Page.navigate", { url: `${origin}/settings` });
         assert.equal(settingsNav.errorText, undefined);
         const settingsState = await wait(
@@ -309,8 +300,6 @@ writeKvJson(
         );
         const settingsPlaceId = settingsState.place!;
         assert.ok(runtimeService, "Expected browser API requests to carry x-pe-runtime-service");
-        // Let the one-shot post-Place read burst (shell, thread-work, work.timeline) settle
-        // after PUT /pe/places updates `?place=` before measuring the 2s steady-state idle window.
         await new Promise((resolve) => setTimeout(resolve, 300));
         const pathOf = (raw: string) => {
           try {
@@ -343,7 +332,6 @@ writeKvJson(
           `Expected bounded total /pe/reads/value calls (<=30), saw ${readsValueTotal}`,
         );
 
-        // D-009 & D-008: live EventSource /feed 200 (0x 403) + host.resource inventory decode.
         await verifyFeedAndHostInventory({
           page,
           runtimeService,
@@ -351,16 +339,12 @@ writeKvJson(
           readResponses,
           consoleMessages,
         });
-        // Invariant 1: POST /actions/cancel reaches the host and requires context.
         await verifyActionCancel(origin, page, runtimeService);
-        // Invariant 2: Bare /find outside WebView2 fires 0 /pe|/feed|/actions requests.
         await verifyBareFindSilent(browser, origin);
-        // Invariant 3: Theme boot parity + WebView2 auto-yield without/with ?shell.
         await verifyThemeBootAndWebViewYield(browser, origin);
         if (built) await verifyFeedReconnect(browser, page, feedResponses);
         const factsBeforeSave = feedFacts.length;
         const readsBeforeSave = readResponses.length;
-        // Invariant 4: FileEditor firm first-save, overwrite, and real 409 conflict save.
         await verifySettingsFirmAndConflictSave({
           page,
           browserInput,
@@ -397,7 +381,6 @@ writeKvJson(
             "  [ok] resumed feed carried Settings Work and command changes; timeline read refreshed",
           );
         }
-        // Invariant 5: Two-tab Place cross-window persistence & close without resurrection.
         await verifyTwoTabPlacePersistenceAndClose({
           browser,
           origin,
@@ -406,7 +389,6 @@ writeKvJson(
           settingsPlaceId,
           runtimeService,
         });
-        // Invariant 6: Live History ?at= read-only + /compare point-vs-live + Restore + Live return.
         await verifyLiveHistoryCompareAndRestore({
           browser,
           origin,

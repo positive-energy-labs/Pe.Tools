@@ -1,9 +1,4 @@
 #if NETFRAMEWORK
-// net48: the compiler finds these by name in every referenced assembly and fails on two (CS8356,
-// CS0656). NJsonSchema exports them public; PolySharp generates them internal in Pe.Revit, and its
-// InternalsVisibleTo grants (Pe.Revit.Global, Pe.App, Pe.Revit.Tests) see that copy too. A
-// declaration in source wins over every referenced one, so Pe.Revit and each friend compile this one
-// file (PolySharp skips what it declares). These three are NJsonSchema's whole public set.
 namespace System.Runtime.CompilerServices;
 
 internal static class IsExternalInit {

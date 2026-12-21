@@ -77,9 +77,7 @@ public sealed class SpaceNestedAndCompletenessTests {
         var middle = new DocGraphNode("middle-doc");
         var host = new DocGraphNode("host-doc");
 
-        // 90-deg rotation around Z translated by (10, 5, 0) for middle in host.
         var middleToHost = new Frame3(new(10, 5, 0), new(0, 1, 0), new(-1, 0, 0), new(0, 0, 1));
-        // Translation (3, 4, 2) for nested in middle.
         var nestedToMiddle = new Frame3(new(3, 4, 2), Vec3.UnitX, Vec3.UnitY, Vec3.UnitZ);
 
         middle.Links.Add(new LinkPlacementNode<DocGraphNode>(
@@ -109,12 +107,10 @@ public sealed class SpaceNestedAndCompletenessTests {
         var nestedObs = evidence.Sources.Single(s => s.Placement == expectedPlacement);
         Assert.That(nestedObs.Availability, Is.EqualTo(SceneSourceState.Unavailable));
         Assert.That(nestedObs.Revision.Reason, Is.EqualTo(RevisionUnavailableReason.Nested));
-        // Verify composed transform: middleToHost.Point(nestedToMiddle.Origin) = (10,5,0) + (0,3,0) + (-4,0,0) + (0,0,2) = (6, 8, 2).
         Assert.That(Frame3.TryFromMatrix(nestedObs.ToHost, out var composed), Is.True);
         Assert.That(composed.Origin, Is.EqualTo(new Vec3(6, 8, 2)));
         Assert.That(composed.Point(new(1, 0, 0)), Is.EqualTo(middleToHost.Point(nestedToMiddle.Point(new(1, 0, 0)))));
 
-        // Picture completeness must also mark the scene Limited with reason "nested".
         var completeness = SceneCompleteness.From(evidence, 0, 0, null);
         Assert.That(completeness.Complete, Is.False);
         Assert.That(completeness.Class, Is.EqualTo(SceneCompletenessClass.Limited));
@@ -145,7 +141,6 @@ public sealed class SpaceNestedAndCompletenessTests {
 
     [Test]
     public void RecursiveDiscoveryGuardsCyclesDepthAndMultipleHostPlacements() {
-        // Cycle: host -> A -> B -> A, plus host placing A twice (a1 and a2).
         var host = new DocGraphNode("host-doc");
         var a = new DocGraphNode("doc-a");
         var b = new DocGraphNode("doc-b");
@@ -174,7 +169,6 @@ public sealed class SpaceNestedAndCompletenessTests {
         Assert.That(discovered.Unread.Single(u => u.PlacementChainUniqueId == "a-1/b-in-a").ToHost.Origin, Is.EqualTo(new Vec3(12, 0, 0)));
         Assert.That(discovered.Unread.Single(u => u.PlacementChainUniqueId == "a-2/b-in-a").ToHost.Origin, Is.EqualTo(new Vec3(22, 0, 0)));
 
-        // Depth limit guard on an acyclic deep chain (depth 5 with maxDepth 2).
         var deepHost = new DocGraphNode("deep-host");
         var prev = deepHost;
         for (var i = 0; i < 5; i++) {
@@ -194,7 +188,6 @@ public sealed class SpaceNestedAndCompletenessTests {
         var host = new DocGraphNode("host-doc");
         var (exactEvidence, sources) = BuildWorldFromGraph(host);
 
-        // 1. Exact native geometry: Class == Exact, Complete == true, Route == CLEAR.
         var exact = SceneCompleteness.From(exactEvidence, 0, 0, null);
         Assert.That(exact.Complete, Is.True);
         Assert.That(exact.Class, Is.EqualTo(SceneCompletenessClass.Exact));
@@ -202,8 +195,6 @@ public sealed class SpaceNestedAndCompletenessTests {
         Assert.That(exact.LimitReason, Is.Null);
         Assert.That(new CorridorRouter(Corridor).Solve(exactEvidence, sources, () => exactEvidence.Sources).Certified, Has.Count.EqualTo(1));
 
-        // 2. Approximate acquisitions (e.g. runs / oriented boxes / overview bounds):
-        //    Picture classifies as Approximate (never Exact) with explicit count; Pea route treats as UNKNOWN.
         var approxEvidence = exactEvidence with {
             Acquisition = [
                 exactEvidence.Acquisition[0] with { Outcome = AcquisitionOutcome.Approximate, Reason = AcquisitionReason.Unsupported },
@@ -221,7 +212,6 @@ public sealed class SpaceNestedAndCompletenessTests {
         Assert.That(approxRoute.Certified, Is.Empty, "Route treats Approximate as uncertain; picture completeness must not claim Exact.");
         Assert.That(approxRoute.Advisory.All(o => o.Verdict == RouteVerdict.Unknown), Is.True);
 
-        // 3. Hard coverage gap (nested or budget limit) with approximate elements -> Class == Limited, keeps ApproximateElements count.
         var nestedApproxEvidence = approxEvidence with {
             Coverage = [
                 new CoverageGap(Host, "host-floor", CoverageReason.Approximate, 1),
@@ -242,7 +232,6 @@ public sealed class SpaceNestedAndCompletenessTests {
         Assert.That(budgetLimited.DeferredCandidates, Is.EqualTo(4));
         Assert.That(budgetLimited.AcquisitionLimitedElements, Is.EqualTo(2));
 
-        // SceneEvidence.From also counts Nested coverage gaps.
         var sceneEv = SceneEvidence.From(nestedApproxEvidence, new SceneArtifactReference("id", "/url", 100));
         Assert.That(sceneEv.Summary.Coverage.Approximate, Is.EqualTo(1));
         Assert.That(sceneEv.Summary.Coverage.Nested, Is.EqualTo(1));
@@ -265,12 +254,10 @@ public sealed class SpaceNestedAndCompletenessTests {
         Assert.That(SourceObservations.HasBasis(evidence.Sources, host.Key, 9, Fence), Is.True);
         Assert.DoesNotThrow(() => evidence.RequireBasis(host.Key, 9, Fence));
 
-        // SpaceCoverage.Cover refuses any question over a region with a nested omission.
         var asked = region with { Omissions = [] };
         Assert.That(SpaceCoverage.Cover(region.ToBasis(), region.ToSearchedBoxes(), asked.ToCoverageAsk()).Gap?.RegionGap,
             Is.EqualTo(RegionGap.IncompleteInterval));
 
-        // Offline replay refuses a snapshot with a nested attached link.
         var snapshot = new SpaceObservationSnapshot(
             SpaceReplayProtocol.SchemaVersion,
             "obs-nested",

@@ -1,8 +1,3 @@
-/**
- * What one `decision.compare` answer holds, drawn as it is: each side's own Work values beside the
- * other's, marked where the host's diff says they differ, and each side's own measurements (kept
- * crossing pins, rehearsal standing, the offline spatial answer). Nothing here reads anything else.
- */
 import { z } from "zod";
 import { Chip } from "@pe/ui/write";
 import {
@@ -39,7 +34,6 @@ const standingTone = {
   incident: "alarm",
 } as const;
 
-/** One side's identity: what it is, when it was sealed or read, and what it cannot show. */
 export function SideHeading({ view, place }: { view: SideView; place: "left" | "right" }) {
   const { side, rehearsals, scheduleReadings } = view;
   const unverified = scheduleReadings.filter((r) => r.state !== "verified");
@@ -97,7 +91,6 @@ export function SideHeading({ view, place }: { view: SideView; place: "left" | "
 
 type Row = { path: readonly (string | number)[]; left: unknown; right: unknown; status: Status };
 
-/** Every value of one Work on both sides; the host's diff decides which rows differ. */
 function rowsOf(left: unknown, right: unknown, change: WorkChange | undefined): Row[] {
   const changed = new Map<string, Status>();
   for (const c of change?.changed ?? []) changed.set(JSON.stringify(c.path), "changed");
@@ -117,8 +110,6 @@ function rowsOf(left: unknown, right: unknown, change: WorkChange | undefined): 
   for (const leaf of left === undefined ? [] : workLeaves(left)) put(leaf.path, "left", leaf.value);
   for (const leaf of right === undefined ? [] : workLeaves(right))
     put(leaf.path, "right", leaf.value);
-  // A difference the leaf list folds away (a stamp, a whole subtree) still shows, as the host said.
-  // A path the leaves already list at or under it (a whole Work or subtree) is not drawn twice.
   const folded = (path: readonly (string | number)[]) =>
     ![...rows.values()].some(
       (row) => row.path.length >= path.length && path.every((part, i) => row.path[i] === part),
@@ -131,8 +122,6 @@ function rowsOf(left: unknown, right: unknown, change: WorkChange | undefined): 
     put(c.path, "right", c.right);
   for (const c of (change?.removed ?? []).filter((c) => folded(c.path)))
     put(c.path, "left", c.left);
-  // A leaf held on one side only is that side's, even when the host names only its parent path
-  // (a whole Work or subtree added or removed): never "same" beside an absent side.
   return [...rows.values()].map((row) =>
     row.status !== "same"
       ? row
@@ -146,7 +135,6 @@ function rowsOf(left: unknown, right: unknown, change: WorkChange | undefined): 
 
 const cell = (present: boolean, value: unknown) => (present ? valueText(value) : "absent");
 
-/** The Work both sides hold, one table per Work address. */
 export function WorkTables({ result }: { result: CompareResult }) {
   const keys = new Map<string, WorkKey>();
   for (const w of [...result.left.work, ...result.right.work]) keys.set(keyOf(w.key), w.key);
@@ -165,7 +153,6 @@ export function WorkTables({ result }: { result: CompareResult }) {
           const r = result.right.work.find((w) => keyOf(w.key) === id);
           const change = result.diff.workChanges.find((c) => keyOf(c.key) === id);
           const all = rowsOf(l?.doc, r?.doc, change);
-          // Unset on both sides says nothing; only the count is kept.
           const rows = all.filter(
             (row) => !(row.status === "same" && isUnset(row.left) && isUnset(row.right)),
           );
@@ -245,15 +232,12 @@ const standing = z.object({
   state: z.string(),
   reason: z.string().nullable(),
 });
-/** The spatial side as measured: the whole answer of the question's kind, or its gap. */
 const spatial = z.object({ status: z.string(), gap: z.unknown(), answer: z.unknown() });
 
-/** A pin measured at a model state this side does not read: its own provenance, not a value. */
 const staleGap = z.object({ role: z.literal("model-state"), reason: z.string() });
 const staleReason = (gaps: readonly unknown[]) =>
   gaps.map((g) => staleGap.safeParse(g).data?.reason).find((r) => r !== undefined);
 
-/** Each side's stale pins, by pin id: why that side's pin is not its measurement. */
 function staleBySide(result: CompareResult, side: "left" | "right") {
   const stale = new Map<string, string>();
   for (const held of result[side].pins) {
@@ -264,7 +248,6 @@ function staleBySide(result: CompareResult, side: "left" | "right") {
   return stale;
 }
 
-/** One measured value in words; a side that does not hold it says so, never "clear". */
 function measuredText(
   kind: "pin" | "rehearsal" | "spatial",
   value: unknown,
@@ -304,7 +287,6 @@ function measuredText(
     .join(" · ");
 }
 
-/** Each kept pin of either side, by id: its subject and where to open it. */
 function pinsById(result: CompareResult) {
   const pins = new Map<string, NonNullable<ReturnType<typeof pinOf>>>();
   for (const held of [...result.left.pins, ...result.right.pins]) {
@@ -314,7 +296,6 @@ function pinsById(result: CompareResult) {
   return pins;
 }
 
-/** Every measurement either side holds, each side as it was measured. */
 export function MeasureTable({ result }: { result: CompareResult }) {
   const pins = pinsById(result);
   const changes = result.diff.measurementChanges;
@@ -395,7 +376,6 @@ export function MeasureTable({ result }: { result: CompareResult }) {
   );
 }
 
-/** The obstruction names a side's offline sweep answered with, for the sweep picker's caption. */
 export const sweepCaption = (pinId: string, result: CompareResult) => {
   const pin = pinsById(result).get(pinId);
   if (!pin || pin.measurement.by !== "host") return null;

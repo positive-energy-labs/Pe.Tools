@@ -182,7 +182,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
     const runnerOptions: DesktopSpaceRunnerOptions = { command: runnerCommand };
     const layer = desktopSpaceRunnerLayer(runnerOptions);
 
-    // 1. Straight polyline is blocked by the reflected link placement (matching Pe.Space.Replay in-process).
     const blocked = (await settle(
       Effect.gen(function* () {
         const runner = yield* SpaceRunner;
@@ -218,7 +217,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
     });
     expect(blocked.route.evidence.observationId).toBe("obs-linux-parity-1");
 
-    // 2. Full route search finds a certified ducking detour around the reflected beam!
     const detour = (await settle(
       Effect.gen(function* () {
         const runner = yield* SpaceRunner;
@@ -302,7 +300,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       box: { minX: 15, minY: 5, minZ: 5, maxX: 16, maxY: 15, maxZ: 11 },
     });
     const corrupted = new Uint8Array(wall.chunk.bytes);
-    corrupted[corrupted.length - 1] ^= 0x01; // Same-length single-bit corruption
+    corrupted[corrupted.length - 1] ^= 0x01;
 
     const reach: Aabb = { minX: 0, minY: 0, minZ: 0.5, maxX: 32, maxY: 20, maxZ: 11.5 };
     const snapshot = {
@@ -362,7 +360,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
   });
 
   test("timeout kills real Pe.Space.Runner cleanly with zero orphan process", async () => {
-    // Heavy fine-grid corridor search guarantees the real Pe.Space.Runner process is busy past 5ms.
     const beam = encodeSolidBoxChunk({
       docKey: "host-doc",
       elementId: 801,
@@ -484,7 +481,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       chunks: [beam.ref],
     };
 
-    // 1. AbortSignal cancellation immediately after real child spawn.
     const abortController = new AbortController();
     let abortPid: number | undefined;
     const abortLayer = desktopSpaceRunnerLayer({
@@ -518,7 +514,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
     expect(abortPid).toBeTypeOf("number");
     expect(isProcessAlive(abortPid!)).toBe(false);
 
-    // 2. Effect Fiber.interrupt cancellation immediately after real child spawn.
     let fiberPid: number | undefined;
     let resolveSpawned!: () => void;
     const spawnedPromise = new Promise<void>((r) => {
@@ -566,12 +561,10 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
     try {
       mkdirSync(fakePathDir, { recursive: true });
       mkdirSync(installedRoot, { recursive: true });
-      // Put a decoy binary on PATH to prove resolution NEVER searches PATH.
       writeFileSync(join(fakePathDir, "Pe.Space.Runner.exe"), "decoy");
       writeFileSync(join(fakePathDir, "Pe.Space.Runner"), "decoy");
       process.env.PATH = `${fakePathDir}:${originalPath ?? ""}`;
 
-      // 1. Missing product.payloads.json at installed root -> unavailable.
       const noManifestExit = await settleExit(
         resolveSpaceRunnerExecutable({
           config: { lane: "installed", installedRoot, sourceRoot: REPO_ROOT },
@@ -585,7 +578,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         expect(err.message).toContain("product.payloads.json");
       }
 
-      // 2a. Manifest without VersionedApp:space entry -> unavailable!
       writeFileSync(
         join(installedRoot, "product.payloads.json"),
         JSON.stringify({ version: "0.7.43", payloads: [] }),
@@ -603,8 +595,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         expect(err.message).toContain("VersionedApp:space");
       }
 
-      // 2b. Valid product.payloads.json declaring VersionedApp:space, but missing binary -> unavailable!
-      //     Must NOT fall back to sourceRoot checkout or PATH decoy!
       writeFileSync(
         join(installedRoot, "product.payloads.json"),
         JSON.stringify({
@@ -625,7 +615,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         expect(err.message).toContain(join(installedRoot, "bin", "space", "Pe.Space.Runner.exe"));
       }
 
-      // 3. Present bin/space/Pe.Space.Runner.exe under verified installed root -> resolves exact path!
       const spaceBinDir = join(installedRoot, "bin", "space");
       mkdirSync(spaceBinDir, { recursive: true });
       const installedExe = join(spaceBinDir, "Pe.Space.Runner.exe");
@@ -637,7 +626,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       );
       expect(resolved).toEqual({ executable: installedExe, args: [] });
 
-      // 4. Frame encoder rejects invalid non-hex digest cleanly.
       const badFrameExit = await settleExit(
         encodeSpaceReplayFrame({ schemaVersion: 1 }, [
           { sha256: "not-a-sha", bytes: new Uint8Array([1]) },
@@ -824,9 +812,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         }).pipe(Effect.provide(layer)),
       )) as Record<string, any>;
 
-      // Exactly ONE persistent Pe.Space.Runner --serve process served all 5 questions.
       expect(spawnedPids).toHaveLength(1);
-      // And scope shutdown terminated it cleanly (zero orphans).
       expect(isProcessAlive(spawnedPids[0]!)).toBe(false);
 
       expect(results.census.status).toBe("answered");
@@ -935,8 +921,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
     expect(pids[1]).not.toBe(pids[0]);
     expect(isProcessAlive(pids[1]!)).toBe(false);
 
-    // Bounded restart limit: a crashing executable stops respawning after maxConsecutiveCrashes.
-    // Node exiting at once is a crashing runner on every OS; a shell script cannot be spawned on Windows.
     {
       let crashSpawns = 0;
       const cappedLayer = desktopSpaceRunnerLayer({
@@ -1041,9 +1025,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
   });
 
   test("a malformed count or deferral is a typed invalid-snapshot for its own --serve frame; the runner reads on", async () => {
-    // The integrity hold's probe: a mesh search over [0,20]³ deferring a duct at [4,6]³, under a 1 ft
-    // sweep from (3,5,5) to (7,5,5). `count: 1.5` or `2147483648` once ended the runner with exit 4
-    // and lost the next frame; 2147483647 + 7 composed ended it with exit 1 (an overflow).
     const duct = { minX: 4, minY: 4, minZ: 4, maxX: 6, maxY: 6, maxZ: 6 };
     const capture = (observationId: string, deferred: number | string | null, paired = true) => ({
       schemaVersion: 1,
@@ -1188,23 +1169,19 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         child.stdin.end();
       });
 
-    // Clean EOF between frames (0 bytes) -> exit 0.
     const cleanEof = await runRawServe(new Uint8Array(0));
     expect(cleanEof.code).toBe(0);
 
-    // Bad magic -> exit 2 + stderr diagnostic.
     const badMagic = await runRawServe(
       Buffer.from("BAD!\x01\x00\x00\x00\x00\x00\x00\x00", "latin1"),
     );
     expect(badMagic.code).toBe(2);
     expect(badMagic.stderr).toContain("magic");
 
-    // Truncated header (6 bytes) -> exit 2 + stderr diagnostic.
     const truncHeader = await runRawServe(Buffer.from("PESR\x01\x00", "latin1"));
     expect(truncHeader.code).toBe(2);
     expect(truncHeader.stderr).toContain("Truncated");
 
-    // Truncated JSON payload -> exit 2 + stderr diagnostic.
     const truncBody = Buffer.alloc(17);
     truncBody.write("PESR", 0, "ascii");
     truncBody.writeUInt32LE(1, 4);

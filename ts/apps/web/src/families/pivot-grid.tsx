@@ -21,14 +21,12 @@ import type { PivotFamily, PivotRow } from "@pe/host-contracts/agent/reads/famil
 import { revitFamily } from "@pe/web-kernel/revit/element-target";
 
 const WIDTH = { identity: 336, type: 112 } as const;
-/** The pinned row-head column's key: no family type can share it, since a type's key is a JSON pair. */
 const PARAMETER = "parameter";
 
 export interface TypeGridEdit extends FamilyCellEdit {
   params: ReadonlyMap<string, ParamColumn>;
 }
 
-/** A parameter's reading in one line, one press away. */
 const Metadata = ({ row }: { row: PivotRow }) => (
   <Popover>
     <PopoverTrigger
@@ -46,12 +44,6 @@ const Metadata = ({ row }: { row: PivotRow }) => (
   </Popover>
 );
 
-/**
- * Parameters × family types on `@pe/ui/grid` (ADR 0070 decision 2: one grid). The grid owns the
- * cursor, keys, both-way virtual body, sticky heads and the inline editor; this file says what a
- * column is (a family type under its family's band, beside the pinned parameter head) and hands a
- * committed cell to Families Work.
- */
 export const TypeGrid = memo(function TypeGrid({
   rows,
   types,
@@ -64,7 +56,6 @@ export const TypeGrid = memo(function TypeGrid({
   types: readonly TypeRow[];
   families: readonly PivotFamily[];
   edit: TypeGridEdit;
-  /** The cell a Work chip located, as a parameter row and a type column (N4). */
   landed?: { row: number; col: number } | null;
   empty?: ReactNode;
 }) {
@@ -91,7 +82,6 @@ export const TypeGrid = memo(function TypeGrid({
     ],
     [types, mention],
   );
-  /** Each family over its run of adjacent type columns; the parameter head is column 0. */
   const bands = useMemo(() => {
     let from = 1;
     return families.flatMap((family): GridBand[] => {
@@ -120,8 +110,6 @@ export const TypeGrid = memo(function TypeGrid({
   }, [families, types]);
 
   const commit = async (edits: readonly GridCellEdit[]) => {
-    // Each cell proposes on its own (its text parses against its own unit); the refusals of one
-    // edit are told together, so a paste never keeps only its last one.
     const refused: Omit<GridRefusal, "id">[] = [];
     for (const { rowId, columnKey, value } of edits) {
       const [type, param] = [typeAt.get(columnKey), edit.params.get(rowId)];
@@ -141,7 +129,6 @@ export const TypeGrid = memo(function TypeGrid({
   const landedType = landed && types[landed.col];
 
   return (
-    // A null scope boundary: the family heads never inherit an outer observation's scope.
     <div className="flex min-h-0 flex-1 flex-col" data-revit-scope="null">
       <Grid
         ariaLabel="parameters × family types"

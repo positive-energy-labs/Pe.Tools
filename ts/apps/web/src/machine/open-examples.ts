@@ -1,8 +1,3 @@
-/**
- * Machine and Open fixtures: recorded moments of the host's one `Machine` reading and the SDK's
- * recents, in the generated wire shapes, never a second model. Only deterministic tests and design specimens draw these. A fixture is a `Reading<Machine>` because the
- * honest gap (the host went away) is a reading state, not a field.
- */
 import {
   documentKeySchema,
   type Machine,
@@ -22,7 +17,6 @@ const STARTED = "2026-10-08T14:10:00.000Z";
 const REGISTRY = "C:\\Users\\demo\\AppData\\Local\\pe-revit";
 const exe = (year: number) => `C:\\Program Files\\Autodesk\\Revit ${year}\\Revit.exe`;
 const read = { observedAtUtc: AT, attemptedAtUtc: AT, error: null };
-/** The SDK doc list's native facts when the seed does not say: unread, as a failed native read. */
 const unreadFacts = {
   source: null,
   hosts: null,
@@ -91,7 +85,6 @@ const SHELL = doc("project-a Shell.rvt", "C:\\Models\\project-a Shell.rvt", {
   openId: "2501-shell",
 });
 
-/** A checkout Revit this checkout's dev session controls, hot reload, one unsaved cloud model. */
 const CHECKOUT_HOT = {
   whose: "you",
   row: {
@@ -141,7 +134,6 @@ const CHECKOUT_HOT = {
   documentsLeg: read,
 } satisfies MachineSession;
 
-/** A Revit someone started from its icon: observed, addressed by pid, documents from doc list. */
 const OBSERVED_ICON: MachineSession = {
   whose: "you",
   row: {
@@ -174,7 +166,6 @@ const OBSERVED_ICON: MachineSession = {
   documentsLeg: read,
 };
 
-/** A background Revit with add-ins quarantined, still inside its startup window. */
 const BACKGROUND_BOOTING: MachineSession = {
   whose: "you",
   row: {
@@ -422,7 +413,6 @@ const HANDOFF = withUpdate(
   },
 );
 
-/** An admitted apply, read at a different point of its receipt. */
 const receiptAt = (lifecycle: Machine["update"]["lifecycle"], legs: UpdateReceipt["legs"]) =>
   withUpdate({
     plan: plan(SESSIONS, false),
@@ -483,14 +473,11 @@ const CHECK_FAILED = withUpdate({
   },
 });
 
-/* â”€â”€ The patch bay's world: one person's Revit, two of Pea's, recents from 2022 to 2027 â”€â”€â”€â”€â”€â”€â”€ */
-
 const PEA_WORK = "C:\\Users\\demo\\AppData\\Local\\Positive Energy\\Pe.Tools\\pea\\work";
 const HOSPITAL = "C:\\Projects\\Hospital\\Hospital-MEP_kaitp.rvt";
 const SD_DIFFUSER = "C:\\Families\\SD-Diffuser-24x24.rfa";
 const HCB = "C:\\Families\\HCB-48.rfa";
 
-/** The person's own Revit 2025, started from its icon: Hospital-MEP unsaved, a family beside it. */
 const BAY_YOURS_25: MachineSession = {
   whose: "you",
   row: {
@@ -594,7 +581,6 @@ const peaSession = (
   documentsLeg: read,
 });
 
-/** Pea's background Revit 2025, mid-job on its own copy of Hospital-MEP. */
 const BAY_PEA_25 = peaSession("pea-25-schedules", 2025, 22910, [
   doc("Hospital-MEP_kaitp.rvt", `${PEA_WORK}\\7f3a\\Hospital-MEP_kaitp.rvt`, {
     openId: "22910-copy",
@@ -603,14 +589,12 @@ const BAY_PEA_25 = peaSession("pea-25-schedules", 2025, 22910, [
   }),
 ]);
 
-/** Pea's background Revit 2026, its job done, holding the family it built. */
 const BAY_PEA_26 = peaSession("pea-26-hcb", 2026, 23377, [
   doc("HCB-48.rfa", HCB, { openId: "23377-hcb", isActive: true, isFamily: true }),
 ]);
 
 const BAY_SESSIONS = [BAY_YOURS_25, BAY_PEA_25, BAY_PEA_26];
 
-/** Every machine moment the surfaces must draw, by name. */
 export const MACHINE_SEEDS = {
   "patch-bay": ready(
     base({

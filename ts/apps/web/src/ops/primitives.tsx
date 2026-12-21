@@ -7,7 +7,6 @@ import { revitTarget } from "@pe/web-kernel/revit/element-target";
 
 export type VizIndex = 1 | 2 | 3 | 4 | 5 | 6;
 
-/** A data-series hue (charts and bars only: I3, colour carries a series, never a plain category). */
 export const vizVar = (viz: VizIndex) => `var(--viz-${viz})`;
 
 export function KVGrid({
@@ -44,7 +43,6 @@ export type TreeNode = {
   meta?: ReactNode;
   children?: TreeNode[];
   defaultOpen?: boolean;
-  /** A leaf that stands for Revit elements answers right-click with Selection Box and Select (N4). */
   revit?: readonly number[];
 };
 
@@ -59,7 +57,6 @@ const closedOf = (nodes: readonly TreeNode[], depth = 0): string[] =>
     ...closedOf(n.children ?? [], depth + 1),
   ]);
 
-/** An op's tree as the one list (N3): keyboard, "/" search, sticky virtual heads. */
 export function TreeView({ nodes, label }: { nodes: TreeNode[]; label: string }) {
   const of = useCollection({
     nodes: useMemo(() => nodes.map(nodeOf), [nodes]),
@@ -84,7 +81,6 @@ export function TreeView({ nodes, label }: { nodes: TreeNode[]; label: string })
   );
 }
 
-/** A column is its header, a sortable string value, and optionally a richer face. */
 export type OpColumn<T> = {
   field: string;
   label: string;
@@ -93,7 +89,6 @@ export type OpColumn<T> = {
   numeric?: boolean;
 };
 
-/** A read-only result table on the artifact plane: every column sorts by its value, search on top. */
 export function OpTable<T>(p: {
   label: string;
   caption?: string;

@@ -1,11 +1,6 @@
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
-/**
- * E's picture content: what the ducts picture is of and what it marks, as parts for the kernel's
- * picture pane (`route/slots/picture`). Every picture behaviour (capture, camera, selection, hover,
- * readout and pane furniture) is the kernel's; this file mounts no picture.
- */ import type { Members, SubjectKey } from "@pe/web-kernel/attention";
-// Dated exception (ADR 0069, closes at ub-delete-kit): the kernel does not carry the subject-text scope yet.
+import type { Members, SubjectKey } from "@pe/web-kernel/attention";
 import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { ductElements } from "../../identity.ts";
 import { useContext, useMemo, type ReactNode, type RefObject } from "react";
@@ -68,8 +63,6 @@ import { pickedName, pickedOf, rulingIssue, SubjectFacts } from "./picked.tsx";
 interface DuctsPictureProps {
   pane: DuctsPaneProps;
   snapshot: DuctSnapshot | null;
-  /** The network read's model revision and whether it is current: what the capture follows. Pricing
-   * withdraws action authority, but does not invalidate current native geometry. */
   source: { version: string; current: boolean };
   priced: Priced | null;
   analysis:
@@ -80,47 +73,30 @@ interface DuctsPictureProps {
 }
 
 const fmt = (n: number | null | undefined, d = 3) => (n == null ? "—" : n.toFixed(d));
-/** A tree group lights under an element hovered in 3D; an issue's set does not. */
 const hoverGroups = (group: SubjectKey) => !group.startsWith("issue:");
 
 export interface DuctsPictureExtra {
-  /** The kernel pane's draw: these parts over its picture. */
   picture(parts: PictureParts): ReactNode;
   issues: readonly StageIssue[];
-  /** The open systems' groups (stable, `scopeOf`); the picture draws every one. */
   groups: readonly string[];
   members?: ReadonlySet<number>;
-  /** Issue rows and tree nodes to their elements: the picture registers them on attention. */
   membership: Members;
-  /** The open systems' ruling rows by issue key: what a picked issue subject reads as. */
   rows: ReadonlyMap<string, InboxItem>;
-  /** The networks one unit away (`neighboursOf`): their stubs join the capture, painted `stub`. */
   neighbours: readonly Neighbour[];
-  /** The system's issue ids; null = every issue on a drawn element. */
   issueScope: ReadonlySet<string> | null;
-  /** The finding (and issue) ids the picture annotates (`annotatedFindings`). */
   annotated: ReadonlySet<string>;
-  /** The group's encoding: the screen owns it so the tree reads the same numbers. */
   scale: GroupEncoding;
-  /** An element's name the way the sidebar reads it (grille labels first). */
   nameOf: (id: number) => string;
-  /** What the picture is of at a glance: the chosen system's row (identity and state) or the
-   * document's census, the system a switch is opening, and whether the read is refreshing. */
   identity: {
     system: (ReturnType<typeof systemList>[number] & { note: SystemNote | undefined }) | null;
-    /** `partial` says how many of the document's systems are read when the read is by system. */
     census: { systems: number; priced: number; fix: number; partial?: string | null };
     refreshing: boolean;
-    /** Opens the system's tree, where its issues stand. */
     open: () => void;
-    /** The critical run's loss groups under the ESP, with the system's fans at its head. */
     breakdown: { split: Split; scale: number; fans: () => ReactNode } | null;
   };
-  /** The screen's alias picks call this when the subject is already the selection: fly again. */
   jump?: RefObject<((key: SubjectKey) => void) | null>;
 }
 
-/** Only opened systems are captured; an unscoped page never captures the whole document. */
 const ductsFocus = (
   snapshot: DuctSnapshot | null,
   system: readonly string[],
@@ -146,7 +122,6 @@ export function DuctsPicture(props: DuctsPictureProps & DuctsPictureExtra) {
       <ReadingAbsent reading={read} />
     );
   }
-  // Route UI stays retained; capture buffers, clipped meshes and layer descriptors do not.
   return (
     <VisibleRouteResource>
       <Content {...props} snapshot={snapshot} />
@@ -210,9 +185,7 @@ function Content({
     [snapshot, members],
   );
   const stubs = useMemo(() => stubIdsOf(neighbours, opened), [neighbours, opened]);
-  // E's system scope is one producer of focus: its members walked, the neighbours' stubs near.
   const focus = useMemo(
-    // No system open: the equipment overview, as context the picture captures from its focus.
     () =>
       ductsFocus(snapshot, page.system, members, stubs) ?? {
         walked: [],
@@ -302,7 +275,6 @@ function Content({
       ),
     [snapshot, annotated, work.doc, scope, issues, analysis],
   );
-  // Damage follows the shown meshes; the layer and the overlay's covered pins share one per read.
   const damageOf = useMemo(() => {
     const damage = new WeakMap<SceneMeshes, Layer3D[]>();
     return (meshes: SceneMeshes | null) => {
@@ -316,7 +288,6 @@ function Content({
   const kinds = colours;
   const colour = systemColours ? "firm" : "mono";
   const { paint, ports } = useEquipment(scene, routePaint, kinds, colour);
-  // Each stage mark answers its own picture layer: no-runs to `no-run`, findings and damage to `findings`.
   const layers = useMemo<PictureLayer[]>(
     () => [
       { key: "no-run", toggle: "no-run", draw: () => noRuns3d },
@@ -330,7 +301,6 @@ function Content({
     [noRuns3d, findings3d, heal3d, damageOf, ports],
   );
 
-  // Header facts: a system name (never a group id), Pe fan static, critical run total.
   const firstId = subject?.ids[0] ?? scene.segments[0]?.segment.id ?? null;
   const systemName =
     (page.system.join(" + ") || null) ??
@@ -341,8 +311,6 @@ function Content({
   const active = page.active;
   const activeScope = priced && active ? systemScope(priced.snapshot, active) : null;
   const worst = priced && activeScope ? worstRun(priced.calcs, activeScope.terminals) : null;
-  // The system's fans, each on its own calc. One complete calc states the ESP; several never sum
-  // and none owns the network (MAP invariant 6), so the readout sends the reader to each fan.
   const fans = priced && activeScope ? fanFacts(priced, activeScope) : null;
   const solved = fans && {
     fans,
@@ -364,7 +332,6 @@ function Content({
     [issues, scopeTerminals],
   );
 
-  // A page write, as the tree's: the picture registers the selection it becomes.
   const pick = (id: number | null) => {
     select(id == null ? "" : (elements.keyOf(id) ?? ""));
   };
@@ -403,7 +370,6 @@ function Content({
   const elementFacts = (readId: number) => {
     const segFacts = scene.segments.find((f) => f.segment.id === readId);
     const nodeFacts = scene.nodes.find((f) => f.node.id === readId);
-    // How Pe prices the selection's run (was the sidebar's run detail; selection lives here now).
     const run = priced && scope ? runOf(priced, readId) : null;
     return (
       <>
@@ -465,8 +431,6 @@ function Content({
               : `no ESP: this ${solved.fans[0]?.role}`}
           </span>
         ) : flowless.length ? (
-          // A terminal with no design flow is priced at 0 cfm, so the sum would read as a
-          // confident 0.000: missing reads as missing (house law 2), never as a number.
           <span className="text-ink-2" data-readout-missing="">
             no ESP: {flowless.length} of {terminals} grille
             {terminals === 1 ? "" : "s"} {flowless.length === 1 ? "has" : "have"} no design flow
@@ -491,7 +455,6 @@ function Content({
               <>
                 {" "}
                 · TEL <span className="font-mono">{fmtFt(solved.criticalTel)} ft</span> to{" "}
-                {/* A name in text: the alias-click, which brings it into view. */}
                 <button
                   type="button"
                   className="underline decoration-(--line-2) underline-offset-2"
@@ -527,7 +490,6 @@ function Content({
       encoding={scale.encoding}
       labels={[...stubNames, ...labels]}
       rulings={rulings}
-      // A pin the 3D marks already carry is not drawn twice.
       covered={[
         ...(marksOn.has("no-run") ? noRuns3d : []),
         ...(marksOn.has("findings") ? [...findings3d, ...heal3d, ...damageOf(frame.meshes)] : []),
@@ -589,7 +551,6 @@ function Content({
           encoding={scale.encoding}
           counts={scale.counts}
           nameOf={scale.nameOf}
-          // The max's element is named in text: the alias-click, not a picture pick.
           onSelect={(id) => (subjects?.go ? subjects.go(id) : pick(id))}
         />
       ),

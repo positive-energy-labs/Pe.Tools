@@ -8,8 +8,6 @@ const documentAct = {
   key: "fixture:doc",
   fence: { incarnationId: "session", keyEpoch: 0, openId: "doc" },
 };
-// Page factory/reducer coverage; the Pod register() graph is exercised through
-// the real kernel in apps/web/src/route/pod-loader.test.ts.
 const module = async () => {
   const { createInstruments } = await import(sharedUrl);
   const { initialCircuitState, circuitReduce } = await import("../pages/tour/circuits.mjs");
@@ -171,7 +169,6 @@ test("generated hosted Page executes the shared instruments with its pe.state ad
           },
         }),
       },
-      // The Page's one state door (W45): the Page event log reduced over `base`.
       state: async ({ reduce, base, render }) => {
         kernel = {
           state: base,

@@ -11,8 +11,6 @@ type Stroke = {
 };
 type Bucket = { members: readonly Stroke[]; line: LineSegments2 };
 
-/** A finding owns its hit target, not its draw call. Only strokes made by markLines participate;
- * other layers may animate geometry or visibility and retain their own drawing contract. */
 export function createMarkBatch(
   roots: Iterable<THREE.Group>,
   configure: (material: LineMaterial) => void,
@@ -39,7 +37,6 @@ export function createMarkBatch(
           .fromBufferAttribute(end, i)
           .applyMatrix4(object.matrixWorld)
           .toArray(positions, i * 6 + 3);
-        // Preserve each finding's dash phase, rather than continuing it from an unrelated mark.
         distances[i * 2] = d0?.getX(i) ?? 0;
         distances[i * 2 + 1] = d1?.getX(i) ?? 0;
       }
@@ -55,11 +52,9 @@ export function createMarkBatch(
   };
   return {
     group,
-    /** True means new materials need the renderer's current pixel resolution. */
     sync() {
       const next = new Map<string, Stroke[]>();
       for (const stroke of strokes) {
-        // A fully transparent stroke (a lit mark's occluded twin at rest) costs no draw.
         if (!stroke.visible || stroke.line.material.opacity === 0) continue;
         const { line } = stroke;
         const m = line.material;
@@ -121,7 +116,6 @@ export function createMarkBatch(
           new THREE.InterleavedBufferAttribute(distanceBuffer, 1, 1),
         );
         const material = source.material.clone();
-        // Three clones userData but not shader hooks: let the renderer install both hooks afresh.
         delete material.userData.sceneClipped;
         delete material.userData.veiled;
         configure(material);

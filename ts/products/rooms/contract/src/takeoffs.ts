@@ -35,7 +35,6 @@ const roomEditSchema = z.object({
   equipSensible: z.number().optional(),
   equipLatent: z.number().optional(),
   ventilationCfm: z.number().optional(),
-  /** A person's designation of a hand-drawn region. */
   role: z.enum(["room", "zone"]).optional(),
 });
 
@@ -158,9 +157,7 @@ const modelZoneSchema = z.object({
       failures: z.number(),
       declaredSqft: z.number(),
       roomSqft: z.number(),
-      /** Partition's Accounting.Excluded. */
       excludedSqft: z.number(),
-      /** Partition's Accounting.Void. */
       voidSqft: z.number(),
     }),
   ),
@@ -196,8 +193,6 @@ const liveRegionSchema = z.object({
 
 export type LiveRegion = z.infer<typeof liveRegionSchema>;
 
-// ADR 0011 deleted takeoffs.views with the raster, and with it the per-view FilledRegion count.
-// A field that is always 0 is a lie, so it is gone rather than restored.
 const viewFactsSchema = z.object({
   name: z.string(),
   level: z.string(),
@@ -223,7 +218,6 @@ const detectedResidueSchema = z.object({
 });
 
 export const partitionRunSchema = z.object({
-  /** Exact returned geometry; absent until the partition producer supplies this projection. */
   review: partitionReviewSchema.nullable().optional(),
   levelName: z.string(),
   elevation: z.number(),
@@ -235,9 +229,7 @@ export const partitionRunSchema = z.object({
   excludedSqft: z.number(),
   voidSqft: z.number(),
   totalSqft: z.number(),
-  /** Where the zone's enclosure came from. */
   enclosureSource: z.string(),
-  /** Why Partition held the run back, when it did. */
   hold: z.string().nullish(),
   failures: z.array(z.string()),
   rooms: z.array(detectedRoomSchema),
@@ -276,7 +268,6 @@ export const takeoffSnapshotSchema = z.object({
 });
 export type TakeoffSnapshot = z.infer<typeof takeoffSnapshotSchema>;
 
-/** Immutable host-owned observation. */
 export const takeoffCaptureSchema = z.object({
   id: z.string().regex(/^[a-f0-9]{64}$/),
   provenance: z.object({ kind: z.literal("live"), target: documentActTargetSchema }),
@@ -284,7 +275,6 @@ export const takeoffCaptureSchema = z.object({
   snapshot: takeoffSnapshotSchema,
 });
 export type TakeoffCapture = z.infer<typeof takeoffCaptureSchema>;
-/** What the host retains as one capture: a native snapshot with the display facts of its plans. */
 export const takeoffSnapshotInput = z.object({
   target: documentKeySchema,
   snapshot: nativeOutputSchema("takeoffs.snapshot"),
@@ -317,7 +307,6 @@ export const takeoffObservationSchema = z.discriminatedUnion("kind", [
 ]);
 export type TakeoffObservation = z.infer<typeof takeoffObservationSchema>;
 
-/** A room's current edit as the host consumes it. */
 export const stagedRoomEditSchema = z.object({
   roomId: z.string(),
   next: roomEditSchema,
@@ -326,7 +315,6 @@ export type StagedRoomEdit = z.infer<typeof stagedRoomEditSchema>;
 type RoomEdit = z.infer<typeof roomEditSchema>;
 type RoomEditField = keyof RoomEdit;
 
-/** One canonical JSON tuple per cell address, the Families encoding rule. */
 const tupleKey = (parts: readonly string[]) => JSON.stringify(parts);
 const tupleSchema = z.tuple([z.string(), z.string()]);
 const tupleOf = (key: string) => {
@@ -334,7 +322,6 @@ const tupleOf = (key: string) => {
   if (tupleKey(parts) !== key) throw Error("Expected a canonical Takeoffs cell key");
   return parts;
 };
-/** A room field's edit: `[roomId, field]`, its value that field's next value. */
 export const takeoffEditKey = (roomId: string, field: RoomEditField) => tupleKey([roomId, field]);
 export const takeoffEditAddress = (key: string) => {
   const [roomId, field] = tupleOf(key);
@@ -342,13 +329,11 @@ export const takeoffEditAddress = (key: string) => {
     throw Error(`Unknown Takeoffs room field ${field}`);
   return { roomId, field: field as RoomEditField };
 };
-/** A person's verdict on a solver flag: `[roomGuid, flag]`. */
 export const takeoffDecisionKey = (roomGuid: string, flag: string) => tupleKey([roomGuid, flag]);
 export const takeoffDecisionAddress = (key: string) => {
   const [roomGuid, flag] = tupleOf(key);
   return { roomGuid, flag };
 };
-/** A review flag on one shape of a zone's saved partition review: `[zoneKey, shapeKey]`. */
 
 type StagedCells<V> = Record<string, { edit?: { value?: V } | null }>;
 
@@ -357,7 +342,6 @@ const stagedOf = <V>(cells: StagedCells<V>) =>
     cell.edit?.value !== undefined ? [[key, cell.edit.value] as const] : [],
   );
 
-/** Current room edits, one per room: what sync consumes. Optional suggestions never appear. */
 export function stagedTakeoffEdits(doc: {
   edits: StagedCells<string | number>;
 }): Record<string, StagedRoomEdit> {
@@ -374,6 +358,5 @@ export function stagedTakeoffEdits(doc: {
 }
 export const stagedAdoptChoices = <V>(doc: { adopt: StagedCells<V> }) =>
   Object.fromEntries(stagedOf(doc.adopt));
-/** Current flag verdict edits, keyed by `takeoffDecisionKey`. */
 export const stagedDecisions = (doc: { decisions: StagedCells<"accept" | "dismiss"> }) =>
   Object.fromEntries(stagedOf(doc.decisions));

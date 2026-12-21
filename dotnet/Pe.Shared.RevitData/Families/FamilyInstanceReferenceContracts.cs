@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace Pe.Shared.RevitData.Families;
 
-/// <summary>Resolve current placements across every type of one exactly identified loaded family.</summary>
+[Description("Resolve current placements across every type of one exactly identified loaded family.")]
 public sealed record FamilyInstanceReferencesRequest(
     [property: Range(typeof(long), "1", "9007199254740991")]
     long FamilyId,
@@ -14,10 +14,9 @@ public sealed record FamilyInstanceReferencesRequest(
     int MaxResults = 500
 );
 
-/// <summary>
-///     Echoes the requested family identity; error issues mean it was not resolved.
-///     Empty or truncated placements must not authorize Select or Selection Box.
-/// </summary>
+[Description(
+    "Echoes the requested family identity; error issues mean it was not resolved.\n" +
+    "Empty or truncated placements must not authorize Select or Selection Box.\n            ")]
 public sealed record FamilyInstanceReferencesData(
     long FamilyId,
     string FamilyUniqueId,

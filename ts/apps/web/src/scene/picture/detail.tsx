@@ -1,7 +1,6 @@
 import { Button, OutcomeLine } from "@pe/ui/write";
 import type { Psc1Metadata } from "#/scene/psc1";
 
-/** Shared by every native picture. Only a click may acquire detailed geometry. */
 export function DetailedRead({
   metadata,
   pending,

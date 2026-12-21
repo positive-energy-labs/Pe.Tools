@@ -185,8 +185,6 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
         }
     }
 
-    // An unset strip stays collapsed small (owner): status lives in the button's tooltip, and a failure also shows a dot
-    // on the button. Status never changes the control's width, so it never rebuilds the strip's window (review D1).
     private sealed class LeadingControl : StackPanel {
         private readonly TextBlock _label = new() {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
@@ -225,7 +223,6 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
             this.UpdateHelp();
         }
 
-        // A refused pointer is a failure too, until an action reports something newer.
         private void UpdateHelp() {
             var help = this._actionStatus ?? this._refusal;
             this.Button.ToolTip = help ?? AutomationProperties.GetName(this.Button);

@@ -5,7 +5,6 @@ import { openSet } from "@pe/web-kernel/shell/subject-set";
 import type { FanScope } from "@pe/ducts-contract/fan-scope.neutral";
 export { fanScopeSchema, fanSystems, type FanScope } from "@pe/ducts-contract/fan-scope.neutral";
 export { namesOf } from "./context.ts";
-/** A duct system is the SubjectRef `system-name:<name>` (ADR 0035 rule 2). */
 export const systemCode = (name: string) => subjectCode({ keyKind: "system-name", key: name });
 export const activeName = (value: Many<SubjectRefCode>, roster: readonly string[]) => {
   const id = openSet((id: SubjectRefCode) => id, roster.map(systemCode)).active(value);
@@ -15,7 +14,6 @@ export type DuctsDestination =
   | { kind: "route" }
   | { kind: "rule"; key: string }
   | { kind: "subject"; code: SubjectRefCode };
-/** Place carry fields for cross-product links: reads `place.search` (and `target`), never raw URL query fields. */
 export function linkSearch(
   target: { readonly kind: string; readonly key?: string } | null | undefined,
   search?: Readonly<Record<string, unknown>>,
@@ -41,16 +39,13 @@ export function ductsLink(
     "system",
     JSON.stringify({ kind: "ids", ids: Array.isArray(ids) ? ids.map(systemCode) : [] }),
   );
-  // A rule is a route attention place, never a SubjectRef (ADR 0035 rule 9).
   if (destination.kind === "rule")
     params.set("selected", JSON.stringify([{ kind: "focus", id: `rule:${destination.key}` }]));
-  // An element SubjectRef is the attention key /ducts selects on arrival (`elementKey`).
   if (destination.kind === "subject")
     params.set("selected", JSON.stringify([{ kind: "focus", id: destination.code }]));
   return `/duct-systems?${params}`;
 }
 
-/** A snapshot's elements as the attention bus knows them (ElementId <-> UniqueId). */
 type Identified = { readonly id: number; readonly uniqueId?: string | null };
 export const ductElements = (
   snapshot:

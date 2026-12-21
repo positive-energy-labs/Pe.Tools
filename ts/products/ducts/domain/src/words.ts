@@ -1,10 +1,8 @@
-/** Domain names and write outcomes shared by the route and Pea. */
 import type { DuctsApply, DuctsHeal } from "@pe/host-contracts/generated";
 
 import { markOf } from "./terminal-flows.ts";
 import type { DuctSnapshot } from "./types.ts";
 
-/** Systems and root marks name groups; ordinal suffixes distinguish twins without group ids. */
 export function groupLabels(snapshot: DuctSnapshot): Map<string, string> {
   const nodes = new Map(snapshot.nodes.map((n) => [n.id, n]));
   const base = snapshot.groups.map((group) => {
@@ -25,11 +23,9 @@ export function groupLabels(snapshot: DuctSnapshot): Map<string, string> {
   );
 }
 
-/** A duct network in a person's words: its systems and units (`groupLabels`), never its group id. */
 export const networkWord = (snapshot: DuctSnapshot, group: string) =>
   groupLabels(snapshot).get(group) ?? "the duct network";
 
-/** Repairs name the systems of their ends, even on a group shared by other systems and units. */
 export function healSystems(
   snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
   ids: readonly number[],
@@ -63,7 +59,6 @@ export const healWords = (response: DuctsHeal.Res.Response) =>
 export const outcomeWords = (response: DuctsApply.Res.Response) =>
   countsWord(response.counts, "nothing to write");
 
-/** Subject names never contain element identities; targets carry those separately. */
 export const subjectName = (kind: string, name?: string | null) => name?.trim() || kind;
 export const findingLabel = (singular: string, count: number) =>
   `${singular}${count === 1 ? "" : "s"}`;

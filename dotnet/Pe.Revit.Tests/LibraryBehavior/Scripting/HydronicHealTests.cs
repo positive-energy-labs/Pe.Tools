@@ -12,9 +12,6 @@ namespace Pe.Revit.Tests;
 
 [TestFixture]
 public sealed class HydronicHealTests {
-    // The second stale pipe must not permit a partial first write. Readback uses native
-    // parameters, independent of the script's receipt and its claimed status.
-    // RevitTest injects UIApplication into ordinary tests, not NUnit TestCase arguments.
     [Test]
     public void Declared_hydronic_heal_refuses_a_changed_first_pipe(UIApplication ui) => Verify(ui, 0);
 

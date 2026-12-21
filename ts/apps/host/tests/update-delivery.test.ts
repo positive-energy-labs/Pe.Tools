@@ -14,7 +14,6 @@ import { standbyDurations } from "../src/update-standby.ts";
 import { effectTest } from "./effect-test.ts";
 
 test("time outside standby counts each wake interval and omits ambiguous observations", () => {
-  // Relative milliseconds from a field update with a three-millisecond wake.
   const total = 1_200_768;
   const measured = standbyDurations(0, total, [
     [506, 51681],

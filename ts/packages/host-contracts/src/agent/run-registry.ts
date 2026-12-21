@@ -10,7 +10,6 @@ export const effectSchema = z.discriminatedUnion("kind", [
     location: z.string().optional(),
   }),
   z.strictObject({ kind: z.literal("file"), path: z.string() }),
-  // An SDK-owned installation writes/prunes a complete verified destination subtree.
   z.strictObject({ kind: z.literal("directory"), path: z.string() }),
   z.strictObject({ kind: z.literal("publication"), page: z.string() }),
 ]);

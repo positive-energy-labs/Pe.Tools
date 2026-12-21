@@ -2,7 +2,6 @@ using Pe.Shared.Product;
 
 namespace Pe.Shared.HostContracts.Transport;
 
-/// <summary>The local supervisor's launch outcome, independent of Revit's UI queue.</summary>
 public sealed class HostStartupReadiness(ProductRuntimeLayout runtime, TimeSpan timeout) {
     private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
 

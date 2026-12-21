@@ -8,15 +8,6 @@ using static Pe.Revit.Tests.PlacementFixture;
 
 namespace Pe.Revit.Tests.Rehearsal;
 
-/// <summary>
-///     J1 Arm 4 · twenty rehearsals on a dirty model. The placement model is saved, then dirtied with two unsaved user
-///     edits (the project name and a marked box). Each iteration opens a TransactionGroup, makes two rehearsal edits
-///     (Solve a draft, convert it with Commit), deletes the draft (Cleanup), and rolls the group back. Every iteration
-///     records whether the user's edits survived verbatim, the MEP state matches the pre-loop state, a route through
-///     the rehearsed run reads no phantom obstacle, the DraftIdentity matches, the document stays modified, plus
-///     latency, private bytes, managed heap, revision and route-cache reuse. After the loop the document closes
-///     without saving and reopens to the saved state. Evidence: <c>arm-4-dirty-loop.json</c>.
-/// </summary>
 [TestFixture]
 public sealed class RehearsalDirtyLoopProofTests {
     private const int Iterations = 20;
@@ -35,8 +26,6 @@ public sealed class RehearsalDirtyLoopProofTests {
             var terminal = f.Terminal();
             f.Doc.SaveAs(path);
             var savedName = f.Doc.ProjectInformation.Name;
-            // Close before hashing so Revit's exclusive file handle on dirty.rvt does not block Sha256,
-            // then reopen to start the dirty-model loop from the exact saved on-disk bytes.
             f.Dispose();
             f = null;
             var savedSha = Rehearse.Sha256(path);
@@ -69,7 +58,6 @@ public sealed class RehearsalDirtyLoopProofTests {
                     using var group = new TransactionGroup(doc, "PE rehearsal iteration");
                     Assert.That(group.Start(), Is.EqualTo(TransactionStatus.Started));
                     solved = f.Solve(intent);
-                    // A refused conversion is a finding for this iteration, kept as data; the group still rolls back.
                     converted = p.Read("convert", () => f.Write(f.Placer.Commit));
                     draftInside = Draft(f);
                     deleted = int.Parse(f.Write(() => f.Placer.Cleanup().ToString()), System.Globalization.CultureInfo.InvariantCulture);
@@ -130,7 +118,6 @@ public sealed class RehearsalDirtyLoopProofTests {
                 ["managed_bytes_first"] = rows.First()["managed_bytes"], ["managed_bytes_last"] = rows.Last()["managed_bytes"]
             };
 
-            // Close without saving, reopen: the disk holds the saved state, not the user's unsaved edits or any rehearsal.
             p.Phase("close", () => f.Dispose());
             f = null;
             var shaAfterClose = Rehearse.Sha256(path);
@@ -168,7 +155,6 @@ public sealed class RehearsalDirtyLoopProofTests {
     private static IEnumerable<Element> Marked(Document doc) => new FilteredElementCollector(doc).WhereElementIsNotElementType()
         .Where(e => e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() == UserMark);
 
-    /// <summary>The two unsaved user edits, verbatim: the project name and the marked box's id, bounds and comment.</summary>
     private static JObject UserEdits(Document doc) => new() {
         ["project_name"] = doc.ProjectInformation.Name,
         ["boxes"] = new JArray(Marked(doc).Select(e => new JObject {

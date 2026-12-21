@@ -7,7 +7,6 @@ type Face = { axis: number; offset: number; normal: number };
 type Loop = { points: Vector2[]; area: number; parent: number };
 type Node = { point: Vector2; edges: Set<number> };
 
-/** World-foot triangles, grouped by captured instance; cavities use the even/odd fill rule. */
 export function sectionCaps(
   meshes: SceneMeshes,
   section: Section,
@@ -49,12 +48,11 @@ export function sectionCaps(
       const axis = (i - start) % 3;
       magnitude[axis] = Math.max(magnitude[axis]!, Math.abs(sourcePositions[i]!));
     }
-    // Captures duplicate vertices per triangle, so shared endpoints can differ by a float32 ULP.
     const tolerance = magnitude.map((value) => Math.max(1e-6, value * 2 ** -23));
     const positions: number[] = [];
     for (const face of faces) {
       const u = (face.axis + 1) % 3;
-      const v = (face.axis + 2) % 3; // u × v points along the positive cut axis.
+      const v = (face.axis + 2) % 3;
       const areaTolerance = tolerance[u]! * tolerance[v]!;
       const { loops, open } = contours(sourcePositions, start, end, face, u, v, tolerance);
       const rings: Loop[] = loops.map((points) => ({
@@ -82,7 +80,6 @@ export function sectionCaps(
       for (let i = 0; i < rings.length; i++) {
         const ring = rings[i]!;
         if (depth(ring) % 2 || open.some((point) => contains(ring.points, point))) continue;
-        // An open inner wall cannot silently turn its surrounding closed wall into solid material.
         const holes = rings.filter((child) => child.parent === i).map((child) => child.points);
         const vertices = ring.points.concat(...holes);
         for (const indices of ShapeUtils.triangulateShape(ring.points, holes)) {
@@ -156,7 +153,6 @@ function contours(
       above ||= distance > depthTolerance;
       return Math.abs(distance) <= depthTolerance ? 0 : distance;
     });
-    // Coplanar faces are already drawn. Use the removed side to own edges lying on the plane.
     if (
       !distances.some((distance) => distance * face.normal > 0) ||
       distances.every((distance) => distance * face.normal > 0)
@@ -214,7 +210,6 @@ function contours(
   return { loops, open };
 }
 
-/** Translate first: shoelace cancellation otherwise loses small sections far from the origin. */
 function area(points: Vector2[]) {
   const origin = points[0]!;
   let sum = 0;
@@ -240,7 +235,6 @@ function contains(loop: Vector2[], point: Vector2) {
   return inside;
 }
 
-/** Clip triangulated material, so holes that open onto a box edge remain empty. */
 function clip(polygon: Vector2[], axis: number, offset: number, above: boolean) {
   const result: Vector2[] = [];
   for (let i = 0; i < polygon.length; i++) {

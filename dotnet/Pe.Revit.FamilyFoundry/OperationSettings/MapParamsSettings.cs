@@ -36,27 +36,12 @@ public class MapParamsSettings : IOperationSettings {
             .Select(entry => (mappingsByNewName[entry.Key], entry.Value));
     }
 
-    /// <summary>
-    ///     Returns current parameters from <paramref name="currNames" /> ranked by data quality and user priority.
-    ///     Filters to parameters in FamilyManager with snapshot data, deduplicates by value signature (keeping highest
-    ///     priority), then ranks by number of types with values (most first), using user order as tiebreaker.
-    /// </summary>
-    /// <remarks>
-    ///     In an attempt to keep user priority, this DOES NOT rank by matching datatype.
-    ///     You must check datatype equality manually whereever that is a necessary condition.
-    /// </remarks>
-    /// <param name="currNames">Ordered list of candidate parameter names (priority order)</param>
-    /// <param name="fm">FamilyManager instance for resolving parameters</param>
-    /// <param name="processingContext">Optional context for snapshot data and value counts; may be null</param>
-    /// <param name="includeEmpty">Retain explicitly named empty parameters while preserving populated-first ranking</param>
-    /// <returns>FamilyParameters ranked by data quality (most populated types first) and user priority</returns>
     public List<FamilyParameter> GetRankedCurrParams(
         List<string> currNames,
         FamilyManager fm,
         FamilyProcessingContext? processingContext = null,
         bool includeEmpty = false
     ) {
-        // No context? Return params in user priority order
         if (processingContext == null) {
             return [
                 .. currNames
@@ -72,9 +57,6 @@ public class MapParamsSettings : IOperationSettings {
             ];
         }
 
-        // 1. Filter to params that currently exist in fm AND have snapshots (for quality metrics)
-        // 2. Group by value signature (all types, including empty)
-        // 3. For each unique value set, take first by user priority
         var candidateSnapshots = currNames
             .Select(processingContext.FindParameterSnapshot)
             .OfType<ParameterSnapshot>()
@@ -90,13 +72,12 @@ public class MapParamsSettings : IOperationSettings {
         var enumerable = deduplicated.ToList();
         if (enumerable.Count == 0) return [];
 
-        // 4. Order by quality (most types with values first). exclude
         return [
             .. enumerable
                 .Select(x => (n: x.Name ?? string.Empty, c: x.GetTypesWithValue().Count))
                 .Where(x => !string.IsNullOrWhiteSpace(x.n))
                 .OrderByDescending(x => x.c)
-                .ThenBy(x => currNames.IndexOf(x.n)) // preserve user priority as tiebreaker
+                .ThenBy(x => currNames.IndexOf(x.n))
                 .Select(x => fm.FindParameter(x.n))
                 .OfType<FamilyParameter>()
                 .Where(p => {

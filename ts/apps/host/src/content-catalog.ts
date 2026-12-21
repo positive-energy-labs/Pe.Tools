@@ -36,17 +36,12 @@ import {
 } from "./page-libraries.ts";
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Discovery and publication of Pages, Pods, and skills from the visible content homes. */
 export function createContributionContent(options: {
-  /** The agent's working directory: the harness skill projections land here, never in a home. */
   worldRoot: import("@pe/host-contracts/storage-types").StateDirectory;
-  /** The user home that authors `Skills/` and, by default, `Pages/`; the user root when omitted. */
   homeRoot?: string | (() => string | undefined);
-  /** Scratch Pages in read order; the home's `Pages` when omitted (an isolated test world). */
   pagesRoots?: readonly string[] | (() => readonly string[]);
   packages?: typeof listPackages;
   pages?: (packages: readonly AdmittedPackage[]) => Promise<readonly PageDescriptor[]>;
-  /** Runs beside the census. Honor cancellation before home writes; shutdown never joins it. */
   bootstrap?: (signal: AbortSignal) => Promise<unknown>;
   decisionsMachine?: import("@pe/host-contracts/storage-types").StateRoot;
   changed?: () => void;
@@ -62,14 +57,10 @@ export function createContributionContent(options: {
   const latest = new Map<string, StoredMember>();
   let snapshot: CapabilityContent | undefined;
   let building: Promise<CapabilityContent> | undefined;
-  /** A change signal arrived since the last rebuild began. */
   let stale = true;
   let closed = false;
   let bootstrapProblem: string | undefined;
   let admitted: readonly AdmittedPackage[] = [];
-  // One rebuild at a time; a signal during it runs one more, and only the last one's members are
-  // kept. Readers keep the last snapshot, and `changed` tells the catalog a new one landed
-  // (stale-while-revalidate, toolbar-20261130).
   const refresh = (): Promise<CapabilityContent> =>
     (building ??= (async () => {
       try {
@@ -104,8 +95,6 @@ export function createContributionContent(options: {
     snapshot = content;
     if (replaced && !closed) options.changed?.();
   };
-  // A change signal. Member bytes must be fresh, so a Pod key reads its folder again until the
-  // rebuild lands; the lists keep serving. Nothing rebuilds before the first read asks.
   const revalidate = () => {
     if (closed) return;
     stale = true;
@@ -114,7 +103,6 @@ export function createContributionContent(options: {
     const { pods, podProblems: _podProblems, ...inventory } = projectInventory();
     const checkingPages = { state: "unknown", reason: "Checking Pages again." } as const;
     const keys = new Set(["product", "skills", "pages", ...pods.map((pod) => pod.id)]);
-    // Inventory settles independently, even if a prior Page or skill rebuild is still reading.
     publish({
       ...snapshot,
       ...inventory,
@@ -136,10 +124,6 @@ export function createContributionContent(options: {
     changed: revalidate,
     alwaysNotify: () => snapshot !== undefined,
   });
-  // Shipped examples are optional content, not a prerequisite for the host door. The import races
-  // the start census, and `activateImportedPackage` waits for that census, so what the import adds
-  // is activated by name either way. Reconcile after import and invalidate the catalog so the home page
-  // discovers them without restarting.
   const bootstrapStop = new AbortController();
   void Promise.resolve()
     .then(async () => {
@@ -316,7 +300,6 @@ export function createContributionContent(options: {
         return { skills: builtins, notices: [], problem: message(error) };
       }
     }
-    // Kept only if this is the rebuild that lands; a member read meanwhile reads its Pod again.
     const members: [string, StoredMember][] = [];
     for (const pod of pods) {
       if (pod.diagnostics.some((d) => d.severity === "error")) continue;
@@ -352,22 +335,16 @@ export function createContributionContent(options: {
   return {
     lifecycle,
     close: async () => {
-      // Optional first-run imports never hold host shutdown. Their owner checks the signal
-      // before publishing more home bytes; an uncancellable read may finish without publishing.
       bootstrapStop.abort();
       closed = true;
       await lifecycle.close();
-      // A rebuild writes skill projections; it finishes before the host's state goes away.
       await building?.catch(() => {});
     },
-    /** The last snapshot at once; only the first read waits for a rebuild. */
     read: () => {
       if (!snapshot) return refresh();
       return Promise.resolve(snapshot);
     },
-    /** A snapshot that includes every change signalled so far: a write awaits its own effect. */
     settled: () => (stale || building || !snapshot ? refresh() : Promise.resolve(snapshot)),
-    /** Fresh Page descriptors use exactly the homes visible from the selected target. */
     pages: async (pointer?: string | null, fresh = false) => {
       if (!pointer && !fresh) {
         const current = snapshot ?? (await refresh());
@@ -387,8 +364,6 @@ export function createContributionContent(options: {
     scopedPackages: async (pointer?: string | null) => (await scopedInventory(pointer)).pods,
     member: async (key: string, sha256?: string) => {
       const ref = parseContributionKey(key);
-      // The catalog serves its last snapshot. A named Pod read validates its own bytes and every
-      // identity now; explicit hashes still name retained immutable revisions of that member.
       if (ref && (admitted.some((pod) => pod.id === ref.packageId) || !latest.has(key))) {
         const listing = await (options.packages ?? listPackages)({ packageId: ref.packageId });
         const [pod, ...duplicates] = listing.packages.filter((pod) => pod.id === ref.packageId);
@@ -423,7 +398,6 @@ export function createContributionContent(options: {
   };
 }
 
-/** A remembered member keeps its bytes; text and base64 are built for the one member read. */
 type StoredMember = { bytes: Uint8Array; sha256: string; content?: string } & Record<
   string,
   unknown
@@ -512,5 +486,3 @@ function projectPages(allDescriptors: readonly PageDescriptor[]) {
   ];
   return { descriptors, diagnostics };
 }
-
-/** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */

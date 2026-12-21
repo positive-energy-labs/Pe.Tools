@@ -12,11 +12,6 @@ using System.Reflection;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Hydronic facts from a model the fixture builds itself: no installed test model has a piping system (the Snowdon
-///     HVAC sample raises a modal warnings dialog on open and hangs a fresh run). A one-box equipment family with a Supply
-///     (Out) and a Return (In) pipe connector feeds two pipes joined by an elbow fitting; nothing is saved.
-/// </summary>
 [TestFixture, NonParallelizable]
 public sealed class MepSystemReadsTests {
     private Document _document = null!;
@@ -37,7 +32,6 @@ public sealed class MepSystemReadsTests {
         var level = new FilteredElementCollector(_document).OfClass(typeof(Level)).FirstElementId();
         var pipeType = new FilteredElementCollector(_document).OfClass(typeof(PipeType)).FirstElementId();
         _equipment = _document.Create.NewFamilyInstance(XYZ.Zero, symbol, (Level)_document.GetElement(level), StructuralType.NonStructural);
-        // A second unit and pipe whose system never gets base equipment: Source must read Absent, never a guessed root.
         var other = _document.Create.NewFamilyInstance(new XYZ(40, 0, 0), symbol, (Level)_document.GetElement(level), StructuralType.NonStructural);
         _document.Regenerate();
         var otherOut = Ports(other).Single(port => port.Direction == FlowDirectionType.Out);
@@ -52,7 +46,6 @@ public sealed class MepSystemReadsTests {
         foreach (var pipe in new[] { first, second }) pipe.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).Set(0.1);
         _document.Regenerate();
         _system = (PipingSystem)first.MEPSystem;
-        // Revit does not pick base equipment on connection (see DuctFanAssigner): the connector leaves the members, then becomes the base.
         if (_system.BaseEquipment is null) {
             var members = new ConnectorSet();
             members.Insert(supply);
@@ -127,7 +120,6 @@ public sealed class MepSystemReadsTests {
             Assert.That(system.Source.Value!.Equipment.UniqueId, Is.EqualTo(native.BaseEquipment.UniqueId));
             Assert.That(pipes, Has.Length.EqualTo(2));
             Assert.That(result.Elements.Count(row => row.Kind == "fitting"), Is.EqualTo(1));
-            // Revit reports the base connector Bidirectional once it is the base; the read says so and infers no Out.
             Assert.That(system.Source.Value!.BaseConnectorId, Is.EqualTo(native.BaseEquipmentConnector.Id));
             Assert.That(system.Source.Value.Connectors.Single(port => port.ConnectorId == native.BaseEquipmentConnector.Id).Direction.Value,
                 Is.EqualTo(native.BaseEquipmentConnector.Direction.ToString()));
@@ -224,11 +216,6 @@ public sealed class MepSystemReadsTests {
         });
     }
 
-    /// <summary>
-    ///     Slice 7's Revit leg of the sheet pair, as <c>sheet.plan</c> and <c>sheet.apply</c> derive it from a Pod's
-    ///     <c>parameter("Diameter", ..., "Millimeters")</c> binding: plan by UniqueId and parameter name (no transaction),
-    ///     then apply with the plan's Current as Expected. The pipe's Diameter is the chosen catalog size afterwards.
-    /// </summary>
     [Test]
     public void Sheet_pair_plans_by_unique_id_then_writes_the_chosen_diameter() {
         var pipe = new FilteredElementCollector(_document).OfClass(typeof(Pipe)).Cast<Pipe>().First(p => p.MEPSystem?.Id == _system.Id);
@@ -253,7 +240,6 @@ public sealed class MepSystemReadsTests {
         Assert.That(applied.Applied, Is.EqualTo(1), applied.Results.Single().Error);
         Assert.That(((Pipe)_document.GetElement(pipe.UniqueId)).Diameter, Is.EqualTo(size.NominalDiameter).Within(1e-9));
 
-        // A second apply with the stale plan refuses: the value moved since that plan read it.
         var stale = ParameterValueApplier.Apply(_document, new ParameterValueApplyRequest([
             edit with { ElementId = current.ElementId, ParameterId = current.ParameterId, Expected = current },
         ]));

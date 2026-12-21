@@ -15,7 +15,6 @@ export const opsData = z.object({
   receipt: z.array(actionReceiptSchema),
 });
 
-/** The one declaration of each read this route serves: the pane and the host body both take it from here. */
 export const workspace = contract("ops.workspace", {
   input: z.object({ actionId: z.string(), target: executionTargetSchema }),
   data: opsData,

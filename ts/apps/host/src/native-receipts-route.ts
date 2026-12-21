@@ -33,8 +33,6 @@ export const nativeReceiptsRoute = (observations: RevitObservations) =>
             const identity = yield* RequestIdentity;
             const { caller } = identity;
             const socket = NodeHttpServerRequest.toIncomingMessage(request)?.socket;
-            // The SDK does not have a T3 credential. Its authority here is the direct socket plus
-            // the owned process in the fleet below. The in-process door cannot present that socket.
             if (
               !socket?.localPort ||
               !isDirectLoopback(request.headers, socket.remoteAddress, socket.localPort) ||

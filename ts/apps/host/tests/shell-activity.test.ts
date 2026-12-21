@@ -98,7 +98,6 @@ test("the Host uses the live Tray cutoff and checks CLI issuance", async ({ onTe
       asOfMs: toMs,
       coverage: { trayCutoffMs: toMs - 5000, foregroundMs: 5000, unknownMs: 5000 },
     });
-    // Any context the Host minted reads the record (RULES rule 5: trust the local machine).
     const ordinary = await host.http(path, body, other);
     expect(ordinary.status).toBe(200);
     expect(ordinary.text).toContain(title);
@@ -149,7 +148,6 @@ test("a Page reads the activity record and every Host read Pea reads; the Autode
   );
   expect([200, 202], published.text).toContain(published.status);
   const load = mintPageLoad(`page:@pages/${slug}`, null, Date.now(), null, false);
-  // What `pe.read(key, request)` sends from a served Page: its own door, its load, an opaque origin.
   const call = async (key: string, request: unknown, opened = load) => {
     const res = await fetch(`${host.baseUrl}/pages/${slug}/call`, {
       method: "POST",
@@ -162,7 +160,6 @@ test("a Page reads the activity record and every Host read Pea reads; the Autode
     });
     return { status: res.status, refusal: res.headers.get("x-pe-refusal"), text: await res.text() };
   };
-  // The read Pea drafts time entries from, answering the read's own value, titles included.
   const read = await call(shellActivity.key, args);
   expect(read.status, read.text).toBe(200);
   expect(shellActivity.data.parse(JSON.parse(read.text))).toMatchObject({
@@ -170,11 +167,9 @@ test("a Page reads the activity record and every Host read Pea reads; the Autode
     coverage: { trayCutoffMs: toMs - 5000, foregroundMs: 5000, unknownMs: 5000 },
   });
   expect(read.text).toContain(title);
-  // A Host read no product names answers too, as it does for Pea (owner, 2026-12-20).
   const pointers = await call("host.resource", { kind: "thread-pointers", thread: "t" });
   expect(pointers.status, pointers.text).toBe(200);
   expect(JSON.parse(pointers.text)).toMatchObject({ threadId: "t", pointers: [] });
-  // A Host read naming a document, at any depth, works only on the Page's own (ADR 0062 rule 2).
   const binding = { binding: "document", route: "ducts", target: target.key };
   for (const [key, request] of [
     ["host.resource", { kind: "capabilities", doc: target.key }],
@@ -188,7 +183,6 @@ test("a Page reads the activity record and every Host read Pea reads; the Autode
   const onDocument = mintPageLoad(`page:@pages/${slug}`, target.key, Date.now(), null, false);
   const own = await call("host.resource", { kind: "capabilities", doc: target.key }, onDocument);
   expect(own.status, own.text).toBe(200);
-  // The one refusal left: a Page never gets the Autodesk token.
   const token = await call("aps.auth.token", {});
   expect(token.status, token.text).toBe(403);
   expect(token.refusal).toBe("grant.context-cannot-hold");
@@ -329,7 +323,6 @@ effectTest(
       const second = spool(spoolRoot, { ...sync, status: "failed", capture: "abandoned" });
       yield* importSyncSpool(spoolRoot).pipe(Effect.provide(ctx));
       yield* TestClock.setTime(window.toMs);
-      // Corruption, a mismatched UUID and an ambiguous date cannot hide valid imports.
       const persisted = db.db
         .select()
         .from(peDbSchema.kv)
@@ -494,7 +487,6 @@ effectTest(
           event: { app: "Revit", title },
         });
       }
-      // The diagnostics export carries the same span whole, title included.
       const file = activityExportPath(rootPath);
       yield* writeActivityExport(authority, file);
       const exported = readFileSync(file, "utf8")

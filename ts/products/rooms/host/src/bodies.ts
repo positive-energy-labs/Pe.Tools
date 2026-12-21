@@ -5,7 +5,6 @@ import {
   type DocumentActTarget,
 } from "@pe/host-contracts/agent";
 import type { Address } from "@pe/host-contracts/agent/target";
-/** The Rooms bodies the kernel calls outside a command: the HTTP route, the local operations, the host files and the snapshot call. */
 import { Effect } from "effect";
 
 import type { HostBodies } from "@pe/host-contracts/agent/product";
@@ -28,13 +27,11 @@ import {
 } from "./takeoff-ops.ts";
 import { takeoffs, type Deps } from "./takeoffs.ts";
 
-/** GUID case and Windows path case/separators do not distinguish documents. */
 const sameAddress = (a: Address, b: Address): boolean =>
   a.replaceAll("/", "\\").toLowerCase() === b.replaceAll("/", "\\").toLowerCase();
 
 type Bodies = Required<HostBodies<typeof product, never, never, Deps, LocalRun, EmitCall>>;
 const observations = product.readings.observations.handle;
-/** The `observations` reading: one saved capture, the saved list, or the open document's status. */
 async function query(
   deps: Deps,
   { target, capture, text, saved, document }: z.output<typeof observations.input>,
@@ -55,7 +52,6 @@ async function query(
       title: snapshot.world.docName,
     }));
 }
-/** What the kernel keeps of one snapshot. The store mints its id. */
 const live = (target: DocumentActTarget, snapshot: TakeoffSnapshot) => ({
   provenance: { kind: "live" as const, target },
   capturedAt: snapshot.reading.observedAt,
@@ -70,7 +66,6 @@ export const files: Bodies["files"] = {
     if (!address || !sameAddress(address, addressSchema.parse(body.reading.at)))
       throw Error("Snapshot returned a different document");
     const known = await sessions();
-    // The key's one roster row gives the title and the lifetime this capture is evidence for.
     const rows = known.sessions.flatMap((session) =>
       (session.openDocuments ?? []).filter((doc) => doc.key === target),
     );
@@ -85,7 +80,6 @@ export const files: Bodies["files"] = {
   },
 };
 
-// Unannotated, so `implement()` checks the table against what the declaration emits.
 export const emits = {
   observations: Effect.fn("Takeoffs.bindSnapshot")(function* ({
     target,

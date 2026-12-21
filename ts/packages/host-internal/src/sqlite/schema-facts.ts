@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-/** Global publication order: `/feed?after=<seq>` and every host-log reader resume from `seq`. */
 export const hostFact = sqliteTable(
   "host_fact",
   {

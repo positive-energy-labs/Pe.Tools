@@ -3,7 +3,6 @@ import { commandTarget } from "@pe/product-catalog/actions";
 import { useCommand } from "#/work/use-command";
 import { OpenOwnerContext, type OpenOutcome, type OpenOwner } from "./context";
 
-/** The desk's Revit lifecycle and document verbs, each a host command. */
 const COMMANDS = {
   start: "instances.start",
   open: "instances.open",
@@ -13,10 +12,6 @@ const COMMANDS = {
 } as const;
 const isVerb = (id: string): id is keyof typeof COMMANDS => Object.hasOwn(COMMANDS, id);
 
-/**
- * The machine controls as plain commands (ADR 0067, Contract 3): one command at a time, sent
- * through `useCommand` to the target the command itself names. No route is mounted for them.
- */
 export function OpenControls({ children }: { children: ReactNode }) {
   const { run } = useCommand();
   const [busy, setBusy] = useState<string | null>(null);

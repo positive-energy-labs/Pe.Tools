@@ -1,8 +1,3 @@
-/**
- * The durable rows of `DesignAlternatives` in pe.db `kv`: a head per alternative, one immutable row
- * per revision, a unique name index, a per-document index and an adoption log. Every row names
- * content (`BlobStore` sha256) that was written before it.
- */
 import {
   alternativeEvidenceSchema,
   adoptionRecordSchema,
@@ -20,7 +15,6 @@ import { historyKv } from "./schema.ts";
 
 export const NS_HEAD = "alternative";
 export const NS_REV = "alternative_rev";
-/** `${document}\0${name}` → id: the primary key makes a second alternative of one name impossible. */
 export const NS_NAME = "alternative_name";
 export const NS_DOC = "alternative_doc";
 export const NS_ADOPT = "alternative_adopt";
@@ -71,7 +65,6 @@ export const summarize = (head: Head, rev: Revision, adoptions: unknown[]): Alte
     return parsed.success ? [parsed.data] : [];
   }),
 });
-/** Evidence by kind and id: a later copy of one reading or pin replaces the earlier. */
 export const mergeEvidence = (
   before: ReadonlyArray<AlternativeEvidence>,
   added: ReadonlyArray<AlternativeEvidence>,
@@ -110,7 +103,6 @@ export const insert = (tx: CoreDb, ns: string, key: string, value: unknown) =>
     .values({ ns, key, value: typeof value === "string" ? value : JSON.stringify(value) })
     .returning({ key: historyKv.key })
     .all();
-/** Work owns the transaction and supplies the revisions it actually wrote. */
 export const adoptionHead = (
   tx: CoreDb,
   { alternativeId, revision }: WorkAdoption["alternative"],

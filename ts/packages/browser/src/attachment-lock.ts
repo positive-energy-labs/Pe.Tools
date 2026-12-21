@@ -12,9 +12,7 @@ export async function acquireAttachment(
   endpoint: string,
   identity: { id: string; home: string; receipt: string; receiptId: string },
 ): Promise<AttachmentLock> {
-  // Chrome's browser id is stable across localhost aliases and proxy origins.
   const key = createHash("sha256").update(new URL(endpoint).pathname).digest("hex");
-  // Exclusion spans explicit browser homes and product-home overrides for this OS user.
   const directory = join(osUserProductRoot(), "state", "browser", "attachments");
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, `${key}.json`);

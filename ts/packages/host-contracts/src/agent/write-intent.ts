@@ -5,17 +5,11 @@ import { documentMarkSchema } from "./document-key.ts";
 import { draftCellSchema } from "./draft.ts";
 export type { DocumentMark } from "./document-key.ts";
 
-/** Operation options are authored cells; suggestions never authorize a write. */
 export const writeIntentSchema = z.record(
   z.string(),
   draftCellSchema(z.record(z.string(), z.json())),
 );
 
-/**
- * What a plan returns and apply rechecks (ADR 0030 rule 4): the derived request, the consumed Work
- * handles and revisions, the SDK opening and revision captured before the read, and the dependency hash.
- * Losing the host connection invalidates review independently of the SDK revision.
- */
 export const writeSealSchema = z.object({
   caller: callerSchema,
   requestHash: z.string(),
@@ -25,7 +19,6 @@ export const writeSealSchema = z.object({
   dependencies: z.string(),
 });
 
-/** The write boundary owns this envelope for plan and apply alike. */
 const writeResponseSchema = z.object({
   previewOnly: z.boolean(),
   derivedRequest: z.unknown(),
@@ -34,7 +27,6 @@ const writeResponseSchema = z.object({
 export const writePreviewSchema = writeResponseSchema
   .extend({
     previewOnly: z.literal(true),
-    /** A retained review can explain why this Plan grants no Apply authority. */
     planRefusal: z.string().optional(),
     planRefusalCode: z.string().optional(),
     authoredIntent: z.record(z.string(), z.unknown()).optional(),
@@ -49,30 +41,16 @@ const writeCommandResultSchema = <R extends z.ZodType = z.ZodObject<{}, z.core.$
     z.intersection(result, writeResponseSchema.extend({ previewOnly: z.literal(false) })),
   ]);
 
-/**
- * Work → authored input, for every Work command: the derivation the host runs before a leaf and the
- * `authoredInput` schema the web stages into Work. It carries no preview and no seal.
- */
 type WorkIntentBinding = {
-  /** The Work owner, or `ANY_ROUTE` for a door every route shares (the sheet pair): the handle names the route. */
   route: string;
   key: string;
   derive(work: unknown): unknown;
 };
-/** A write door bound to no one owner: its input takes any route's Work handle (ADR 0035 rule 3, the sheet pair). */
 export const ANY_ROUTE = "*";
 
-/**
- * A ModelWrite is two catalog entries: a plan (a Read, or a TransactRead rehearsal that rolls back;
- * ADR 0030 rule 4) that seals what it would send, and
- * the ModelWrite that rechecks that seal and commits. The mode is the entry, never an input flag
- * (ADR 0028 write boundary rulings): a preview cannot reach a committing leaf by setting a boolean.
- */
 export interface WriteBoundaryBinding extends WorkIntentBinding {
-  /** The plan entry (Read or rolled-back TransactRead) whose sealed receipt the write rechecks. */
   previewKey: string;
   phase: "preview" | "apply";
-  /** True when the preview entry is synthesized from the apply entry and owes no separate body. */
   synthesized?: boolean;
   preview(request: unknown): unknown;
 }
@@ -81,16 +59,11 @@ interface WorkIntentOptions {
   derive?: (work: unknown) => unknown;
 }
 
-/** Host admission context accompanies derived intent, but is never a native DTO field. */
 export const workAdmissionSchema = z.strictObject({
   work: workHandleSchema,
   readWorks: z.record(z.string(), workHandleSchema).optional(),
 });
 
-/**
- * A Work command takes only its Work handle. A caller that sends the authored fields here is told
- * where they go, in the refusal, so nobody reads this file to learn it.
- */
 const workWriteInputSchema = (route: string, key?: string, authored?: z.ZodType | null) =>
   z.strictObject(
     {
@@ -102,7 +75,6 @@ const workWriteInputSchema = (route: string, key?: string, authored?: z.ZodType 
         if (issue.code !== "unrecognized_keys" || !key) return undefined;
         const work = route === ANY_ROUTE ? "the route's Work" : `route:${route} Work`;
         const fields = authored instanceof z.ZodObject ? Object.keys(authored.shape) : issue.keys;
-        // A command with its own `derive` reads the whole staged Work, not one writeIntent cell.
         const where = authored
           ? `stage writeIntent["${key}"].edit = { "value": { ${fields.join(", ")} } } in ${work}`
           : `stage it in ${work}`;
@@ -111,7 +83,6 @@ const workWriteInputSchema = (route: string, key?: string, authored?: z.ZodType 
     },
   );
 
-/** Named boundaries keep declaration emit out of the local generic entry closure (TS 6.0.3). */
 type IntentEntry<D extends Command> = Omit<D, "input" | "work"> & {
   authoredInput: D["input"];
   workIntent: WorkIntentBinding;
@@ -129,17 +100,14 @@ type WriteEntry<
   writeBoundary: WriteBoundaryBinding & { phase: P; synthesized: S };
 };
 
-/** A plan commits nothing, so its entry names no home: the homes table cannot list it as a writer. */
 type Plan<D extends Command> = D extends { readonly writes: unknown }
   ? Omit<D, "writes"> & { readonly writes: Readonly<Record<never, never>> }
   : D;
 
-/** The Work-derived entry shape both primitives share; `derivation`, `result` and the seal half are theirs. */
 function intentEntry<D extends Command>(
   source: D,
   route: string,
   intent: WorkIntentBinding,
-  /** The command reads `writeIntent[key]`: its refusal can name that cell's fields. */
   cell: boolean,
 ): IntentEntry<D> {
   const { input: _input, work: _work, ...metadata } = source;
@@ -163,7 +131,6 @@ function bindIntent(
     ((work: unknown) => {
       const staged = (work as { writeIntent?: Record<string, { edit?: { value: unknown } }> })
         .writeIntent?.[key]?.edit?.value;
-      // A consumed or never-staged intent reads as a sentence, never as a schema dump.
       if (staged === undefined && !definition.input.safeParse({}).success)
         throw Error(`No ${key} is staged: stage writeIntent["${key}"].edit first.`);
       return definition.input.parse(staged ?? {});
@@ -171,10 +138,6 @@ function bindIntent(
   return { route, key, derive };
 }
 
-/**
- * Primitive 1, for every Work command: derive the authored input from Work. A SessionWrite capture
- * is only this; it writes nothing to the model, so it has no preview entry and no seal (ADR 0028).
- */
 export function workIntent<const K extends string, const C extends Command>(
   route: string,
   key: K,
@@ -192,16 +155,10 @@ export function workIntent<const K extends string, const C extends Command>(
   };
 }
 
-/**
- * Primitive 2, only for a command whose catalog axis reaches Revit (Effect ModelWrite): the apply
- * entry plus its sealed plan. `command-axes.ts` refuses a boundary on any other axis.
- */
 export function workWriteCommands<
   const K extends string,
   const C extends Command,
   const PK extends string = never,
-  // A preview shares the apply's derivation, so it must take exactly the apply's input:
-  // the constraint refuses a narrower input, the `options` check below a wider one.
   const PC extends Command & { input: C["input"] } = C,
 >(
   route: string,
@@ -251,7 +208,6 @@ export function workWriteCommands<
       },
     };
   };
-  // A Pod entry carries its own axes; its preview inherits them as a Read plan (a Pod cannot rehearse in Revit).
   const axes = (definition as { axes?: import("./catalog.ts").CatalogAxes }).axes;
   const previewEffect = axes ? "Read" : "TransactRead";
   const previewDefinition = (options.preview?.definition ?? {

@@ -74,12 +74,6 @@ public sealed class LoadedFamiliesReadTests {
         } finally { RevitFamilyFixtureHarness.CloseDocument(project); }
     }
 
-    /// <summary>
-    ///     Each edit's Check verdict over the SDK history must lead to the reading a fresh Prepare/Extract/Matrix
-    ///     produces: Unaffected reuses the prior reading; Counts keeps every authored record, so a Matrix over the
-    ///     records extracted before the edit (what the shadow still serves) equals a fresh read. A reading's own
-    ///     records are Matrix output, never authored input (mk-j3-1).
-    /// </summary>
     [Test]
     public void Check_verdicts_lead_to_the_reading_a_fresh_read_produces() {
         var application = this._ui.Application;
@@ -124,8 +118,6 @@ public sealed class LoadedFamiliesReadTests {
                 (authored, prior, basis) = (freshAuthored, fresh, after);
             }
 
-            // An edit whose elements Revit may or may not list: it must never read as Unaffected, and a Counts
-            // reading must still equal a fresh one.
             void Refreshes(string edit, Action act) {
                 act();
                 var check = FamiliesRelevance.Check(project, basis);
@@ -143,8 +135,6 @@ public sealed class LoadedFamiliesReadTests {
             Step("edit a type parameter", FamiliesRelevanceVerdict.Authored, [first.Id.Value()], () => Edit(project, "type parameter",
                 () => Symbol(first).get_Parameter(BuiltInParameter.ALL_MODEL_DESCRIPTION).Set("relevance")));
             Step("delete the instance", FamiliesRelevanceVerdict.Counts, [], () => Edit(project, "delete", () => project.Delete(placed.Id)));
-            // Unaffected is earned by kind (FamiliesRelevance.ClassifyElement): project values a matrix can read
-            // (project info, level and material names, display units) refresh; a wall move does not.
             Wall wall = null!;
             void Settle(Action act) {
                 act();
@@ -170,8 +160,6 @@ public sealed class LoadedFamiliesReadTests {
                 project.SetUnits(units);
             }));
 
-            // An empty group rollback either moves nothing (an empty span, unaffected) or names no elements
-            // (unknown). It is never read as a family or count change.
             using (var group = new TransactionGroup(project, "empty")) {
                 group.Start();
                 group.RollBack();
@@ -181,7 +169,6 @@ public sealed class LoadedFamiliesReadTests {
                 ? FamiliesRelevanceVerdict.Unaffected
                 : FamiliesRelevanceVerdict.Unknown), empty.Reason);
 
-            // A rolled-back authored edit must never read as unaffected.
             using (var group = new TransactionGroup(project, "rolled back")) {
                 group.Start();
                 Edit(project, "type parameter", () => Symbol(second).get_Parameter(BuiltInParameter.ALL_MODEL_DESCRIPTION).Set("gone"));
@@ -199,7 +186,6 @@ public sealed class LoadedFamiliesReadTests {
     internal static LoadedFamiliesMatrixData FreshRead(Document project, LoadedFamiliesFilter filter) =>
         Matrix(project, filter, ReadAuthored(project, filter));
 
-    /// <summary>The authored snapshots a fresh Prepare/Extract yields: the only type a Matrix takes as snapshots.</summary>
     internal static IReadOnlyList<AuthoredFamilySnapshot> ReadAuthored(Document project, LoadedFamiliesFilter filter) =>
         project.PrepareFamilyRead(filter).Source!.Families
             .Select(family => project.ReadLoadedFamilySnapshot(family.FamilyId).AuthoredSnapshots!.Single()).ToList();

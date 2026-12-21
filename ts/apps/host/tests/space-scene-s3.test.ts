@@ -1,11 +1,3 @@
-/**
- * Slice 3 host proofs (real desktop host, real SQLite, real Release Pe.Space.Runner, scripted wire):
- * 1. `rev-s1-compose-gap-502`: a compose refusal over multi-capture EvidenceSet returns HTTP 200
- *    recoverable `status: "gap"`, NEVER HTTP 502 `space.runner-invalid`.
- * 2. Host-owned `NeededFocus` live acquisition (zero web `captureOnce`, zero unused PSC1 picture
- *    staged by capture) and initial read limits.
- * 3. Live `overview` -> `meshes` upgrade composes cleanly without overview blocking meshes.
- */
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,7 +33,6 @@ describe("Slice 3: compose gap recovery, host NeededFocus, initial read limits",
       elementId: 101,
       uniqueId: "duct-conflict",
       category: "Ducts",
-      // Different geometry under the exact same ObservationKey -> Compose fails closed!
       box: { minX: 0, minY: 0, minZ: 0, maxX: 3, maxY: 2, maxZ: 2 },
     });
 
@@ -121,7 +112,6 @@ describe("Slice 3: compose gap recovery, host NeededFocus, initial read limits",
         (await call("revit.detail.space-scene", { uniqueIds: ["duct-conflict"] })).status,
       ).toBe(200);
 
-      // Replaying over both captures at the same BasisId triggers Compose refusal -> MUST be HTTP 200 gap, never 502!
       const queried = await call("space.query", {
         documentKey: DOC,
         basis: { key: DOC, source: DOC, fence: FENCE, revision: 9 },
@@ -149,8 +139,6 @@ describe("Slice 3: compose gap recovery, host NeededFocus, initial read limits",
       reply: (key, body) => {
         if (key !== "revit.detail.space-scene") return null;
         requests.push(body);
-        // A partial observation leaves one subject unknown. The real runner requests
-        // it in a fresh acquisition round, without a slice-budget continuation.
         const observed = requests.length === 1 ? focus.slice(0, -1) : focus.slice(-1);
         const staged = stage(host.stateDir, {
           snapshot: {
@@ -273,7 +261,6 @@ describe("Slice 3: compose gap recovery, host NeededFocus, initial read limits",
               ],
             },
           });
-          // Notice: zero scene.psc1 staged on capture!
           expect(ov.receipt.scene).toBeUndefined();
           return {
             scene: { completeness: { complete: true, deferredCandidates: 0, limitReason: null } },
@@ -345,7 +332,6 @@ describe("Slice 3: compose gap recovery, host NeededFocus, initial read limits",
       const call = (key: string, request: unknown) =>
         host.http("/call", { key, request }, human, { document: DOC });
 
-      // 1. First ask: live overview scene with zero prior captures -> host acquires focus at overview once!
       const ovAns = await call("space.query", {
         documentKey: DOC,
         question: {
@@ -364,14 +350,12 @@ describe("Slice 3: compose gap recovery, host NeededFocus, initial read limits",
       expect(requests[0]!.uniqueIds).toEqual(["duct-focus"]);
       expect(requests[0]!.contextRepresentation).toBe("overview");
 
-      // Projected PSC1 bytes are served HTTP 200 even though capture staged zero PSC1 bytes!
       const ovBytes = await host.get(
         `/pe/space/scenes/${ovAns.json.answer.artifact.id}/artifact`,
         human,
       );
       expect(ovBytes.status).toBe(200);
 
-      // 2. Second ask: upgrade same focus to meshes -> host fulfills NeededFocus(meshes).
       const meshAns = await call("space.query", {
         documentKey: DOC,
         question: {
@@ -395,7 +379,6 @@ describe("Slice 3: compose gap recovery, host NeededFocus, initial read limits",
         expect(first.yieldOnLimit).toBe(true);
       }
 
-      // 3. Third ask: repeat meshes -> zero new Revit calls!
       const repeat = await call("space.query", {
         documentKey: DOC,
         question: {
@@ -505,7 +488,6 @@ describe("Slice 3: compose gap recovery, host NeededFocus, initial read limits",
       const call = (key: string, request: unknown) =>
         host.http("/call", { key, request }, human, { document: DOC });
 
-      // 1. Budget-stopped SA capture answers in 1 round (no duplicate re-plan round!).
       const sa = await call("space.query", {
         documentKey: DOC,
         question: {
@@ -522,7 +504,6 @@ describe("Slice 3: compose gap recovery, host NeededFocus, initial read limits",
       expect(requests).toHaveLength(1);
       expect(sa.json.provenance.observationIds).toHaveLength(1);
 
-      // 2. Switch to disjoint EX system: captures once and scopes replaySet to ONLY EX's snapshot!
       const ex = await call("space.query", {
         documentKey: DOC,
         question: {

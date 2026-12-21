@@ -22,8 +22,6 @@ export function useOpenRegisterRow(afterOpen?: () => void) {
   };
 }
 
-/** A row's state: its verb (sent, kept, review), led by the unread mark when it is unread. No row
- *  prints a status word. */
 export function RowState({ row, unread }: { row: RegisterRow; unread: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1">

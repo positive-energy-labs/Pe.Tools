@@ -155,8 +155,6 @@ public class CmdPeTools : IExternalCommand {
         if (hostUrl is null)
             _ = sb.AppendLine($"Status: {hostError ?? "The local host is not reachable."}");
 
-        // Which Pe.App this Revit session loaded (dev = self-hosted checkout; installed = loader shim).
-        // Fixed at add-in startup, so it also tells you which host lane the launcher resolves.
         _ = sb.AppendLine($"Lane: {TsHostLauncher.Lane}");
         _ = sb.AppendLine($"Host: {hostUrl ?? "Unavailable"}");
         _ = sb.AppendLine($"Process: {status.ProcessId}");

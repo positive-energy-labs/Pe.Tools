@@ -9,7 +9,6 @@ type Part = {
   instances: readonly SceneInstance[];
   release(this: void): void;
 };
-/** The release closure must not capture the asynchronous preparation frame and its face arrays. */
 function facePart(mesh: THREE.BatchedMesh, instances: readonly SceneInstance[]): Part {
   let owned = true;
   return {
@@ -26,8 +25,6 @@ function facePart(mesh: THREE.BatchedMesh, instances: readonly SceneInstance[]):
 type Address = { part: Part; local: number };
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-/** Ownership follows the existing render passes, not focus/context membership. All shells and
- * context remain in ONE back-to-front sort; splitting those by owner would corrupt translucency. */
 export class FaceBatches {
   constructor(
     readonly depth: Part | undefined,
@@ -60,8 +57,6 @@ export class FaceBatches {
   }
 }
 
-/** Compare the actual rendered coordinates and continuation distances. A stable Revit key alone
- * is not geometry identity. No old capture or worker result is retained by a reused GPU owner. */
 async function matches(
   part: Part,
   indices: readonly number[],
@@ -120,7 +115,6 @@ export async function prepareFaceBatches(
   const make = async (indices: number[], retained?: Part): Promise<Part | undefined> => {
     if (!indices.length) return undefined;
     if (retained && (await matches(retained, indices, next, ready, check))) {
-      // Refresh metadata without changing the old owner's picker before atomic publication.
       const part = {
         mesh: retained.mesh,
         instances: indices.map((i) => next.instances[i]!),
@@ -221,9 +215,6 @@ export async function prepareFaceBatches(
   }
 }
 
-/** Upload one attribute per task without drawing or clearing a pixel. Three uploads geometry
- * before testing material visibility. Borrow attributes, then detach them before disposing the
- * staging geometry so their buffers remain owned by the real batch. No private renderer APIs. */
 export async function uploadFaceBatches(
   renderer: THREE.WebGLRenderer,
   incoming: FaceBatches,

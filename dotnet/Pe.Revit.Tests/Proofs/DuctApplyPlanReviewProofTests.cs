@@ -14,7 +14,6 @@ using System.Reflection;
 
 namespace Pe.Revit.Tests.Proofs;
 
-/// <summary>Real native Plan bodies, including unset settings, executed in Revit's read-only DocumentChanged callback.</summary>
 [TestFixture, NonParallelizable]
 public sealed class DuctApplyPlanReviewProofTests {
     private static readonly Guid SpecificLoss = new("46245996-eebb-4536-ac17-9c1cd917d8cf");
@@ -24,7 +23,6 @@ public sealed class DuctApplyPlanReviewProofTests {
 
     [Test]
     public void Systems_reach_reports_failed_peer_reads_instead_of_claiming_complete(UIApplication ui) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var app = ui.Application;
         var doc = app.NewProjectDocument(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
@@ -66,7 +64,6 @@ public sealed class DuctApplyPlanReviewProofTests {
 
     [Test]
     public void Accessory_method_unset_existing_loss_and_reported_pressure_are_native(UIApplication ui) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var path = Environment.GetEnvironmentVariable("PE_DUCT_REVIEW_FIXTURE");
         Assert.That(File.Exists(path), Is.True, "PE_DUCT_REVIEW_FIXTURE must name an owned copy of the existing duct model");
@@ -92,7 +89,6 @@ public sealed class DuctApplyPlanReviewProofTests {
                 reported = Reported(accessory), store = DuctApplier.ReadStore(doc).Store?.ToJson()
             });
 
-            // Preserve the fixture's untouched native pressure availability before any regeneration.
             var initial = Read(ui, doc, "accessory-initial", Ask(accessory!.Id.Value()), State);
             results.Add(initial.Writes.Single(w => w.Kind == "component"));
             foreach (var specific in new[] { false, true }) {
@@ -122,7 +118,6 @@ public sealed class DuctApplyPlanReviewProofTests {
                     Assert.That(row.ReportedPressureDropInWg, Is.EqualTo(Reported(accessory)), "reported effective pressure is independently read, never the stored setting");
                 });
             }
-            // A copied, disconnected accessory gives the same native reader a second pressure-availability case.
             Element disconnected;
             using (var tx = new Transaction(doc, "Disconnected accessory control")) {
                 tx.Start();
@@ -141,15 +136,12 @@ public sealed class DuctApplyPlanReviewProofTests {
             });
             var missing = Read(ui, doc, "accessory-missing", Ask(999999999L), State).Writes.Single(w => w.Kind == "component");
             Assert.That(missing.Outcome, Is.EqualTo("refused"));
-            // The native preflight measures the missing id as absent in the evidence and live alike, so the row's own check
-            // answers (raze MAP R4).
             Assert.That(missing.Reason, Does.Contain("not in the document"));
         } finally { RevitFamilyFixtureHarness.CloseDocument(doc); }
     }
 
     [Test]
     public void Fan_instance_and_type_parameters_publish_identity_scope_values_and_missing_parameter_refusals(UIApplication ui) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_MechanicalEquipment, "NativeReviewFan");
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
@@ -222,7 +214,6 @@ public sealed class DuctApplyPlanReviewProofTests {
     }
 
     private static DuctApplyResult Read(UIApplication ui, Document doc, string name, DuctApplyRequest request, Func<string> state) {
-        // Decided and planned in one turn: the write guard expects what the model holds now (ObservedDuctWrites).
         var observed = ObservedDuctWrites.Observed(doc, request);
         var method = typeof(RevitDataRequestService).GetMethod("PreviewDuctsCore", BindingFlags.Static | BindingFlags.NonPublic)!;
         DuctApplyResult? result = null;
@@ -233,7 +224,6 @@ public sealed class DuctApplyPlanReviewProofTests {
         string? triggerIdentity = null;
         void Changed(object? sender, DocumentChangedEventArgs args) {
             callbackCount++;
-            // Revit may return another Document wrapper. The owned trigger's native identity selects this callback.
             if (triggerIdentity is null || args.GetDocument().GetElement(triggerIdentity) is null || result is not null || failure is not null) return;
             try {
                 readOnly = args.GetDocument().IsReadOnly && !args.GetDocument().IsModifiable;

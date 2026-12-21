@@ -6,8 +6,6 @@ using System.Text;
 namespace Pe.Space;
 
 public static class SceneEncoder {
-    /// <summary>PSC1: UTF-8 metadata padded to four bytes, then unindexed little-endian float32 XYZ triangles.
-    /// Both streams remain open. Scene JSON retains explicit nulls, unlike the replay envelope.</summary>
     public static void Write(SceneMetadata metadata, Stream vertices, Stream output) {
         var json = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(metadata, new JsonSerializerSettings {
             ContractResolver = new CamelCasePropertyNamesContractResolver(),

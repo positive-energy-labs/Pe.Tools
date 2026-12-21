@@ -1,6 +1,5 @@
 import { parseContributionKey } from "@pe/host-contracts/agent";
 
-/** Compare canonical script identity with sealed source; never reopen a mutable Pod folder. */
 export function retainedScriptIntent(
   key: string,
   input: Record<string, unknown>,
@@ -21,7 +20,6 @@ export function retainedScriptIntent(
   return { key: "scripting.execute", input: { ...original, ...input } };
 }
 
-// Match File.ReadAllText/StreamReader BOM rules for the captured manifest identity.
 function decodeCapturedManifest(encoded: string): string {
   const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
   const view = new DataView(bytes.buffer);

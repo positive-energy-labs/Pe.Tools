@@ -16,7 +16,6 @@ const walk = {
   candidates: [],
 };
 
-// R1: the join continuation lives in the domain; this file imports nothing from the host.
 test("an accepted join reads its unwalked side once, and the walked copy replaces the candidate", async () => {
   const near = toCapture(
     snapshotOf({
@@ -38,10 +37,8 @@ test("an accepted join reads its unwalked side once, and the walked copy replace
   expect(read).toHaveBeenCalledExactlyOnceWith(2);
   expect(merged.nodes.map((n) => n.id).sort()).toEqual([1, 2, 3]);
   expect(merged.nodes.find((n) => n.id === 2)).toMatchObject({ family: "walked copy" });
-  // The near read stands: its walk identity, and the document its cohorts were read at.
   expect(merged.walk?.startId).toBe(1);
   expect(merged.document).toEqual(near.document);
-  // No accepted join with one side unwalked: no read, the same snapshot.
   expect(await followAcceptedJoins(near, [rulings[1]!], read)).toBe(near);
 });
 
@@ -51,7 +48,6 @@ test("a near walked copy stands over the far read's copy of the same element", (
   expect(mergeFar(near, far).nodes).toEqual([expect.objectContaining({ family: "near" })]);
 });
 
-// P-033(b) and (e): the first read's walk identity stands, and nothing the second walk found is dropped.
 test("the merge keeps the far walk's uncovered peers, candidates and counts", () => {
   const end = { elementId: 6, connector: 0, point: [0, 0, 0], candidateCount: 0, candidateIds: [] };
   const peer = { ref: { elementId: 7, connector: 1 }, reason: "read-failed" as const };
@@ -70,14 +66,12 @@ test("the merge keeps the far walk's uncovered peers, candidates and counts", ()
     uncoveredPeers: [peer],
     candidates: [end],
   });
-  // A far read that carries no coverage evidence is lost coverage, never a pass.
   expect(mergeFar(snapshotOf({ walk }), snapshotOf()).reach).toEqual({
     complete: false,
     uncoveredPeers: [BLIND_PART],
   });
 });
 
-// P-047: another fan's peer in the merged reach must not explain away the blind read.
 test("a blind read merged beside a reach that names only another fan's peer is not whole", () => {
   const foreign = { ref: { elementId: 99, connector: 1 }, reason: "read-failed" as const };
   const held = { nodes: [nodeOf(30, "fitting"), nodeOf(99, "fitting")] };

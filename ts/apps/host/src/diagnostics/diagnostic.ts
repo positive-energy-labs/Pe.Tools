@@ -25,7 +25,6 @@ function passesCredentialScreen(value: string, secrets: Iterable<string> = []): 
   );
 }
 
-/** The address safe to present to a person. Raw addresses stay inside routing and storage. */
 function projectGatewayOrigin(raw: string, secrets: Iterable<string>): string {
   const url = URL.parse(raw);
   return url &&

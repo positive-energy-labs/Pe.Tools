@@ -1,10 +1,4 @@
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-/**
- * Zero-mock live wiring witnesses for Wave 3 & Wave 4 integrity hold fixes:
- * - P-034 + P-044(a): live duct catalogs read real Catalogs/<folder>/catalog.json files through HomeFiles and reject symlink escapes
- * - P-035 + live /pe/history: live RHVAC ops run the real desktop runner through `makePeAppLayer` + `desktopHostLayer`, and live `GET /pe/history` responds 200 JSON
- * - P-038(b): `host.resource` read on `@pe/host-core` `ReadDoor` enforces timeout/abort instead of hanging forever
- */
 import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -61,14 +55,12 @@ test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog
     mkdirSync(missingJsonFolder, { recursive: true });
     writeFileSync(join(missingJsonFolder, "readme.txt"), "no catalog.json here");
 
-    // P-044(a) symlink-escape 1: a subfolder symlink inside Catalogs/ pointing outside homeRoot is ignored.
     symlinkSync(
       join(outsideRoot, "escaped-cat"),
       join(homeRoot, "Catalogs", "linked-outside"),
       "dir",
     );
 
-    // 1. Direct catalogsHome.read invocation (only price-lbp is read; symlinked outside folder is NOT read)
     const direct = await catalogsHome.read(
       [{ tier: "user", root: homeRoot }],
       desktopHomeDirectorySource,
@@ -82,7 +74,6 @@ test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog
     expect(direct.findings).toContain("incomplete-cat: catalog.json is missing");
     expect(direct.findings.some((f) => f.includes("linked-outside"))).toBe(false);
 
-    // P-044(a) symlink-escape 2: a home whose entire Catalogs/ dir symlinks outside root is NOT read.
     const symlinkedHome = join(baseDir, "symlinked-catalogs-home");
     mkdirSync(symlinkedHome, { recursive: true });
     symlinkSync(outsideRoot, join(symlinkedHome, "Catalogs"), "dir");
@@ -93,7 +84,6 @@ test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog
     expect(Object.keys(escapedReading.tables)).toEqual([]);
     expect(escapedReading.findings).toEqual([]);
 
-    // 2. Live HomeFiles layer (instance-owned readers + `readCatalogs(files, null)`)
     const layer = HomeFiles.layer({
       firm: null,
       homes: () => [{ tier: "user", root: homeRoot }],
@@ -109,7 +99,6 @@ test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog
     expect(viaHomeFiles.tables["price-lbp-15a"]?.home.tier).toBe("user");
     expect(viaHomeFiles.findings).toContain("incomplete-cat: catalog.json is missing");
 
-    // 3. Duplicate table id across two homes rejects both and reports a finding
     const secondHome = join(baseDir, "firm-home");
     const dupFolder = join(secondHome, "Catalogs", "dup-price");
     mkdirSync(dupFolder, { recursive: true });
@@ -147,7 +136,6 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
     const roots = { sourceRoot: hostOwnership.sourceRoot, rootPath: hostOwnership.rootPath };
     const rhvacLayer = desktopRhvacRunnerLayer(roots);
 
-    // 1. Direct @pe/rooms-host/rhvac with desktopRhvacRunnerLayer: real list, real takeoff, real 404 (not 501, no recursion!)
     const listed = await settle(rhvacRunnerOps.list({ dir }).pipe(Effect.provide(rhvacLayer)));
     expect(listed.exists).toBe(true);
     expect(listed.files.map((f) => f.name)).toEqual(["alpha.r10", "beta.r10"]);
@@ -174,7 +162,6 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
       }
     }
 
-    // 2. Live host op runtime (`desktopHostLayer` + `makePeAppLayer` + real HTTP `POST /call` & `GET /pe/history`)
     const scope = Scope.makeUnsafe();
     const server = createServer();
     const isolatedStateDir = makeIsolatedTempDir(join(tmpdir(), "pe-p035-state-"));
@@ -271,7 +258,6 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
       expect(missingOpenBody).toContain(".r10 file not found");
       expect(missingOpenBody).not.toContain("RHVAC runs only on the desktop host");
 
-      // Live `/pe/history` returns HTTP 200 JSON on the cutover host!
       const historyRes = await fetch(
         `${baseUrl}/pe/history?document=${encodeURIComponent(selectedAct.key)}`,
         {

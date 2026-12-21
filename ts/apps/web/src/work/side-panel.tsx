@@ -1,10 +1,3 @@
-/**
- * The side on screen, in the History drawer: a viewed point (`?at=`) or live. Its Work values and
- * kept crossings are what `decision.compare` resolves for exactly that side (the one selection
- * owner), never the live Work under a point. At a point the drawer can also ask a pinned crossing's
- * sweep offline over the point's own sealed evidence, fork an alternative from the point, and open
- * Compare against today.
- */
 import { useEffect, useState } from "react";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import type { OpResponseOf } from "@pe/host-contracts/operation-types";
@@ -58,7 +51,6 @@ function useSide(document: DocumentKey, point: string | null, refresh: number) {
   return state?.key === key ? state : null;
 }
 
-/** A pinned crossing's own sweep, asked again over the viewed point's sealed evidence. */
 function OfflineSweep({ document, pin }: { document: DocumentKey; pin: Pin }) {
   const [state, setState] = useState<{
     busy?: true;
@@ -70,7 +62,6 @@ function OfflineSweep({ document, pin }: { document: DocumentKey; pin: Pin }) {
     if (!question) return;
     setState({ busy: true });
     try {
-      // The viewed point travels with this read (`hostFetch`): the host answers from the point only.
       const answer = await askSpace({ documentKey: document, question });
       setState({ answer });
     } catch (error) {
@@ -109,13 +100,11 @@ function OfflineSweep({ document, pin }: { document: DocumentKey; pin: Pin }) {
   );
 }
 
-/** The alternatives forked from one point, as the host lists them now. */
 const forkedFrom = async (document: DocumentKey, point: string): Promise<Forked[]> =>
   (await explicitPeClient.call("alternatives.list", { query: { document } })).alternatives
     .filter((a) => a.basePointId === point)
     .map((a) => ({ id: a.alternativeId, name: a.name, latest: a.latest }));
 
-/** Fork a named alternative from the viewed point; the list below re-reads the host at once. */
 function ForkFromPoint(p: { document: DocumentKey; point: string; onForked: () => void }) {
   const [name, setName] = useState("");
   const [state, setState] = useState<{ busy?: true; error?: string; forked?: Forked[] }>({});
@@ -133,7 +122,6 @@ function ForkFromPoint(p: { document: DocumentKey; point: string; onForked: () =
   const fork = async () => {
     setState((s) => ({ ...s, busy: true, error: undefined }));
     try {
-      // A fork names its point in its body: it is a live write, sent without the viewed point.
       await explicitPeClient.call("alternatives.fork", {
         body: { document: p.document, point: p.point, name: name.trim(), readings: [], pins: [] },
       });

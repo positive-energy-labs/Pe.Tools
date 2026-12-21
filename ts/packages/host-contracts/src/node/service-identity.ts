@@ -1,6 +1,4 @@
 import type { HomeRoot, StateDirectory, StateRoot } from "../storage-types.ts";
-// Product service identity owns the product root and lane-to-name mapping.
-// The SDK owns the worktree hash shared with its C# client.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -24,12 +22,6 @@ import { filesystemPath, productPath } from "./windows-path.ts";
 
 import { normalizeSourceRoot, sourceServiceName } from "@pe/revit-client/pe-service";
 
-/**
- * Pure state root for a told owner: `<home>\.local-state` under a product home override, else the dev
- * checkout's `.artifacts/pe-tools`, else the install root itself. Machine state never lands at or
- * under a content home (ADR 0037 rule 6): `homes` is the home list, and every home in it fences.
- * The C# twin is `ProductPathing.StateRoot`; both suites assert `runtime-ownership.fixture.json`.
- */
 function stateRoot(
   lane: HostLane,
   ownerRoot: string,
@@ -49,7 +41,6 @@ function stateRoot(
       ? path.join(stateOwner, ".artifacts", "pe-tools")
       : ownerRoot;
   for (const home of homes) {
-    // An override's `.local-state` sits in its own user home by design (an isolated run).
     if (home.tier === "user" && productHome?.trim()) continue;
     const fence = productPath(home.root.trim()).resolve(home.root.trim());
     if (containsPath(fence, root))
@@ -67,21 +58,16 @@ export function containsPath(root: string, child: string): boolean {
   return away !== ".." && !away.startsWith(`..${path.sep}`) && !path.isAbsolute(away);
 }
 
-// The words `runtime-ownership.fixture.json` pins for each fenced home.
 const fenceNames = {
   user: "the user content root",
   project: "the project home",
   firm: productPathNames.sharedRootVariable,
 } as const;
 
-/** The owner's state root. Only an override can aim dev state at the installed namespace; that refuses. */
 export function productRoot(owner: RuntimeOwner): string {
   const ownerRoot = owner.lane === "dev" ? owner.sourceRoot : owner.installedRoot;
   if (!ownerRoot) throw Error(`A ${owner.lane} runtime was not told its owner root.`);
   const override = process.env[productPathNames.productHomeVariable];
-  // The homes known at process start. The default user home is named, never resolved: under a
-  // test run it is only a fence, and resolving it would trip the isolation wire. A told firm
-  // folder fences whether or not its marker proves it: state never lands on a named share.
   const told = process.env[productPathNames.sharedRootVariable]?.trim();
   const firm = told ? productPath(told).resolve(told) : firmHome().root;
   const root = stateRoot(owner.lane, ownerRoot, override, [
@@ -91,21 +77,10 @@ export function productRoot(owner: RuntimeOwner): string {
   if (owner.lane === "dev" && containsPath(osUserProductRoot(), root))
     throw Error(`Dev host cannot use installed product state '${root}'.`);
   insideTestRoot(root);
-  // The fence above is drawn before the file is read: homes.json lives under this root, and its
-  // writer refuses a home that holds the root, so a chosen home never moves or fences the state.
   useHomesConfig(homesConfigKind.in(stateTree(root)));
   return root;
 }
 
-/**
- * Where the machine keeps what no home may hold (homes freeze shape 7), all under the state
- * root's `state` folder, the one an MSI upgrade keeps. Pod and Page ids are unique across homes,
- * so no key names a home. Pinned by `runtime-ownership.fixture.json` `stateTree`.
- *
- * This is the one table that mints a machine-state path, and the only minter of the store's
- * `StateRoot` (routes CONTRACTS K-A2): a state kind makes its path from what this returns, and
- * nothing else joins a path onto `state`. A new machine-state location is a row here.
- */
 export function stateTree(root: string): StateRoot & {
   directory(...segments: string[]): StateDirectory;
   home(home: Home): HomeRoot;
@@ -113,26 +88,18 @@ export function stateTree(root: string): StateRoot & {
   const state = (...segments: string[]) =>
     mintStatePath(productPath(root).join(root, productPathNames.stateDirectoryName, ...segments));
   const paths = {
-    /** The `state` folder itself: every state kind's root. */
     state: state(),
     work: state("Work"),
-    /** Page state, one folder per slug. */
     pages: state("Pages"),
-    /** Run output, `<pod-id>\<run-id>`. */
     runs: state(productPathNames.runsDirectoryName),
-    /** Where a run no pod owns writes. Not a pod id: an id cannot start with `_`. */
     podlessRuns: state(
       productPathNames.runsDirectoryName,
       productPathNames.podlessRunsDirectoryName,
     ),
-    /** The write door's `blobRoot`: prior bytes rest in `sha256\<hash>` under it. */
     blobs: state(productPathNames.blobsDirectoryName),
     agent: state("Agent"),
-    /** Derived files of a source in no project home, `<key>.<sha256>` (the derived store's fallback). */
     derived: state(productPathNames.derivedDirectoryName),
-    /** The copies Pea opens, so a person's own file is never her scratch. Model copies must not upload. */
     peaWork: state("pea-work"),
-    /** The firm and user homes a person chose in Settings (`product-paths` `toldHome`). */
     homesConfig: state(productPathNames.homesConfigFileName),
     pluginDecisions: state("plugins.json"),
     shippedPods: state("shipped-pods"),
@@ -141,7 +108,6 @@ export function stateTree(root: string): StateRoot & {
   return {
     ...paths,
     directory: (...segments: string[]): StateDirectory => stateDirectory(machine, ...segments),
-    /** Bind a proven home to this machine, whose blob store keeps what a write into the home replaces. */
     home: (home: Home): HomeRoot => ({ ...home, machine }),
   };
 }
@@ -160,12 +126,6 @@ export function stateDirectory(
   };
 }
 
-/**
- * The dev lane's T3 data for one checkout: machine-local and outside every checkout, since T3
- * makes no scratch folder inside a Git repository, and keyed by the checkout's path so worktrees
- * stay apart. Its `checkout` file names the owner; tools/clean.py (`dev_t3_root`, the twin of this
- * root) deletes the folder once that checkout is gone. The installed lane keeps `state\PeaServer`.
- */
 export function devT3Home(checkout: string): string {
   const { basename, join, resolve } = filesystemPath;
   const machine =
@@ -180,7 +140,6 @@ export function devT3Home(checkout: string): string {
   return insideTestRoot(join(machine, "pe-tools-dev", "t3", `${basename(owner)}-${key}`));
 }
 
-/** OS-user product state namespace, independent of product-home overrides; test isolation still applies. */
 export function osUserProductRoot(): string {
   const { join } = filesystemPath;
   return insideTestRoot(
@@ -192,14 +151,11 @@ export function osUserProductRoot(): string {
   );
 }
 
-/** Product-owned temporary files follow the same lane as durable state. */
 export const productScratchPath = (root: string): string => productPath(root).join(root, "scratch");
 
-/** The owner's terminal context token, written by the host at start and read by the `pea` CLI. */
 export const hostContextTokenPath = (root: string, serviceName: string): string =>
   productPath(root).join(root, "state", "service", `${serviceName}.context`);
 
-/** An installed app runs on the shared, manifest-declared Node image. */
 function installedNodeRoot(executablePath = process.execPath): string | null {
   const path = productPath(executablePath);
   const node = productInstallLayout["VersionedApp:runtime"];
@@ -221,7 +177,6 @@ function installedNodeRoot(executablePath = process.execPath): string | null {
   return insideTestRoot(root);
 }
 
-/** Both launchers use one Node image. The entry script selects the app and its adjacent assets. */
 export function installedNodeApp() {
   const root = installedNodeRoot();
   if (!root) return null;
@@ -246,23 +201,13 @@ export function installedNodeApp() {
   throw Error("Installed Node must execute an app from its SDK install.");
 }
 
-/** Worktree-scoped dev-host name for a checkout root (SDK hash — byte-stable across languages). */
 function sourceHostServiceName(sourceRoot: string): string {
   return sourceServiceName(hostProcessIdentity.serviceName, sourceRoot);
 }
 
-/**
- * The dev frontend's preferred port for a checkout. The MAIN checkout (its `.git` is a directory) is
- * the dev lane's identity and keeps `DEV_LANE_FRONTEND_PORT`, the origin of the owner's installed
- * "Pe.Tools Dev" PWA. Every linked worktree (`.git` is a file) takes a stable slot in 5200-5999
- * derived from the same hash as its dev host's service name, so worktrees run beside main and each
- * other. Vite walks to the next free port on a collision; the host learns the origin that actually
- * bound (dev.ts), never this number.
- */
 const DEV_LANE_FRONTEND_PORT = 5175;
 const DEV_FRONTEND_PORTS = { first: 5200, count: 800 } as const;
 export function devFrontendPort(sourceRoot: string): number {
-  // An isolated product home shares the checkout; it takes any free port, never the owner's.
   if (process.env[productPathNames.productHomeVariable]?.trim()) return 0;
   if (statSync(filesystemPath.join(sourceRoot, ".git"), { throwIfNoEntry: false })?.isDirectory())
     return DEV_LANE_FRONTEND_PORT;
@@ -271,11 +216,6 @@ export function devFrontendPort(sourceRoot: string): number {
   return DEV_FRONTEND_PORTS.first + (Number.parseInt(hash, 16) % DEV_FRONTEND_PORTS.count);
 }
 
-/**
- * A Pe.Tools checkout root — the ONE dev identity input, hashed by host, MCP clients, pea, and the
- * C# launcher alike. A `.git` entry (dir in the main checkout, file in a linked worktree) with
- * `Pe.Tools.slnx` beside it. Walks up like git does, so identity follows where the WORK is.
- */
 export function checkoutRootFrom(start: string): string | null {
   const { dirname, join, resolve } = filesystemPath;
   let dir = resolve(start);
@@ -287,17 +227,12 @@ export function checkoutRootFrom(start: string): string | null {
   }
 }
 
-/**
- * The service name for a host lane: the installed host is the one global name; a dev host derives a
- * stable worktree-scoped name from its checkout root, alongside that checkout's state root.
- */
 export function hostServiceName(lane: HostLane, sourceRoot: string | null): string {
   if (lane === "installed") return hostProcessIdentity.serviceName;
   if (!sourceRoot) throw new Error("A dev host requires a source root for service identity.");
   return sourceHostServiceName(sourceRoot);
 }
 
-/** Ownership authorizes execution; matching ownership does not attest loaded code freshness. */
 export function runtimeOwnerRejection(
   expected: {
     lane: HostLane;

@@ -1,6 +1,3 @@
-// A linked worktree borrows the main checkout's formatter and has no install of its own, so
-// vite-plus may not resolve here. Where it does, defineConfig must still wrap the config,
-// because it injects the Vitest resolver and inline plugins.
 import { localMaxWorkers } from "./tests/local-workers.ts";
 
 const rawSocketImports = [
@@ -16,14 +13,10 @@ const config = {
       "**/dist-installed/**",
       "**/node_modules/**",
       "**/.artifacts/**",
-      // Preserve the captured JSON and fixture bytes that the tests replay.
       "**/fixtures/**/*.json",
       "**/native-recordings/**/*.json",
-      // tsr owns this file's shape and its dev watcher instantly reverts any reformat
       "**/routeTree.gen.ts",
-      // host-typegen build output (ignored by git); never formatted
       "packages/host-contracts/generated/**",
-      // Route and product codegen compare these projections byte for byte.
       "packages/host-contracts/src/agent/generated/command-axes.generated.ts",
       "apps/host/src/product-executors.generated.ts",
       "packages/product-catalog/src/core-skills.generated.ts",
@@ -33,7 +26,6 @@ const config = {
       "packages/product-catalog/src/product-contracts.generated.ts",
       "packages/product-catalog/src/product-operations.generated.ts",
       "**/pe-revit-wire.ts",
-      // `pe-revit context product` writes this file ("DO NOT EDIT"); regeneration undoes any reformat
       "**/product.g.ts",
     ],
   },
@@ -48,11 +40,13 @@ const config = {
     jsPlugins: [
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
       { name: "pe", specifier: "./scripts/oxlint-effect-edge.js" },
+      { name: "pe-comments", specifier: "./scripts/oxlint-comments.js" },
       { name: "pe-boundaries", specifier: "./scripts/oxlint-boundaries.js" },
       { name: "browser-address", specifier: "./scripts/oxlint-browser-window.js" },
     ],
     rules: {
       "vite-plus/prefer-vite-plus-imports": "error",
+      "pe-comments/allowlist": "error",
       "browser-address/no-traversal": "error",
       "pe-boundaries/import-boundaries": "error",
       "pe-boundaries/product-layers": "error",
@@ -60,7 +54,6 @@ const config = {
       "pe-boundaries/domain-invariants": "error",
       "pe-boundaries/host-core": "error",
     },
-    // ADR 0029 rule 2: every fiber end in product code names its reason on the line.
     overrides: [
       { files: ["apps/**", "packages/**"], rules: { "pe/effect-edge": "error" } },
       {
@@ -90,7 +83,6 @@ const config = {
         },
       },
       {
-        // Tests simulate native browser events.
         files: [
           "packages/web-kernel/src/test-setup.ts",
           "**/*.{test,test-support,test.fixture}.{ts,tsx}",
@@ -136,12 +128,8 @@ const config = {
       "**/node_modules/**",
       "**/dist-installed/**",
       "**/.artifacts/**",
-      // DIAG-N03-REPORT.md: the intentionally red old-loader falsifier is retired with the legacy Families suite.
       "**/families/workflow.test.tsx",
     ],
-    // A run from this folder (`vp test run apps/host/tests/x.test.ts`) uses this config, not the
-    // package's. Without these it resolved the checkout's real state root and wrote test rows into
-    // its notice file. Every package config names the same two files.
     globalSetup: ["./tests/isolated-home/global-setup.ts"],
     setupFiles: ["./tests/isolated-home/setup.ts"],
     ...localMaxWorkers(),

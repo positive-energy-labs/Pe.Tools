@@ -285,7 +285,6 @@ public sealed class ScriptReferenceResolver(
             libGroups = packageReader.GetLibItems()?.ToList() ?? [];
             runtimeGroups = packageReader.GetItems("runtimes")?.ToList() ?? [];
         } catch {
-            // Allow bare folder layouts during tests and pragmatic local cache probing.
         }
 
         var compileReferencePaths = this.SelectAssemblies(

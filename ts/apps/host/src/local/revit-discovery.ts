@@ -108,7 +108,6 @@ const fetchBridgeJson = (
     catch: (cause) => cause,
   }).pipe(Effect.timeout("7 seconds"));
 
-/** The SDK census proves the process. The pid-named SDK port file supplies its private token. */
 const discoverSdkBridge = Effect.fn("DesktopRevitDiscovery.discover")(function* (
   config: RevitDiscoveryConfig,
   rootsInput: string | readonly string[],
@@ -199,14 +198,12 @@ const discoverSdkBridge = Effect.fn("DesktopRevitDiscovery.discover")(function* 
   } satisfies SdkBridgeDiscoveryResult;
 });
 
-/** Empty discovery result used when Revit discovery is disabled or non-Windows. */
 export const EMPTY_SDK_DISCOVERY: Effect.Effect<SdkBridgeDiscoveryResult> = Effect.succeed({
   sessions: [],
   unreadable: new Set<string>(),
   complete: true,
 });
 
-/** Build a live SDK discovery Effect for an explicit desktop config (zero module globals). */
 export function makeSdkBridgeDiscovery(
   config: RevitDiscoveryConfig,
   fetchImpl: typeof fetch = fetch,
@@ -226,11 +223,6 @@ export function makeSdkBridgeDiscovery(
     : EMPTY_SDK_DISCOVERY;
 }
 
-/**
- * Optional test/harness override for Revit endpoint discovery.
- * Defaults to `null` (zero import-time globals); `desktopRevitTransportLayer` falls back to
- * `makeSdkBridgeDiscovery(config)` when `null`.
- */
 export const SdkBridgeDiscovery = Context.Reference<Effect.Effect<
   SdkBridgeDiscoveryResult,
   unknown

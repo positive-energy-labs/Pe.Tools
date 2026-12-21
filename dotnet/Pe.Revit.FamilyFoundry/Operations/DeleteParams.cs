@@ -20,7 +20,7 @@ public sealed class DeleteParams(DeleteParamsSettings settings) : DocOperation<D
         var targetNames = this.Settings.Names
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .Distinct(StringComparer.Ordinal)
-            .ToList(); // ordered: the reconciler sorts by formula length descending (gotcha 21)
+            .ToList();
 
         if (targetNames.Count == 0) {
             logs.Add(new LogEntry("DeleteParams").Skip("No parameter names were provided."));

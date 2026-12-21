@@ -1,4 +1,3 @@
-// Launches a session-lifetime browser, records its id, and exits: the launcher a task runner would be.
 import { writeFile } from "node:fs/promises";
 import { openBrowser } from "../../src/browser.ts";
 

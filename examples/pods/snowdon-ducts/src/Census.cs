@@ -1,6 +1,3 @@
-// Read-only. Lists duct systems with element counts and flow, and the warnings that mention duct elements.
-// Every number is read from the open document; nothing is remembered between runs.
-
 public sealed class Census : PeScriptContainer
 {
     public override void Execute()

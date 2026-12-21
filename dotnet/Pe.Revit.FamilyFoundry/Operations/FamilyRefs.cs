@@ -3,11 +3,6 @@ using Pe.Revit.Extensions.FamDocument;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>
-///     Name → Revit reference, for every declared plane name in a family.json: a Level datum, a template or
-///     author `ReferencePlane`, or a reference line (`line:&lt;Name&gt;.start|end` is position only). No
-///     reference resolves by assumption (F3): an unknown name throws with the name in the message.
-/// </summary>
 internal static class FamilyRefs {
     private const double PlaneExtent = 8.0;
 
@@ -36,9 +31,7 @@ internal static class FamilyRefs {
         var center = curve.CenterPointReference ?? throw new InvalidOperationException("Circle has no center reference.");
         foreach (var plane in spec.Center!) Align(doc, view, Resolve(doc, plane).Reference, center);
         if (curve.GeometryCurve is not Arc arc || arc.Reference is null) throw new InvalidOperationException("Circle has no arc reference.");
-        // A literal diameter takes no dimension: Revit refuses IsLocked on a diameter dimension (2026-10-06, HCB coil stubs;
-        // again 2026-11-23, where it failed every round stub with a literal size), and nothing else drives the circle, so it
-        // keeps the diameter it was drawn with, which is what capture reads back.
+        // FOOTGUN: Revit refuses IsLocked on diameter dimensions. Locking a literal stub diameter this way fails.
         if (spec.Diameter?.Parameter is not { } label) return;
         var dimension = doc.Document.FamilyCreate.NewDiameterDimension(view, arc.Reference, arc.Center + arc.XDirection * arc.Radius * 0.5);
         doc.LabelDimensions([(dimension, Param(doc, label))]);
@@ -121,13 +114,6 @@ internal static class FamilyRefs {
         name.StartsWith("line-", StringComparison.Ordinal) && int.TryParse(name[5..], out var index) && index > 0
             ? ReferenceLines(doc).ElementAtOrDefault(index - 1) : null;
 
-    /// <summary>
-    ///     The real plane of a `midway:A|B` entry: a reference plane named <see cref="ConnectorAt.PlaneName" /> held by an EQ
-    ///     dimension between A and B, created on first use so a connector, a stub or a dimension can lock to it. Capture
-    ///     folds the plane and its EQ dimension back into the entry.
-    /// </summary>
-    // ponytail: the plane outlives the entries that named it (no delete path); capture hides it, so it is inert. Reap it
-    // in DeleteByName when a family is edited enough for orphans to matter.
     private static ReferencePlane Midway(Document doc, string a, string b) {
         var name = ConnectorAt.PlaneName(a, b);
         if (FindPlane(doc, name) is { } existing) return existing;
@@ -141,7 +127,7 @@ internal static class FamilyRefs {
         var (bubble, free, cut) = PlaneEndpoints(n, n * (pa.Origin.DotProduct(n) + (span / 2)));
         var plane = doc.FamilyCreate.NewReferencePlane(bubble, free, cut, ViewForPlaneCreation(doc, n));
         plane.Name = name;
-        _ = plane.get_Parameter(BuiltInParameter.ELEM_REFERENCE_NAME)?.Set(12); // Not a Reference
+        _ = plane.get_Parameter(BuiltInParameter.ELEM_REFERENCE_NAME)?.Set(12);
         doc.Regenerate();
         var view = ViewFor(doc, null, Math.Abs(n.Z) > 0.95 ? XYZ.BasisX : XYZ.BasisZ);
         var refs = new ReferenceArray();
@@ -154,7 +140,6 @@ internal static class FamilyRefs {
         return plane;
     }
 
-    /// <summary>Datum level, reference plane or `midway:A|B` plane by name; throws when absent.</summary>
     public static (Reference Reference, Plane Plane) Resolve(Document doc, string name) {
         if (ConnectorAt.TryMidway(name, out var ma, out var mb)) {
             var midway = Midway(doc, ma, mb);
@@ -166,11 +151,6 @@ internal static class FamilyRefs {
         throw new InvalidOperationException($"Plane '{name}' is not a level or reference plane in this family; declare it in datums or refPlanes.");
     }
 
-    /// <summary>
-    ///     The work plane at a reference line's end (`line:line-N.end` or `.start`): through that end point, normal along
-    ///     the line and pointing away from it, X along the line's rotation axis. What is hosted on it follows the line's
-    ///     angle and length (proven 2026-11-23, connectors and sketch planes).
-    /// </summary>
     public static (Reference Reference, Plane Plane) LineEnd(Document doc, string host) {
         var name = host[5..host.LastIndexOf('.')];
         var line = FindRefLine(doc, name) ?? throw new InvalidOperationException($"Reference line '{name}' is not in this family.");
@@ -185,18 +165,13 @@ internal static class FamilyRefs {
         return (reference, Plane.CreateByOriginAndBasis(point, axis, outward.CrossProduct(axis)));
     }
 
-    /// <summary>
-    ///     A reference line's own work plane: the plane it was drawn on, which holds the line at every angle. A sketch on
-    ///     it turns with the line (proven 2026-11-23: a rectangle sketched here followed the line through four directions).
-    /// </summary>
     public static Reference LineOwnPlane(Document doc, ModelCurve line) {
         var drawn = line.SketchPlane.GetPlane();
         return LinePlane(doc, line, 2, plane => Math.Abs(Math.Abs(plane.Normal.DotProduct(drawn.Normal)) - 1) < 1e-6 && Math.Abs(drawn.Normal.DotProduct(plane.Origin - drawn.Origin)) < 1e-6)
                ?? throw new InvalidOperationException("Revit exposed no work plane along the reference line.");
     }
 
-    // Revit exposes a reference line's work planes only as stable-reference indices (2 its own plane, 12 at the start,
-    // 17 at the end on every line probed). The index is a guess; the plane each one yields is what is checked.
+    // FOOTGUN: Revit exposes line planes by index. Assuming indices 2, 12 and 17 without checking the resulting planes risks hosting on the wrong end.
     private static Reference? LinePlane(Document doc, ModelCurve line, int first, Func<Plane, bool> wanted) {
         foreach (var index in new[] { first, 2, 7, 12, 17 }.Distinct()) {
             try {
@@ -218,7 +193,6 @@ internal static class FamilyRefs {
         throw new InvalidOperationException($"Plane '{name}' is not a level or reference plane in this family.");
     }
 
-    /// <summary>Intersection point of three planes; throws when two are parallel.</summary>
     public static XYZ Intersect(Plane a, Plane b, Plane c) {
         var (n1, n2, n3) = (a.Normal, b.Normal, c.Normal);
         var (d1, d2, d3) = (n1.DotProduct(a.Origin), n2.DotProduct(b.Origin), n3.DotProduct(c.Origin));
@@ -233,7 +207,6 @@ internal static class FamilyRefs {
         Axis.PlusZ => XYZ.BasisZ, _ => -XYZ.BasisZ
     };
 
-    /// <summary>A stock view: the plan for Z-normal work, else the elevation whose direction best fits.</summary>
     public static View ViewFor(Document doc, StockView? stock, XYZ? normal = null) {
         var views = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => !v.IsTemplate).ToList();
         if (stock is { } s) {
@@ -250,7 +223,6 @@ internal static class FamilyRefs {
                ?? throw new InvalidOperationException("No elevation view in this family.");
     }
 
-    /// <summary>Plan view for plane creation: `NewReferencePlane` needs a view whose plane the free line lies in.</summary>
     public static View ViewForPlaneCreation(Document doc, XYZ normal) => ViewFor(doc, null, Math.Abs(normal.Z) > 0.95 ? XYZ.BasisX : XYZ.BasisZ);
 
     public static (XYZ Bubble, XYZ Free, XYZ Cut) PlaneEndpoints(XYZ normal, XYZ origin) {
@@ -270,7 +242,7 @@ internal static class FamilyRefs {
         var p = Param(doc, length.Parameter!);
         var t = doc.FamilyManager.CurrentType;
         var v = t is not null && t.HasValue(p) ? t.AsDouble(p) : null;
-        return v is > 1e-9 ? v.Value : 1.0; // ponytail: seed only; the labeled dimension owns the truth after regen
+        return v is > 1e-9 ? v.Value : 1.0;
     }
 
     public static void Associate(Document doc, Parameter target, string reference, List<LogEntry> logs, string key) {

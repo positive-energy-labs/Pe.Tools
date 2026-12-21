@@ -1,4 +1,3 @@
-/** Existing Windows startup observation and browser install capability. */
 import { useEffect, useState } from "react";
 import type { Machine } from "@pe/host-contracts/agent";
 import { Button } from "@pe/ui/write";

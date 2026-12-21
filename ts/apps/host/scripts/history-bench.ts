@@ -1,7 +1,3 @@
-/**
- * Times live reads with off-path `CheckpointHistory.keep()` capture on vs off over real desktop
- * `AuthorityDb` (pe.db WAL) + `BlobStore` (CAS).
- */
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";

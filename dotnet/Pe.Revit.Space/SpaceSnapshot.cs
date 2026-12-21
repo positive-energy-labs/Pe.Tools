@@ -4,7 +4,6 @@ using Pe.Shared.Product;
 
 namespace Pe.Revit.Space;
 
-/// <summary>One element an operation read: its outcome, whole source-local capture when it has one, and scene representation metadata.</summary>
 internal sealed record CapturedElement(
     long ElementId,
     string UniqueId,
@@ -18,22 +17,12 @@ internal sealed record CapturedElement(
     SceneOrientedBox? OrientedBox = null
 );
 
-/// <summary>
-///     The immutable, replayable record of what one live acquisition actually searched (<see cref="SpaceObservationSnapshot" />),
-///     taken from the operation's own world during that acquisition. Never inferred from visible rows, a union box or a later
-///     lookup in evictable session memory. An element read without a whole source-local capture (inside a transaction)
-///     is exported as <see cref="AcquisitionOutcome.Partial" />, so replay treats it as a gap.
-/// </summary>
 internal static class SpaceSnapshot {
     internal sealed record Export(
         SpaceObservationSnapshot Snapshot,
         IReadOnlyList<EncodedGeometryChunk> Chunks
     );
 
-    /// <summary>Builds an immutable observation snapshot export from the operation's world.
-    /// Every retainable capture (including overview and focus-only) exports its exact <paramref name="searches" />
-    /// (empty for focus-only/no-context; never fabricating a fallback region) and <paramref name="focusReadings" />.
-    /// Deferred context elements are counted in coverage, never listed as elements.</summary>
     internal static Export Build(
         World world,
         SpatialEvidence evidence,
@@ -61,9 +50,6 @@ internal static class SpaceSnapshot {
             var elements = new List<PlacedElementRef>();
             foreach (var subject in partition.Outcomes.GroupBy(a => a.SubjectUniqueId, StringComparer.Ordinal)) {
                 var worst = subject.OrderBy(a => SpatialEvidenceRules.OutcomeSeverity(a.Outcome)).First();
-                // A deferred context element was never read: the placement's one deferral omission and counted coverage gap
-                // stand for it, so it is no row (Chadds SA 7 detailed: 35,374 geometry-less rows were 11 MB). A focus subject
-                // keeps its row, so the picture says it was not drawn rather than absent.
                 if (worst.Outcome == AcquisitionOutcome.Deferred && !focus.Contains((partition.Placement, subject.Key))) continue;
                 captured.TryGetValue(subject.Key, out var c);
                 var elementId = c?.ElementId ?? partition.Doc.GetElement(subject.Key)?.Id.Value() ?? 0;
@@ -89,7 +75,6 @@ internal static class SpaceSnapshot {
                         hostBox, category, categoryId, heightRole, run, orientedBox));
                     continue;
                 }
-                // One chunk per source-local element version, lazily memoized on the single SpaceAcquisitionStore entry.
                 if (!byKey.TryGetValue(key, out var chunk)) {
                     chunk = SpaceAcquisitionStore.GetOrEncodeChunk(
                         partition.SessionScope,
@@ -114,17 +99,8 @@ internal static class SpaceSnapshot {
     }
 }
 
-/// <summary>
-///     One operation's private handoff folder under the host's state root (<c>cache/space-staging/&lt;token&gt;/</c>). Revit writes
-///     <c>snapshot.json</c>, <c>chunks/&lt;sha&gt;.pesg</c> and <c>scene.psc1</c>, then returns a <see cref="SpaceStagingReceipt" />
-///     naming each file's length and SHA-256. The host verifies, ingests, deletes the folder and strips the receipt. Disposing
-///     an uncompleted staging (any exception or cancellation) deletes the folder, so an interrupted write leaves nothing.
-///     The token is never a caller path: the host resolves it under its own root.
-/// </summary>
 public sealed class SpaceStaging : IDisposable {
-    /// <summary>Set only by proofs, so a staging proof never writes into a real host's state root.</summary>
     internal static string? RootOverride;
-    /// <summary>Set only by proofs: runs after each staged file lands (relative name), as a failed write would throw.</summary>
     internal static Action<string>? WriteFault;
     private static string Root => RootOverride ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-staging");
 
@@ -146,13 +122,10 @@ public sealed class SpaceStaging : IDisposable {
         return new SpaceStaging(token, folder);
     }
 
-    /// <summary>Write a source-local version once even when several placements use it.
-    /// No receipt is available until the one final snapshot binds the whole set.</summary>
     internal void Append(EncodedGeometryChunk chunk) {
         if (this._snapshot is not null) throw new InvalidOperationException("The snapshot has already been sealed.");
         if (this._chunks.ContainsKey(chunk.Ref.Sha256)) return;
         if (this._chunks.Count == 0) Directory.CreateDirectory(Path.Combine(this.Folder, "chunks"));
-        // The encoder named these bytes in this process; the host verifies them once when it reads the file.
         var relative = Path.Combine("chunks", chunk.Ref.Sha256 + ".pesg");
         File.WriteAllBytes(Path.Combine(this.Folder, relative), chunk.Bytes);
         WriteFault?.Invoke(relative);
@@ -160,7 +133,6 @@ public sealed class SpaceStaging : IDisposable {
         this.ChunkBytes += chunk.Bytes.LongLength;
     }
 
-    /// <summary>Stages one replayable snapshot and its distinct chunks. The snapshot's id is the token; the host replaces it.</summary>
     internal void Snapshot(SpaceSnapshot.Export export, System.Threading.CancellationToken cancellation = default) {
         if (this._snapshot is not null) throw new InvalidOperationException("One snapshot per staging.");
         if (export.Chunks.Count == 0) Directory.CreateDirectory(Path.Combine(this.Folder, "chunks"));
@@ -170,18 +142,15 @@ public sealed class SpaceStaging : IDisposable {
         }
         if (this._chunks.Count != export.Chunks.Count)
             throw new InvalidOperationException("Staged geometry disagrees with the final snapshot.");
-        // Streamed: a large capture never asks Revit's managed heap for the whole document as one string.
         var snapshot = export.Snapshot with { ObservationId = this.Token };
         this._snapshot = this.WriteStreamed("snapshot.json", output => SpaceReplayProtocol.WriteJson(output, snapshot));
     }
 
-    /// <summary>Streams the scene bytes into <c>scene.psc1</c> and returns their length and digest.</summary>
     public SpaceStagedFile Scene(Action<Stream> write) {
         if (this._scene is not null) throw new InvalidOperationException("One scene per staging.");
         return this._scene = this.WriteStreamed("scene.psc1", write);
     }
 
-    /// <summary>Null when nothing was staged; the folder is then deleted on dispose.</summary>
     public SpaceStagingReceipt? Complete() {
         if (this._snapshot is null && this._scene is null) return null;
         this._completed = true;

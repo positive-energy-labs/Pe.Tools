@@ -9,13 +9,6 @@ using Pe.Shared.RevitData.Placement;
 
 namespace Pe.App.Host;
 
-/// <summary>
-///     Native bridge op for Placement builds (<c>placement.build</c>).
-///     Thin adapter into the single Placement owner (<see cref="DuctPlacer.ExecuteBuild" /> + <see cref="PlacementBuildExecutor" />):
-///     decodes the intent once, validates read-only/central posture and pre-mutation live target recheck before opening one Revit Transaction
-///     configured with <see cref="PeToolsFailureHandling.RejectErrors" />, clear-after-rollback, and non-modal handling.
-///     Any refusal rolls back the outer Transaction so zero residue and zero stray undo entries escape.
-/// </summary>
 internal static class PlacementBuildOps {
     [Op("placement.build", OpSubject.Document, OpTouches.Geometry, Internal = true,
         Does = "Execute placement Solve, Manual/Automatic Convert, or Keep on the live project document with pre-mutation live target recheck, Settled Decision #1 rollback/keep invariants, FE #3 lookalike preservation, and FE #4 terminal loop-back refusal inside one non-modal RejectErrors transaction. Called through the host build orchestrator via ActionJournal.",
@@ -44,15 +37,12 @@ internal static class PlacementBuildOps {
             throw BridgeOperationExceptions.BadRequest("placement.build requires level.");
 
         var docKey = PeDocumentIdentity.KeyOf(doc).Value;
-        // The intent is decoded once here; read-only + live target recheck run before opening any Revit transaction
-        // (zero mutation, zero undo entry). The plan is what the snapshot and the write read.
         if (DuctPlacer.PreflightBuild(doc, request, out var plan) is { } preflightRefusal)
             return preflightRefusal;
 
         EngineEdge.RequireReachableCentral(doc);
 
         var measureAfterRollback = DuctPlacer.CapturePostRollbackCheck(doc, plan!);
-        // On the paths below no live recheck ran: the outcome says so instead of claiming level and system resolved.
         PlacementTargetRecheck NotPerformed(string reason) => new(
             Passed: false, DocumentKey: docKey, DocumentMatched: true, LevelResolved: false, SystemResolved: false,
             CheckedTerminals: [], Reason: "Live target recheck not performed: " + reason);
@@ -97,8 +87,6 @@ internal static class PlacementBuildOps {
         }
 
         if (outcome.State == PlacementBuildState.Refused) {
-            // Roll back the outer transaction so zero residue and zero stray undo entry escape,
-            // and re-read live generation + draft retention AFTER rollback so no rolled-back generation escapes.
             if (transaction.GetStatus() == TransactionStatus.Started)
                 _ = transaction.RollBack();
             var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();

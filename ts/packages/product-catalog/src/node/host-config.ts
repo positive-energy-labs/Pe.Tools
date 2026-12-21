@@ -23,10 +23,6 @@ import { firstNonBlank } from "../client/cli-values.ts";
 
 import { resolveLaneAndRoot, runtimeRoot } from "@pe/runtime/runtime-owner";
 
-/**
- * A non-URL `--host` value is a lane token: `installed`, `dev` (this location's worktree), or a
- * path inside the same checkout. Returns undefined when the token is a URL.
- */
 function laneTokenBaseUrl(token: string): string | null | undefined {
   if (/^https?:\/\//i.test(token)) return undefined;
   const expected = resolveLaneAndRoot();
@@ -78,10 +74,6 @@ function discoverOwnHost(expected: ReturnType<typeof resolveLaneAndRoot>): strin
   return `http://127.0.0.1:${live.port}`;
 }
 
-/**
- * Discover only this runtime's live service receipt. Explicit selectors must name that same
- * owner and address. A missing receipt returns null; an unverifiable selector refuses execution.
- */
 export function discoverHostBaseUrl(value?: string): string | null {
   const explicit = firstNonBlank(value, process.env[hostProcessIdentity.hostBaseUrlVariable]);
   if (explicit) {
@@ -95,7 +87,6 @@ export function discoverHostBaseUrl(value?: string): string | null {
   return discoverOwnHost(resolveLaneAndRoot());
 }
 
-/** Strict form for call time: like {@link discoverHostBaseUrl}, but a missing dev host is an error. */
 export function resolveHostBaseUrl(value?: string): string {
   const discovered = discoverHostBaseUrl(value);
   if (discovered) return discovered;
@@ -105,11 +96,6 @@ export function resolveHostBaseUrl(value?: string): string {
   );
 }
 
-/**
- * `pea mcp`'s host, checked at spawn: a URL only (lane tokens and paths are the operator CLI's way
- * to pick a checkout), verified against this runtime's receipt before the server starts, so a
- * mismatch fails once in the host log instead of on every tool call inside Pea's chat.
- */
 export function verifyMcpHost(value: string | undefined): string {
   if (value?.trim() && !/^https?:\/\//i.test(value.trim()))
     throw Error(
@@ -132,10 +118,6 @@ export function resolveWorkspaceKey(value?: string): string {
   return firstNonBlank(value) ?? scriptingWorkspaceIdentity.defaultWorkspaceKey;
 }
 
-/**
- * An operator terminal adopts its host's human token. A T3 agent shell adopts nothing and reads
- * only: Pea writes through its MCP tools, where T3's bearer names the live turn.
- */
 export async function adoptTerminalContext() {
   if (process.env[PE_AGENT_SHELL_VARIABLE] !== undefined) {
     delete process.env[HOST_CONTEXT_VARIABLE];
@@ -157,6 +139,5 @@ export async function adoptTerminalContext() {
       "ts/packages/product-catalog/src/node/host-config.ts: fallback after failure",
       error,
     );
-    // No host has written a token for this runtime: reads only.
   }
 }

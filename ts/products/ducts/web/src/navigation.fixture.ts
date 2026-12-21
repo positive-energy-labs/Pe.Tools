@@ -1,4 +1,3 @@
-/** Explicit synthetic network for /ducts?fixture=navigation; production pricing builds every view. */
 import type { Grids } from "@pe/ducts-domain/loss-grid";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { SCENE_FIXTURE } from "./scene.fixture.ts";
@@ -27,7 +26,6 @@ const connector = (
       : { kind: "element", target: { elementId, connector: port } },
 });
 
-/** Equipment is an attachment, as in native snapshots; the shared junction feeds both supplies. */
 function network(base: number, names: string[], x: number, label: string) {
   const group = `g${base + 1}`;
   const point = [x, 0, 12];
@@ -125,7 +123,6 @@ function network(base: number, names: string[], x: number, label: string) {
       systemName: name,
     });
   }
-  // The extra open port is a deliberate shared finding, not a fabricated inbox row.
   const open = nodes[1]!.connectors.length;
   nodes[1]!.connectors.push(connector(open, point, null));
   const issue: DuctSnapshot["issues"][number] = {
@@ -185,6 +182,5 @@ const snapshot: DuctSnapshot = {
 export const NAVIGATION_FIXTURE = {
   snapshot,
   subject: null,
-  // Straight branches need no coefficient grids. Unpriced fittings remain real production findings.
   grids: {} satisfies Grids,
 };

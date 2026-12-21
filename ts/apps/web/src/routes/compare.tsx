@@ -1,8 +1,3 @@
-/**
- * /compare?target=<document>&left=<side>&right=<side>[&sweep=<pin>][&from=<route path>]: two sides of
- * one document, each one explicit selection (`live`, `point:<id>`, `alt:<id>[:<revision>]`), answered
- * by the host's one `decision.compare` (MAP J10). A reload or a shared link reopens the same pair.
- */
 import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { CompareView, compareSearch } from "#/work/compare-view";

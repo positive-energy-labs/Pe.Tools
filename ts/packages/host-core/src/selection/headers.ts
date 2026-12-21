@@ -1,15 +1,9 @@
-/**
- * The one History header parser. Every door (read values, `/call`, `/pe/*` routes, `/pe/history`)
- * reads the viewed point here, so no door drops, renames or re-derives it.
- */
 import { type DocumentKey } from "@pe/host-contracts/agent";
 import { OBSERVED, type SavedSelection } from "./schema.ts";
 import { Effect } from "effect";
 import { Refused } from "../services.ts";
 
-/** A viewed History point: reads answer from it; any write carrying it fails `409 history.read-only`. */
 export const HISTORY_POINT_HEADER = "x-pe-history-point";
-/** Equal to the point header: the one explicit Restore of that point's Work. */
 export const HISTORY_RESTORE_HEADER = "x-pe-history-restore";
 
 export type HeaderBag =
@@ -24,9 +18,7 @@ const header = (headers: HeaderBag | undefined, name: string): string | null => 
 };
 
 export interface HistoryHeaders {
-  /** The viewed point: reads answer from it. */
   readonly point: string | null;
-  /** The request is the explicit Restore of the viewed point. */
   readonly restore: boolean;
 }
 
@@ -38,7 +30,6 @@ export const historyHeaders = (headers: HeaderBag | undefined): HistoryHeaders =
   };
 };
 
-/** The saved side of a viewed point for one document, or null when the request reads live. */
 export const pointSelection = (
   held: HistoryHeaders,
   document: DocumentKey,
@@ -54,6 +45,5 @@ export const historyReadOnly = () =>
     message: "History checkpoints are read-only; return to live Revit before writing",
   });
 
-/** Fail closed whenever a write carries a viewed point. */
 export const requireLive = (headers: HeaderBag | undefined): Effect.Effect<void, Refused> =>
   historyHeaders(headers).point === null ? Effect.void : Effect.fail(historyReadOnly());

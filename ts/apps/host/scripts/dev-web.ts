@@ -37,8 +37,6 @@ if (!sourceRoot || resolve(file.sourceRoot).toLowerCase() !== sourceRoot.toLower
 const baseUrl = `http://127.0.0.1:${file.port}`;
 process.env.PE_TOOLS_HOST_BASE_URL = baseUrl;
 process.env[hostProcessIdentity.serviceNameVariable] = file.name;
-// Each launch owns its optimizer files, including after an abrupt backend/watch exit.
-// The host told this child its checkout (checked above); scratch follows that dev owner.
 const scratch = productScratchPath(productRoot({ lane: "dev", sourceRoot, installedRoot: null }));
 await mkdir(scratch, { recursive: true });
 const cacheDir = await mkdtemp(join(scratch, "pe-vite-"));

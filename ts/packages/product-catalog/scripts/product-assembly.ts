@@ -79,7 +79,6 @@ export function discoverProductAssembly(checkout: string) {
   return { rows, declared };
 }
 
-/** Shared by the route producer and its freshness guard. */
 export function renderProductAssembly(checkout: string) {
   const { rows, declared } = discoverProductAssembly(checkout);
   const imports = (layer: "contract" | "host", name: string) =>
@@ -109,8 +108,6 @@ export function renderProductAssembly(checkout: string) {
           (product) =>
             `true satisfies keyof typeof ${product}.local & keyof typeof builtinLocalSchemas extends never ? true : never;`,
         ),
-        // The keys are disjoint (above), so the spread is exactly this intersection. Spelled from the rows' own
-        // names, the declaration never reaches for a type a package does not export (TS2883).
         `export const tsOnlyOperationSchemas: ${["builtinLocalSchemas", ...members("local")].map((rows) => `typeof ${rows}`).join(" & ")} = { ...builtinLocalSchemas, ${spread(members("local"))} };`,
         "/** Every local operation key, the platform's and each product's: this table is their one declaration. */",
         "export type TsOnlyOperationKey = keyof typeof tsOnlyOperationSchemas;",
@@ -197,7 +194,6 @@ export function renderProductAssembly(checkout: string) {
         "assertOneHomeOwner(products);",
         "export const timelineReads: Readonly<Record<string, string>> = Object.assign({}, ...products.map(product => product.timelineReads));",
         "export const resourceReadingSchema = z.union([readingRequestSchema, ...products.flatMap(product => [...product.resourceInputs])]);",
-        // Each import by name: a declaration file cannot name the type of the unexported list.
         `type Declared = ${products.map((product) => `z.infer<(typeof ${product})["resourceInputs"][number]>`).join(" | ")};`,
         'declare module "@pe/host-contracts/agent" {',
         "  /** Every retained reading the declarations name, so `ReadingRequest` holds each one. */",
@@ -238,11 +234,6 @@ export function renderProductAssembly(checkout: string) {
   };
 }
 
-/**
- * Checks every product's declared writes against its operations before codegen writes a file.
- * The caller loads each declaration through its own module loader, so this file holds no
- * computed import (unification 2, `dynamicModules`).
- */
 export async function assertProductDoors(
   checkout: string,
   load: (
@@ -267,7 +258,6 @@ const dependenciesSchema = z
   })
   .loose();
 
-/** Workspace links are still pnpm dependencies. Keep hand-authored dependencies and replace the generated rows. */
 export function productDependencyChanges(
   checkout: string,
   expected: Readonly<Record<string, readonly string[]>>,

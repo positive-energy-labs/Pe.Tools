@@ -1,5 +1,4 @@
 import { VOCABULARY } from "./calc/scoped-snapshot.ts";
-/** Test support: the six-element slice and the saved synthetic snapshot, both typed with no cast. */
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
   connOf,
@@ -14,7 +13,6 @@ import {
 import type { DuctSnapshot } from "./types.ts";
 import saved from "@pe/ducts-contract/fixtures/synthetic-snapshot.json" with { type: "json" };
 
-/** A fresh copy of the saved synthetic snapshot, decoded by the wire schema the page itself uses. */
 export const syntheticSnapshot = (): DuctSnapshot =>
   nativeResponseSchema("ducts.snapshot.walk").parse({
     ...structuredClone(saved),
@@ -87,7 +85,6 @@ export const snapshot = snapshotOf({
     }),
   ),
   systems: [systemOf(900, { name: "SA", classification: "Supply Air" })],
-  // The native evidence a `from` read of the unit gives: one fact per element it measured.
   evidence: evidenceOf({
     facts: [1, 2, 3, 4, 5, 6, 100].map((id) => ({
       element: id,

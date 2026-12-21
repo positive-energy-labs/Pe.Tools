@@ -5,7 +5,6 @@ using Serilog;
 
 namespace Pe.App.Commands.PeTools;
 
-/// <summary>Thin browser entrypoint. Product routes own target selection; a ribbon click does not resume Work.</summary>
 public abstract class ProductLaunchCommand : IExternalCommand {
     protected abstract string Route { get; }
 

@@ -7,11 +7,6 @@ using Serilog;
 
 namespace Pe.Revit.Scripting.Execution;
 
-/// <summary>
-///     The Revit half of guards 1 and 2 (ADR 0038 rule 5): one subscriber on the three cancellable
-///     pre-events. It cancels a project save or synchronize that fires inside a <see cref="ScriptRunScope" />
-///     and records it there, so the run's result reports "held". Desktop only: the app registers it.
-/// </summary>
 public static class ScriptSaveHold {
     public static void Register(ControlledApplication application) {
         application.DocumentSaving += OnSaving;
@@ -19,7 +14,6 @@ public static class ScriptSaveHold {
         application.DocumentSynchronizingWithCentral += OnSynchronizing;
     }
 
-    /// <summary>The same subscriber on a running Application, for a caller that must take it off again.</summary>
     public static IDisposable Register(Application application) {
         application.DocumentSaving += OnSaving;
         application.DocumentSavingAs += OnSavingAs;

@@ -1,4 +1,3 @@
-/** Read-only projections consume solver indexes or published JSON without reconstructing either. */
 export type ReadIndex<K extends string | number, V> =
   | ReadonlyMap<K, V>
   | Readonly<Partial<Record<K, V>>>;

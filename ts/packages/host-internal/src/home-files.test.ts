@@ -1,6 +1,3 @@
-/**
- * Zero-mock real-filesystem witnesses for `desktopHomeDirectorySource` symlink/traversal containment (P-044a / I1 & I2).
- */
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

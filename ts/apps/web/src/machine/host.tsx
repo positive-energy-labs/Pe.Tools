@@ -1,4 +1,3 @@
-/** Host identity, the existing service-token repair controls, and this machine's content homes. */
 import { useEffect, useState, useTransition } from "react";
 import type { z } from "zod";
 import type { AppSurface, Machine } from "@pe/host-contracts/agent";
@@ -99,10 +98,6 @@ const foundWords: Record<HomesStatus["homes"][number]["found"], string> = {
 };
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/**
- * The firm and user homes (ADR 0037), chosen here and kept in this machine's `state\homes.json`.
- * A blank field returns that home to its default: the default folder for firm, Documents for user.
- */
 export function HomesSettings({ refusal }: { refusal: string | null }) {
   const [status, setStatus] = useState<HomesStatus | null>(null);
   const [firm, setFirm] = useState("");

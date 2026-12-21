@@ -18,7 +18,6 @@ export const catalogLinkKey = (
   family: string | null | undefined,
   type: string | null | undefined,
 ) => JSON.stringify([family ?? "", type ?? ""]);
-/** The edit link for this family/type, else for the whole family (key with an empty type). */
 export const stagedLink = <V>(
   links: Readonly<Record<string, V>>,
   node: { family?: string | null; type?: string | null },
@@ -46,7 +45,6 @@ export type CatalogLoss = {
   | { dp: null; finding: CatalogFinding; error: string }
 );
 
-/** No clamping or extrapolation, including the flow limits of an interpolated width row. */
 function bracket(xs: readonly number[], x: number): [number, number, number] | null {
   if (!Number.isFinite(x) || x < xs[0]! || x > xs.at(-1)!) return null;
   const hi = xs.findIndex((n) => n >= x);

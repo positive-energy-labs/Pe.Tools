@@ -1,4 +1,3 @@
-// The tray belongs to the host payload; it has no independent service or startup entry.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";

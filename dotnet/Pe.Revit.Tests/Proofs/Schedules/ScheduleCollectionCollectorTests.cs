@@ -113,7 +113,6 @@ public sealed class ScheduleCollectionCollectorTests {
                 new ScheduleQuery {
                     Kind = ScheduleQueryKind.ScheduleReferences,
                     ScheduleIds = [schedule.Id.Value()],
-                    // These proofs assert rows/columns/subjects/bindings; the projection default (Summary) strips rows.
                     Projection = new ScheduleQueryProjection { View = RevitDataResultView.Full }
                 }
             );
@@ -179,7 +178,6 @@ public sealed class ScheduleCollectionCollectorTests {
                 new ScheduleQuery {
                     Kind = ScheduleQueryKind.ScheduleReferences,
                     ScheduleIds = [schedule.Id.Value()],
-                    // These proofs assert rows/columns/subjects/bindings; the projection default (Summary) strips rows.
                     Projection = new ScheduleQueryProjection { View = RevitDataResultView.Full }
                 }
             );
@@ -256,7 +254,6 @@ public sealed class ScheduleCollectionCollectorTests {
                 new ScheduleQuery {
                     Kind = ScheduleQueryKind.ScheduleReferences,
                     ScheduleIds = [schedule.Id.Value()],
-                    // These proofs assert rows/columns/subjects/bindings; the projection default (Summary) strips rows.
                     Projection = new ScheduleQueryProjection { View = RevitDataResultView.Full }
                 }
             );
@@ -313,7 +310,6 @@ public sealed class ScheduleCollectionCollectorTests {
                 new ScheduleQuery {
                     Kind = ScheduleQueryKind.ScheduleReferences,
                     ScheduleIds = [schedule!.Id.Value()],
-                    // These proofs assert rows/columns/subjects/bindings; the projection default (Summary) strips rows.
                     Projection = new ScheduleQueryProjection { View = RevitDataResultView.Full }
                 }
             );
@@ -383,7 +379,6 @@ public sealed class ScheduleCollectionCollectorTests {
                 new ScheduleQuery {
                     Kind = ScheduleQueryKind.ScheduleReferences,
                     ScheduleIds = [schedule.Id.Value()],
-                    // These proofs assert rows/columns/subjects/bindings; the projection default (Summary) strips rows.
                     Projection = new ScheduleQueryProjection { View = RevitDataResultView.Full }
                 }
             );
@@ -494,7 +489,6 @@ public sealed class ScheduleCollectionCollectorTests {
                 new ScheduleQuery {
                     Kind = ScheduleQueryKind.ScheduleReferences,
                     ScheduleIds = [schedule!.Id.Value()],
-                    // These proofs assert rows/columns/subjects/bindings; the projection default (Summary) strips rows.
                     Projection = new ScheduleQueryProjection { View = RevitDataResultView.Full }
                 }
             );
@@ -633,7 +627,6 @@ public sealed class ScheduleCollectionCollectorTests {
                 new ScheduleQuery {
                     Kind = ScheduleQueryKind.ScheduleReferences,
                     ScheduleIds = [schedule!.Id.Value()],
-                    // These proofs assert rows/columns/subjects/bindings; the projection default (Summary) strips rows.
                     Projection = new ScheduleQueryProjection { View = RevitDataResultView.Full }
                 }
             );

@@ -1,4 +1,3 @@
-// With Vite only running: node scripts/heal-click-proof.ts <origin> [before|after]
 import assert from "node:assert/strict";
 import { mkdir, appendFile } from "node:fs/promises";
 import { resolve } from "node:path";

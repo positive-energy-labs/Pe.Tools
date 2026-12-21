@@ -1,10 +1,3 @@
-/**
- * What a unit kind means for the calc, said against the unit's own ports (kaitpw 2026-10-30: the
- * kind picker "says nothing about what makes each role different"). Read off the real roster
- * (`suggestRoster` over this one unit with the kind ruled), so the words cannot drift from what the
- * engine does: which ports become fan ports, whether the unit moves air or is walked through, and
- * where its flow comes from. fan-coil, air-handler and muas price identically; the words show it.
- */
 import type { DuctUnitKind } from "@pe/host-contracts/generated";
 import type { DuctsInputs } from "@pe/ducts-contract/duct-inputs";
 import { kindStripsFanPort, suggestRole, suggestRoster } from "@pe/ducts-domain/roster";
@@ -30,17 +23,11 @@ const portWord = (node: Node, index: number) => {
     : `c${index}`;
 };
 
-/** The role a kind gives the unit: a typed role stands; else the engine's suggestion under that kind. */
 export const roleUnder = (node: Node, kind: DuctUnitKind, unit: Unit | undefined) =>
   unit?.role.source === "Work" || unit?.role.source === "model-store"
     ? unit.role.value
     : suggestRole(node, kind);
 
-/**
- * Why ruling this kind would take the unit off the fan list, or null. The roster's own rule
- * (`kindStripsFanPort`), so the reason cannot drift from what the engine does; a unit whose role
- * is passive under the kind is off the list anyway, so the kind strips nothing.
- */
 export function kindDisabledReason(node: Node, kind: DuctUnitKind, unit?: Unit): string | null {
   if (roleUnder(node, kind, unit) === "passive" || !kindStripsFanPort(node, kind)) return null;
   return `${noFanPort(node, kind)}; the unit would leave the fan list`;

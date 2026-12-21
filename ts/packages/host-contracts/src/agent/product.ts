@@ -1,10 +1,4 @@
 import type { routeDeclarations } from "./route-manifest.ts";
-/**
- * The product declaration kernel (ruling 1 of docs/features/routes/MAP.md): one value per product at
- * `ts/products/<p>/contract/src/product.ts`, where the generator finds it. The host binds it with `implement()`
- * (`@pe/host-internal/product`) and the web with `screen()` (`@pe/web-kernel/route/screen`), and a
- * missing or extra body is a compile error. Runtime-neutral: nothing here imports a host or web package.
- */
 import { z } from "zod";
 import type { HttpRead } from "./command-catalog.ts";
 import type { AnyOperationKey } from "../operation-types.ts";
@@ -31,7 +25,6 @@ import { writeSettingTier } from "./tiered-setting.ts";
 import { writeIntentSchema } from "./write-intent.ts";
 import type { ReadingLoad as ReadHandleLoad, StatelessRead } from "./value.ts";
 
-/** Unexported, so only cell() makes a cell. */
 const made: unique symbol = Symbol("declared");
 
 export * from "./product-homes.ts";
@@ -39,10 +32,6 @@ export * from "./product-bodies.ts";
 import type { DeclaredFiles, Emits, HostFiles } from "./product-bodies.ts";
 import type { LocalFootprint, LocalOperations } from "./product-bodies.ts";
 
-/**
- * One staged value family, with its ADR 0032 value domain; the schema follows from `schemaOf`. The
- * cell list builds the Work schema, and no cell names a home: a command's `writes` does.
- */
 export type Cell<D extends Domain = Domain, K extends CellKey = CellKey> = {
   readonly [made]: "cell";
   readonly domain: D;
@@ -65,11 +54,9 @@ export function cell(domain: Domain, per: CellKey, draw: CellOptions<Domain, Cel
   return { ...draw, [made]: "cell", domain, per };
 }
 type Homes = Readonly<Record<string, Home>>;
-/** A home belongs to the product that first declares it, and keeps that owner where another uses it. */
 type Owned<Id extends string, H extends Homes> = {
   readonly [K in keyof H]: H[K] extends OwnedHome ? H[K] : H[K] & { readonly owner: Id };
 };
-// `Object.entries` keeps no key types, so the overload states what the home list builds.
 function own<Id extends string, H extends Homes>(id: Id, homes: H): Owned<Id, H>;
 function own(id: string, homes: Homes) {
   return Object.fromEntries(
@@ -96,11 +83,9 @@ type WorkShape<C extends Cells> = {
       ? ReturnType<typeof deletableKeyed<Schema<C[K]>>>
       : ReturnType<typeof keyed<Schema<C[K]>>>;
 };
-/** What Pea may edit is every cell, so no second list can name a cell the schema lacks. */
 type EditablePath<C extends Cells> = {
   [K in keyof C & string]: C[K]["per"] extends "route" ? readonly [K] : readonly [K, "*"];
 }[keyof C & string];
-// `Object.entries` keeps no key types, so these two overloads state what the cell list builds.
 export function workSchema<C extends Cells>(
   cells: C,
   subjectRecord?: SubjectRecord,
@@ -128,10 +113,6 @@ function editable(cells: Cells): readonly (readonly string[])[] {
   return Object.entries(cells).map(([name, { per }]) => (per === "route" ? [name] : [name, "*"]));
 }
 
-/**
- * One Work per route, for a product of several routes (G7: Work stays route-scoped). Each holds the
- * cells its route names and `writeIntent`, where `workWriteCommands` stages a sealed command's input.
- */
 type RouteWorks<C extends Cells> = Readonly<Record<string, readonly (keyof C & string)[]>>;
 type RouteWork<C extends Cells> = RouteStateSpec<
   z.ZodObject<
@@ -145,7 +126,6 @@ type RouteWork<C extends Cells> = RouteStateSpec<
 type RouteTools<C extends Cells, W extends RouteWorks<C>> = {
   readonly [K in keyof W]: Tool & { readonly work: RouteWork<Pick<C, W[K][number]>> };
 };
-/** One tool per Work: the commands staged in it. Every command of such a product is staged in one. */
 function routeTools(
   says: string,
   cells: Cells,
@@ -186,43 +166,26 @@ function routeTools(
   );
 }
 
-/** Load policy (S6 owns the meaning). Absent is today's behaviour. */
 type ReadingLoad = ReadHandleLoad &
   Readonly<{
     calls?: Readonly<Partial<Record<AnyOperationKey, CallPolicy>>>;
     resource?: true;
-    /** With `resource`: what a retained body belongs to. Its input names `target`, or only `session`. */
     scope?: "document" | "session";
-    /** With `resource`: the request fields each call fixes, so one declaration maps request to call and back. */
     fixes?: Readonly<Partial<Record<AnyOperationKey, Readonly<Record<string, unknown>>>>>;
     basisHeaders?: Readonly<Record<string, string>>;
   }>;
-/** What a product keeps, by kind: the kernel store mints `id` from the content of each kept value. */
 type Captures = Readonly<Record<string, z.ZodType<{ readonly id: string }>>>;
 type Reading<Source extends PropertyKey = string, Kind extends PropertyKey = string> = {
   readonly handle: ReadHandle;
-  /**
-   * The declared capture this reading's `snapshot` call produces. The product owes one `emits` body;
-   * the kernel keeps what it returns, stamps `x-pe-capture-id`, and the body never sees the store.
-   */
   readonly emits?: Kind;
-  /** The product's homes this reading reads, by name. */
   readonly sources: readonly Source[];
   readonly load?: ReadingLoad;
-  /** One sentence for Pea's read discovery. */
   readonly says?: string;
   readonly timelineRoute?: string;
 };
-/** The cells one home can take, by name. */
 type Lands<H extends Home, C extends Cells> = {
   [K in keyof C]: C[K]["per"] extends H["takes"][number] ? K : never;
 }[keyof C];
-/**
- * Every home the command touches, each with the cells it lands there (the owner's `lands` ruling).
- * A cell no command lands stays in Work. A sealed preview writes nothing. `assertProductDoor`
- * checks the native homes of commands that can commit, and C# `HomeDoor` refuses a running operation
- * a home it did not declare.
- */
 type Writes<H extends Homes, C extends Cells> = {
   readonly [N in keyof H]?: readonly Lands<H[N], C>[];
 };
@@ -230,7 +193,6 @@ export type ProductCommand<H extends Homes = Homes, C extends Cells = Cells> = C
   readonly native: readonly HostOperationKey[];
   readonly writes: Writes<H, C>;
 };
-/** A cell lands in at most one home across every command, so the homes table can name it (S5). */
 type LandsIn<M, K> = {
   [N in keyof M]: M[N] extends { writes: infer W }
     ? {
@@ -257,19 +219,13 @@ function resourceInputs(readings: Readings) {
   );
 }
 
-/** A retained reading declares its scope, and its input carries what that scope names. */
 type Retained<R> = R extends { load: { scope: "document" } }
   ? { readonly handle: { readonly input: z.ZodType<{ kind: string; target: DocumentKey }> } }
   : R extends { load: { scope: "session" } }
     ? { readonly handle: { readonly input: z.ZodType<{ kind: string; session: string }> } }
     : { readonly load: { readonly scope: "document" | "session" } };
 
-/** A declared reading by name, alone or with the function that makes its arguments from the Page. */
 type Named<R extends string = string> = R | readonly [R, (page: never) => unknown];
-/**
- * Product membership, subject and readings by name; `product()` builds each `HostRead`, so a route reads
- * nothing the host need not serve. The manifest supplies the route and pane identities.
- */
 type Screens = typeof routeDeclarations;
 type ProductRoute<R extends string = string> = {
   readonly fields: Readonly<Record<string, ScopedPageField>>;
@@ -308,7 +264,6 @@ type BoundRoute<R extends Readings, Route> = {
 type BoundRoutes<R extends Readings, Routes> = {
   readonly [K in keyof Routes]: BoundRoute<R, Routes[K]> & { readonly key: K };
 };
-// `Object.entries` keeps no key types, so the overload states what the route list builds.
 function bind<R extends Readings, Routes>(readings: R, routes: Routes): BoundRoutes<R, Routes>;
 function bind(readings: Readings, routes: Readonly<Record<string, ProductRoute>>) {
   const one = (named: Named) => {
@@ -339,12 +294,10 @@ function bind(readings: Readings, routes: Readonly<Record<string, ProductRoute>>
     ]),
   );
 }
-/** Judgment text only: what no schema can say. */
 type Guide = {
   readonly instructions: string;
   readonly skills: readonly { readonly name: string; readonly content: string }[];
 };
-/** A check Pea runs before it submits `sheet.plan` for one of `routes`. A throw refuses the plan. */
 type Preflight = {
   readonly routes: readonly string[];
   run(
@@ -353,7 +306,6 @@ type Preflight = {
     read: (key: WorkHandle["key"]) => Promise<{ doc: unknown; handle: WorkHandle }>,
   ): Promise<void>;
 };
-/** A declaration with its names erased: what a binder or a product list holds. */
 export type ProductDeclaration = {
   readonly id: string;
   readonly says: string;
@@ -376,13 +328,11 @@ export type ProductDeclaration = {
   readonly local: LocalOperations;
   readonly callPolicies: Readonly<Record<string, CallPolicy>>;
 };
-/** A declared HTTP route: the kernel mounts it at its path, so the path is rooted. */
 type HttpRoutes = Readonly<Record<string, HttpRead & { readonly path: `/${string}` }>>;
 type SheetNative = {
   readonly native?: Readonly<Partial<Record<"plan" | "apply", readonly HostOperationKey[]>>>;
 };
 type Stored = Pick<ProductDeclaration, "homes" | "cells" | "commands" | "sheetWrites">;
-/** Platform commands and product commands use the same home-to-cells map. */
 const productWrites = ({
   homes,
   cells,
@@ -398,7 +348,6 @@ const productWrites = ({
     }),
   ),
 });
-/** The home each cell lands in. A cell with no writer stays in Work. */
 function landings(declared: Stored): Readonly<Record<string, string>> {
   const lands = new Map<string, string>();
   for (const writes of Object.values(productWrites(declared)))
@@ -411,10 +360,6 @@ function landings(declared: Stored): Readonly<Record<string, string>> {
       }
   return Object.fromEntries(lands);
 }
-/**
- * The sheet's bindings by cell name, each placed by the home it lands in. The web adds how a cell is
- * drawn; it names no home (the owner's ruling against a home on the binding).
- */
 export const sheetCells = (declared: Stored) => {
   const lands = landings(declared);
   return Object.fromEntries(
@@ -425,7 +370,6 @@ export const sheetCells = (declared: Stored) => {
   );
 };
 
-/** Refuses a key the declaration does not have, even through a variable or a spread. */
 type NoExtras<Actual, Expected> = Record<Exclude<keyof Actual, keyof Expected>, never>;
 const noGuide: Guide = { instructions: "", skills: [] };
 type Declared = Pick<ProductDeclaration, "says" | "cells" | "commands"> & {
@@ -460,10 +404,6 @@ function toolTable(
   return publish === false ? {} : { [alias ?? id]: value };
 }
 
-/**
- * The sheet names its Work by route and may hold only that Work's cells. A product of one Work
- * routes by its id, and its Work holds every cell.
- */
 type SheetWrites<Id, H, Sheet, Works extends RouteWorks<Cells>> = keyof Works extends never
   ? { readonly route: Id; readonly writes: Sheet & NoExtras<NonNullable<Sheet>, H> }
   : {
@@ -476,7 +416,6 @@ type SheetWrites<Id, H, Sheet, Works extends RouteWorks<Cells>> = keyof Works ex
       };
     }[keyof Works & string];
 
-/** The declaration, plus what derives from it: the Work, Pea's tool, the named reads and the guide. */
 export function product<
   const Id extends string,
   const H extends Homes,
@@ -493,13 +432,10 @@ export function product<
   const Local extends LocalOperations = Record<never, never>,
   const Caps extends Captures = Record<never, never>,
 >(declaration: {
-  /** The product folder, Work route and default name of its Pea tool. */
   readonly id: Id;
   readonly says: string;
-  /** Its own, and any it uses from another product's `homes`. A platform home follows from its nouns. */
   readonly homes: H;
   readonly cells: C;
-  /** Each kind of value the kernel keeps for this product, with its schema. */
   readonly captures?: Caps;
   readonly work?: Pick<
     RouteStateSpec<z.ZodObject>,
@@ -507,7 +443,6 @@ export function product<
   > & {
     readonly subjectRecord?: SubjectRecord;
   };
-  /** Only for a product of several routes: each Work by its route, with the cells it holds. */
   readonly works?: Works;
   readonly readings: R & {
     readonly [K in keyof R]: (R[K] extends { load: { resource: true } }
@@ -515,7 +450,6 @@ export function product<
       : unknown) &
       Emits<R[K], keyof Caps>;
   };
-  /** Keyed by the catalog command key. */
   readonly commands: M & {
     readonly [K in keyof M]: {
       readonly writes: NoExtras<M[K]["writes"], H> & {
@@ -524,7 +458,6 @@ export function product<
     };
   };
   readonly sheetWrites?: SheetNative & SheetWrites<NoInfer<Id>, H, Sheet, NoInfer<Works>>;
-  /** Zero or several, keyed by the route key. A subject's pane is one of the route's panes. */
   readonly routes: Routes & {
     readonly [K in keyof Routes]: K extends keyof Screens
       ? Screens[K] extends { manifest: { product: NoInfer<Id>; panes: infer Panes } }
@@ -541,12 +474,9 @@ export function product<
       : never;
   };
   readonly guide?: Guide;
-  /** Required, so no product gains one beside its declaration. */
   readonly preflights: readonly Preflight[];
   readonly http?: Http;
-  /** The product's host files by name; the host half owes one body each. */
   readonly files?: DeclaredFiles<Files, keyof Caps>;
-  /** The product's local operations by catalog key; the host half owes one body each. */
   readonly local?: Local & { readonly [K in keyof Local]: LocalFootprint<Local[K]> };
   readonly publishTool?: Publish;
   readonly toolName?: ToolName;
@@ -559,11 +489,9 @@ export function product<
     readonly schemaVersion: number;
   } = {
     route: declaration.id,
-    // A product's Work is about the open document its cells land in; no product Work is file-scoped.
     scopeKind: "document",
     title: declaration.work?.title ?? declaration.id,
     description: declaration.says,
-    // Another product's settings file that this Work's reads take beside its own cells.
     settingsOwners: Object.values<OwnedHome>(homes).flatMap((home) => {
       const place = home.place("");
       return home.owner !== declaration.id && !home.read && place.at === "setting"
@@ -597,7 +525,6 @@ export function product<
     routes: bind<R, Routes>(declaration.readings, declaration.routes),
     guide: declaration.guide ?? noGuide,
     actions: declaration.commands,
-    // With `works`, each tool carries its route's Work, and `work` and `tool` are not the product's.
     tools: toolTable<ToolName, typeof tool, Publish, C, Works>(
       declaration.id,
       declaration.toolName,

@@ -1,8 +1,3 @@
-/**
- * Portable Worker-ready entry for `@pe/rooms-host` (ADR 0072, Gate 2).
- * Built purely on `@pe/host-core` (`ReadR`, `RevitRead`, `WorkRead`, `HeavyReadCache`, `RhvacRunner`,
- * `sha256Hex`) with zero `node:*` imports.
- */
 import { bindWork, type DocumentKey } from "@pe/host-contracts/agent";
 import { stateCells } from "@pe/host-contracts/agent/slots";
 import {
@@ -53,13 +48,11 @@ const doc = (key: DocumentKey) => ({ kind: "document" as const, key });
 export const planGone = (error: Refused) =>
   error.problem === "rooms.view-missing" || error.message.includes("RoomsViewMissing");
 
-/** Portable `HeavyReadCache` codec for Takeoff captures (ADR 0072, Seam 3). */
 export const takeoffCaptureCodec: CacheCodec<z.output<typeof takeoffCaptureSchema>> = {
   encode: (value) => textEncoder.encode(JSON.stringify(value)),
   decode: (bytes) => takeoffCaptureSchema.parse(JSON.parse(textDecoder.decode(bytes))),
 };
 
-/** Portable Effect `ReadDefinition`s for `@pe/rooms-host` on `ReadR`. */
 export const roomsCoreReads = {
   plans: defineRead(product.readings.plans.handle, ({ target }) =>
     Effect.gen(function* () {

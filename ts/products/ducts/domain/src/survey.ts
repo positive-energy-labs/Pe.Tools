@@ -1,11 +1,4 @@
-// U4 wires the real fans Work for callers without one.
 import { neutralFansWork } from "@pe/ducts-contract/fans/fans";
-/**
- * What the route runs before reading model health: the snapshot
- * read in Work's working phase (`phases.ts`) and tolerated (`proximity.ts`), every terminal's design flow resolved (`terminal-flows.ts`), and
- * the findings of both beside the snapshot's own issues, each naming who clears it. Cached per
- * snapshot for the last Work. The tolerated snapshot is cached per proximity verdict set.
- */
 import {
   stagedValues,
   workingPhaseOf,
@@ -33,24 +26,15 @@ import { elementLabeler } from "./element-label.ts";
 export interface Survey {
   snapshot: DuctSnapshot;
   flows: Map<number, TerminalFlow>;
-  /** Stated equipment flows only; derived flows belong to the fan calcs. */
   equipmentFlows: Map<number, EquipmentFlow>;
-  /** No legacy group-derived flows; the fan calcs own terminal sums. */
   fanFlows: Map<string, Map<number, EquipmentFlow>>;
-  /** Every root unit's role: ruled, edit, else proposed from its design flow (`unit-roles.ts`). */
   roles: Map<number, UnitRole>;
   findings: DuctFinding[];
-  /** The element pairs only a proximity inference joins; a path stepping across one rests on it. */
   inferred: InferredLink[];
 }
 
 const PERSON = new Set(["open-end", "no-terminal-flow"]);
 
-/**
- * A group with no air mover (no root, or every root a passive unit) has no duct path to a
- * fan, so it prices nothing (`losses.ts`) and says so once. Model health never names a group
- * (ducts LEDGER 2026-10-29), so this group-level finding is the route's own.
- */
 function noFanFindings(snapshot: DuctSnapshot, passive: ReadonlySet<number>): DuctFinding[] {
   return snapshot.groups
     .filter((g) => !g.rootIds.some((id) => !passive.has(id)))
@@ -71,7 +55,6 @@ function noFanFindings(snapshot: DuctSnapshot, passive: ReadonlySet<number>): Du
       clearer: "person" as const,
     }));
 }
-/** The inferences the route acts on; a near miss or a loop it only reports. */
 const ASSUMES = new Set([
   "joined-by-proximity",
   "tap-by-proximity",
@@ -90,7 +73,6 @@ const flowFinding =
     clearer: "pea",
   });
 
-/** The edit verdicts proximity reads (ignore withholds, connect joins across classifications) and the working phase. */
 const verdictKey = (work: DuctsDesign | null) =>
   Object.entries(work?.assumptions ?? {})
     .flatMap(([key, cell]) => {
@@ -102,10 +84,6 @@ const verdictKey = (work: DuctsDesign | null) =>
     .join("|");
 
 const cache = new WeakMap<Capture<DuctSnapshot>, Map<string, ReturnType<typeof tolerate>>>();
-/**
- * `tolerate` over the snapshot in Work's working phase, under Work's edit proximity verdicts,
- * the `out-of-phase` findings first; cached per snapshot, verdict set and phase.
- */
 export function tolerated(snapshot: Capture<DuctSnapshot>, work: DuctsDesign | null) {
   const byVerdicts = cache.get(snapshot) ?? cache.set(snapshot, new Map()).get(snapshot)!;
   const key = verdictKey(work);
@@ -127,13 +105,11 @@ export function survey(
   work: DuctsDesign | null,
   roomFlows?: RoomFlows,
 ): Survey {
-  // The model's stored rulings are the base under Work's pending ones (`rulings.ts`).
   work = withStoredRulings(work, snapshot.store, snapshot);
   const hit = last.get(snapshot);
   if (!roomFlows && hit && hit.work === work) return hit.survey;
   const t = tolerated(snapshot, work);
   const edit = stagedValues(work, work ?? neutralFansWork);
-  // Roles are proposed on the groups as Revit cuts them; then a passive unit passes air through.
   const units = equipmentFlows(t.snapshot, edit.equipmentFlows);
   const roles = unitRoles(t.snapshot, units, edit.roles);
   const passive = passiveOf(roles);
@@ -147,7 +123,6 @@ export function survey(
   const findings: DuctFinding[] = [
     ...noFan,
     ...p.findings,
-    // An inference is likely, never correct (kaitpw 2026-10-19): a person rules on every one.
     ...t.findings.map((f) => ({
       ...f,
       assumed: ASSUMES.has(f.kind) ? f.note : null,
@@ -177,12 +152,6 @@ export function survey(
   return result;
 }
 
-/**
- * A unit's design flow as one system reads it: a stated flow as is; a derived one is the sum of the
- * grilles it serves in `groups` alone, the flow those groups are priced at (SA 19, Project A: DH-21
- * serves no SA 19 grille, so it reads no flow there, never RA 38's 768 cfm). With no `groups`, the
- * whole document's reading. A fan serving none of them states none: the unit flow Set row's.
- */
 export function unitFlowIn(
   surveyed: Pick<Survey, "equipmentFlows" | "fanFlows">,
   unit: number,
@@ -203,7 +172,6 @@ export function unitFlowIn(
     : { cfm: null, source: null };
 }
 
-/** Every unit's flow as one system reads it (`unitFlowIn`); the Set rows and the Inputs pane read the same. */
 export const unitFlowsIn = (
   surveyed: Pick<Survey, "equipmentFlows" | "fanFlows">,
   groups: readonly string[] | null,

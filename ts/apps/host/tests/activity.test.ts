@@ -151,9 +151,9 @@ test("idle backdating stops at the last break in observation, even across databa
     const history = new ActivityHistory(first);
     history.line(line(0));
     history.line(line(5000, foreground, 3500));
-    history.line(line(280000, foreground, 3500)); // sleep
+    history.line(line(280000, foreground, 3500));
     history.line(line(285000, foreground, 3500));
-    sequence++; // a missing frame
+    sequence++;
     history.line(line(290000, foreground, 3500));
     history.line(line(295000, foreground, 3500));
     history.line(line(300000, foreground, 3500));
@@ -204,10 +204,10 @@ test("only consecutive observations extend attention, even across a database reo
     history.line(line(20000));
     history.line(line(21000, { kind: "stop" }));
     history.line(line(31000));
-    history.line(line(60000)); // sleep or lost heartbeat
+    history.line(line(60000));
     history.line(line(61000, { kind: "gap" }));
     history.line(line(62000));
-    history.line(line(63000, { kind: "locked", title: privateTitle })); // malformed
+    history.line(line(63000, { kind: "locked", title: privateTitle }));
     history.line(line(64000));
     history.line("{" + privateTitle);
     history.line(line(65000));
@@ -217,8 +217,8 @@ test("only consecutive observations extend attention, even across a database reo
   const db = openPeDb(path);
   try {
     const history = new ActivityHistory(db);
-    history.line(line(66000)); // even the same sender cannot bridge a Host restart
-    sequence++; // a missing sample might have been a lock
+    history.line(line(66000));
+    sequence++;
     history.line(line(67000));
     const rows = readActivity(db.db, start, start + 100000);
     expect(
@@ -240,7 +240,6 @@ test("only consecutive observations extend attention, even across a database reo
       ["foreground", 67000, 67000, "unknown"],
     ]);
     expect(readActivity(db.db, start + 4000, start + 10000)).toEqual([rows[0]]);
-    // ADR 0076: the record keeps every foreground title whole.
     const titles = rows.flatMap((r) => (r.event.kind === "foreground" ? [r.event.title] : []));
     expect(titles.length).toBeGreaterThan(0);
     expect(new Set(titles)).toEqual(new Set([privateTitle]));
@@ -441,7 +440,7 @@ effectTest(
         replies.write("activity " + line(5500, { kind: "idle" }) + "\n");
         expect(await send(5600, { kind: "view", viewId: "44" })).toBe(204);
         replies.write("activity " + line(5700, { ...foreground, title: "" }) + "\n");
-        expect(await send(5250, { kind: "view", viewId: "45" })).toBe(204); // delayed from pause
+        expect(await send(5250, { kind: "view", viewId: "45" })).toBe(204);
         const switchTo = (
           ms: number,
           pid: number,
@@ -483,7 +482,6 @@ effectTest(
           "idle",
           "foreground",
         ]);
-        // ADR 0076: the record keeps the title whole; PostHog (above) never sees it.
         expect(rows.find((row) => row.event.kind === "foreground")).toMatchObject({
           event: { title: privateTitle },
         });

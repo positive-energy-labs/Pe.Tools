@@ -29,7 +29,6 @@ export interface ReadResult<T> {
   readonly refresh: () => void;
 }
 
-/** A read passed to `useRead`: a declared `HostRead`, a `{ key, data }` value contract, or a read key string. */
 export type ReadDescriptor<T> =
   | HostRead
   | { readonly key: string; readonly data: z.ZodType<T> }
@@ -200,11 +199,6 @@ const idleStore = {
   refresh: () => {},
 };
 
-/**
- * Stateless read hook (Seam 1): POST `/pe/reads/value` -> `{ value, seq, deps, ranOn, evaluation }`.
- * Staleness is driven strictly by `staleUnder(held, fact)` (`fact.seq > held.seq && held.deps.includes(fact.event.dep)`)
- * and feed `gap` => re-read all. Null `args` stays idle and subscribes to nothing.
- */
 export function useRead<T>(
   read: ReadDescriptor<T>,
   args: Readonly<Record<string, unknown>> | null,
@@ -266,7 +260,6 @@ export function useRead<T>(
       }),
     );
     return { ...mounted, refresh: () => mounted.current()?.refresh() };
-    // `signature` canonically encodes `read` key, `args`, `target`, and `fixture`; `decoder` tracks descriptor/schema identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, source, client, decoder]);
 
@@ -280,10 +273,6 @@ export function useRead<T>(
   return { ...snapshot, reading, refresh: store.refresh };
 }
 
-/**
- * What a displayed read tells its `<WorkRoute>`: what it ran on (the only source of the native
- * observation fence), whether it is being replaced, and the Works it took (its `work:` deps).
- */
 export function useDisplayedRead(read: Pick<ReadResult<unknown>, "ranOn" | "status" | "deps">) {
   const works = useMemo(() => readWorks(read.deps), [read.deps]);
   return { ranOn: read.ranOn, stale: read.status !== "ready", works };

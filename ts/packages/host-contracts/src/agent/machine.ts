@@ -10,7 +10,6 @@ import type { NativeNotice } from "../native-adapter.ts";
 import type { UpdateBlocker } from "../sdk-contract.ts";
 import { documentKeySchema, documentLineageEventSchema, openFenceSchema } from "./document-key.ts";
 
-/** Last confirmed data lives in the field; a failed attempt changes only this evidence. */
 export const machineLegSchema = z
   .object({
     observedAtUtc: z.string().nullable(),
@@ -32,7 +31,6 @@ export const machinePeerSchema = z
   .readonly();
 export const machineHostSchema = z
   .object({
-    /** Host/Revit ownership only; never a code-freshness claim. */
     runtimeMatch: z.enum(["verified", "disconnected", "unknown", "refused"]).optional(),
     runtimeRefusal: z.string().nullable().optional(),
     installedRoot: z.string().nullable().optional(),
@@ -42,10 +40,9 @@ export const machineHostSchema = z
     payload: z.enum(["installed", "checkout"]),
     process: processSchema,
     port: z.number(),
-    /** The service record cannot distinguish login, icon and command launches. */
     startedBy: z.enum(["login", "icon", "command"]).nullable(),
     autostart: z.enum(["on", "off", "disabled-in-windows"]).nullable(),
-    /** Enforced Windows RedirectionGuard also prevents harness children traversing user junctions. */
+    // FOOTGUN: Windows RedirectionGuard can prevent child processes from traversing user junctions.
     redirectionTrust: z.enum(["enforced", "audit", "off"]).nullable(),
     sourceRoot: z.string().nullable(),
     uptimeSeconds: z.number(),
@@ -54,14 +51,12 @@ export const machineHostSchema = z
   })
   .readonly();
 
-/** Host-owned access evidence (ADR 0017/0021): where a document came from, never a grant to write it. */
 export const machineAccessSchema = z
   .discriminatedUnion("kind", [
     z.object({ kind: z.literal("pea"), acquisition: z.string() }),
     z.object({ kind: z.literal("read") }),
   ])
   .readonly();
-/** One roster row: the session that reported it and the open lifetime it minted. */
 export const machineAttachmentDocumentSchema = z
   .object({
     session: z.string().min(1),
@@ -75,13 +70,11 @@ export const machineAttachmentDocumentSchema = z
     access: machineAccessSchema,
   })
   .readonly();
-/** Product socket evidence, not SDK custody. */
 export const machineAttachmentSchema = z
   .object({
     session: z.string(),
     pid: z.number(),
     processStartUtcUnixMs: z.number().nullable(),
-    /** Null means the payload has not attested SDK openId identity, so it cannot write. */
     documentIdentity: z.literal(DOCUMENT_IDENTITY_AUTHORITY).nullable(),
     documents: z.array(machineAttachmentDocumentSchema).readonly().nullable(),
     lineage: z.array(documentLineageEventSchema).readonly().optional(),
@@ -89,11 +82,9 @@ export const machineAttachmentSchema = z
   .readonly();
 export const machineSessionSchema = z
   .object({
-    /** Acquisition provenance, never write authority. */
     whose: z.enum(["you", "pea"]),
     row: machineSessionObservationSchema,
     attachment: machineAttachmentSchema.nullable(),
-    /** Observed SDK documents have no persistence metadata. */
     documents: z
       .array(
         z.union([
@@ -104,7 +95,6 @@ export const machineSessionSchema = z
       .readonly()
       .nullable(),
     documentsLeg: machineLegSchema,
-    /** Null is unread, never an empty holdings census. */
     holdings: z.array(sdkSchema("DocumentHoldings")).readonly().nullable(),
     holdingsLeg: machineLegSchema,
   })
@@ -239,13 +229,8 @@ export const updateTimingReportSchema = z.object({
 });
 export type UpdateTimingReport = z.infer<typeof updateTimingReportSchema>;
 export type Machine = z.infer<typeof machineSchema>;
-/** The tray card's drawing input, built in the browser from a `NoticeRow`; the native adapter owns its wire contract. */
 export type MachineNotice = NativeNotice;
 
-/* What waits on the person in the Machine, in words: the notice feed's machine rows (host) and the
-   Settings body (web) say the same sentences. */
-
-/** The SDK only offers a release when it has a version to install. */
 type OfferedUpdatePlan = MachineUpdatePlan & { available: true; latest: string };
 export function isOfferedUpdate(plan: MachineUpdatePlan): plan is OfferedUpdatePlan {
   return plan.available && !!plan.latest;
@@ -258,7 +243,6 @@ export function updateFailure(outcome: UpdateOutcome): string | null {
     : null;
 }
 
-/** A plan that waits on this person: available, not yet admitted, nothing applying. */
 export const planWaits = (machine: Machine): OfferedUpdatePlan | null => {
   const plan = machine.update.plan;
   return plan &&
@@ -270,7 +254,6 @@ export const planWaits = (machine: Machine): OfferedUpdatePlan | null => {
     : null;
 };
 
-/** `UpdateBlocker` has no pid: the Revit is the `plan.revits[]` row holding the same blocker. */
 export function blockersOf(
   plan: MachineUpdatePlan,
 ): { blocker: UpdateBlocker; revit: MachineUpdatePlan["revits"][number] | null }[] {
@@ -292,7 +275,6 @@ const blockedBy = (plan: MachineUpdatePlan) => {
   );
 };
 
-/** What waits on the person, in sentences. Providers never light it. */
 export function attention(machine: Machine): string[] {
   const out: string[] = [];
   const plan = planWaits(machine);

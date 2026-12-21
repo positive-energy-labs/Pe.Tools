@@ -15,7 +15,6 @@ export type Source<T> = {
   settled: number;
   sample?: Sample<T>;
   flight?: Promise<void>;
-  /** Model edits no landed read has seen: the first of the burst and the latest. */
   edited?: { first: number; last: number };
 };
 

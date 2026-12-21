@@ -58,8 +58,6 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
         this._tab = tab;
     }
 
-    // Without a Page, the panel fits the native gear or Project folder chooser.
-    // The control occupies a native column independent of the web content.
     internal void SetContent(Uri? destination, FrameworkElement? leadingControl, Action<Button>? openSettings = null) {
         this._owner.Dispatcher.VerifyAccess();
         ObjectDisposedException.ThrowIf(this._removed, this);
@@ -87,8 +85,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
         }
         if (this.Width == width) return;
         this.Width = width;
-        // Revit sizes an item's container from RibbonItem.Width only when it creates the container, so a built strip
-        // keeps its first width. Re-inserting the item makes the ribbon create a new container (and window) at this one.
+        // FOOTGUN: AdWindows reads RibbonItem.Width only on container creation. Resizing an existing strip leaves its old width.
         if (!this._slots.All.Any() || this._panel.Source is not { } source || source.Items.IndexOf(this) is not (>= 0 and var at))
             return;
         source.Items.RemoveAt(at);
@@ -147,7 +144,6 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
             this._focus?.Cancel();
     }
 
-    // Navigation, including a reload, starts with the strip at its resting height.
     private void OnNavigationAccepted() {
         this._extent.Clear();
         this._overlay?.SetExtent(0);
@@ -159,7 +155,6 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     protected override HandleRef BuildWindowCore(HandleRef parent) {
         ObjectDisposedException.ThrowIf(this._removed, this);
         var slot = this._slots.Build(parent.Handle, this.Id, (int)this.Width);
-        // AdWindows associates its HwndHost with the handle after BuildWindowCore returns.
         this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
             if (!this._slots.All.Contains(slot)) return;
             var source = HwndSource.FromHwnd(parent.Handle);
@@ -245,7 +240,6 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
         if (page.CoreWebView2 is not { } core || !page.IsCurrentPage(core.Source)) return false;
         try {
             CanvasFocus.Focus(surfaceWindow);
-            // WebView2 implements the WPF keyboard sink by moving focus into its controller.
             if (!((IKeyboardInputSink)page).TabInto(new TraversalRequest(FocusNavigationDirection.First)))
                 return false;
             var focused = await core.ExecuteScriptAsync("""
@@ -271,7 +265,6 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
         try { message = JObject.Parse(args.WebMessageAsJson); }
         catch (JsonReaderException) { return; }
         if (message["kind"] is JValue { Value: "pe.strip-extent" }) {
-            // Level-triggered, no reply: only the latest height counts, applied once the dispatcher gets to it.
             this._extent.Report(message["height"] is JValue { Type: JTokenType.Integer or JTokenType.Float } reach
                 ? (double)reach
                 : 0);
@@ -325,7 +318,6 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
 
     private void ApplyExtent(double height) => this._overlay?.SetExtent(height);
 
-    // Blur closes the Page's list. Shrink immediately once focus has left the WebView's window tree.
     private void OnPageLostFocus(object sender, RoutedEventArgs args) =>
         _ = this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Input, () => {
             if (this._page is { } page && ReferenceEquals(page, sender) &&
@@ -369,7 +361,6 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
                 "unbind", this._tier, slot.Handle, 0, false);
         this._slot = null;
         this.ReleasePage();
-        // Revit may defer DestroyWindowCore until the tab's visual unloads.
         foreach (var window in this._slots.All.Select(slot => slot.Handle).ToArray()) this._slots.Destroy(window);
         this._leadingControl = null;
         this._openSettings = null;

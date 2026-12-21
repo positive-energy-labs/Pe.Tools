@@ -7,7 +7,6 @@ internal readonly record struct Vec2(double X, double Y) {
     internal double Cross(Vec2 b) => this.X * b.Y - this.Y * b.X;
 }
 
-/// <summary>Planar polygon triangulation (with holes via sector-aware Earcut) and closed-body classification.</summary>
 internal static class IfcMath {
     private sealed class Node(int idx, double x, double y) {
         internal readonly int Idx = idx;
@@ -90,8 +89,6 @@ internal static class IfcMath {
         return true;
     }
 
-    /// <summary>True when <paramref name="tris" />[<paramref name="start" />..<paramref name="start" />+<paramref name="count" />]
-    /// encloses a closed 3D body (<see cref="PrimKind.Solid" />, including T-junctions and flipped-winding shells).</summary>
     internal static bool IsClosedBody(IReadOnlyList<Triangle3> tris, int start, int count) {
         if (count < 4) return false;
         Vec3 origin = tris[start].A, n0 = default;

@@ -4,12 +4,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.Parameters;
 
-/// <summary>
-///     The one text→value parse for a measurable spec; nothing else calls Revit's unit parser (repo guard).
-///     A measured value `{ value, unit }` converts through <see cref="ToInternal" />; other text is Revit's own
-///     parse under the given <see cref="Units" />, then the constrained portable and legacy explicit-unit literals. <see cref="Resolve" /> is the read-only host answer: no element is
-///     touched and no transaction is opened, so it is safe on a live document.
-/// </summary>
 public static class UnitValueResolver {
 
     public static UnitValueResolveData Resolve(Document document, UnitValueResolveRequest request) {
@@ -26,8 +20,6 @@ public static class UnitValueResolver {
             return new UnitValueResolveData(false, null, null,
                 string.IsNullOrWhiteSpace(message) ? $"Revit could not read '{request.Text}' as a value for this field." : message);
 
-        // Render in the COLUMN's unit, not the document's: a schedule field may override it. The
-        // symbol is dropped because the surface already draws the unit it asked for.
         var options = new FormatValueOptions();
         options.SetFormatOptions(new FormatOptions(unit));
         return new UnitValueResolveData(
@@ -37,11 +29,6 @@ public static class UnitValueResolver {
             null);
     }
 
-    /// <summary>
-    ///     A measured value `{ value, unit }` to internal units. A plain invariant number converts directly; any other
-    ///     Revit rendering in that unit (`1' - 6"`, fractions) is Revit's parse with the spec formatted in that unit.
-    ///     Throws naming the valid units, or saying Revit could not read the value.
-    /// </summary>
     public static double ToInternal(string value, string unit, ForgeTypeId spec) {
         var unitTypeId = ParameterUnitResolver.Resolve(unit, spec);
         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))

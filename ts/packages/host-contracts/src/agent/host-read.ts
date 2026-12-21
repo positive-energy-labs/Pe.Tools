@@ -17,10 +17,6 @@ export interface HostRead {
     provide?(name: string, args: unknown): StatelessRead | Promise<StatelessRead>;
   };
 }
-/**
- * A fixture's answer: its data, and which keys of a collected read it covered. A fixture whose
- * coverage is incomplete refuses, as the host's stateless door refuses an incomplete Value.
- */
 type FixtureValue<D> = {
   data: D;
   coverage: {
@@ -33,7 +29,6 @@ type FixtureValue<D> = {
 type FixtureTable<I, D> = Readonly<Record<string, (args: I) => FixtureValue<D>>>;
 type FixtureProviders<I, D> = FixtureTable<I, D> | (() => Promise<FixtureTable<I, D>>);
 
-/** A host read handle. Importing a route on the host never loads browser transport. */
 export function hostRead<K extends string, S extends z.ZodRawShape, D>(
   contract: ReadHandle<K, z.output<z.ZodObject<S>>, D> & { input: z.ZodObject<S> },
   fixtures?: FixtureProviders<z.output<z.ZodObject<Omit<S, "target">>>, D>,

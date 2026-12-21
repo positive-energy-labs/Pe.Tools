@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 interface LeaderItem {
   key: string;
-  /** Segment midpoints, as fractions of the track. Several segments can share one label. */
   at?: readonly number[];
   label?: ReactNode;
   value?: ReactNode;
@@ -14,13 +13,11 @@ type Props = {
   label: string;
   items: readonly LeaderItem[];
   track?: ReactNode;
-  /** Composed rows identify themselves with `data-key`. */
   children?: ReactNode;
   width?: number;
   bottom?: boolean;
   right?: boolean;
 };
-/** One ink connects measured segments to their composed labels. */
 export function LeaderDiagram(props: Props) {
   const { items, track, children, bottom = false, right = false } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -68,7 +65,6 @@ export function LeaderDiagram(props: Props) {
       box.removeEventListener("scroll", measure, true);
     };
   }, [items, bottom, right, children]);
-  // Track and body sit in a two-column grid; the track swaps sides and rows by `right`/`bottom`.
   const [track1, body1] = right ? ["2", "1"] : ["1", "2"];
   const width = `${props.width ?? 120}px`;
   return (

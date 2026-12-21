@@ -1,13 +1,3 @@
-/**
- * One duct group as the engineer reasons about it: a tree from the fan out to each register.
- * Demand sums from the terminals up to the root (pass-1 flow, from `ducts.snapshot`); loss will
- * sum from the root out to the terminals. Pure and derived: the tree view and the ledger read
- * the same `groupTree`, and nothing here is stored.
- * - The root is the one equipment port. A group with none or many gets a stand-in root, and
- *   `rootWord` says which and why; a tree is never rooted silently.
- * - Developed length is straight duct only. Fitting equivalent lengths need the loss solver.
- * - The longest developed run stands in for the Manual D critical path until that solver exists.
- */
 import { peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctSnapshot } from "./types.ts";
 
@@ -16,43 +6,33 @@ type Segment = DuctSnapshot["segments"][number];
 type Connector = Node["connectors"][number];
 type Issue = DuctSnapshot["issues"][number];
 
-/** An equipment port and the group element it feeds; a stand-in root has no port. */
 interface RootPort {
   equipment: number | null;
   port: number | null;
   element: number;
 }
 
-/** One group element: a node (fitting, terminal, …) or a segment (duct, flex). */
 interface Part {
   id: number;
   node: Node | null;
   segment: Segment | null;
-  /** Straight length, ft; fittings and terminals are 0. */
   lengthFt: number;
-  /** Pass-1 flow on a segment; null elsewhere and where C# could not sum. */
   cfm: number | null;
 }
 
 export interface GroupTree {
   groupId: string;
   root: RootPort | null;
-  /** The root rule as a sentence: which port, and why it was chosen. */
   rootWord: string;
-  /** Whether the root is the group's one equipment port, or a stand-in. */
   rooted: "port" | "stand-in";
   extraRoots: RootPort[];
   parts: Map<number, Part>;
-  /** Breadth-first from the root element; unreached elements are appended as their own roots. */
   order: number[];
   parent: Map<number, number | null>;
   children: Map<number, number[]>;
-  /** Developed straight length from the root to the far end of each element, ft. */
   dist: Map<number, number>;
-  /** Connections that close a loop: the walk reached both ends another way. */
   backEdges: [number, number][];
   terminals: number[];
-  /** Root to the terminal with the most developed length; empty with no terminal. */
   longest: number[];
   issuesByElement: Map<number, Issue[]>;
 }
@@ -65,7 +45,6 @@ export const terminalCfm = (node: Node | null | undefined) => {
   return fact?.value ?? null;
 };
 
-/** The snapshot bucketed by group in one pass; `groupTree` runs once per group, not once per scan. */
 interface GroupIndex {
   groups: Map<string, DuctSnapshot["groups"][number]>;
   nodeById: Map<number, Node>;
@@ -99,7 +78,6 @@ function groupIndex(snapshot: DuctSnapshot): GroupIndex {
   };
   for (const node of snapshot.nodes) bucket(index.nodes, node.groupId, node);
   for (const segment of snapshot.segments) bucket(index.segments, segment.groupId, segment);
-  // An issue is keyed by element (ducts LEDGER 2026-10-29); it belongs to its element's group.
   const groupOf = new Map<number, string | null | undefined>(
     [...snapshot.nodes, ...snapshot.segments].map((e) => [e.id, e.groupId]),
   );
@@ -108,11 +86,6 @@ function groupIndex(snapshot: DuctSnapshot): GroupIndex {
   return index;
 }
 
-/**
- * Pure on the snapshot, so built once per (snapshot, group, rooting) and shared: callers read, never
- * write. `rootAt` names a unit: the tree is rooted at its lowest port into the group (a fan's own
- * section, `fan-sections.ts`); a unit with no port in the group falls back to the rule below.
- */
 export function groupTree(
   snapshot: DuctSnapshot,
   groupId: string,
@@ -150,7 +123,6 @@ function buildTree(
   const connectors = (part: Part): Connector[] =>
     part.node?.connectors ?? part.segment?.connectors ?? [];
 
-  // Undirected adjacency inside the group; equipment ports are attachments, as in C#.
   const rootIds = new Set(group?.rootIds ?? []);
   const equipment = [...rootIds].flatMap((id) => by.nodeById.get(id) ?? []);
   const adjacent = new Map<number, number[]>([...parts.keys()].map((id) => [id, []]));
@@ -190,7 +162,6 @@ function buildTree(
     : chooseRoot(allPorts, parts, adjacent, terminalIds);
   const extraRoots = allPorts.filter((p) => p !== root);
 
-  // Breadth-first from the root element; a second reach of a visited element closes a loop.
   const parent = new Map<number, number | null>();
   const children = new Map<number, number[]>([...parts.keys()].map((id) => [id, []]));
   const order: number[] = [];
@@ -264,17 +235,12 @@ function buildTree(
   };
 }
 
-/** Root to `id`, inclusive. */
 export const pathTo = (parent: ReadonlyMap<number, number | null>, id: number) => {
   const path = [id];
   for (let up = parent.get(id); up != null; up = parent.get(up)) path.unshift(up);
   return path;
 };
 
-/**
- * The one port, else a stated stand-in. Many ports: the port nearest (in hops) to the most
- * terminals, ties to the lowest equipment id and port. None: the largest duct cross-section.
- */
 function chooseRoot(
   ports: RootPort[],
   parts: ReadonlyMap<number, Part>,
@@ -326,25 +292,16 @@ function chooseRoot(
   };
 }
 
-/** A drawn edge: a straight chain of elements collapsed between two vertices of the tree. */
 export interface Chain {
-  /** The vertex it hangs from; null for the root. */
   from: number | null;
-  /** The vertex it ends on (its last member). */
   to: number;
   members: number[];
   lengthFt: number;
-  /** The upstream member segment's pass-1 flow. */
   cfm: number | null;
   sizes: string[];
   fittings: number;
 }
 
-/**
- * The chains of the tree. An element is a vertex when it is a terminal, a cap, a branch or a
- * leaf, has an open end, closes a loop, meets an extra root, or is `forced` (an expanded chain);
- * every other element folds into the chain that passes through it.
- */
 export function chainsOf(tree: GroupTree, forced: ReadonlySet<number> = new Set()): Chain[] {
   const loopEnds = new Set(tree.backEdges.flat());
   const extra = new Set(tree.extraRoots.map((r) => r.element));

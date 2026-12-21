@@ -1,9 +1,3 @@
-/**
- * The Ductulator, drawn. A fixed base plate carries the friction and velocity scales; a clear
- * disk over it carries two cfm scales and the diameter scale. Drag the disk to set the diameter
- * (read in the window at six o'clock); drag the cursor to pick a cfm and read Δp and velocity
- * straight across. Geometry in `ductulator.ts`; a `Face` is one printing of the wheel.
- */
 import { useMemo, useRef, type PointerEvent, type ReactNode } from "react";
 
 import {
@@ -18,16 +12,11 @@ import {
   type Range,
 } from "./ductulator";
 
-// Kind picks the hue, tier picks the rung (design-system ledger, 2026-10-26): base, disk and
-// cursor are one kind, so they share ink and differ by rung. The fixed base plate recedes; the
-// disk you turn and the cursor you drag read at full ink. Solid against dashed and ring position
-// already tell them apart, so a hue here would be a second channel carrying nothing (I3).
 export const INK = "var(--ink)";
 export const BASE = "var(--ink-2)";
 
 const fmt = (n: number, d = 2) => n.toLocaleString(undefined, { maximumFractionDigits: d });
 
-/** One log scale on a ring: ticks at `r`, growing outward or inward, labels past the ticks. */
 function Scale({
   r,
   out,
@@ -65,13 +54,11 @@ function Scale({
           )}
         </g>
       ))}
-      {/* the scale's name sits just before its first tick, where nothing else is */}
       <g transform={`rotate(${a0 - 3})`}>
         <text
           y={-(r + s * 15)}
           dy={out ? 0 : 6}
           textAnchor="end"
-          // The face's one text rung (its tick labels): a 6-unit name sat below every other word.
           fontSize={8}
           letterSpacing={0.8}
           stroke="none"
@@ -163,7 +150,6 @@ export function Ductulator({
       onPointerUp={up}
       onPointerCancel={up}
     >
-      {/* base plate */}
       <circle r={326} fill="var(--line)" fillOpacity={0.18} stroke="var(--line)" />
       <Scale
         r={292}
@@ -182,7 +168,6 @@ export function Ductulator({
         title="VELOCITY · FPM"
       />
 
-      {/* clear disk */}
       <g transform={`rotate(${spin})`} onPointerDown={down("disk")} style={{ cursor: "grab" }}>
         <circle r={284} fill={INK} fillOpacity={0.035} stroke={INK} strokeWidth={1.5} />
         <Scale
@@ -212,7 +197,6 @@ export function Ductulator({
         <circle r={110} fill="var(--line)" fillOpacity={0.35} stroke={INK} strokeWidth={0.75} />
       </g>
 
-      {/* base, above the disk: window frame, hub, cursor */}
       <g transform={`rotate(${WINDOW})`}>
         <rect
           x={-20}

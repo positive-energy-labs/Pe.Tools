@@ -3,8 +3,6 @@ import { z } from "zod";
 
 const transitions = z.array(z.tuple([z.number().int(), z.number().int()])).max(128);
 
-/** The host was awake at admission and settlement. Incomplete or ambiguous
- * sleep/resume pairs cannot establish how much time to subtract. */
 export function standbyDurations(
   start: number,
   end: number,
@@ -28,8 +26,6 @@ export function standbyDurations(
   return expected ? {} : { standbyMs, outsideStandbyMs: end - start - standbyMs };
 }
 
-/** Once per settled update, outside the installer and startup paths. Only the
- * aggregate durations enter the receipt. Never request wake sources or messages. */
 export async function readUpdateStandby(finishedAt: string | undefined, elapsedMs: number | null) {
   if (
     process.platform !== "win32" ||

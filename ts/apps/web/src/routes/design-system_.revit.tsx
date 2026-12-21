@@ -1,14 +1,3 @@
-/**
- * The Revit facsimile specimens. Every window here is a plain `Spec` value rendered by
- * `@pe/ui/revit`, the same renderer pages load at /pages/revit.js. Not house style on purpose.
- *
- * Two authoring modes, both visible below:
- * - flow (Family Types, ASHRAE Table Settings): pieces in `row`/`col` boxes, as read off a screenshot
- *   top-left to bottom-right; Revit's control sizes do the rest. This is the low-effort default.
- * - pinned (Mechanical Settings, Edit Shared Parameters, Routing Preferences): each piece carries an
- *   `at` box read off kaitpw's 200% captures (`.artifacts/revit-mock/ref/user-*.png`): the capture
- *   pixel minus the window frame origin, halved. These match their captures within 1px per line.
- */
 import { createFileRoute } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
@@ -16,8 +5,6 @@ import { Revit, RevitCompare, set } from "#/revit";
 import type { Dialog, Note, Palette, Piece, Ribbon, Task } from "#/revit";
 
 export const Route = createFileRoute("/design-system_/revit")({ component: RevitSpecimens });
-
-// ── flow-authored ────────────────────────────────────────────────────────────────────────────
 
 const familyTypes: Dialog = {
   t: "dialog",
@@ -110,7 +97,6 @@ const familyTypes: Dialog = {
   ],
 };
 
-/** Loss Method Settings > Edit… on a round elbow, View All off: the list is filtered to tables that fit. */
 const ashraeA: Dialog = {
   t: "dialog",
   title: "ASHRAE Table Settings",
@@ -177,7 +163,6 @@ const viewAllRows = [
   { text: "Obstructions", depth: 2, open: false, disabled: true },
 ];
 
-/** The same dialog with View All ticked: every table lists, the highlighted one does not apply. */
 const ashraeB: Dialog = [
   (d: Dialog) => set(d, "check:View All", { checked: true }),
   (d: Dialog) => set(d, "button:OK", { disabled: true, default: false }),
@@ -207,8 +192,6 @@ const ashraeNotes: Note[] = [
     text: "OK enables only when the highlighted table applies to the selected fitting. With View All on, a table can be highlighted but not stored.",
   },
 ];
-
-// ── palette and task dialogs ─────────────────────────────────────────────────────────────────
 
 const roundElbow: Palette = {
   t: "palette",
@@ -298,7 +281,6 @@ const roundElbow: Palette = {
   ],
 };
 
-/** The three task dialogs met most, in the journal's own words (.artifacts/revit-mock/journal-census.md). */
 const unresolvedReferences: Task = {
   t: "task",
   title: "Unresolved References",
@@ -387,8 +369,6 @@ const ribbon: Ribbon = {
     { t: "check", text: "Tag on Placement", checked: true },
   ],
 };
-
-// ── pinned to captures (1:1) ─────────────────────────────────────────────────────────────────
 
 const pipeSettings: readonly [string, string][] = [
   ["Pipe Fitting Annotation Size", '1/8"'],
@@ -552,8 +532,6 @@ const routingPreferences: Dialog = {
     { t: "button", text: "Cancel", at: { x: 407, y: 518.5, w: 89, h: 22 } },
   ],
 };
-
-// ── the page ─────────────────────────────────────────────────────────────────────────────────
 
 function Specimen(props: { title: string; id?: string; children: ReactNode }) {
   return (

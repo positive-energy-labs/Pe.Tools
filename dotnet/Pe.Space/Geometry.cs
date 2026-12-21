@@ -2,7 +2,6 @@ using System.Numerics;
 
 namespace Pe.Space;
 
-/// <summary>Point or displacement in the caller's frame, in feet.</summary>
 public readonly record struct Vec3(double X, double Y, double Z) {
     public static readonly Vec3 UnitX = new(1, 0, 0);
     public static readonly Vec3 UnitY = new(0, 1, 0);
@@ -25,7 +24,6 @@ public readonly record struct Vec3(double X, double Y, double Z) {
     internal static Vec3 Max(Vec3 a, Vec3 b) => new(Math.Max(a.X, b.X), Math.Max(a.Y, b.Y), Math.Max(a.Z, b.Z));
 }
 
-/// <summary>Widen packed vertices on demand so indexing never retains a second mesh.</summary>
 public interface ITriangle {
     Triangle3 AsTriangle();
 }
@@ -33,8 +31,6 @@ public interface ITriangle {
 public readonly record struct Triangle3(Vec3 A, Vec3 B, Vec3 C, int Prim = 0) : ITriangle {
     Triangle3 ITriangle.AsTriangle() => this;
 
-    // The captured mesh format fixes both the split order of the public tree and the
-    // interpolation grid of its slice rings. Distance and ray predicates always use doubles.
     public bool Packed { get; internal init; }
     public static Triangle3 FromPacked(Vector3 a, Vector3 b, Vector3 c, int prim) =>
         new(Vec3.Of(a), Vec3.Of(b), Vec3.Of(c), prim) { Packed = true };
@@ -45,18 +41,13 @@ public readonly record struct Triangle3(Vec3 A, Vec3 B, Vec3 C, int Prim = 0) : 
     public static Vector3 Pack(Vec3 v) => new((float)v.X, (float)v.Y, (float)v.Z);
 }
 
-/// <summary>Precision policy when placing source-local geometry into host coordinates.</summary>
 public enum PlacementPrecision {
-    /// <summary>Transform in IEEE-754 double and keep double host vertices (retains <see cref="Triangle3.Packed" /> if input was float32).</summary>
     Double,
-    /// <summary>Transform in IEEE-754 double, then quantize placed host vertices to float32.</summary>
     PackedFloat32
 }
 
-/// <summary>Result of placing source-local rows and triangles into host coordinates under one <see cref="Frame3" />.</summary>
 public readonly record struct PlacedGeometry(PrimRow[] Rows, Triangle3[] Triangles);
 
-/// <summary>Basis vectors are the columns of the source-to-destination transform.</summary>
 public readonly record struct Frame3(Vec3 Origin, Vec3 X, Vec3 Y, Vec3 Z) {
     public static readonly Frame3 Identity = new(default, Vec3.UnitX, Vec3.UnitY, Vec3.UnitZ);
 
@@ -66,14 +57,12 @@ public readonly record struct Frame3(Vec3 Origin, Vec3 X, Vec3 Y, Vec3 Z) {
     public Vec3 Point(Vec3 p) => this.Origin + this.Vector(p);
     public Vec3 Vector(Vec3 v) => this.X * v.X + this.Y * v.Y + this.Z * v.Z;
 
-    /// <summary>Composes a child-to-parent frame into this parent-to-host frame: <c>this.Compose(child).Point(p) == this.Point(child.Point(p))</c>.</summary>
     public Frame3 Compose(Frame3 child) => new(
         this.Point(child.Origin),
         this.Vector(child.X),
         this.Vector(child.Y),
         this.Vector(child.Z));
 
-    /// <summary>Encode as a 16-element column-major homogeneous affine matrix matching <see cref="SourceObservation.ToHost" />.</summary>
     public IReadOnlyList<double> ToMatrix() => [
         this.X.X, this.X.Y, this.X.Z, 0,
         this.Y.X, this.Y.Y, this.Y.Z, 0,
@@ -85,10 +74,8 @@ public readonly record struct Frame3(Vec3 Origin, Vec3 X, Vec3 Y, Vec3 Z) {
         && Math.Abs(this.Z.Length - 1) < 1e-6 && Math.Abs(this.X.Dot(this.Y)) < 1e-6
         && Math.Abs(this.X.Dot(this.Z)) < 1e-6 && Math.Abs(this.Y.Dot(this.Z)) < 1e-6;
 
-    /// <summary>True when the transform is a finite rigid motion (proper rotation or reflection with unit orthogonal axes).</summary>
     public bool IsRigid => this.Origin.IsFinite && this.X.IsFinite && this.Y.IsFinite && this.Z.IsFinite && this.Orthonormal;
 
-    /// <summary>Decode a 16-element column-major homogeneous affine matrix (<see cref="SourceObservation.ToHost" />).</summary>
     public static bool TryFromMatrix(IReadOnlyList<double>? m, out Frame3 frame) {
         frame = default;
         if (m is not { Count: 16 }) return false;
@@ -103,7 +90,6 @@ public readonly record struct Frame3(Vec3 Origin, Vec3 X, Vec3 Y, Vec3 Z) {
         return true;
     }
 
-    // A reflected box is symmetric about its centre. Flip Z to keep the scene frame right-handed.
     public SceneOrientedBox Box(Vec3 center, Vec3 half, SceneBoxFrame frame) =>
         new(center.ToArray(), this.X.ToArray(), this.Y.ToArray(), (this.Reflected ? this.Z * -1 : this.Z).ToArray(), half.ToArray(), frame);
 
@@ -116,12 +102,8 @@ public readonly record struct Frame3(Vec3 Origin, Vec3 X, Vec3 Y, Vec3 Z) {
         return box;
     }
 
-    /// <summary>Canonical triangle placement: transforms vertices into host coordinates and repairs winding
-    /// on negative-determinant (reflected) placements so outward normals and solid-angle orientation stay consistent.</summary>
     public Triangle3 Place(Triangle3 face) => this.Place(face, face.Prim, PlacementPrecision.Double);
 
-    /// <summary>Canonical triangle placement with explicit target primitive index and precision policy.
-    /// Negative-determinant transforms swap vertices B and C to preserve outward winding.</summary>
     public Triangle3 Place(Triangle3 face, int prim, PlacementPrecision precision = PlacementPrecision.Double) {
         var (b, c) = this.Reflected ? (face.C, face.B) : (face.B, face.C);
         var pa = this.IsIdentity ? face.A : this.Point(face.A);
@@ -132,9 +114,6 @@ public readonly record struct Frame3(Vec3 Origin, Vec3 X, Vec3 Y, Vec3 Z) {
             : new Triangle3(pa, pb, pc, prim) { Packed = face.Packed };
     }
 
-    /// <summary>Place source-local rows and their contiguous triangle runs into host coordinates once.
-    /// Recomputes each row's <see cref="PrimRow.Box" /> strictly from its placed triangles, re-indexes
-    /// <see cref="Triangle3.Prim" /> contiguously from <paramref name="primOffset" />, and repairs winding on reflection.</summary>
     public PlacedGeometry PlaceRows(
         IReadOnlyList<PrimRow> localRows,
         IReadOnlyList<Triangle3> localTriangles,

@@ -41,7 +41,6 @@ export type Domain =
     }
   | OptionsDomain
   | { kind: "object"; fields: Readonly<Record<string, Domain>>; metadata?: z.ZodRawShape };
-/** Where the sheet reads and writes one cell. A product declaration derives it from the home the cell lands in. */
 export type Placement = z.output<typeof placementSchema>;
 
 export type DomainValue<D extends Domain> = D extends NumberDomain
@@ -57,7 +56,6 @@ export type DomainValue<D extends Domain> = D extends NumberDomain
             ? z.output<z.ZodObject<M>>
             : unknown)
         : never;
-/** Decode is independent of the choices a current read happens to offer. */
 export function schemaOf<const D extends Domain>(domain: D): z.ZodType<DomainValue<D>>;
 export function schemaOf(domain: Domain): z.ZodType {
   switch (domain.kind) {
@@ -84,46 +82,23 @@ export function schemaOf(domain: Domain): z.ZodType {
   }
 }
 
-/*
- * The sheet slot (ADR 0035 rules 1 and 3; ADR 0030 rules 4, 6 and 8). A route fills it with data:
- * bindings keyed by cell name. The kernel draws one StateCell per binding per row, stages through
- * the one Work write path, and reaches Revit through one plan/apply pair (`SHEET_COMMANDS`).
- * Value domains derive decoding; homes declare where an edit belongs.
- */
-
 type BindingPer = "subject" | "route";
 
-/** A layer under Work for one row: what the model, the store, a home tier or a default holds, and from where. */
 export interface CellLayer {
   readonly value: unknown;
-  /** A host-resolved layer can contain Work from its evaluation, even after the live cell moved. */
   readonly source?: CellSource;
-  /** Which file, store key or version the value came from (the firm line: version and file). */
   readonly ref?: string;
   readonly freshness?: StateCellData["freshness"];
-  /** This row's unit when the read knows it (a resolved criterion's `units`); else the binding's. */
   readonly unit?: string;
-  /** The row cannot be staged now, and why (a unit with no flow parameter): the cell draws locked. */
   readonly refusal?: string;
-  /** What the read says about this row beside its value (a model/walk flow conflict). */
   readonly note?: string;
-  /**
-   * Receipt evidence: true when the live value is not what Pe last wrote there, false when the read
-   * checked and it is. Absent is no evidence, which `stateCells` reports as `"unknown"`.
-   */
   readonly drift?: boolean;
-  /** With `source: "work"`: who staged the Work this layer evaluated, when the read carries it. */
   readonly by?: Author;
 }
 
-/**
- * How the kernel reads and draws a binding beyond Work. The data fields reach the projection; the
- * functions read the route's core read (`R`) and stay web side.
- */
 export interface BindingDraw<R = any> {
   readonly label?: string;
   readonly default?: unknown;
-  /** The binding's own rows, apart from the route subject (equipment units, criteria, slot names). */
   readonly rows?: (read: R) => readonly string[];
   readonly rowLabel?: (read: R, row: string) => string;
   readonly model?: (read: R, row: string | undefined) => CellLayer | null | undefined;
@@ -142,50 +117,27 @@ export const settingLayer = (
   const served = serveSetting(tiers, b.home.tiers, b.home.path, schemaOf(b.domain), b.default);
   return { value: served.value, source: served.tier, ref: served.ref, note: served.note };
 };
-/** The declaration: bindings by cell name. Rows are the route subject; the kernel supplies them. */
 export interface SheetSlot<
   B extends Readonly<Record<string, SheetBinding>> = Readonly<Record<string, SheetBinding>>,
 > {
   readonly bindings: B;
-  /** Work holds an ADR 0030 draft cell (`{ edit: { value, by, at } }`) at every address; absent, a raw value. */
   readonly draft?: true;
-  /**
-   * Read-only provenance this sheet's answer depends on: one line, and a link that opens the other
-   * route on it when that provenance is another route's Work (absent for a layer the host refuses,
-   * such as the firm layer with no shared root). A sheet reads across routes; it stages only its own Work.
-   */
   readonly from?: (
     read: any,
     search: Readonly<Record<string, unknown>>,
   ) => { readonly says: string; readonly href?: string } | null;
-  /** What the sheet says instead of its cells when its read has nothing for it, with the exit (house law 9). */
   readonly empty?: (read: any) => string | null;
-  /**
-   * What the sheet's Work stages that no cell shows (an edit at an address the bindings do not draw):
-   * one line above the cells, so the route's save never writes more than a person can read here.
-   */
   readonly note?: (read: any) => string | null;
 }
 
-/**
- * Where the drawn value came from: Work, model-store receipts, the model, a home tier or default.
- * `user`, `project` and `firm` name the home that served it; a home that was not
- * found is never a source.
- */
 type CellSource = "work" | "model-store" | SettingTier | "default" | "model";
 export const cellSource = (source: ValueSource): CellSource =>
   source === "Work" || source === "run" ? "work" : source;
 export const espWord = (complete: boolean | null | undefined) =>
   complete ? "computed" : complete === false ? "partial" : "not computed";
 
-/**
- * The one plan/apply pair every sheet reaches Revit through (ADR 0030 rule 4): `plan` is a Read
- * with an empty footprint that returns the seal; `apply` is the ModelWrite that takes it. The
- * linker rule holds: a ModelWrite binds a plan whose effect is Read or TransactRead.
- */
 export const SHEET_COMMANDS = { plan: "sheet.plan", apply: "sheet.apply" } as const;
 
-/** Schema-backed domains travel as JSON Schema; callbacks and read bodies stay local. */
 type DomainData =
   | NumberDomain
   | { kind: "enum" | "text" | "value"; shape: Record<string, unknown> }
@@ -288,13 +240,6 @@ const domainData = (domain: Domain): DomainData => {
   }
 };
 
-/* ── The host-computed 7-axis cell (wire-safe) ─────────────────────────────── */
-
-/**
- * Where a cell's value came from, with Work split by author: `human` and `pea` never collapse to
- * one "work". `unknown` is Work a layer evaluated without saying who staged it; `none` is a cell
- * no layer, Work or default served a value for.
- */
 const stateCellSourceSchema = z.enum([
   "human",
   "pea",
@@ -306,20 +251,11 @@ const stateCellSourceSchema = z.enum([
   "default",
 ]);
 type StateCellSource = z.output<typeof stateCellSourceSchema>;
-/** A drift axis: proven yes, proven no, or no evidence either way. */
 const driftEvidenceSchema = z.union([z.boolean(), z.literal("unknown")]);
-/**
- * Two drifts that a single flag conflated. `modelDrift`: the model changed beneath what Pe last
- * wrote (receipt evidence). `stagedDiffersFromModel`: the staged value is not what the model holds.
- */
 const cellDriftSchema = z.strictObject({
   modelDrift: driftEvidenceSchema,
   stagedDiffersFromModel: driftEvidenceSchema,
 });
-/**
- * Every value Pea can touch (ADR 0030 rule 8), as the one cell Host, Pea and Browser all project:
- * current, model, pending author, drift, freshness and source. Data only, no callbacks.
- */
 export const stateCellSchema = z.strictObject({
   binding: z.string().min(1),
   row: z.string().optional(),
@@ -327,7 +263,6 @@ export const stateCellSchema = z.strictObject({
   domain: domainDataSchema,
   value: z.unknown(),
   model: z.unknown(),
-  /** `at` is null when the stored edit carries no stamp (a draft edit's `at` is optional). */
   pending: z
     .strictObject({ by: authorSchema, value: z.unknown(), at: z.string().nullable() })
     .nullable(),
@@ -337,27 +272,20 @@ export const stateCellSchema = z.strictObject({
 });
 export type StateCellData = z.output<typeof stateCellSchema>;
 
-/** A read that carries the Host's own cells; other reads leave the browser to project them. */
 const servedCellsSchema = z.object({ cells: z.array(stateCellSchema) });
-/** The cells the Host computed for this read (Seam 4), or undefined when the read carries none. */
 export const servedCells = (read: unknown): readonly StateCellData[] | undefined =>
   servedCellsSchema.safeParse(read).data?.cells;
 
 interface StateCellsInput {
-  /** The route subject's rows, from the read's arguments (the Place's subject fields), never view state. */
   readonly rows: readonly string[];
-  /** The route's Work document, or null before any is stored. */
   readonly work: unknown;
-  /** The route's core read; absent before it lands. */
   readonly read?: unknown;
 }
 
-/** Structural equality, blind to key order. `canonicalRouteInput` reads null as `{}`, so null compares by identity. */
 const same = (left: unknown, right: unknown) =>
   left === null || right === null
     ? left === right
     : canonicalRouteInput(left) === canonicalRouteInput(right);
-/** A staged ADR 0030 edit as the sheet reads it: an edit with no valid author is not pending. */
 const stagedEditSchema = z.object({
   value: z.unknown(),
   by: authorSchema,
@@ -374,11 +302,6 @@ const settingTiers = (read: unknown, owner: string) =>
     owner
   ];
 
-/**
- * Every cell a sheet slot draws, as data (Seam 4). Pure: the same slot, rows, Work and read give the
- * same cells on every side. Only an ADR 0030 draft cell stages, since only it names its author; a
- * route-cardinality setting never stages in Work (its tiers are written through their own door).
- */
 export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly StateCellData[] {
   const { read, work } = input;
   return Object.entries(slot.bindings).flatMap(([binding, b]) => {
@@ -400,8 +323,6 @@ export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly St
       const model = layer?.value ?? null;
       const fallback = home.at === "setting" ? undefined : b.default;
       const tiers = home.at === "setting" ? settingTiers(read, home.owner) : undefined;
-      // A setting's tiers are written through their own door, so a read tier cannot drift; an
-      // unread one is no evidence either way.
       const modelDrift =
         home.at === "local"
           ? false
@@ -410,14 +331,12 @@ export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly St
               ? "unknown"
               : false
             : (layer?.drift ?? "unknown");
-      // A layer with no value (a refusal) observed nothing to compare the staged value against.
       const stagedDiffersFromModel =
         !edit || home.at === "local"
           ? false
           : layer && layer.value !== undefined
             ? !same(edit.value, layer.value)
             : "unknown";
-      // Source names whichever branch produced `value`, never a layer that lost to the default.
       const layerSource = (): StateCellSource =>
         layer?.source === "work" ? (layer.by ?? "unknown") : (layer?.source ?? "model");
       const source: StateCellSource = edit

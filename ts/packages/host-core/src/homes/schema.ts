@@ -1,32 +1,18 @@
-// Owned by `@pe/host-core/homes` (ADR 0072 seam 5); `@pe/host-internal` generates the desktop DDL from it.
 import { sql } from "drizzle-orm";
 import { check, index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-/** A lowercase 64-hex SHA-256, or NULL where the column allows it. */
 const sha = (column: unknown) =>
   sql`${column} IS NULL OR (length(${column}) = 64 AND ${column} NOT GLOB '*[^0-9a-f]*')`;
 
-/**
- * One home-file write (Settings, Pods) by logical address (ADR 0072 seam 5). `seq` is the identity
- * undo and the Timeline key on, never a content hash. A write lands blob, then this row (`pending`),
- * then the file, then `applied`; a failed file step deletes its row. An undo is its own later write
- * that names the write it restores (`undo_of_seq`) and marks it (`undone_by_seq`).
- *
- * Gate 4: no OS path is storable. `home_id` is an adapter-minted opaque id; `rel_path` is POSIX,
- * relative, with no drive, no backslash, no empty, `.` or `..` segment, and no NUL.
- */
 export const homeWrite = sqliteTable(
   "home_write",
   {
     seq: integer("seq").primaryKey({ autoIncrement: true }),
     tier: text("tier").notNull(),
     homeId: text("home_id").notNull(),
-    /** The accepted project identity used by file Work, independent of the storage address. */
     publicHomeId: text("public_home_id"),
     relPath: text("rel_path").notNull(),
-    /** Null: this write removed the file. */
     sha256: text("sha256"),
-    /** Null: the file was absent before this write. */
     priorSha256: text("prior_sha256"),
     atMs: integer("at_ms").notNull(),
     byJson: text("by_json").notNull(),

@@ -3,9 +3,6 @@ using Pe.Space.Routing;
 
 namespace Pe.Revit.Space;
 
-/// <summary>Adapts shared session acquisition in <see cref="SpaceWorld" /> to <see cref="CorridorRouter" />.
-/// Never decides clearance itself: every verdict is verified in <see cref="Pe.Space" /> against the exact
-/// acquisition evidence and a fresh live source observation on the same turn.</summary>
 public static class Routing {
     public static RouteAnswer Route(Document document, RouteRequest request, CancellationToken cancellation = default) {
         var clock = Stopwatch.StartNew();
@@ -20,18 +17,9 @@ public static class Routing {
         }
     }
 
-    /// <summary>Routes over a caller-provided <see cref="World" />, re-checking live source observations before
-    /// certifying any path. Any reach gap, omission, or stale source leaves clearance UNKNOWN.</summary>
     public static RouteAnswer Route(World world, RouteRequest request, CancellationToken cancellation = default) =>
         Route(world, new CorridorRouter(request), cancellation);
 
-    /// <summary>As <see cref="Route(World, RouteRequest, CancellationToken)" />, with <paramref name="self" /> the
-    /// route's own placed members left out as obstacles after they are verified, and <paramref name="toTerminal" />
-    /// the terminal it lands on at <paramref name="terminalOrigin" /> (its connector origin), an obstacle everywhere
-    /// but behind its connector face on its confirmed final approach. In-process only:
-    /// Placement's Clearance is the sole caller, and no wire request can carry either.</summary>
-    // No Pe.Space type crosses this signature: Pe.App and Pe.Revit.Tests carry separate Pe.Space.dll loads, so a
-    // Pe.Space parameter type here fails to bind from Placement (MissingMethodException). TerminalApproach is built here.
     internal static RouteAnswer Route(World world, RouteRequest request, IReadOnlyList<SubjectExclusion> self,
         SubjectExclusion? toTerminal = null, double[]? terminalOrigin = null, CancellationToken cancellation = default) {
         if (toTerminal is null && terminalOrigin is not null)

@@ -29,9 +29,7 @@ function killQuietly(pid: number | null) {
   if (!pid) return;
   try {
     process.kill(pid);
-  } catch {
-    // Already exited.
-  }
+  } catch {}
 }
 
 async function waitForFileContent(path: string, substring: string, timeoutMs: number) {
@@ -59,7 +57,6 @@ async function runDetachedHandoffScenario(options: {
     const updaterScript = join(dir, "updater.mjs");
     const hostScript = join(dir, "host.mjs");
 
-    // Mirrors UpdateCommand.cs: inherits updater's stdout/stderr pipes, then waits for host PID.
     writeFileSync(
       stubScript,
       [
@@ -123,7 +120,6 @@ async function runDetachedHandoffScenario(options: {
       },
     });
 
-    // Mirrors pe-revit update apply: spawns stub inheriting stdout/stderr, prints envelope, exits.
     writeFileSync(
       updaterScript,
       [
@@ -143,8 +139,6 @@ async function runDetachedHandoffScenario(options: {
       "utf8",
     );
 
-    // Mirrors Pe.Tools host under Effect NodeRuntime.runMain: exits via natural event-loop drain
-    // (never calls process.exit(0)). Any ref'd pipe or child handle deadlocks with the stub.
     writeFileSync(
       hostScript,
       [

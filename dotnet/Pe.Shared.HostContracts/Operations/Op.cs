@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Serialization;
@@ -14,14 +15,9 @@ public enum OpCost {
     Mutation
 }
 
-/// <summary>Acquisition boundary, independent of the active document requirement.</summary>
 public enum OpSubject { Unset = 0, None, Document, FamilyDocument, View, Elements, System, Region, Session }
 [Flags]
 public enum OpTouches { Unset = 0, Metadata = 1, Topology = 2, Geometry = 4 }
-/// <summary>
-///     Closed. An op does not declare its effect: it is the scope type in the handler's signature
-///     (Pe.Revit.Operations.TransactRead, SessionWrite, ModelWrite, Navigate or Handoff). No scope means Read.
-/// </summary>
 public enum OpEffect { Unset = 0, Read, TransactRead, SessionWrite, ModelWrite, Navigate, Handoff }
 public enum OpCardinality { One, Many }
 
@@ -31,7 +27,6 @@ public enum OpTier {
     Expert
 }
 
-/// <summary>Who may run an op: anyone, or only the person. Pea neither finds nor runs a Human op.</summary>
 [JsonConverter(typeof(StringEnumConverter))]
 public enum OpActor {
     Any,
@@ -49,7 +44,6 @@ public sealed class OpAttribute(string key, OpSubject subject, OpTouches touches
     public string? Title { get; init; }
     public required string Does { get; init; }
     public string[]? Finds { get; init; }
-    /// <summary>The native homes this op writes, by <c>[NativeHome]</c> name. <c>HomeDoor</c> refuses a write to any other.</summary>
     public string[]? Writes { get; init; }
     public OpSubject Subject { get; } = subject;
     public OpTouches Touches { get; } = touches;
@@ -60,7 +54,6 @@ public sealed class OpAttribute(string key, OpSubject subject, OpTouches touches
     public string? Example { get; init; }
     public bool IsPublic { get; init; } = true;
     public OpThread Thread { get; init; } = OpThread.Any;
-    /// <summary>The full metadata contract stored in the exported artifact, separate from its bounded RPC receipt.</summary>
     public Type? ArtifactMetadata { get; init; }
     internal OpActor? DeclaredActor { get; set; }
     public OpActor Actor { get => this.DeclaredActor ?? OpActor.Any; init => this.DeclaredActor = value; }
@@ -94,10 +87,6 @@ public sealed class Op {
 
     internal bool SameHandler(Op other) => this._method == other._method;
 
-    /// <summary>
-    ///     The one invocation point. <paramref name="scope" /> is the Pe.Revit.Operations scope for this op's effect,
-    ///     built by the runner, which reads it back afterwards to state what the call touched. A Read gets none.
-    /// </summary>
     public async Task<object?> ExecuteAsync(string payloadJson, object? document, object? scope, CancellationToken cancellationToken, string? derivedCommand = null) {
         OpCallGate.Require(this.Definition, derivedCommand, payloadJson);
         object? request;
@@ -124,8 +113,6 @@ public sealed class Op {
         if (this._method.GetParameters().Last().ParameterType == typeof(CancellationToken))
             arguments.Add(cancellationToken);
         object? result;
-        // Set inside this async method, so it never leaks to the caller. It reaches the handler on this thread
-        // only: a handler that queues work to another thread wraps the delegate in HomeDoor.Carry.
         using var door = Pe.Shared.Product.HomeDoor.Enter(this.Key, this.Definition.Writes);
         try {
             result = this._method.Invoke(this._target, arguments.ToArray());
@@ -153,12 +140,10 @@ public static class OpRegistry {
         AppDomain.CurrentDomain.GetAssemblies().Where(CanDeclareOperations).ToArray()
     );
 
-    /// <summary>Whether a product assembly can declare operations, including when read as metadata.</summary>
     public static bool CanDeclareOperations(Assembly assembly) {
         if (assembly.IsDynamic || assembly.GetName().Name?.StartsWith("Pe.", StringComparison.Ordinal) != true)
             return false;
 
-        // Avoid reflecting across optional feature dependencies on every bridge reconnect.
         var contractsName = typeof(OpRegistry).Assembly.GetName().Name;
         return assembly.GetName().Name == contractsName
                || assembly.GetReferencedAssemblies().Any(reference => reference.Name == contractsName);
@@ -245,7 +230,6 @@ public static class OpRegistry {
             IsPublic = Named(nameof(OpAttribute.IsPublic)) as bool? ?? true,
             Thread = (OpThread)EnumValue(nameof(OpAttribute.Thread), (int)OpThread.Any),
             ArtifactMetadata = Named(nameof(OpAttribute.ArtifactMetadata)) as Type,
-            // Left unset when the attribute names no Actor, so Define can require one of a write.
             DeclaredActor = Named(nameof(OpAttribute.Actor)) is { } actor ? (OpActor)Convert.ToInt32(actor) : null
         };
     }
@@ -264,7 +248,6 @@ public static class OpRegistry {
                            && method.ReturnType.GetGenericTypeDefinition().FullName == typeof(Task<>).FullName
             ? method.ReturnType.GetGenericArguments()[0]
             : method.ReturnType;
-        // (request[, document][, scope][, CancellationToken]). The middle two are told apart by type, in that order.
         var hasCancellationToken = parameters.Length > 1
                                    && parameters[^1].ParameterType.FullName == typeof(CancellationToken).FullName;
         var middle = parameters.Skip(1).Take(parameters.Length - 1 - (hasCancellationToken ? 1 : 0))
@@ -293,7 +276,6 @@ public static class OpRegistry {
         };
     }
 
-    /// <summary>The effect is the scope type, by name: this assembly references no Revit, and typegen reads metadata only.</summary>
     private static OpEffect GetEffect(Type parameter) => parameter.FullName switch {
         "Pe.Revit.Operations.TransactRead" => OpEffect.TransactRead,
         "Pe.Revit.Operations.SessionWrite" => OpEffect.SessionWrite,
@@ -442,7 +424,6 @@ public sealed record HostOpsCatalogEntry(
     string Cardinality = "One", bool Internal = false, bool RollsBack = false,
     bool AllowsFind = false
 ) {
-    /// <summary>The offline catalog row projected by Pe.Dev.Catalog. A live session reports keys only.</summary>
     public static HostOpsCatalogEntry FromDefinition(HostOperationDefinition definition) {
         var metadata = definition.AgentMetadata;
         return new HostOpsCatalogEntry(
@@ -474,18 +455,13 @@ public sealed record HostOpsCatalogEntry(
     }
 }
 
-/// <summary>
-///     The live answer of `host.ops.catalog`: the keys this session binds and the host contract it
-///     speaks. The host takes every row's metadata from its generated catalog.
-/// </summary>
+[Description(
+    "The live answer of `host.ops.catalog`: the keys this session binds and the host contract it\n" +
+    "speaks. The host takes every row's metadata from its generated catalog.\n            ")]
 public sealed record HostOpsCatalogData(
     int HostContractVersion,
     IReadOnlyList<string> Keys
 ) {
-    /// <summary>
-    ///     Public const fields of each contract-constants class, keyed by camel-cased class and field name,
-    ///     for the offline catalog that typegen emits as `export const`s.
-    /// </summary>
     public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, object>> ReadConstants() {
         var result =
         new[] { typeof(Scripting.ScriptPodSourceBounds), typeof(Scripting.ScriptPodMemberBounds), typeof(Pe.Shared.RevitData.ParameterValueApplyBounds) }.OrderBy(type => type.Name, StringComparer.Ordinal).ToDictionary(
@@ -527,15 +503,10 @@ public static class OpDocumentGate {
     }
 }
 
-/// <summary>The private bridge accepts internal leaves only with host-owned command provenance.</summary>
 public static class OpCallGate {
     public static void Require(HostOperationDefinition definition, string? derivedCommand, string? payloadJson = null) {
         if (definition.Internal && string.IsNullOrWhiteSpace(derivedCommand))
             throw BridgeOperationExceptions.BadRequest($"'{definition.Key}' is internal; invoke its derived command.");
-        // Rule: a plain read may not dump whole-model geometry, so a Document-subject Read touching Geometry needs a
-        // narrower subject. A TransactRead is exempt: it rolls back, and proving restoration needs a whole-model
-        // baseline (rehearsal.native-run's pre-scan). What still holds: a TransactRead answers its op's typed outcome,
-        // never a raw geometry dump; hold any future Document+Geometry TransactRead to that in review.
         if (definition.Effect is OpEffect.Read
             && definition.Touches.HasFlag(OpTouches.Geometry) && definition.Subject == OpSubject.Document
             && definition.Needs != OpNeeds.FamilyDocument)

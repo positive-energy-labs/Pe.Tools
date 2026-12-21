@@ -58,7 +58,6 @@ export const scheduleCaptureResultSchema = z.object({
 });
 export type ScheduleCaptureResult = z.infer<typeof scheduleCaptureResultSchema>;
 
-/** Read staged writeIntent for a Pods apply verb, falling back to the open Work basis member. */
 export function derivePodsApplyInput<T extends { member?: PodMember }>(
   work: unknown,
   key: string,

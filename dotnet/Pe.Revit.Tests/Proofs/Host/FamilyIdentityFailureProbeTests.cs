@@ -3,10 +3,6 @@ using Pe.App.Host;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     PROBES for the two FamilyProjectIdentityTests failures that also fail at base 4621e0a (domains-opus ruling 4): product defect
-///     or stale assertion. Each prints its facts in the pass message; no verdict is asserted.
-/// </summary>
 [TestFixture]
 public sealed class FamilyIdentityFailureProbeTests {
     private UIApplication _ui = null!;
@@ -14,7 +10,6 @@ public sealed class FamilyIdentityFailureProbeTests {
     [OneTimeSetUp]
     public void SetUp(UIApplication ui) => this._ui = ui;
 
-    // Each test leaves the session's open documents as it found them (Mission 5 hold: a leftover changed a later test's reading).
     private Document[] _before = [];
 
     [SetUp]
@@ -23,7 +18,6 @@ public sealed class FamilyIdentityFailureProbeTests {
     [TearDown]
     public void GuardOpenDocuments() => RevitFamilyFixtureHarness.CloseLeftoverDocuments(this._ui.Application, this._before);
 
-    /// <summary>`…same_name_external_editor`: does EditFamily hand back the user's open, unsaved editor instead of a copy?</summary>
     [Test]
     public void Probe_EditFamily_with_a_same_name_editor_open() {
         const string parameterName = "Identity Probe";
@@ -63,7 +57,6 @@ public sealed class FamilyIdentityFailureProbeTests {
         }
     }
 
-    /// <summary>`…local_parameter_when_builtin_has_same_name`: which lookup-table facts make the capture Partial (section or key)?</summary>
     [Test, Timeout(300000)]
     public void Probe_lookup_table_unmodeled_facts_of_the_Linear_LED_family() {
         const string familyName = "Linear LED_Lighting Channel Wire";

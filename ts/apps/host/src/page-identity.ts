@@ -46,10 +46,8 @@ function expireHostCredential(token: Secret, delay: number, cleanup: () => void)
   };
 }
 
-/** What a sandboxed document's requests carry as `Origin`: a Page's, since every Page is sandboxed. */
 export const OPAQUE_ORIGIN = "null";
 
-/** Cookies span loopback ports. Only a same-origin iframe is the person's app framing a Page. */
 export const isAppPageFrame = (
   site: string | null | undefined,
   destination: string | null | undefined,
@@ -77,7 +75,6 @@ export type PageLoad = {
 const pageLoads = new Map<Secret, PageLoad>();
 const contexts = new Map<Secret, Caller>();
 
-/** Mint an opaque host caller context token (CLI terminal or Page door). */
 export function mintContext(caller: Caller): Secret {
   const token = mintHostCredential("context");
   contexts.set(token, caller);
@@ -89,15 +86,12 @@ export function retireContext(token: Secret): void {
   retireHostCredential(token);
 }
 
-/** Resolve a host-minted caller context token presented on `x-pe-context`. */
 export function contextCallerOf(rawHeader: string | undefined): Caller | undefined {
   const token = credentialRegistry.find(rawHeader);
   return token ? contexts.get(token) : undefined;
 }
 
-/** Write the local CLI terminal context token beside the host's service receipt. */
 export function writeTerminalContext(rootPath: string, serviceName: string) {
-  // The host never calls itself under a context it inherited from the shell that started it.
   delete process.env[HOST_CONTEXT_VARIABLE];
   const token = mintContext({ kind: "human", via: "cli" });
   const path = hostContextTokenPath(rootPath, serviceName);
@@ -114,7 +108,6 @@ export function writeTerminalContext(rootPath: string, serviceName: string) {
   };
 }
 
-/** Mint the load of one served Page document; its token goes into that document only. */
 export function mintPageLoad(
   page: string,
   target: DocumentKey | null,
@@ -136,7 +129,6 @@ export function mintPageLoad(
   return token;
 }
 
-/** The live load a token names, or null. */
 export function pageLoadOf(token: Secret | undefined, now = Date.now()): PageLoad | null {
   const load = token ? pageLoads.get(token) : undefined;
   if (!load || !token) return null;
@@ -145,7 +137,6 @@ export function pageLoadOf(token: Secret | undefined, now = Date.now()): PageLoa
   return null;
 }
 
-/** The path a page key owns (`page:@pages/<slug>` or `page:@<pod>/pages/<page>`): its doors live under it. */
 const pageRoot = (page: string) => {
   const ref = parseContributionKey(page);
   if (ref?.kind !== "page") throw Error(`'${page}' is not a Page key`);
@@ -169,17 +160,11 @@ export function mintPageDoor(page: string, initiator?: Extract<Caller, { kind: "
   };
 }
 
-/** An MCP client a person paired in Sharing settings: it carries the device it was paired as. */
 export const pairedDevice = (caller: Caller) => caller.kind === "external-mcp" && !!caller.device;
 
-/** A Page's own static file: what a module script or stylesheet it imports reads, with no token. */
 const PAGE_ASSET =
   /^\/pages\/[^/]+\/(?:[^/]+\/)*[^/]+\.(?:m?js|css|json|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|otf|wasm|txt|csv)$/i;
 
-/**
- * An opaque origin this host admits (ADR 0062): a live Page load this host minted, or a plain read
- * of a Page's static file. Any other opaque origin is another site's sandbox.
- */
 export function opaqueAdmitted(
   headers: Readonly<Record<string, string | undefined>>,
   path: string,
@@ -190,10 +175,6 @@ export function opaqueAdmitted(
   return method === "GET" && PAGE_ASSET.test(new URL(path, "http://127.0.0.1").pathname);
 }
 
-/**
- * ADR 0062 rule 3: a load names its Page only on that Page's own paths. Anywhere else (`/call`,
- * `/pe/resources`, another Page) the request is refused, never read as that Page or as no one.
- */
 export function loadOffItsPage(caller: Caller, pathname: string): string | null {
   if (caller.kind !== "page" || !caller.load) return null;
   const root = pageRoot(caller.page);
@@ -202,17 +183,12 @@ export function loadOffItsPage(caller: Caller, pathname: string): string | null 
     : `This request carries the load of ${caller.page}, which works only under ${root}/.`;
 }
 
-/** What a sandboxed Page may read across its opaque origin: never with credentials. */
 export const pageCors: Readonly<Record<string, string>> = {
   "access-control-allow-origin": OPAQUE_ORIGIN,
   "access-control-expose-headers": "*",
   vary: "origin",
 };
 
-/**
- * A sandboxed Page's preflight (ADR 0062). It grants nothing: the request itself is admitted
- * afterwards, and only as the Page or anonymous. No credentials are allowed, so the wildcards hold.
- */
 export const pagePreflight: Readonly<Record<string, string>> = {
   ...pageCors,
   "access-control-allow-methods": "*",

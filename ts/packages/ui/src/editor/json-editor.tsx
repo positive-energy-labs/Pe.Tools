@@ -28,7 +28,6 @@ import {
 type Props = {
   value: string;
   onChange(text: string): void;
-  /** The C#-generated JSON Schema, verbatim. */
   schema?: string;
   options?: OptionSource;
   onProblems?(problems: readonly Problem[]): void;
@@ -36,7 +35,6 @@ type Props = {
   className?: string;
 };
 
-/** House paint: tokens only; selection and the active line are fills, the one hue is alarm (B13). */
 const theme = EditorView.theme({
   "&": { color: "var(--ink)", backgroundColor: "transparent" },
   "&.cm-focused": { outline: "none" },
@@ -76,7 +74,6 @@ const theme = EditorView.theme({
 const controlledUpdate = Annotation.define<boolean>();
 const LEAF = /^(String|Number|True|False|Null|Array)$/;
 
-/** The schema completes keys an object declares and has not written, and the values a field takes (B9–B11). */
 function complete(ctx: CompletionContext, p: Props) {
   const read = p.schema ? schemaOf(p.schema) : undefined;
   if (!read || read instanceof Error) return null;
@@ -88,7 +85,6 @@ function complete(ctx: CompletionContext, p: Props) {
   const obj =
     node.name === "Object" ? node : node.name === "PropertyName" ? node.parent?.parent : null;
   const options = obj ? keysOf(read.root, s, obj, node.from) : valuesOf(read.root, s, node, p);
-  // CodeMirror would fuzzy-match a closed `""` against quoted labels and drop them all: prefix here.
   const typed = s(at.from, ctx.pos);
   const kept = options?.filter((o) => o.label.startsWith(typed));
   return kept?.length ? { from: at.from, to: at.to, filter: false, options: kept } : null;
@@ -126,10 +122,6 @@ function valuesOf(root: Shape, s: Slice, node: SyntaxNode, p: Props) {
   }));
 }
 
-/**
- * The one editable JSON surface (B1): controlled, linted by Ajv against the C#-owned schema, completed
- * from the same schema. It refuses nothing (B7) and draws no frame; callers frame it.
- */
 export function JsonEditor(p: Props) {
   const [host, view, live] = [useRef<HTMLDivElement>(null), useRef<EditorView>(null), useRef(p)];
   live.current = p;
@@ -172,7 +164,6 @@ export function JsonEditor(p: Props) {
     view.current = v;
     return () => v.destroy();
   }, []);
-  // B2: an equal value keeps caret and history; a different one lands as one minimal, undoable change.
   useEffect(() => {
     const v = view.current;
     const doc = v?.state.doc.toString() ?? p.value;

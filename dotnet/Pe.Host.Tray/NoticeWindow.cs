@@ -3,7 +3,6 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace Pe.Host.Tray;
 
-/** An independent, non-activating receipt window anchored to the primary taskbar. */
 internal sealed class NoticeWindow : Form {
     private WebView2? _view;
     private int _cssHeight = 96;
@@ -25,8 +24,8 @@ internal sealed class NoticeWindow : Form {
     protected override CreateParams CreateParams {
         get {
             var parameters = base.CreateParams;
-            parameters.Style |= 0x40000; // WS_THICKFRAME lets DWM draw the frame and shadow.
-            parameters.ExStyle |= 0x80; // WS_EX_TOOLWINDOW excludes Alt+Tab as well as the taskbar.
+            parameters.Style |= 0x40000;
+            parameters.ExStyle |= 0x80;
             return parameters;
         }
     }
@@ -34,7 +33,6 @@ internal sealed class NoticeWindow : Form {
     public void PositionCard(int cssHeight) {
         _cssHeight = cssHeight;
         var screen = Screen.PrimaryScreen ?? Screen.FromPoint(Cursor.Position);
-        // Move to the taskbar monitor before reading DPI; the panel can be on another monitor.
         if (Screen.FromRectangle(Bounds).DeviceName != screen.DeviceName) Location = screen.WorkingArea.Location;
         Bounds = CardBoundsFor(screen.WorkingArea, DeviceDpi, cssHeight);
     }
@@ -66,7 +64,6 @@ internal sealed class NoticeWindow : Form {
     }
 
     protected override void WndProc(ref Message message) {
-        // Keep DWM's non-client edge without a caption or resize hit targets on the card.
         if (message.Msg == 0x83 && message.WParam != IntPtr.Zero) { message.Result = IntPtr.Zero; return; }
         if (message.Msg == 0x84) { message.Result = (IntPtr)1; return; }
         base.WndProc(ref message);

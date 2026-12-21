@@ -3,10 +3,6 @@ using Autodesk.Revit.ApplicationServices;
 
 namespace Pe.Revit.Parameters;
 
-/// <summary>
-///     Keeps the temporary shared parameter file active until disposal, including native add,
-///     replace and bind calls using its definitions. Dispose nested scopes in reverse order.
-/// </summary>
 public class TempSharedParamFile : IDisposable {
     public TempSharedParamFile(Document doc) {
         this.App = doc.Application;
@@ -14,7 +10,7 @@ public class TempSharedParamFile : IDisposable {
 
         var tempSharedParamFile = Path.Combine(ProductRuntimeLayout.Current.ScratchPath, Guid.NewGuid().ToString("N") + ".txt");
         Directory.CreateDirectory(Path.GetDirectoryName(tempSharedParamFile)!);
-        using (File.Create(tempSharedParamFile)) { } // Create empty file
+        using (File.Create(tempSharedParamFile)) { }
 
         try {
             this.App.SharedParametersFilename = tempSharedParamFile;

@@ -15,7 +15,6 @@ import { kv } from "./sqlite/schema-meta.ts";
 
 type Kept = { readonly id: string };
 
-/** What one document's capture of a kind is doing now. A failure names the capture it replaced. */
 export type CaptureStatus =
   | { kind: "empty"; target: DocumentKey }
   | { kind: "reading"; target: DocumentKey; previousId?: string }
@@ -58,7 +57,6 @@ type CaptureStorage = {
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
 };
 
-/** Saved captures have durable CAS bytes and an id in pe.db, independent of cache.db eviction. */
 export class KeptCaptures<T extends Kept> {
   private readonly kind: string;
   private readonly schema: z.ZodType<T>;
@@ -126,8 +124,6 @@ export class KeptCaptures<T extends Kept> {
         catch: (error) => error,
       });
       const stored = yield* blobs.put(Buffer.from(JSON.stringify(capture)), true);
-      // Desktop Fleet reads and AuthorityDb transactions are synchronous. Keep the final
-      // version check and index commit in one turn, after the asynchronous blob write.
       yield* assertCurrent.pipe(
         Effect.andThen(
           db.tx("kept.save", (tx) => {
@@ -216,7 +212,6 @@ export class KeptCaptures<T extends Kept> {
   }
 }
 
-/** Every kind shares its document status across the readers of this host. */
 export class CaptureKinds {
   private readonly kinds = new Map<string, Live>();
   private readonly storage: CaptureStorage;

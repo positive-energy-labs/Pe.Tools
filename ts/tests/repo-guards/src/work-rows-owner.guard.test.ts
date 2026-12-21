@@ -6,32 +6,22 @@ import { expect, test } from "vite-plus/test";
 
 const repo = resolve(import.meta.dirname, "../../../..").replaceAll("\\", "/");
 const at = (file: string) => join(repo, file).replaceAll("\\", "/");
-/** Where the two Work tables are declared: every alias, re-export or property carries their type. */
 const declarations = [
   { file: "ts/packages/host-core/src/history/schema.ts", name: "historySubject" },
   { file: "ts/packages/host-internal/src/sqlite/schema-work.ts", name: "workEdit" },
 ];
-/** The one owner of stored Work rows, and the DDL that declares and exports them. */
 const owners = new Set([
   "ts/packages/host-core/src/journal/work-rows.ts",
   "ts/packages/host-core/src/history/schema.ts",
   "ts/packages/host-internal/src/sqlite/schema-work.ts",
   "ts/packages/host-internal/src/sqlite/pe-db.schema.ts",
 ]);
-/** `subject` or `work_edit` after a SQL table keyword, optionally `main.`-qualified and quoted. */
 const rawTable =
   /\b(?:from|into|update|join|table)\s+(?:["`[]?main["`\]]?\s*\.\s*)?["`[]?(?:subject|work_edit)\b/i;
 const testSetup = (file: string) =>
   /\.(?:test|typecheck)\.[cm]?tsx?$/.test(file) || /(?:^|\/)tests\//.test(file);
-/** Only a file that names a table, its schema object, or `work_edit` can reach a table. */
 const mentions = /subject|workEdit|work_edit|peDbSchema/;
 
-/**
- * Every place in `files` that reaches a Work table: any expression the type checker types as the
- * `subject` or `work_edit` table (an import under any alias, `peDbSchema.workEdit`,
- * `peDbSchema["subject"]`, `const { subject } = peDbSchema`), or raw SQL naming either table.
- * `virtual` adds in-memory source files, so the guard can be shown a violation without one on disk.
- */
 function reaches(files: readonly string[], virtual = new Map<string, string>()): string[] {
   const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ESNext,
@@ -102,10 +92,6 @@ function reaches(files: readonly string[], virtual = new Map<string, string>()):
   return [...violations].sort();
 }
 
-/**
- * Work has one owner: `journal/work-rows.ts` reads and writes the `subject` and `work_edit` rows.
- * Everything else goes through WorkRead/WorkWrite. Test setup may seed rows directly.
- */
 test("only work-rows touches the stored Work rows", () => {
   const files = execFileSync(
     "git",
@@ -127,7 +113,6 @@ test("only work-rows touches the stored Work rows", () => {
   expect(reaches(candidates)).toEqual([]);
 }, 120_000);
 
-/** The guard's own negative probe: each repo idiom a second owner could use is caught. */
 test("the owner guard catches every way to reach a Work table", () => {
   const probe = (name: string) => at(`ts/apps/host/src/__work-owner-probe-${name}.ts`);
   const virtual = new Map([
@@ -148,7 +133,6 @@ test("the owner guard catches every way to reach a Work table", () => {
       `export const q = "DELETE FROM main.subject WHERE id = ?";\nexport const r = \`UPDATE "work_edit" SET ord = 0\`;\nexport const ok = "SELECT * FROM history_subject";\n`,
     ],
   ]);
-  // `history_subject` (line 3 of the raw probe) is another table and stays unflagged.
   const found = reaches([], virtual).map((line) => line.replace(/^ts\/apps\/host\/src\//, ""));
   expect(found).toEqual([
     "__work-owner-probe-alias.ts:1 reaches a Work table (s)",

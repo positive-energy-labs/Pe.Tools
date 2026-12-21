@@ -9,15 +9,6 @@ using System.IO;
 
 namespace Pe.Revit.Tests.Rehearsal;
 
-/// <summary>
-///     J1 Arm 3 · do change events name everything that changed? A small model holds two instances of one family type
-///     (height driven by a type parameter) with a schedule, a wall joined to a floor, and a terminal on a
-///     MechanicalSystem. Each mutation is judged three ways (Revit's DocumentChanged, the SDK DocumentTracker, Pe's
-///     OperationMonitor) against an independent enumeration of every element's geometry digest and calculated
-///     parameter values: missed ids (changed, unnamed) and false positives (named, unchanged). Includes a nested
-///     TransactionGroup rolled back inside an outer group, both assimilated and rolled back. Nothing is asserted about
-///     completeness: the finding is the table. Evidence: <c>arm-3-delta.json</c>.
-/// </summary>
 [TestFixture]
 public sealed class RehearsalDeltaCompletenessProofTests {
     [Test]
@@ -130,8 +121,6 @@ public sealed class RehearsalDeltaCompletenessProofTests {
         ["false_positive_ids"] = Ids(named.Except(changed).ToHashSet())
     };
 
-    /// <summary>The SDK opacity law (DocumentIntervalPolicy): incomplete, a non-Edit/Saved change, or a 0-id Edit
-    /// (what a TransactionGroup rollback looks like) makes the interval opaque for reuse.</summary>
     private static bool Opaque(DocumentInterval interval) => !interval.Complete || interval.Changes.Any(c =>
         c.Kind is not (DocumentChangeKind.Edit or DocumentChangeKind.Saved) || !c.Complete
         || (c.Kind == DocumentChangeKind.Edit && c.Added.Count + c.Modified.Count + c.Deleted.Count == 0));
@@ -143,8 +132,6 @@ public sealed class RehearsalDeltaCompletenessProofTests {
         Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
     }
 
-    /// <summary>Outer group: box 1 moves (kept); inner group: box 2 moves, then the inner group rolls back and says
-    /// so to OperationMonitor the way a script's own nested group would. The outer group then assimilates or rolls back.</summary>
     private static void Nested(Document doc, IReadOnlyList<FamilyInstance> boxes, bool assimilate) {
         using var outer = new TransactionGroup(doc, "PE rehearsal outer");
         Assert.That(outer.Start(), Is.EqualTo(TransactionStatus.Started));
@@ -165,7 +152,6 @@ public sealed class RehearsalDeltaCompletenessProofTests {
         }
     }
 
-    /// <summary>A generic-model box family whose height is the type parameter PeHeight (extrusion end), two instances.</summary>
     private static (FamilySymbol Symbol, IReadOnlyList<FamilyInstance> Instances) TwoBoxes(UIApplication ui, PlacementFixture f) {
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_GenericModel, "RehearsalBox");
         Family loaded;
@@ -200,7 +186,6 @@ public sealed class RehearsalDeltaCompletenessProofTests {
         return (symbol, instances);
     }
 
-    /// <summary>A basic wall crossing a 20 ft square floor, joined.</summary>
     private static (Wall Wall, Floor Floor) JoinedHost(PlacementFixture f) {
         Wall? wall = null;
         Floor? floor = null;

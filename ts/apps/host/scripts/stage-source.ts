@@ -4,8 +4,6 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { sha256File } from "../../../packages/mcps/src/shared/archive-cache.ts";
 
-// Tracked source ships as one archive: thousands of loose files cost MSI install time.
-// Installed Pea extracts it on first use (installedSourceTree in @pe/mcps source-tree.ts).
 export async function stageSource(
   repo = resolve(import.meta.dirname, "../../../.."),
   payload = resolve(import.meta.dirname, "../dist-installed"),
@@ -20,7 +18,7 @@ export async function stageSource(
     throw new Error("source staging: HEAD has no Pe.Tools.slnx");
 
   mkdirSync(payload, { recursive: true });
-  rmSync(join(payload, "src"), { recursive: true, force: true }); // Earlier payloads shipped loose src/.
+  rmSync(join(payload, "src"), { recursive: true, force: true });
   const archive = join(payload, "src.tar.gz");
   git("archive", "--format=tar.gz", "-o", archive, commit);
   const sha256 = await sha256File(archive);

@@ -12,7 +12,6 @@ public sealed class TakeoffNativeRefreshProofTests
     [Test]
     public void NativeEditRefreshAndRerunPreserveIdentityAndGeometry(UIApplication uiApplication)
     {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var scratch = Directory.CreateTempSubdirectory("pe-takeoff-refresh-");
@@ -41,7 +40,6 @@ public sealed class TakeoffNativeRefreshProofTests
                 record.Save(doc);
                 tx.Commit();
             }
-            // Keep both measurements on the same native operation path as the installed add-in.
             TakeoffLiveRegion Read() => TakeoffNativeFixtureRecorder.Invoke<TakeoffSnapshotResponse>(
                 "GetTakeoffSnapshotCore", doc, new TakeoffReadRequest(ZoneUniqueIds: [zoneUniqueId]))
                 .Snapshot.RegionsByZone[zoneUniqueId].Single();

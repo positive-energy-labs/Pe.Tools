@@ -1,4 +1,3 @@
-/** Test-only: build a resolved `DuctsInputs` from the shorthand the sheet tests used to pass the engine directly (typed end cfm and drops by element id, join and end rulings, a unit's own flow), through the real resolver over a test firm. */
 import { elementSubject } from "./work-subject.ts";
 import {
   DUCTS_CRITERIA_CELLS,
@@ -21,7 +20,6 @@ import {
   type WorkLayer,
 } from "./calc/inputs.ts";
 
-/** Test-only: a native walk that read every peer, so a fixture's coverage is known (P-028). */
 export const TEST_WALK: NonNullable<DuctSnapshot["walk"]> = {
   startId: 0,
   hops: 0,
@@ -33,10 +31,8 @@ export const TEST_WALK: NonNullable<DuctSnapshot["walk"]> = {
   uncoveredPeers: [],
 };
 
-/** Test-only: coverage of a snapshot whose one source, that walk, read every peer. */
 export const TEST_COVERAGE = coverageOf({ nodes: [], segments: [], walk: TEST_WALK }, new Set());
 
-/** Test-only: a staged cell as a person staged it (contract amendment 2). */
 export const cell = <T>(
   value: T,
   by: WorkCell<T>["by"] = "human",
@@ -46,7 +42,6 @@ export const cell = <T>(
   by,
   ref,
 });
-/** Test-only: a person staged every criterion the layer states. */
 export const stamped = (
   criteria: NonNullable<WorkLayer["criteria"]>,
 ): Pick<WorkLayer, "criteria" | "criteriaMeta"> => ({
@@ -84,24 +79,18 @@ export const TEST_FIRM: DuctsFirm = {
 };
 
 export interface InputsShorthand {
-  /** Typed flow at an end by element id: a terminal's design cfm, or a unit's own flow. */
   endCfm?: Readonly<Record<number, number>>;
-  /** Typed drops by element id: a terminal's, or any other part's. */
   drops?: Readonly<Record<number, number>>;
-  /** Typed per-path drops on proposed fittings, by `PROPOSED_KEY`. */
   fittingDrops?: Readonly<Record<string, number>>;
-  /** Fitting family to the rule key it is priced as where no rule matches. */
   assignments?: Readonly<Record<string, string>>;
   rulings?: readonly { pair: readonly [string, string]; verdict: "accept" | "reject" }[];
   endRulings?: readonly { end: { elementId: number; connector: number }; verdict: "capped" }[];
-  /** The confirmed airflow slot; overrides the snapshot's. */
   slot?: string;
   splitPolicy?: "even" | "proportional";
   terminalDropInWg?: number;
   allowanceInWg?: { supply?: number; return?: number };
   kinds?: Readonly<Record<number, DuctUnitKind>>;
   roles?: Readonly<Record<number, "fan" | "passive">>;
-  /** Loss-rule key to table. */
   choices?: Readonly<Record<string, string>>;
   firm?: DuctsFirm;
 }
@@ -175,21 +164,9 @@ export function inputsFor(snapshot: CalcSnapshot, s: InputsShorthand = {}): Duct
   return resolveInputs({ snapshot: snap, work, firm: s.firm ?? TEST_FIRM });
 }
 
-/**
- * Test-only: a capture taken before the native walk listed its unread peers (2026-11-02), with the
- * empty list its numbers were certified under stated on it. Unstated, its coverage is `lost`.
- */
 export const withPeersRead = <S extends CalcSnapshot>(snapshot: S): S =>
   snapshot.walk ? { ...snapshot, walk: { ...snapshot.walk, uncoveredPeers: [] } } : snapshot;
 
-/**
- * Test-only deterministic control assumption: historical captures taken before `DuctPeer` existed
- * (2026-10/11) serialized `connectedTo: null` for both vacant and connected-but-unresolved ports
- * and recorded no independent `IsConnected` flag. Saved JSON fixtures keep those ports `unresolved`
- * (unknown vacancy); deterministic geometry replays state their vacancy assumption explicitly here
- * and pair it with `withHealth(...)` (real C# `DuctHealth.Assess`). Live Revit 2025 classification
- * remains UNPROVEN until the Windows desk runs.
- */
 export const withAssumedVacantUnresolved = <S extends CalcSnapshot>(snapshot: S): S => ({
   ...snapshot,
   nodes: snapshot.nodes.map((n) => ({
@@ -206,11 +183,6 @@ export const withAssumedVacantUnresolved = <S extends CalcSnapshot>(snapshot: S)
   })),
 });
 
-/**
- * Test-only: the same capture with one unit's connector directions swapped, the family as the network
- * reads it. Q4 makes the family's direction the authority, so a capture whose family reads backwards
- * prices the wrong way round; tests that prove pricing on that capture's real geometry state the roles here.
- */
 export const withFamilyFlipped = <S extends CalcSnapshot>(snapshot: S, unitId: number): S => ({
   ...snapshot,
   nodes: snapshot.nodes.map((n) =>

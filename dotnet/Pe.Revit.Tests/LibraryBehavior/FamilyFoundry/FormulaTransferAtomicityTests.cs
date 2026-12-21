@@ -45,10 +45,8 @@ public sealed class FormulaTransferAtomicityTests {
         } finally { document.Close(false); }
     }
 
-    // A transfer that half-writes (labels moved, then a dependent formula cannot be rewired) rolls back whole: nothing is lost silently.
     [Test]
     public void Half_written_transfer_rolls_back_source_values_and_dimension_association() {
-        // Dependent (type) = `Source * 2` cannot be rewired to an instance destination: a type formula cannot read an instance parameter.
         var document = this.NewFamily("FF half-written transfer", null, createTarget: true, labelSource: true, dependent: true, targetInstance: true);
         try {
             var manager = document.FamilyManager;
@@ -76,8 +74,6 @@ public sealed class FormulaTransferAtomicityTests {
         } finally { document.Close(false); }
     }
 
-    // ruling-ff-coercion (2026-09-18): coerce, don't refuse. A formula that cannot cross is dropped with a named note (R1: never across
-    // data types), and each type's value is carried by the mapping's declared strategy, any strategy. Old_template: Phase `"Single"` (Text).
     [Test]
     public void Text_formula_into_a_number_is_dropped_with_a_note_and_its_values_carried() {
         var document = this.NewFamily("FF formula text to number", "\"Single\"", createTarget: true,
@@ -97,8 +93,6 @@ public sealed class FormulaTransferAtomicityTests {
         } finally { document.Close(false); }
     }
 
-    // ruling-ff-coercion #3: the declaration wins. Revit refuses a type formula reading an instance parameter (GROUNDING-REVIT.md #4), so the
-    // formula is dropped with a note and each family type's value of the instance source is carried. Placed-instance inputs are not read.
     [Test]
     public void Instance_formula_onto_a_type_destination_is_dropped_with_a_note_and_its_values_carried() {
         var document = this.NewFamily("FF formula scope", "Inst * 2", createTarget: true, sourceInstance: true);
@@ -114,12 +108,10 @@ public sealed class FormulaTransferAtomicityTests {
             var target = manager.FindParameter("Target")!;
             Assert.That(target.Formula, Is.Null.Or.Empty);
             Assert.That(target.IsInstance, Is.False);
-            AssertValues(manager, target, 4d, 6d); // Inst is 2 ft in A, 3 ft in B
+            AssertValues(manager, target, 4d, 6d);
         } finally { document.Close(false); }
     }
 
-    // ruling-ff-coercion: an existing destination of another data type is no longer refused ("incompatible destination datatype"). It steps
-    // aside as the first-ranked source, and its values cross under the mapping's strategy.
     [Test]
     public void Existing_destination_of_another_data_type_is_retyped_and_its_values_carried() {
         var document = RevitFamilyFixtureHarness.CreateFamilyDocument(this._application, BuiltInCategory.OST_GenericModel, "FF retype destination");
@@ -149,7 +141,6 @@ public sealed class FormulaTransferAtomicityTests {
 
     [Test]
     public void Exact_alias_of_the_destination_transfers_without_copying_its_formula() {
-        // Source = `Target`: it reads the destination in every type, so skipping the circular copy is lossless. Its dependent is rewired.
         var document = this.NewFamily("FF formula exact alias", "Target", createTarget: true, dependent: true);
         try {
             var manager = document.FamilyManager;
@@ -172,8 +163,6 @@ public sealed class FormulaTransferAtomicityTests {
         } finally { document.Close(false); }
     }
 
-    // User ruling R2 (2026-09-18): the mapping's coercion strategy is the door across a data-type change. The formula is not copied; each
-    // type's evaluated value is carried, and preview, receipt and log all name it.
     [Test]
     public void Voltage_text_formula_is_evaluated_and_coerced_by_CoerceElectrical() {
         var document = this.NewFamily("FF formula voltage", "\"208/230V\"", createTarget: true,
@@ -194,8 +183,6 @@ public sealed class FormulaTransferAtomicityTests {
         } finally { document.Close(false); }
     }
 
-    // ruling-ff-coercion: refuse only a value the declared strategy cannot carry, by name and type. Preview refuses it, and apply refuses
-    // with the same diagnostic before any effect.
     [Test]
     public void Voltage_text_the_strategy_cannot_read_refuses_at_preview_naming_value_and_type() {
         var document = this.NewFamily("FF formula voltage unreadable", "\"N/A\"", createTarget: true,
@@ -227,7 +214,6 @@ public sealed class FormulaTransferAtomicityTests {
         var document = this.NewFamily("FF formula weight", "if(Base > 1', 20 lbf, 10 lbf)", createTarget: true,
             sourceSpec: SpecTypeId.Force, targetSpec: SpecTypeId.Number);
         try {
-            // Revit keeps the formula in project units (hold #3 read `20 lbf` back as `0.02 kip`); the note names it as Revit holds it.
             var held = document.FamilyManager.get_Parameter("Source")!.Formula;
             var note = $"formula `{held}` on 'Source' not copied to 'Target' ({SpecTypeId.Force.TypeId} → {SpecTypeId.Number.TypeId}: " +
                        "a formula is not copied across data types); per-type values carried by CoerceMeasurableToNumber";
@@ -239,13 +225,10 @@ public sealed class FormulaTransferAtomicityTests {
             Assert.That(manager.FindParameter("Source"), Is.Null);
             var target = manager.FindParameter("Target")!;
             Assert.That(target.Formula, Is.Null.Or.Empty);
-            AssertValues(manager, target, 10d, 20d); // lbf evaluated per type: Base is 1 ft in A, 2 ft in B
+            AssertValues(manager, target, 10d, 20d);
         } finally { document.Close(false); }
     }
 
-    // User ruling R3 (2026-09-18): Source reads the destination through exact aliases (Old_template: `Mech Equip Model Number = Model` with
-    // `Model = PE_G___Model`, 86 of 136 refusals), so the circular copy is skipped, not refused. Revit refuses a text formula naming the
-    // built-in `Model` in a fresh Generic Model family (hold #3), so the chain here runs through a plain alias parameter `Via = Target`.
     [Test]
     public void Source_aliasing_the_destination_through_an_alias_chain_transfers_losslessly() {
         var document = this.NewFamily("FF formula alias chain", "Via", createTarget: true,
@@ -294,7 +277,6 @@ public sealed class FormulaTransferAtomicityTests {
         return (error, operation.LastReceipt?.Converged == true, preview, operation.LastReceipt);
     }
 
-    // Everything the refusal must leave alone: parameter names, formulas and per-type values.
     private static string Snapshot(Document document) {
         var manager = document.FamilyManager;
         return string.Join(" ; ", manager.Parameters.Cast<FamilyParameter>().Where(p => p.Id.Value() > 0).OrderBy(p => p.Definition.Name, StringComparer.Ordinal)

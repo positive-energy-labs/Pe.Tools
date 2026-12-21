@@ -1,17 +1,3 @@
-/**
- * Dated Space answers out (model-knowledge J4); captures come in through `staging.ts`.
- *
- * - `querySpace`: the host-local `space.query` read. `DesignSelectionResolver` resolves the captures
- *   of one model state (exact ID, a basis's newest, or a point's own), refusing or gapping every
- *   mismatch; then the whole set is verified and replayed once through `SpaceRunner`, which composes
- *   it against its exact sources and applies the chosen revision’s proposals before filtering. A
- *   rehearsal of the revision (`alternative.rehearsal`) reads only that run's captured region.
- * - Under a History point an asked question returns its saved answer unchanged (`saved`, terminal:
- *   that answer or a refusal); any other is an `analysis` over the point's own model state, or a
- *   named later capture of that same state.
- *
- * Portable: no Node module.
- */
 import {
   canonicalRouteInput,
   type DocumentBasisRef,
@@ -50,12 +36,9 @@ const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 const invalid = (message: string) => refused("space.runner-invalid", 502, message);
 
-/* ── space.query ─────────────────────────────────────────────────────────────────────────── */
-
 export type SpaceQueryInput = OpRequestOf<"space.query">;
 type SpaceQueryResult = OpResponseOf<"space.query">;
 type SpaceQueryProvenance = NonNullable<SpaceQueryResult["provenance"]>;
-/** Where an answer came from: its set's newest capture, and every capture the set holds. */
 const provenanceOf = (
   records: EvidenceSet,
   manifest: SpaceObservationManifest | null,
@@ -82,7 +65,6 @@ export const gapResult = (
   selection,
 });
 
-/** The History read a live Space answer is kept under, and its key: the question alone. */
 export const SPACE_QUERY_READ = "space.query";
 export const spaceQuestionKey = (question: SpaceQueryInput["question"]) =>
   canonicalRouteInput(question);
@@ -94,13 +76,6 @@ const runnerRefusal = (error: SpaceRunnerError) =>
     error.stderr ? `${error.message} ${error.stderr.trim()}` : error.message,
   );
 
-/**
- * Ask the spatial engine to plan a question with zero retained evidence (`snapshot: null`).
- * Used only by a live ask when the open document's bound basis has no capture yet: the engine
- * validates the question and returns either `outside-reach` naming `neededBox` (for the host to
- * capture once) or a box-less gap (`outside-reach` without a box, `unsupported-question`).
- * Zero Revit calls; fails closed if the runner ever claims `answered` without an observation.
- */
 export const planSpaceWithoutEvidence = Effect.fn("Space.planWithoutEvidence")(function* (
   input: SpaceQueryInput,
   basis: DocumentBasisRef,
@@ -136,10 +111,6 @@ export const planSpaceWithoutEvidence = Effect.fn("Space.planWithoutEvidence")(f
   );
 });
 
-/**
- * `space.query`: one model state's captures, verified, replayed as one set; zero Revit calls by
- * construction. `point` is the History point this side views (the request's own header), or null.
- */
 export const querySpace = Effect.fn("Space.query")(function* (
   input: SpaceQueryInput,
   point: string | null,
@@ -178,7 +149,6 @@ export const querySpace = Effect.fn("Space.query")(function* (
       "intent 'saved' reads a viewed History point; none is viewed",
     );
   if (point && input.intent !== "analysis") {
-    // The point names its document when the ask does not; `saved` refuses rather than falling through.
     const saved = yield* selections
       .savedAnswer(
         { document, target: { kind: "point", id: point }, intent: "saved", origin: OBSERVED },
@@ -193,8 +163,6 @@ export const querySpace = Effect.fn("Space.query")(function* (
         ),
       );
     if (Option.isSome(saved)) {
-      // The original answer as it was given, when it answered from exactly the evidence the ask
-      // names; only its label says where it now comes from.
       const original = saved.value.answer.value as SpaceQueryResult;
       const own = original.provenance;
       const ids = own?.observationIds ?? [];
@@ -206,7 +174,6 @@ export const querySpace = Effect.fn("Space.query")(function* (
         (!basis || (own !== null && basisConflicts(basis, own.basis as typeof basis).length === 0))
       ) {
         const selection = observedLabel("saved", point);
-        // A saved picture stands only while its exact bytes can still be served or re-drawn.
         const gone =
           original.kind === "scene" ? yield* missingPicture(original.answer, redraw) : null;
         if (gone) return gapResult(kind, selection, own, gone);
@@ -228,7 +195,6 @@ export const querySpace = Effect.fn("Space.query")(function* (
         : point
           ? { kind: "point", id: point }
           : { kind: "live", basis: basis ?? null },
-      // Without explicit analysis a point reads only its own evidence.
       intent:
         point || input.alternative ? (input.intent === "analysis" ? "analysis" : "saved") : "live",
       origin: OBSERVED,
@@ -237,7 +203,6 @@ export const querySpace = Effect.fn("Space.query")(function* (
     observationIds: input.observationIds,
     basis,
   });
-  // Nothing replayed now is a saved answer: at a point it is an analysis, named as one.
   const label: SelectionLabel = point
     ? { ...resolution.label, intent: "analysis" }
     : resolution.label;
@@ -249,10 +214,6 @@ export const querySpace = Effect.fn("Space.query")(function* (
       resolution.gap,
     );
   if (label.origin === "rehearsed") {
-    // Rule (ADR 0075): no rehearsal answer hands out a created element under its bare Revit id.
-    // Not here: a picture's PSC1/PESG bytes embed those ids, and the host keeps no second codec
-    // beside Pe.Space to re-spell them. Native writing trial ids at encode time lifts this refusal;
-    // until then every other rehearsed answer re-spells them below.
     if (kind === "scene")
       return yield* refused(
         "rehearsal.scene-unavailable",
@@ -269,7 +230,6 @@ export const querySpace = Effect.fn("Space.query")(function* (
       ? yield* scopeSceneRecords(input.question, resolution.records, resolution.proposals !== null)
       : resolution.records;
   const result = yield* replaySet(input.question, records, label, resolution.proposals, true);
-  // Picture bytes are disposable: what re-draws them is durable before the answer is given.
   return yield* withRecipe(input.question, records, result);
 });
 
@@ -307,7 +267,6 @@ const detailRank = (d: string) => (d === "outline" ? 0 : d === "mesh" ? 1 : 2);
 const subjectKey = (p: { hostDocumentKey: string; linkUniqueId?: string | null }, uid: string) =>
   `${p.hostDocumentKey}\0${p.linkUniqueId ?? ""}\0${uid}`;
 
-/** Scope a multi-observation set to only what a `scene` question needs, checking manifests before reading chunks. */
 const scopeSceneRecords = Effect.fn("Space.scopeSceneRecords")(function* (
   question: SpaceQueryInput["question"],
   records: EvidenceSet,
@@ -450,7 +409,6 @@ const scopeSceneRecords = Effect.fn("Space.scopeSceneRecords")(function* (
   return first ? [first, ...rest] : [records[0]];
 });
 
-/** A recipe re-drawn over exactly its captures (no selection, no Revit): the digest drawn now. */
 export const redraw = Effect.fn("Space.redraw")(function* (
   records: EvidenceSet,
   question: SpaceQueryInput["question"],
@@ -458,7 +416,6 @@ export const redraw = Effect.fn("Space.redraw")(function* (
 ) {
   let label = observedLabel("saved", null);
   let proposals: Proposals | null = null;
-  // A rehearsal is never drawn (`space.query` refuses its pictures), so none is re-drawn.
   if (alternative && "run" in alternative) return null;
   if (alternative) {
     const design = yield* (yield* DesignSelectionResolver)
@@ -482,13 +439,11 @@ export const redraw = Effect.fn("Space.redraw")(function* (
   return result.kind === "scene" && result.answer ? result.answer.artifact.id : null;
 });
 
-/** Every capture verified, then one replay: Pe.Space composes the set against its sources. */
 const replaySet = Effect.fn("Space.replaySet")(function* (
   question: SpaceQueryInput["question"],
   records: EvidenceSet,
   label: SelectionLabel,
   proposals: Proposals | null,
-  /** Asks name the pictures the cache holds; a re-draw (healing a missing or corrupt one) never. */
   reuseHeld = false,
 ) {
   const kind = question.kind;
@@ -562,7 +517,6 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
       proposalExclusions?: unknown;
     };
   } & Partial<Record<SpaceQueryInput["question"]["kind"], unknown>>;
-  // Check status before strict composite-ID match so compose gaps return recoverable gaps, never 502.
   const ids = verified.map((o) => o.record.observationId);
   const expectedId = ids.length === 1 ? ids[0] : sha256Hex(ids.join("|"));
   const reportedId = response.provenance?.observationId;
@@ -601,11 +555,6 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
   } as SpaceQueryResult;
 });
 
-/**
- * The one producer of a projected picture (the scene arm of `space.query`). The engine stages PSC1
- * bytes privately; the host takes and verifies them, checks the header names the replayed opening,
- * and caches the bytes by digest before withRecipe publishes the durable receipt and omissions.
- */
 const publishProjection = Effect.fn("Space.publishProjection")(function* (
   records: EvidenceSet,
   raw: unknown,
@@ -626,10 +575,7 @@ const publishProjection = Effect.fn("Space.publishProjection")(function* (
   });
   if (!parsed.success) return yield* invalid(`Projected scene answer: ${parsed.error.message}`);
   const { id, evidence: drawn } = parsed.data.artifact;
-  // Unstaged only when Pe.Space hashed what it drew to a digest the cache holds (`held`); each cache
-  // read re-verifies those bytes, so they are neither re-read nor re-stored. A re-draw sends no `held`.
   const picture = staging == null && held.includes(id) ? null : yield* takePicture(staging);
-  // The answer's evidence is written from the same metadata as the PSC1 header.
   const opening = picture ? picture.opening : drawn;
   if (opening?.documentKey !== record.document || opening?.revision !== record.host.revision)
     return yield* invalid("The projected picture names another opening");
@@ -640,7 +586,6 @@ const publishProjection = Effect.fn("Space.publishProjection")(function* (
   return parsed.data;
 });
 
-/** The one staged picture of a projection, verified against its receipt. */
 const takePicture = Effect.fn("Space.takePicture")(function* (staging: unknown) {
   const receipt = stagingReceiptSchema.safeParse(staging);
   if (!receipt.success || !receipt.data.scene)
@@ -648,20 +593,12 @@ const takePicture = Effect.fn("Space.takePicture")(function* (staging: unknown) 
   const staged = yield* (yield* SpaceStagingInbox)
     .take(receipt.data)
     .pipe(Effect.mapError((e) => invalid(e.message)));
-  // A projection draws retained evidence; it never smuggles a new capture in.
   if (!staged.scene || staged.snapshot || staged.chunks.size > 0)
     return yield* invalid("A projection stages exactly one picture");
   const opening = readPsc1Header(staged.scene)?.evidence;
   return { sha256: receipt.data.scene.sha256, bytes: staged.scene, opening };
 });
 
-/* ── Scene artifact bytes ────────────────────────────────────────────────────────────────── */
-
-/**
- * One PSC1 picture by digest: the retained capture's verified bytes first, then the projected
- * picture's one materializer (cached, else re-drawn from its recipe). A retained byte that fails its
- * digest is `corrupt` (never served, never replaced); bytes that are not a PSC1 picture are not a scene.
- */
 export const readSpaceScene = Effect.fn("Space.readScene")(function* (sha256: string) {
   const retained = yield* (yield* SpaceObservations).readVerifiedBlob(sha256 as never);
   if (retained.kind === "corrupt") return retained;

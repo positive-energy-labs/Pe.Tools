@@ -2,9 +2,7 @@ using System.Text.Json;
 
 namespace Pe.Host.Tray;
 
-/** Quitting the host cuts every Pea turn in flight, so the tray asks before it does. */
 internal static class TrayQuit {
-    /** Threads the host reports running a turn or waiting on an answer; unreadable means none to protect. */
     internal static int ActiveTurns(string threadsJson) {
         try {
             using var json = JsonDocument.Parse(threadsJson);

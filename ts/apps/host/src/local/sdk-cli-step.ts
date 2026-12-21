@@ -22,10 +22,8 @@ import { Effect } from "effect";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 import { homeSdkRequest } from "../revit-home.ts";
 
-/** Config slice needed to launch `pe-revit` without reading module globals. */
 export type SdkCliLaunchConfig = Pick<DesktopHostConfigValue, "lane" | "sourceRoot" | "revitState">;
 
-/** SDK supervisor requests and Revit requests share one UUID, but have different refusal evidence. */
 export const SDK_REQUEST_ID = "<request-id>";
 
 export interface SdkStepInput {
@@ -42,11 +40,6 @@ export interface SdkEnvelopeShape<T = unknown> {
 
 export type SdkOpRead = OpReceiptResponseResult | OpReceiptResult | OpStateResult;
 
-/**
- * The worker's Revit API thread is blocked by an op it can no longer cancel: an op settled
- * `abandoned` while still running, or a later op refused `op.queue-unresponsive`. The worker cannot
- * be reused; only a forced stop recycles it (J1 arm 5).
- */
 interface SdkWorkerWedged {
   readonly kind: "wedged";
   readonly message: string;
@@ -87,7 +80,6 @@ export type SdkClassifiedOpState =
   | { readonly kind: "refused"; readonly message: string }
   | { readonly kind: "cancelled" }
   | SdkWorkerWedged
-  /** The Revit running the op died (`abandoned` + `op.process-dead`): its session is gone too. */
   | { readonly kind: "gone"; readonly message: string }
   | { readonly kind: "unknown"; readonly dispatched: boolean; readonly message: string };
 
@@ -117,7 +109,6 @@ function withStderr(error: unknown, stderr: string): Error {
   return tail ? new Error(`${failure.message}; stderr: ${tail}`) : failure;
 }
 
-/** Build the `pe-revit` CLI invocation from explicit desktop config (zero module globals). */
 export function peRevitLaunchForConfig(
   config: SdkCliLaunchConfig,
 ): PeRevitLaunch & { readonly env?: NodeJS.ProcessEnv } {
@@ -132,7 +123,6 @@ export function peRevitLaunchForConfig(
     : launch;
 }
 
-/** Run `pe-revit` CLI and return validated raw JSON stdout text as an Effect. */
 export const runPeRevitCliWithConfig = Effect.fn("DesktopSdkCli.runRaw")(function* (
   config: SdkCliLaunchConfig,
   args: readonly string[],
@@ -163,7 +153,6 @@ export const runPeRevitCliWithConfig = Effect.fn("DesktopSdkCli.runRaw")(functio
   });
 });
 
-/** Spawn `pe-revit` and return its parsed envelope as an Effect (config-parameterized, zero globals). */
 export const sdkEnvelope = <T, R = unknown>(
   config: SdkCliLaunchConfig,
   args: readonly string[],
@@ -202,8 +191,6 @@ export const sdkEnvelope = <T, R = unknown>(
     });
   });
 
-/** A failed doctor check is usable for binding only when the SDK recommends installing.
- * beta.248 reports read errors and missing source with the same exit code but a verify fix. */
 export function bootstrapEvidence(args: readonly string[], value: unknown) {
   const [, verb] = args;
   const year = args[args.indexOf("--year") + 1];
@@ -273,10 +260,6 @@ export function bootstrapEvidence(args: readonly string[], value: unknown) {
   return { kind: "ok" as const, directory, binary };
 }
 
-/**
- * Pure SDK reply classifier for every verb (bootstrap, doc, session).
- * Single canonical owner shared across desktop CLI step dispatch and conformance tests.
- */
 export function classifySdkEnvelope(
   input: SdkStepInput,
   args: readonly string[],
@@ -339,7 +322,6 @@ export function classifySdkEnvelope(
     return { kind: "ok", value: envelope };
   }
 
-  // The SDK refused admission because the API thread is still blocked: nothing ran, nothing will.
   if (envelope.diagnostics.some((d) => d.code === "op.queue-unresponsive"))
     return { kind: "wedged", message: said };
 
@@ -455,11 +437,6 @@ export function classifySdkEnvelope(
   };
 }
 
-/**
- * Pure classifier for `pe-revit op result` recovery envelopes.
- * Enforces terminal `failed`/`refused` invariants: requires `response != null`
- * (or `op.unknown-request` for pre-dispatch refusal, or `abandoned` + `op.process-dead` for doc ops).
- */
 export function classifySdkOpState(
   requestId: string,
   envelope: SdkEnvelopeShape<SdkOpRead>,
@@ -500,7 +477,6 @@ export function classifySdkOpState(
     };
   }
 
-  // Abandoned with its Revit alive: the op is still running on the API thread (`AbandonedStillRunning`).
   if (result.state === "abandoned" && !isSupervisor)
     return {
       kind: "wedged",
@@ -572,7 +548,6 @@ export function classifySdkOpState(
   };
 }
 
-/** Cancel a running SDK CLI step by requestId. */
 export const cancelSdkStep = Effect.fn("DesktopSdkCli.cancel")(function* (
   config: SdkCliLaunchConfig,
   requestId: string,

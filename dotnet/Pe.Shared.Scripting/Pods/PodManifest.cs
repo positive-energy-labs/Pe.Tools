@@ -18,11 +18,6 @@ public sealed record PodManifest(
 ) {
     public PodModel? For { get; init; }
 
-    /// <summary>
-    ///     The mode one run of <paramref name="sourcePath" /> takes, for every door (pods map, contract C1): the
-    ///     mode asked for, else the mode pod.json declares, else ReadOnly. An entrypoint declared ReadOnly is a
-    ///     read, so a write mode asked of it is refused.
-    /// </summary>
     public ScriptPermissionMode ModeFor(string sourcePath, ScriptPermissionMode? asked) {
         var declared = this.Entrypoints.FirstOrDefault(entry =>
             string.Equals(entry.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase))?.Mode;
@@ -40,15 +35,9 @@ public sealed record PodEntrypoint(
     string SourcePath,
     string? Name,
     string? Description,
-    // Declared, it is the default for every door, and ReadOnly refuses a caller's write mode (contract C1).
     ScriptPermissionMode? Mode = null,
     string? Icon = null
 ) {
-    /// <summary>
-    ///     The mode a person's run takes. Safe is always ReadOnly. Full is the declared mode, so an entrypoint
-    ///     declared ReadOnly stays a read and one declared NoTransaction owns its transactions; one that
-    ///     declares none runs in one host-owned transaction.
-    /// </summary>
     public ScriptPermissionMode RunMode(bool full) =>
         full ? this.Mode ?? ScriptPermissionMode.WriteTransaction : ScriptPermissionMode.ReadOnly;
 }
@@ -84,11 +73,6 @@ public static class PodManifestValidator {
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    /// <summary>
-    ///     The one text decoding of pod.json bytes: strict UTF-8, where a single leading UTF-8 BOM is framing
-    ///     (as File.ReadAllText reads it); anything else, a second BOM included, reaches the JSON parser.
-    ///     Callers keep the original bytes for hashes and receipts; nothing here rewrites them.
-    /// </summary>
     public static PodManifestValidationResult ValidateUtf8(byte[] bytes) {
         if (bytes is null)
             throw new ArgumentNullException(nameof(bytes));

@@ -33,7 +33,7 @@ internal static class LauncherFixture {
         if (args.Length > 0 && args[0] == "--parent-pid") {
             using var tray = new Pe.Host.Tray.TraySingleton(Pe.Host.Tray.TrayLaunch.Parse(args));
             _ = tray.ListenAsync(_ => { });
-            Console.ReadLine(); // the server releases its tray by closing stdin
+            Console.ReadLine();
             return 0;
         }
         var name = Path.GetFileName(Environment.ProcessPath);
@@ -49,7 +49,6 @@ internal static class LauncherFixture {
 }
 
 namespace Pe.Launcher {
-    // The Windows fixture covers the Win32 Job Object. Linux runs the same launch and stdin code.
     internal sealed class ChildLifetime : IDisposable {
         internal ChildLifetime(bool allowBreakaway = false) {
             if (Environment.GetEnvironmentVariable("PE_FIXTURE_JOB_LOG") is { Length: > 0 } log)
@@ -72,7 +71,6 @@ namespace Pe.Host.Tray {
         }
     }
 
-    // The fixture only exercises top-level installed activation, which has no custom tray route.
     internal static class TrayContext {
         internal static bool TryGetWindowUrl(string candidate, string origin, out string canonical) =>
             throw new NotSupportedException();

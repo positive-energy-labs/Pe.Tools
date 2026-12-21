@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { Schema } from "effect";
 import { wire, type SelectedSdkTypes } from "./vendor/generated/pe-revit-wire.ts";
-// The catalog-generated request/response schemas are zod-only; they live on their own door so a Pod bundles them.
 export {
   generatedJsonSchema,
   nativeRequestSchema,
@@ -56,8 +55,6 @@ function sdkShape(shape: SdkWireShape): z.ZodType {
     ),
   );
 }
-/** Browser-safe schemas projected from the same SDK authority as its generated TS types.
- * Named objects retain their fields for bounded projections; no SDK fields are hand-copied here. */
 export const sdkSchema = <K extends keyof SelectedSdkTypes>(name: K): SdkSchema<K> =>
   sdkNamed(name) as SdkSchema<K>;
 

@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 
 namespace Pe.Shared.Tests.RevitData;
 
-/// <summary>ducts.tables over three .tbl files copied verbatim from Revit's shipped ASHRAE folder.</summary>
 [TestFixture]
 public sealed class AshraeTablesTests {
     private static string Folder([CallerFilePath] string source = "") =>
@@ -78,13 +77,9 @@ public sealed class AshraeTablesTests {
             Assert.That(g.Z, Has.Count.EqualTo(11), g.Title);
             Assert.That(Slices(g), Has.All.Count.EqualTo(11));
         }
-        // "-1242777-10249.51": two fixed-width columns with no space between them.
         Assert.That(Slices(ed53["Cb"])[0][8]!.Take(2), Is.EqualTo(new[] { -1242777, -10249.51 }));
-        // "O.O1" (letter O) for Ab/Ac 0.01 at As/Ac 0.4, Dc > 10 in.
         Assert.That(Slices(ed53["Cb#2"])[4][0]![0], Is.EqualTo(-2.81));
-        // "- 3873" at As/Ac 0.8, Ab/Ac 1.0, Qs/Qc 0.01, Dc <= 10 in.
         Assert.That(Slices(ed53["Cs"])[8][10]![0], Is.EqualTo(-3873));
-        // Dc > 10 in Cs prints no Ab/Ac 0.8 row at As/Ac 0.01.
         Assert.That(Slices(ed53["Cs#2"])[0][8], Is.Null);
     }
 
@@ -97,7 +92,6 @@ public sealed class AshraeTablesTests {
         Assert.That(Rows(er55)[3][10], Is.EqualTo(2.0), "Ab1/Ac 1, Qb1/Qc 1");
         var ed54 = data.Tables["ED5-4"]["Cb1"];
         Assert.That(ed54.ZLabel, Is.EqualTo("Ab1/Ac"));
-        // Db1 >= Db2: slice k states Ab2/Ac up to its own Ab1/Ac, nothing above.
         Assert.That(Slices(ed54).Select(s => s.Count(r => r is not null)), Is.EqualTo(Enumerable.Range(1, 11)));
         Assert.That(Slices(ed54)[1][1], Is.EqualTo(new[] { 1550, 13.0, 2.5, 0.94, 0.53, 0.4, 0.36, 0.35, 0.34, 0.33, 0.32 }));
         Assert.That(data.Unsupported["ED5-5"], Is.EqualTo("Cb1: Ab1/Ac 0.1, Ab2/Ac 0.1 has 12 values for 11 columns"));
@@ -118,10 +112,6 @@ public sealed class AshraeTablesTests {
         Assert.Throws<DirectoryNotFoundException>(() => AshraeTables.Read(Path.Combine(Folder(), "nope"), ["CD3-2"]));
     }
 
-    /// <summary>
-    ///     Every table Revit ships parses into well-formed grids, says "No table", or is named Unsupported; never a
-    ///     ragged grid. The tables the campaign looked up all parse.
-    /// </summary>
     [Test]
     public void Every_installed_table_parses() {
         var folder = AshraeTables.DefaultFolder;

@@ -3,23 +3,8 @@ using Pe.Shared.RevitData.Serialization;
 
 namespace Pe.Revit.Takeoff;
 
-// The identity spine's root: stable GUID <-> mutable user tag for every System (FC-8, UH-1, ...).
-// project-a evidence forced this shape (LEDGER 2026-08-14): the systemNumber<->tag binding lived
-// only in hand-typed prose, tags were renamed mid-project (IU->WS) leaving the legend stale, and
-// dangling tags (phantom IU-2, unparsed UH-2-4 ranges) went uncaught.
-//
-// FOOTGUN: the registry rides ONE hidden text param on Project Information, so its whole capacity
-// question is "how big can that string be". Live-proven 2026-08-14 on the project-a clone: a
-// 1,048,571-char blob round-trips byte-identical (1 KB / 32 KB / 256 KB / 1 MB all tested). The
-// owner-blob codec caps every owner at 256 KiB (ADR 0032), far above any realistic registry, so
-// never shard. Evidence: docs/features/takeoffs/LEDGER.md 2026-08-14 (live Revit).
-//
-// This file is deliberately Revit-free: pure model + fail-closed data shape + reconciliation. The
-// envelope and its version rule belong to OwnerBlob; the storage is OwnerBlobStore's project anchor
-// (TakeoffRecords) — nothing here may grow a Revit dependency.
 public sealed class SystemRegistry
 {
-    /// <summary>Stable owner identity. Changing the GUID orphans deployed models — never reuse.</summary>
     [Pe.Shared.Product.NativeHome("takeoffRegistry")]
     private const string OwnerId = "b7e0c1d4-51aa-4a01-9f4e-2f6f1a0c9004";
 
@@ -39,8 +24,6 @@ public sealed class SystemRegistry
         };
     }
 
-    // Fail-closed: any data that is not exactly { systems: [{ guid, tag }] } or is inconsistent throws —
-    // callers surface the error and stop; nobody proceeds against a half-understood registry.
     private static SystemRegistry FromData(JObject data)
     {
         if (data.Count != 1 || data["systems"] is not JArray systems)
@@ -59,7 +42,6 @@ public sealed class SystemRegistry
         return registry;
     }
 
-    /// <summary>The model's registry, or the reason it is "can't read, kept".</summary>
     public static OwnerValue<SystemRegistry> Read(OwnerBlobRead read) => read.Parse(FromData);
 
     public SystemEntry Register(string tag)
@@ -86,8 +68,6 @@ public sealed class SystemRegistry
     public SystemEntry? FindByTag(string tag) =>
         this.Systems.FirstOrDefault(s => string.Equals(s.Tag, tag.Trim(), StringComparison.OrdinalIgnoreCase));
 
-    // Observed tags (from zone FRs) against the registry. Resolution is mechanical; a vanished
-    // tag alongside an appeared one is a QUESTION (rename vs new system) — asked, never guessed.
     public TagReconciliation Reconcile(IEnumerable<string> observedTags)
     {
         var observed = observedTags
@@ -106,8 +86,6 @@ public sealed class SystemRegistry
         var vanished = this.Systems
             .Where(s => !observed.Contains(s.Tag, StringComparer.OrdinalIgnoreCase))
             .ToList();
-        // Candidate pairs only while the question is small enough to ask one by one; beyond that
-        // the lists themselves are the report.
         var candidates = vanished.Count is > 0 and <= 5 && appeared.Count is > 0 and <= 5
             ? vanished.SelectMany(v => appeared.Select(a => (From: v, To: a))).ToList()
             : new List<(SystemEntry From, string To)>();
@@ -158,9 +136,6 @@ public sealed record TagReconciliation(
 
 public static class SystemTags
 {
-    // Zone FRs carry human-typed tag lists ("FC-8, FC-13"). Split conservatively; suspected range
-    // forms ("UH-2-4" — the project-a trap that silently meant UH-2 through UH-4) are returned
-    // verbatim but flagged, so validate reports them instead of anyone guessing an expansion.
     public static (List<string> Tags, List<string> Warnings) Parse(string? raw)
     {
         var tags = new List<string>();

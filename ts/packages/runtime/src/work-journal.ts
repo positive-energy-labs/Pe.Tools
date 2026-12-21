@@ -25,10 +25,8 @@ type TimelineBarrier = TimelineEntry & {
 };
 const receiptBarrier = (entry: TimelineEntry): TimelineBarrier | null => {
   const receipt = (entry.basis as { receipt?: ActionStatus } | undefined)?.receipt;
-  // Reading Work during a successful preview does not commit the edits it consumed.
   if (receipt?.state === "succeeded" && !receipt.effects.length) return null;
   return entry.paths?.length &&
-    // A write still running holds what it consumed; only a terminal outcome releases it.
     (!entry.outcome || ["running", "succeeded", "outcome-unknown"].includes(entry.outcome.state))
     ? (structuredClone(entry) as TimelineBarrier)
     : null;
@@ -48,12 +46,9 @@ type Step = {
   label: string;
   id: string;
   press: string;
-  /** Who authored the step: the person in this tab, or Pea through the shared Work door. */
   by: "human" | "pea";
-  /** When the step was accepted (ms). */
   at: number;
   transitions: Transition[];
-  /** Number of transitions currently applied; a failed multi-write replay resumes here. */
   cursor: number;
   barrier?: TimelineBarrier;
   notWritten?: { invocation: string; reason: string; rejected: boolean };
@@ -86,7 +81,6 @@ const valueAt = (doc: unknown, path: RouteStatePatch["path"]): unknown =>
     doc,
   );
 
-/** Project host-issued patches only, to verify an entire replay before its first write. */
 function project(doc: unknown, patches: RouteStatePatch[]): unknown {
   for (const patch of patches) {
     if (!patch.path.length) {
@@ -103,7 +97,6 @@ function project(doc: unknown, patches: RouteStatePatch[]): unknown {
   return doc;
 }
 
-/** In-memory history rebuilt from the host's accepted writes for one Work. */
 export function createWorkJournal(key: WorkKey) {
   const identity = workKey(key);
   let revision: number | null = null;
@@ -130,7 +123,6 @@ export function createWorkJournal(key: WorkKey) {
     if (receipt?.consumes.length) writes.set(receipt.id, structuredClone(receipt));
     const barrier = receiptBarrier(entry);
     if (!barrier) {
-      // The same receipt, now terminal without a write (failed, cancelled, refused), lets go.
       for (const step of [...undo, ...redo])
         if (
           entry.receiptId &&
@@ -178,9 +170,6 @@ export function createWorkJournal(key: WorkKey) {
       sending?.expectedRevision === ack.base &&
       sending.restoreOf === ack.restoreOf;
     if (ownRestore) return;
-    // Pea's undo/redo (`work.history`) or another mount's restore walks this same journal: the
-    // step moves across exactly as if this mount had replayed it. A per-author undo restores that
-    // author's last step, which need not be the top one, so the step is found by its revision.
     if (ack.kind === "restore" && !pending) {
       const undone = undo.findLast(
         (step) => step.transitions[step.cursor - 1]?.revision === ack.restoreOf,
@@ -230,9 +219,7 @@ export function createWorkJournal(key: WorkKey) {
       return;
     }
     if (!ack.patches.length && !ack.inverse.length) return;
-    // A new authored edit during partial replay starts from its actual accepted preimage.
     if (pending) clear();
-    // An admitted new edit ends a redo branch, regardless of its timestamp or path.
     redo = [];
     const transition: Transition = {
       revision: ack.revision,
@@ -251,7 +238,6 @@ export function createWorkJournal(key: WorkKey) {
           ),
         ),
       );
-      // Interleaved presses cannot replay through each other's overlapping inverses.
       if (conflict && !prior.barrier)
         prior.barrier = {
           kind: "receipt",
@@ -280,7 +266,6 @@ export function createWorkJournal(key: WorkKey) {
     direction: "undo" | "redo",
     write: JournalWriter,
     press?: string,
-    /** Only this author's last step (ADR 0026: Ctrl+Z reverts the person's own edits); absent = the last step, whoever wrote it. */
     author?: Step["by"],
   ): Promise<JournalResult> => {
     if (busy)
@@ -411,7 +396,6 @@ export function createWorkJournal(key: WorkKey) {
             message: "Work history changed while restoring; re-read Work",
           };
         transition.revision = result.write.revision;
-        // The inverse of an accepted undo is the only host-issued redo, and vice versa.
         if (direction === "undo") {
           transition.forward = structuredClone(result.write.inverse);
           step.cursor--;
@@ -442,9 +426,7 @@ export function createWorkJournal(key: WorkKey) {
 
   return {
     accept,
-    /** A read proves values only at its own revision; a newer acknowledgement invalidates it. */
     observe(snapshot: { revision: number; doc: unknown }) {
-      // A delayed Reading cannot erase already accepted history. A revision is not a lifetime id.
       if (revision !== null && compareRevision(snapshot.revision, revision) < 0) return;
       if (!current || compareRevision(snapshot.revision, current.revision) >= 0)
         current = structuredClone(snapshot);
@@ -468,8 +450,7 @@ export function createWorkJournal(key: WorkKey) {
             step.transitions.some((t) => t.revision > consumed.probe.handle.revision)
           )
             continue;
-          // TODO: Live recheck the replaced-value boundary after u2-y2's host was replaced;
-          // latest-edit rejection is live-proven, older-value exclusion is deterministic-only.
+          // TODO: 2026-12-21 Verify that a live replacement excludes the older value when replaying work.
           if (
             !step.transitions.some((t) =>
               t.forward.some(
@@ -483,7 +464,6 @@ export function createWorkJournal(key: WorkKey) {
             continue;
           if (receipt.state === "succeeded") {
             delete step.notWritten;
-            // A landed edit is final even if a later command consumes the same value.
             break;
           } else if (receipt.state === "cancelled" && receipt.error.includes("rejected by"))
             step.notWritten = {

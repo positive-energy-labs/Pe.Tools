@@ -1,4 +1,3 @@
-// With Vite running: node scripts/layout-proof.ts http://127.0.0.1:5197 [before|after] [width]
 import assert from "node:assert/strict";
 import { appendFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -91,7 +90,6 @@ function measureDocument() {
       title: el.textContent,
       rect: box(el),
     })),
-    // The frame pose (frame/pose.ts) is the only persisted layout; the S7 cutover dropped the per-split keys.
     saved: { pea: localStorage.getItem("pe.frame.pose") },
   };
 }
@@ -115,7 +113,6 @@ function check(measurement: ReturnType<typeof measureDocument>) {
   }
 }
 
-// Headless Edge uses overlay scrollbars and misses a route scroller stealing pane width.
 const browser = await chromium.launch({
   channel: "msedge",
   headless: false,
@@ -152,14 +149,12 @@ try {
           await page.goto(
             `${origin}/duct-systems?fixture=layout${stage === "sheet" ? "&stage=sheet&fan=14577391%3A2" : ""}${scoped ? `&system=${encodeURIComponent(JSON.stringify(["SA 19 - Supply Air - Level 2 North"]))}` : ""}`,
           );
-          // __root -> RouteDock -> ChatShell: the product dock and chat, with fresh device state.
           await page.locator("[data-chat-column]").waitFor({ state: "visible", timeout: 20000 });
           await page
             .locator(`[data-pane-id="${stage === "network" ? "e-picture" : "calc-picture"}"]`)
             .waitFor({ state: "attached" });
           const record = async (action: string) => {
             await page.waitForTimeout(1000);
-            // A timer under concurrent tests can beat ResizeObserver delivery after a viewport move.
             await page.evaluate(
               () =>
                 new Promise<void>((resolve) => {
@@ -255,7 +250,6 @@ try {
             }
           }
           if (phase !== "before" && width === 1920 && stage === "network") {
-            // Grow the real tools dock, then shrink and restore without changing its preference.
             const dock = page
               .locator("[data-layout-split]")
               .filter({ has: page.locator('[data-pane-id="start"]') });

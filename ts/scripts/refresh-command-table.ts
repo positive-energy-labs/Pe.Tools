@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-// A fresh process reads the just-written catalog, which can still be cached in either producer.
 const cwd = fileURLToPath(new URL("../packages/product-catalog/", import.meta.url));
 const result = spawnSync(
   process.execPath,

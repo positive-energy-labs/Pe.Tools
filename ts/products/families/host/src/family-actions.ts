@@ -66,7 +66,6 @@ type FamilyPlanDecisionEntry = {
   refusals: readonly unknown[];
 };
 
-/** What `families.capture` saw, per family, beside the members it filed; a failure files nothing. */
 const familiesCaptureEvidenceSchema = z.object({
   diagnostics: z.array(Agent.diagnosticSchema),
   families: z.array(
@@ -78,13 +77,11 @@ const familiesCaptureEvidenceSchema = z.object({
       unmodeledCount: z.number().default(0),
       issues: z.array(Agent.revitDataIssueSchema).default([]),
       error: z.string().nullish(),
-      /** The capture's run folder (`output/<runId>`); its `unmodeled.json` holds the facts. */
       run: z.string().nullish(),
     }),
   ),
 });
 
-/** Only a declared numeric storage type permits numeric coercion; Text always preserves its bytes. */
 const patchValue = (
   text: string,
   storageType: Agent.FamilyCellValue["storageType"],
@@ -99,11 +96,6 @@ const patchValue = (
   return text;
 };
 
-/**
- * The patch member one family's staged cells generate, without its `$schema`, and the cell keys it
- * consumed. Web files it; the host proves a planned member is exactly this before a plan may retire
- * those cells. Null when the family has nothing staged.
- */
 function familyStagedPatch(
   cells: Record<string, Agent.FamilyCellState>,
   familyName: string,
@@ -129,10 +121,6 @@ function familyStagedPatch(
 
 type FamilyExclusions = Record<string, { by: z.infer<typeof Agent.exclusionAuthorSchema> }>;
 
-/**
- * The included plan hashes an apply must reproduce exactly, keyed by the id each name resolved to in
- * that sealed plan. Server and client share this.
- */
 const familiesIncluded = (
   plan: { entries: readonly FamilyPlanDecisionEntry[] },
   excluded: FamilyExclusions,
@@ -149,7 +137,6 @@ const familiesIncluded = (
       .map((entry) => [String(entry.familyId), entry.planHash]),
   );
 
-/** The planned families held back, and by whom: what the plan sheet states line by line. */
 const familiesExcluded = (
   plan: { entries: readonly FamilyPlanDecisionEntry[] },
   excluded: FamilyExclusions,
@@ -159,7 +146,6 @@ const familiesExcluded = (
     return held ? [{ familyName: entry.familyName, by: held.by }] : [];
   });
 
-/** An observation without its matrix: what a receipt or a listing carries (the matrix stays in the capture). */
 const summarizeFamiliesObservation = ({
   result,
   ...reading
@@ -190,9 +176,6 @@ export const parameterLinksRouteState = {
   description:
     "Either author stages definitions and assignments of the model-owned parameter linkage profile by id, evaluates them, and reconciles them through the host.",
   schema: Agent.parameterLinksDocumentSchema,
-  // Evaluate and Apply consume every staged cell, each whoever wrote it last.
-  // Reading and applying are host ports, not route commands: an observation of Revit can
-  // never be written into authored Work.
 } satisfies RouteStateSpec<typeof Agent.parameterLinksDocumentSchema>;
 
 const familyMemberPath = (name: string) => `${Agent.FAMILY_MEMBER_DIR}${name}.json`;
@@ -469,7 +452,6 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     );
   });
 
-  // Preserve the actual inclusion order and digest of every member in the receipt.
   const sourceFacts = (source: z.output<typeof sealedFamilySource>) =>
     [source.root, ...source.dependencies].flatMap((member, index): Agent.Consumed[] =>
       member.id && (index > 0 || source.root.origin === "SavedMember")
@@ -823,7 +805,6 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
                 captures.latestFamilies(p.work.key),
               );
               for (const leaf of p.leaves) {
-                // A newly changed member must not reach a later leaf of the batch.
                 yield* rebind(leaf.request.source, yield* deps.pods(opening.target));
                 const dispatched = yield* model(opening, step)("families.apply", leaf.request);
                 const native = yield* productDecode(
@@ -844,7 +825,6 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
                   );
                 const evidence = { kind: "op-attempt" as const, stepId: dispatched.stepId };
                 if (succeeded.size) {
-                  // Scope matches the canonical loaded-families store. By-id captures remain available for history.
                   yield* cache.invalidateScope(
                     Agent.workKey(p.work.key),
                     HEAVY_READ_KINDS.loadedFamilies,

@@ -5,7 +5,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Reconcile;
 
-/// <summary>One family's before/after parameter names plus the reconciler receipt that produced them.</summary>
 public sealed record RenameOutcome(
     string Family,
     IReadOnlyList<string> Before,
@@ -16,16 +15,7 @@ public sealed record RenameOutcome(
     public bool Renamed(string from, string to) => this.Error is null && this.Receipt?.Converged == true && this.After.Contains(to) && !this.After.Contains(from);
 }
 
-/// <summary>
-///     Verdict-2 acceptance path, as one function: rename one parameter across the families a caller names,
-///     in a project document, through <see cref="FamilyVisit" /> + <see cref="ReconcileFamily" /> (patch mode)
-///     + native source normalization. The rename pod and the Revit-backed test both call <see cref="Run" />; the pod
-///     is a thin argument reader over it. No new Revit knowledge lives here — the processor owns the visit,
-///     the reconciler owns the plan, and the ops library owns the mutation.
-/// </summary>
 public static class RenameParamAcross {
-    /// <summary>Reuse ranked normalization; native replacement moves values and references before recapture.
-    /// Existing destinations win; conflicting sources remain instead of being deleted.</summary>
     public static FamilyPatch Patch(IEnumerable<string> familyNames, string from, string to, DataType dataType) => new() {
         Select = new PatchSelect { Names = familyNames.ToList() },
         Patch = new JObject {
@@ -35,15 +25,6 @@ public static class RenameParamAcross {
         }
     };
 
-    /// <summary>
-    ///     One outcome per name the caller asked for, in that order; a family the project does not carry gets
-    ///     an outcome with <see cref="RenameOutcome.Error" /> set rather than a silent omission.
-    /// </summary>
-    /// <param name="transaction">
-    ///     <c>Owned</c> for desktop commands and tests; <c>Sandbox</c> for a pod or script, which may not
-    ///     create a <c>Transaction</c>. A modifiable project refuses with <c>ProjectIsModifiable</c> (gotcha
-    ///     25) unless the caller parked its host transaction on another document first.
-    /// </param>
     public static IReadOnlyList<RenameOutcome> Run(
         Document project,
         IReadOnlyList<string> familyNames,

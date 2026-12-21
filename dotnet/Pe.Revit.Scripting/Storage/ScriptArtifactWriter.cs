@@ -16,17 +16,14 @@ public sealed class ScriptArtifactWriter {
     private string? _resolvedRunRoot;
     private long _totalBytes;
 
-    /// <summary>One run of the pod with this manifest id, or of no pod (an inline snippet) when it is null.</summary>
     public ScriptArtifactWriter(string? podId) => this._podId = podId;
 
     public IReadOnlyList<ScriptArtifactData> Artifacts => this._artifacts;
 
-    /// <summary>The run-relative names of the consumed input, written before compilation.</summary>
     public IReadOnlyList<string> Inputs { get; private set; } = [];
 
     private string RunRoot => this._resolvedRunRoot ??= PodRuns.NewRunFolder(this._podId);
 
-    /// <summary>Writes the exact consumed script source before anything compiles or runs; a failure throws before any effect.</summary>
     internal void WriteInput(object metadata, IReadOnlyList<PodRunInputFile> files) =>
         this.Inputs = PodRuns.WriteInputIn(this.RunRoot, metadata, files);
 
@@ -85,7 +82,6 @@ public sealed class ScriptArtifactWriter {
         var normalized = SettingsPathing.NormalizeRelativePath(relativePath, nameof(relativePath));
         if (string.IsNullOrWhiteSpace(normalized))
             throw new ArgumentException("Artifact relative path is required.", nameof(relativePath));
-        // The run owns its receipt; a script must not be able to forge or overwrite one.
         if (string.Equals(Path.GetFileName(normalized), "receipt.json", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("receipt.json is the run's own file; name the artifact something else.", nameof(relativePath));
         if (this.Inputs.Any(input => string.Equals(input, normalized, StringComparison.OrdinalIgnoreCase)))

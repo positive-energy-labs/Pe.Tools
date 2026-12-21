@@ -52,7 +52,6 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
     child.stderr?.on("data", (data) => (output += String(data)));
     return { child, output: () => output };
   };
-  // Allow the real T3 server to initialize its checkout database before plugin registration.
   const start = 120_000;
   try {
     const first = launch(false);
@@ -85,7 +84,6 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
     expect(await health(oldUrl)).toBe(200);
     await new Promise<void>((done) => occupied.close(() => done()));
 
-    // This supervisor dies without releasing its lease. The waiter must recover it itself.
     const holder = spawn(
       process.execPath,
       [

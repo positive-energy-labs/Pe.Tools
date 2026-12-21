@@ -11,7 +11,6 @@ namespace Pe.Revit.Takeoff;
 public sealed record RegionMeasurement(
     string GeometryKey, string RunId, double? FloorZ, double? CeilingZ, string? Hold);
 
-/// <summary>Explicit measurement of the designer's native shapes; never changes their geometry or role.</summary>
 internal static class RegionMeasurements
 {
     internal static string GeometryKey(double elevation, IEnumerable<List<List<double[]>>> boundaries)
@@ -65,7 +64,7 @@ internal static class RegionMeasurements
         {
             var shape = new ZoneScope { Loops = region.Loops }.ExactGeometry();
             var label = shape.InteriorPoint.Coordinate;
-            // ponytail: one interior height probe, matching Partition; sample multiple points when variable-height rooms are supported.
+            // TODO: 2026-12-21 Sample multiple interior points before reporting variable room heights.
             var probe = Pe.Revit.Space.Verbs.Probe(world, new XYZ(label.X, label.Y, levelZ + 3.5), purpose: ProbePurpose.RoomHeights);
             var basis = PeDocumentIdentity.Observe(doc);
             var fence = basis.Fence;

@@ -5,22 +5,11 @@ using System.Security.Cryptography;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     ADR 0038 rule 5 on real Revit: a project save or synchronize that fires inside a Pea script run is
-///     cancelled at the pre-event and the run reports "held"; a person's script, family save and save outside a run go
-///     through. This is assumption A of the homes MAP. Every test writes only under a temp folder: with
-///     PE_SAVE_HOLD_FIXTURE naming the detached Chadds clone the project is a copy of it, and without it
-///     a blank project. Each "not held" test carries a sentinel (the pre-event was seen), so a pass
-///     is never an event that did not fire.
-/// </summary>
 [TestFixture]
 public sealed class ScriptSaveHoldTests {
     private const string FixtureVariable = "PE_SAVE_HOLD_FIXTURE";
     private const string SaveScript = "doc!.Save();";
 
-    // Mutants, each run red once. "never cancels": delete `args.Cancel();` in ScriptSaveHold.Hold; the bytes
-    // and the modified time change. "scope never set": delete `using var run = ScriptRunScope.Enter(request.Caller);` in
-    // RevitScriptExecutionService.Execute; nothing is held and the file is written.
     [Test]
     public void A_script_save_of_a_project_is_cancelled_and_reported_held(UIApplication uiApplication) =>
         ProjectSave(uiApplication, null);
@@ -61,8 +50,6 @@ public sealed class ScriptSaveHoldTests {
         } finally { _ = document.Close(false); }
     }
 
-    // Mutant, run red once: "new path is held": delete `kind != ScriptSaveKind.SaveAsNewPath` in ScriptRunScope.Holds;
-    // the new file is never written. The over-existing half goes red under "never cancels".
     [Test]
     public void A_script_save_as_is_held_only_over_an_existing_file(UIApplication uiApplication) {
         var directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(A_script_save_as_is_held_only_over_an_existing_file));
@@ -86,8 +73,6 @@ public sealed class ScriptSaveHoldTests {
         } finally { _ = document.Close(false); }
     }
 
-    // Mutant, run red once: "families are held": delete `!isFamilyDocument &&` in ScriptRunScope.Holds; the run
-    // reports held and the family file is not rewritten.
     [Test]
     public void A_script_save_of_a_family_is_not_held(UIApplication uiApplication) {
         var directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(A_script_save_of_a_family_is_not_held));
@@ -113,8 +98,6 @@ public sealed class ScriptSaveHoldTests {
         }
     }
 
-    // Mutant, run red once: "held with no run": delete `Current is not null &&` in ScriptRunScope.Holds; Save throws
-    // or the file is not written.
     [Test]
     public void A_project_save_outside_a_script_run_is_not_held(UIApplication uiApplication) {
         var directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(A_project_save_outside_a_script_run_is_not_held));
@@ -125,7 +108,6 @@ public sealed class ScriptSaveHoldTests {
         void Seen(object? sender, Autodesk.Revit.DB.Events.DocumentSavingEventArgs args) => saving++;
         uiApplication.Application.DocumentSaving += Seen;
         try {
-            // A run that came and went must leave nothing behind: the save after it is the person's.
             Assert.That(Run(uiApplication, document, "WriteLine(doc!.Title);").Status, Is.EqualTo(ScriptExecutionStatus.Succeeded));
             Touch(document);
             var before = Stamp(path);
@@ -141,8 +123,6 @@ public sealed class ScriptSaveHoldTests {
         }
     }
 
-    // A local central in a temp folder: a blank project made workshared, saved as central, and a local of it.
-    // Mutants as for the save test ("never cancels", "scope never set"): the central's bytes change.
     [Test]
     public void A_script_synchronize_of_a_project_is_cancelled_and_reported_held(UIApplication uiApplication) {
         var application = uiApplication.Application;
@@ -183,7 +163,6 @@ public sealed class ScriptSaveHoldTests {
     private static string SaveAsScript(string path) =>
         $"doc!.SaveAs(@\"{path}\", new SaveAsOptions {{ OverwriteExistingFile = true }});";
 
-    /// <summary>A project file this test owns: a copy of the detached clone when the variable names it, else a blank project.</summary>
     private static string ProjectCopy(Application application, string directory) {
         var path = Path.Combine(directory, "SaveHold.rvt");
         var fixture = Environment.GetEnvironmentVariable(FixtureVariable);
@@ -199,7 +178,6 @@ public sealed class ScriptSaveHoldTests {
         return path;
     }
 
-    /// <summary>One real unsaved change, so a save that goes through has something to write.</summary>
     private static void Touch(Document document) {
         using var transaction = new Transaction(document, "Save hold test change");
         _ = transaction.Start();

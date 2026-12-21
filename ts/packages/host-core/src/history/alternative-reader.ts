@@ -1,4 +1,3 @@
-/** Read-only access shared by the alternative owner and selection, independent of live Work. */
 import { Effect, Option } from "effect";
 import { AuthorityDb, BlobStore, type CoreDb, type Sha256, type Sync } from "../ports.ts";
 import { Refused } from "../services.ts";

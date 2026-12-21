@@ -25,22 +25,12 @@ import { hostFetch } from "../host/runtime.ts";
 
 export type NativeObservation = {
   scope: RevitObservationScope | null;
-  /** When supplied, only references actually present in this displayed read may be targeted. */
   references?: readonly RevitElementReference[];
 };
 
-/**
- * The scope a displayed read authorizes, strictly from what its own answer says it ran on. A live
- * read that names the exact opening it ran on (`ranOn.document`) may act on that opening and no
- * other. One that names none observes its document and acts on nothing, and a fixture or a
- * recording is never native. The live document list is never consulted here: after a Save As or a
- * reopen the old picture keeps the old fence, so it cannot borrow the newer opening.
- */
 export function observationOf(read: {
-  /** The document the displayed Place is on. */
   document: DocumentKey | null;
   ranOn: RanOn | null | undefined;
-  /** The displayed value is being replaced: it authorizes nothing meanwhile. */
   stale?: boolean;
 }): RevitObservationScope | null {
   const { document, ranOn } = read;
@@ -48,7 +38,6 @@ export function observationOf(read: {
   if (ranOn.kind !== "live")
     return { document, source: ranOn.kind === "fixture" ? "fixture" : "saved" };
   const act = documentActTargetSchema.safeParse("document" in ranOn ? ranOn.document : null).data;
-  // A read that ran on another document's opening says nothing about this one.
   if (act && act.key !== document) return null;
   return { document, source: "native", ...(act ? { act } : {}) };
 }
@@ -70,8 +59,6 @@ export function NativeObservationScope({
   );
 }
 
-/** Layout-transparent target boundary: ids are never declared without their scope, and a null
- * scope is a boundary too (`elementTargetOf` reads the nearest `data-revit-scope`). */
 export const RevitTarget = (p: {
   ids?: readonly number[];
   scope: object | null;
@@ -87,7 +74,6 @@ export const RevitTarget = (p: {
   </div>
 );
 
-/** A missing captured member refuses; authored numbers cannot invent a native reference. */
 const referenceIndexes = new WeakMap<
   readonly RevitElementReference[],
   ReadonlyMap<number, RevitElementReference>
@@ -102,7 +88,6 @@ export function observedElements(
   let byId = referenceIndexes.get(references);
   if (!byId) {
     const index = new Map<number, RevitElementReference>();
-    // Preserve the first captured reference, as Array.find did. A new capture gets a new index.
     for (const ref of references)
       if (ref.elementId != null && !index.has(ref.elementId)) index.set(ref.elementId, ref);
     referenceIndexes.set(references, (byId = index));
@@ -114,10 +99,8 @@ export function observedElements(
   };
 }
 
-/** Keep response authority when a native read will feed a later action. */
 export async function readFamilyPlacements(
   request: OpRequestOf<"revit.resolve.family-instances">,
-  /** The displayed observation's exact lifetime; the reply must confirm it ran there. */
   act: DocumentActTarget,
 ): Promise<
   | {
@@ -152,7 +135,6 @@ export async function readFamilyPlacements(
     if (parsed.success) resolved = parsed.data;
   } catch (error) {
     console.warn("ts/apps/web/src/revit/observation.tsx: fallback after failure", error);
-    // Malformed provenance cannot authorize a follow-up native action.
   }
   if (!requestId?.trim() || resolved?.key !== act.key || !sameOpenFence(resolved.fence, act.fence))
     return {

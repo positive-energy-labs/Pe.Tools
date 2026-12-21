@@ -1,20 +1,3 @@
-/**
- * `DesignSelectionResolver` (ADR 0075, J2): the one owner of what a request side reads. Saved
- * answers, a point's Work and Space evidence all resolve here, against `CheckpointHistory` and
- * `SpaceObservations` in authority. Every refusal happens here, before any replay, runner spawn or
- * write: a wrong document, a rehearsal offered as reality, evidence of another model, basis or point.
- *
- * Space evidence resolves to a set of captures of exactly one model state (`basisId`), never one
- * capture picked from several: Pe.Space composes the set and alone decides whether it answers.
- * - an alternative: the complete base point evidence set, with the exact revision's proposed edits.
- *   A named capture must belong to this set or be explicitly admitted as additional later evidence.
- * - a rehearsal of an alternative revision: the one region Revit captured inside that confirmed
- *   run (`origin: rehearsal`), never the proposals; any other run is refused by name.
- * - otherwise an exact capture or set: those captures alone, or a gap.
- * - a point: every capture of `point.basisId` committed before its seal; none when the point was
- *   sealed with no attested model state.
- * - a host basis (live or dated): every capture of the newest model state read at that basis.
- */
 import { type DocumentBasisRef, type DocumentKey } from "@pe/host-contracts/agent";
 import { observedLabel, type DesignSelection, type SelectionLabel } from "./schema.ts";
 import type { AuthorityDb, BlobStore } from "../ports.ts";
@@ -34,9 +17,7 @@ import {
   type SpaceObservationRecord,
 } from "../space/observations.ts";
 
-/** A Space question's evidence: a side's selection plus the exact selector inside the input. */
 export interface EvidenceAsk {
-  /** A point, alternative or exact observation can supply the document when none is named. */
   readonly document: DocumentKey | null;
   readonly selection: Omit<DesignSelection, "document">;
   readonly observationId?: string | undefined;
@@ -48,7 +29,6 @@ export interface EvidenceGap {
   readonly reason: string;
   readonly [detail: string]: unknown;
 }
-/** At least one capture, newest first; all of one `basisId`. */
 export type EvidenceSet = readonly [SpaceObservationRecord, ...SpaceObservationRecord[]];
 export type ResolvedEvidence =
   | {
@@ -69,23 +49,16 @@ export class DesignSelectionResolver extends Context.Service<
   DesignSelectionResolver,
   {
     readonly proposals: Effect.Success<typeof makeProposalReader>;
-    /** A point side's retained view, once its document is the selection's own. */
     readonly point: (selection: DesignSelection) => Effect.Effect<PointView, Refused>;
-    /**
-     * The saved answer for `(read, args)` inside this selection's point, never another. A null
-     * document reads the point's own.
-     */
     readonly savedAnswer: (
       selection: Omit<DesignSelection, "document"> & { readonly document: DocumentKey | null },
       read: string,
       argsKeys: ReadonlyArray<string>,
     ) => Effect.Effect<Publication, Refused>;
-    /** The Work this selection's point captured for one route of its document. */
     readonly savedWork: (
       selection: DesignSelection,
       route: string,
     ) => Effect.Effect<CapturedWork, Refused>;
-    /** One model state's captures for a Space question, refused or gapped before anything replays. */
     readonly evidence: (ask: EvidenceAsk) => Effect.Effect<ResolvedEvidence, Refused>;
   }
 >()("pe/DesignSelectionResolver") {}
@@ -100,7 +73,6 @@ const trialNotReality = (id: string) =>
     `Observation ${id} is rehearsal evidence; it never answers for observed reality.`,
   );
 
-/** The fields of a requested basis that differ from an observation's own; key first. */
 export const basisConflicts = (asked: DocumentBasisRef, own: DocumentBasisRef) =>
   [
     asked.key !== own.key && "key",
@@ -112,10 +84,6 @@ export const basisConflicts = (asked: DocumentBasisRef, own: DocumentBasisRef) =
     asked.revision !== own.revision && "revision",
   ].filter((field): field is string => field !== false);
 
-/**
- * Committed before the point's seal: an upper bound across every opening the document had. It
- * admits an exactly named capture; it never chooses a model state (`point.basisId` does).
- */
 const sealedBy = (view: PointView, record: SpaceObservationRecord) =>
   record.origin.kind === "observed" &&
   record.document === view.point.document &&
@@ -127,10 +95,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
   const rehearsals = yield* RehearsalOutcomes;
   const proposals = yield* makeProposalReader;
 
-  /**
-   * One confirmed rehearsal's region, as trial evidence of exactly that run: refused by name unless
-   * the run is kept, of this document, of this alternative revision and confirmed.
-   */
   const rehearsed = Effect.fn("Selection.rehearsed")(function* (
     target: Extract<DesignSelection["target"], { kind: "alternative" }> & { rehearsal: string },
     ask: EvidenceAsk,
@@ -196,7 +160,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
     };
   });
 
-  /** A retained side, refused unless it is a stored point of `document` (when one is named). */
   const open = Effect.fn("Selection.open")(function* (
     target: DesignSelection["target"],
     document: DocumentKey | null,
@@ -295,7 +258,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       gap: found,
     });
     const missing = (reason: string) => gap(null, { kind: "missing-observation", reason });
-    /** A requested host basis is all four of each capture's own fields; key first. */
     const offBasis = (record: SpaceObservationRecord) => {
       const conflicts = ask.basis ? basisConflicts(ask.basis, record.host) : [];
       return conflicts.length === 0
@@ -323,8 +285,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       };
     };
 
-    // Resolve replacements only among this side’s captures. An earlier seal and an exact
-    // picture recipe must still see evidence that a later live read superseded.
     const resolveActive = (
       records: readonly SpaceObservationRecord[],
       named: readonly SpaceObservationRecord[] = [],
@@ -373,7 +333,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       ask.observationIds ?? (ask.observationId === undefined ? undefined : [ask.observationId]);
     if (ids === undefined) {
       if (view) {
-        // A point reads exactly the model state it was sealed at; with none attested, nothing.
         if (view.point.basisId === null)
           return gap(
             null,
@@ -390,8 +349,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
           400,
           "space.query needs observationId or basis inside its input; a document alone selects nothing",
         );
-      // The model state Revit read last at this basis (one opening, one clock), whole: never an
-      // older one's captures, whatever order they were committed in.
       const atBasis = yield* observations.getByBasis(ask.basis);
       const newest = newestRead(atBasis)?.basisId;
       return resolveActive(atBasis.filter((r) => r.basisId === newest));
@@ -400,13 +357,11 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
     const exact: SpaceObservationRecord[] = [];
     const later: string[] = [];
     for (const id of ids) {
-      // Exact: a miss is a gap, never another capture.
       const found = yield* observations.getById(id);
       if (Option.isNone(found))
         return missing(`No observation ${id} is stored; none other is substituted.`);
       const record = found.value;
 
-      // Excluded at resolution as well as at indexing: only an exact rehearsal side reads its own trial.
       const origin = selection.origin;
       if (
         record.origin.kind === "rehearsal" &&
@@ -415,7 +370,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
           origin.recipeSha256 !== record.origin.recipeSha256)
       )
         return yield* trialNotReality(record.observationId);
-      // An exact ID never overrides a basis: every one of its four fields is the observation's own.
       const mismatch = offBasis(record);
       if (mismatch) return mismatch;
       if (document !== null && document !== record.document)
@@ -423,8 +377,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
           kind: "other-document",
           reason: `Observation ${record.observationId} is of another document.`,
         });
-      // A proposal edits the entire sealed world. An exact id must belong to that same world,
-      // even if another model state was also read before the seal.
       if (design && view && record.basisId !== view.point.basisId)
         return gap(record, {
           kind: "incompatible-evidence",
@@ -437,8 +389,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
         });
       exact.push(record);
       if (!view || sealedBy(view, record)) continue;
-      // Outside the point. Saved evidence stays exactly the point's own; only an analysis naming
-      // later evidence of the point's own model state (full `basisId` equality, never a subset).
       if (selection.intent !== "analysis")
         return gap(record, {
           kind: "outside-point",
@@ -452,8 +402,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       later.push(id);
     }
     if (design && view) return resolveActive(yield* sealed(view, exact[0]!.basisId), exact, later);
-    // Match the basis index order (observedAt then digest descending), regardless of a
-    // caller's order. Projection recipes and re-sweeps must agree on the primary capture.
     exact.sort(
       (a, b) =>
         b.observedAt.localeCompare(a.observedAt) || b.observationId.localeCompare(a.observationId),
@@ -464,7 +412,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
   return DesignSelectionResolver.of({ proposals, point, savedAnswer, savedWork, evidence });
 });
 
-/** The resolver over the host's `CheckpointHistory` and `SpaceObservations`. */
 export const designSelectionResolverLayer: Layer.Layer<
   DesignSelectionResolver,
   never,

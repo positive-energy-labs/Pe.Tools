@@ -5,37 +5,22 @@ import { resolve } from "node:path";
 import { hostOwnedOpCatalog } from "@pe/host-contracts/catalog";
 import { expect, test } from "vite-plus/test";
 
-/*
- * A host-owned native (`scripts/host-answers.ts`: `rehearsal.native-run`, owned by `rehearsal.run`)
- * implements one host op and is reached only through it. Codegen keeps it out of every public list
- * and the doors refuse it by name; this guard holds the last way in, production code reaching it.
- *
- * Threat model: an accident, not an adversary. It reads the syntax tree, so it sees the key in any
- * quoting (single, double, template), `hostOwnedOpCatalog` by reference, and `RevitRead.owned` by
- * member access (`.owned`, `?.owned`, `["owned"]`) or destructuring (`{ owned }`). Code that builds the
- * key by concatenation, or reaches `owned` through an alias, is deliberate and out of scope: the
- * doors and `RevitRead.native` still refuse the key at run time.
- */
 const root = resolve(import.meta.dirname, "../../..");
-/** Each host-owned native's one caller (first), and the module that decodes its wire for that caller. */
 const owners: Readonly<Record<string, readonly string[]>> = {
   "rehearsal.native-run": [
     "apps/host/src/local/rehearsal-dispatch.ts",
     "packages/host-core/src/rehearsal/outcome.ts",
   ],
 };
-/** Where `owned` is declared and passed through, never called. */
 const ownedHomes = new Set([
   "packages/host-core/src/services.ts",
   "packages/host-core/src/fleet/revit-read.ts",
   "apps/host/src/native-output.ts",
 ]);
-/** Where `hostOwnedOpCatalog` is read: the wire schemas, and the live-bridge key check. */
 const catalogReaders = new Set([
   "packages/host-contracts/src/native-schemas.ts",
   "packages/host-contracts/scripts/verify-live.ts",
 ]);
-/** Where the key is declared, not called: the host-answer table and the generated projections. */
 const declares = (path: string) =>
   path === "packages/host-contracts/scripts/host-answers.ts" || path.includes("/generated/");
 const production = (path: string) =>
@@ -44,14 +29,12 @@ const production = (path: string) =>
   !/\.(test|spec)\.tsx?$/.test(path) &&
   !declares(path);
 
-/** Every way `text` reaches a host-owned native, by syntax: key text, catalog, `owned` access. */
 export function hostOwnedReaches(path: string, text: string): string[] {
   const file = ts.createSourceFile(path, text, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TSX);
   const offenders: string[] = [];
   const at = (node: ts.Node) =>
     `${path}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
   const visit = (node: ts.Node) => {
-    // Any quoting: a string, a template with no substitutions, or any literal part of a template.
     if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
       for (const [key, allowed] of Object.entries(owners)) {
         const tail = key.slice(key.lastIndexOf(".") + 1);
@@ -113,7 +96,6 @@ test("the guard sees every accidental spelling of the key, the catalog and owned
     caught.every((n) => n > 0),
     JSON.stringify(caught),
   ).toBe(true);
-  // The owner itself, and unrelated `owned` names, pass.
   expect(
     hostOwnedReaches(
       owners["rehearsal.native-run"]![0]!,

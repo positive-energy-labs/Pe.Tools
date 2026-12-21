@@ -1,7 +1,7 @@
+using System.ComponentModel;
 
 namespace Pe.Shared.RevitData;
 
-/// <param name="IsHeadless">Open with no window: no active view or selection, and Revit cannot activate it. Ops that read UI state refuse it; document-owned ops answer.</param>
 public record RevitDocumentSummary(
     string DocumentKey,
     string Title,
@@ -9,6 +9,7 @@ public record RevitDocumentSummary(
     bool IsFamilyDocument,
     bool IsWorkshared,
     bool IsActive,
+    [property: Description("Open with no window: no active view or selection, and Revit cannot activate it. Ops that read UI state refuse it; document-owned ops answer.")]
     bool IsHeadless,
     bool IsModifiable,
     bool IsReadOnly,

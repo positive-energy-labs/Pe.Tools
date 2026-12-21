@@ -3,10 +3,6 @@ using static Pe.Space.HorizontalSlice;
 
 namespace Pe.Revit.Space;
 
-/// <summary>
-///     Original CAD curves whose existing ribbon band overlaps the requested slab. Completion means
-///     the selected imports were visited; it does not mean physical openings were inventoried.
-/// </summary>
 public sealed record OriginalCurvesAnswer(
     SpatialEvidence Evidence,
     Searched Searched,
@@ -16,21 +12,12 @@ public sealed record OriginalCurvesAnswer(
     double Ms
 ) : IEvidenced<SpatialEvidence>;
 
-/// <summary>
-///     Queries over operation-owned geometry. A Document entry reads only its own question's scope; pass one World,
-///     prepared for a scope covering every related question, to share capture across them.
-/// </summary>
 public static class Verbs {
-    /// <summary>The scope of a probe from height z anywhere over this plan box: its xy, maxDistanceFt down and up.</summary>
     public static Aabb ProbeScope(Aabb plan, double z, double maxDistanceFt = 200.0) =>
         VerticalProbe.ProbeScope(plan, z, maxDistanceFt);
 
     internal static bool Curves(Filter? filter) => filter?.Kinds?.Contains(PrimKind.Curve2D) == true;
 
-    /// <summary>
-    ///     Rereads selected host or linked CAD imports. XY rejects curves outside the box; z0..z1
-    ///     selects curves through the same per-curve storey-band assumption used by ribbons.
-    /// </summary>
     public static OriginalCurvesAnswer OriginalCurves(Document document, double z0, double z1, Aabb xyClip, Filter filter) =>
         OriginalCurves(SpaceWorld.Prepare(document, Slab(z0, z1, xyClip), curves: true), z0, z1, xyClip, filter);
 
@@ -144,20 +131,6 @@ public static class Verbs {
             curve.Points.Select(Point).ToList(), arc);
     }
 
-    /// <summary>
-    ///     Every triangle overlapping the horizontal slab z0..z1, clipped to it and flattened: the
-    ///     exact 2D footprint of the model at that height, per element. Sutherland-Hodgman against
-    ///     the two planes, then z is dropped. A piece is convex and has 3 to 5 points because it is
-    ///     one triangle cut by two parallel planes.
-    ///     <para>
-    ///         <paramref name="xyClip" /> rejects, it does not cut: an element whose bounds miss the
-    ///         rectangle is skipped, but a surviving piece is still the whole triangle clipping and
-    ///         may reach outside. Cutting in xy would emit pieces that are no longer triangle
-    ///         clippings, and every consumer of this shape assumes they are. The Document entry reads only the band
-    ///         within the clip, so an element is admitted when its own-frame box meets that region; a rotated element
-    ///         whose axis-aligned box alone reaches the clip is not (ADR 0025; ruled 2026-10-28, spatial ledger).
-    ///     </para>
-    /// </summary>
     public static SliceAnswer Slice(Document document, double z0, double z1, Filter? filter = null, Aabb? xyClip = null) =>
         Slice(SpaceWorld.Prepare(document, Slab(z0, z1, xyClip), curves: Curves(filter)), z0, z1, filter, xyClip);
 
@@ -206,11 +179,6 @@ public static class Verbs {
             Math.Round(sw.Elapsed.TotalMilliseconds, 3));
     }
 
-    /// <summary>
-    ///     Straight down and straight up from one point: the first thing under it and the first thing
-    ///     over it. This is what a headroom gate reads — floor to ceiling at a spot — and it answers
-    ///     null rather than guessing when the ray leaves the model without hitting anything.
-    /// </summary>
     public static ProbeAnswer Probe(Document document, XYZ at, Filter? filter = null, double maxDistanceFt = 200.0, ProbePurpose purpose = ProbePurpose.Obstructions) =>
         Probe(SpaceWorld.Prepare(document, Column(at, maxDistanceFt), curves: Curves(filter)), at, filter, maxDistanceFt, purpose);
 
@@ -251,8 +219,6 @@ public static class Verbs {
         }
 
         sw.Stop();
-        // Examined counts the two answers, not the traversal: a ray reports what it found, and the
-        // tree visit count is not carried out of Bvh for this verb.
         return new ProbeAnswer(
             world.EvidenceFor(touched, filter),
             new Searched(touched.Count, cats.Count, candidates, (down is null ? 0 : 1) + (up is null ? 0 : 1), 0),

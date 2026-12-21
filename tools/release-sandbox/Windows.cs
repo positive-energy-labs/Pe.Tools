@@ -89,7 +89,6 @@ public static class PeConsoleObserver {
     } finally { CloseHandle(handle); }
     return result;
   }
-  // Sandbox can deny both CIM and WMI even to SYSTEM. The native snapshot still reports parent IDs.
   public static ProcessEvidence[] ReadProcesses() {
     var snapshot=CreateToolhelp32Snapshot(0x00000002,0);
     if(snapshot==new IntPtr(-1)) throw new System.ComponentModel.Win32Exception();
@@ -161,9 +160,6 @@ public static class PeConsoleObserver {
     var process=new ProcessInfo();
     var cmd=Environment.GetEnvironmentVariable("ComSpec");
     var caption="PE_CONSOLE_OBSERVER_CONTROL_"+Guid.NewGuid().ToString("N");
-    // The console must carry the caption from creation: `title` inside cmd runs after the window is shown, and the
-    // title change is a NAMECHANGE event the hook does not watch, so a fast guest saw only the default title
-    // (release-20261117-0731-wsb remaining-events.json) and calibration timed out. The match rule is unchanged.
     startup.Title=caption;
     if(Interlocked.CompareExchange(ref controlTitle,caption,null)!=null) throw new InvalidOperationException("Control pulse already active");
     var started=DateTime.UtcNow;
@@ -197,7 +193,6 @@ public static class PeConsoleObserver {
     }, IntPtr.Zero);
     return found.ToArray();
   }
-  // Tray forms are tool windows, which Process.MainWindowHandle can omit.
   public static Window[] ReadDisplayedWindows(string title) {
     var found = new List<Window>();
     EnumWindows((hwnd, unused) => {

@@ -27,7 +27,6 @@ const prefixType = (s: string): DuctAirType | null => {
           : null;
 };
 
-/** MechanicalSystem classification first. Revit classifies FA and SA alike; only FA needs a name refinement. */
 export function airTypesOf(snapshot: DuctSnapshot): ReadonlyMap<number, DuctAirType> {
   const systems = new Map<string, string[]>();
   for (const s of snapshot.systems)

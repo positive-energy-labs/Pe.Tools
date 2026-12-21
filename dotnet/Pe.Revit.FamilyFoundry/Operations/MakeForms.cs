@@ -3,20 +3,12 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>
-///     Create extrusions (the only form kind). Each profile line lies on a named plane and is locked to it;
-///     the circle sits on two crossing planes with a labeled or locked diameter; the extrusion spans `start` to
-///     `end` planes and its caps are aligned to them. Refuses a sketch plane that is a reference line
-///     (`form-sketch-plane-on-reference-line`). Harvested from ConstrainedExtrusionFactory: NewExtrusion,
-///     lock-line-to-plane, cap alignment, terminal face.
-/// </summary>
 public sealed class MakeForms((string Slug, FamilyModelForm Spec)[] forms, FamilyModel model) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     private const double SeedDepth = 0.5 / 12.0;
 
     public override string Description => $"Create {forms.Length} extrusions: {string.Join(", ", forms.Select(f => f.Slug))}";
 
     public override OperationLog Execute(FamilyDocument doc, FamilyProcessingContext ctx, OperationContext g) {
-        // Dimension labels move the planes; settle them before reading profile coordinates.
         doc.Document.Regenerate();
         var logs = new List<LogEntry>();
         foreach (var (slug, spec) in forms) {
@@ -98,7 +90,6 @@ public sealed class MakeForms((string Slug, FamilyModelForm Spec)[] forms, Famil
         } catch (Exception ex) { logs.Add(new LogEntry(key).Error($"Created extrusion, but cap alignment failed: {ex.Message}")); }
     }
 
-    /// <summary>The planar face of an extrusion coplanar with a named plane; connectors sit on it.</summary>
     internal static PlanarFace? FaceOn(Document doc, Extrusion extrusion, Plane plane) {
         var solid = extrusion.get_Geometry(new Options { ComputeReferences = true }).OfType<Solid>().FirstOrDefault(s => s.Faces.Size > 0);
         return solid?.Faces.OfType<PlanarFace>().FirstOrDefault(f =>

@@ -1,7 +1,3 @@
-/**
- * Renderer-neutral content-to-viewport geometry. Domain projections stay with their feature;
- * this module owns only finite bounds, uniform fitting, axis orientation, and exact inversion.
- */
 export type Point2 = readonly [x: number, y: number];
 
 export interface Bounds2 {
@@ -18,7 +14,6 @@ export interface Viewport2 {
 
 export interface AffineFrame {
   scale: number;
-  /** Valid for both SVG's transform attribute and CSS transform. */
   transform: string;
   toViewport: (point: Point2) => Point2;
   toContent: (point: Point2) => Point2;
@@ -40,15 +35,6 @@ export function boundsOf(points: Iterable<Point2>): Bounds2 {
   return bounds;
 }
 
-/**
- * The common SVG prelude: a viewport sized to the content itself plus proportional padding.
- *
- *   const { viewport, padding } = contentViewport(bounds, 0.03);
- *   const frame = fitFrame(bounds, viewport, { padding, yAxis: "up" });
- *
- * resolves to scale 1, so the frame is a pure Y-flip + pad. Use when the SVG scales itself via
- * viewBox rather than living in a measured pixel box.
- */
 export function contentViewport(
   content: Bounds2,
   padRatio = 0.03,
@@ -73,10 +59,6 @@ export function fitFrame(
   } = {},
 ): AffineFrame {
   assertBounds(content);
-  // Exact and fail-fast on purpose: a silent padding clamp would break contentViewport's
-  // scale-1 guarantee invisibly (consumers keep stroke widths and type in content units).
-  // Degradation policy for measured, resizable viewports belongs at the caller — clamp YOUR
-  // padding to what YOUR pane affords before calling.
   const { align = [0.5, 0.5], padding = 0, yAxis = "down", maxScale = Infinity } = options;
   if (
     !Number.isFinite(viewport.width) ||

@@ -12,7 +12,6 @@ const fieldLabels = sheetCells(product);
 const regionOf = (read: RoomsSlotRead, row: string | undefined) =>
   read?.regions.find((region) => region.subject === row);
 
-/** Pure Rooms sheet slot; shared by Host, Pea, and Browser. */
 export const roomsSheetSlot: SheetSlot = {
   draft: true,
   bindings: Object.fromEntries(

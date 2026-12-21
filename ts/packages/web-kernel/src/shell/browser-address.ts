@@ -1,4 +1,3 @@
-/** Minimal browser environment and URL helpers (retired Route-Kernel history queue deleted). */
 export const browserAddress = () => new URL(window.location.href);
 export const browserHasDocument = () => typeof document !== "undefined";
 export const browserHasWindow = () => typeof window !== "undefined";

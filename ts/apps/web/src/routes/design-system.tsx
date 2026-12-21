@@ -4,7 +4,6 @@ import { DrawingBoundary, PlainRoute } from "#/route/plain-route";
 
 const Swatch = lazy(() => import("#/design-system/mount").then((m) => ({ default: m.Swatch })));
 
-/** /design-system: the one browsable swatch. Its satellite is `design-system_.revit.tsx`. */
 export const Route = createFileRoute("/design-system")({ component: DesignSystem });
 
 function DesignSystem() {

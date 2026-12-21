@@ -4,13 +4,11 @@ import type { survey } from "../survey.ts";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import { holding, triage, type TriageInput } from "./inbox-rows.ts";
 
-/** What waits on a system in the inbox: Fix rows holding its ESP (the inbox's rule) and Set rows. */
 export interface SystemNote {
   fix: number;
   set: number;
 }
 
-/** Same scoped rows as the inbox, per system; unpriced alone is not a defect. */
 export function systemNotes(
   surveyed: ReturnType<typeof survey>,
   doc: DuctsDesign | null,

@@ -1,9 +1,3 @@
-/**
- * proto: encoding — the one picker for what the drawing's lines say, under the globe beside the run
- * lens. List's `Menu`: the face names the reading, each row says what it draws (its scale kind
- * beside it, its sentence under it), the current one selected. The key rides `page.encoding`, so
- * the URL carries it.
- */
 import { useMemo } from "react";
 import { Menu, useCollection } from "@pe/ui/list";
 import { Button } from "@pe/ui/write";
@@ -26,7 +20,7 @@ export function EncodingPicker({
   value: string;
   onPick: (key: EncodingKey) => void;
 }) {
-  const current = encodingFor(value); // an unknown key reads as health
+  const current = encodingFor(value);
   const of = useCollection({
     nodes,
     text: (e) => e.label,

@@ -2,22 +2,14 @@ using System.Diagnostics;
 
 namespace Pe.Space.Routing;
 
-/// <summary>One placement's unfiltered native rows and contiguous, host-frame triangle runs.
-/// The caller owns these immutable inputs for the duration of Solve.</summary>
 public sealed record RouteSource<T>(int Index, SourceKind Kind, Placement Placement, string DocumentKey,
     PrimRow[] Rows, T[] Triangles) where T : struct, ITriangle;
 
-/// <summary>In-process only: the body a route lands on at <c>To</c> (a branch's own air terminal) and its actual
-/// connector origin. A near-connect leg ends up to a setback short of the connector, so the duct end and the
-/// connector face are two planes; only the terminal behind the connector face is exempt.</summary>
 internal readonly record struct TerminalApproach(SubjectExclusion Subject, double[] ConnectorOrigin);
 
-/// <summary>One bounded question, in host internal feet. Both search and manual edits terminate
-/// in the same continuous check. Results describe only this read, never authority for a write.</summary>
 public sealed partial class CorridorRouter {
     private readonly record struct Port(Vec3 Point, Vec3 Direction, double Lead, SubjectExclusion? Connection, int? KeepOut) {
         public Vec3 Exit(double setback) => this.Point + this.Direction * (this.Lead + setback);
-        // Contact itself is proven once in Verify; this names which body the first or last run may leave.
         public bool Leaves(Obstacle o) => o.Subject is { } id ? id == this.Connection : o.KeepOut == this.KeepOut && this.KeepOut != null;
     }
 
@@ -26,25 +18,16 @@ public sealed partial class CorridorRouter {
     private readonly Vec3[]? _edited;
     private readonly Aabb[] _keepOuts;
     private readonly HashSet<SubjectExclusion> _self;
-    // The landing terminal and the point on its exempt face plane: the connector face, never past To.
     private readonly (SubjectExclusion Subject, Vec3 Face)? _landing;
     private readonly int _limit;
     private readonly double _width, _height, _clearance, _cell;
     private double Size => Math.Max(this._width, this._height);
-    // Reserve a 1.5D centreline radius plus half of the larger outside dimension at every turn.
     private double Setback => 1.5 * this.Size;
     private double Elbow => 2 * this.Size;
     public Aabb Corridor { get; }
 
     public CorridorRouter(RouteRequest request) : this(request, null) { }
 
-    /// <summary>In-process only (Placement's own Commit): <paramref name="selfMembers" /> are the route's own placed
-    /// members (its draft or converted ducts and fittings). They are acquired and verified like every other element,
-    /// then left out as obstacles; they never narrow the acquisition. No wire request can carry them, so a caller of
-    /// a public route op can never clear a path by naming a real obstacle as self.
-    /// <paramref name="toTerminal" /> is the body the route lands on at <c>To</c> and its connector origin. It is
-    /// never self: it stays an obstacle for every run and bend, exempt on the confirmed final approach only behind
-    /// its connector face (Verify). <c>To</c> stays the live duct end the run is swept to.</summary>
     internal CorridorRouter(RouteRequest request, IReadOnlyList<SubjectExclusion>? selfMembers,
         TerminalApproach? toTerminal = null) {
         this.Corridor = Box(request.Corridor);
@@ -69,8 +52,6 @@ public sealed partial class CorridorRouter {
         if (toTerminal is { } landing) {
             if (this._self.Contains(landing.Subject))
                 throw new ArgumentException("The terminal a route lands on is never one of its own members.");
-            // Placement's live end may sit a hair behind the connector (Clearance.MeetsTerminal's tolerance). Clamp
-            // the face to To so the exemption never reaches past the end the run is swept to.
             var connector = Point(landing.ConnectorOrigin);
             var past = (connector - this._to.Point).Dot(this._to.Direction) > 0;
             this._landing = (landing.Subject, past ? this._to.Point : connector);
@@ -93,10 +74,6 @@ public sealed partial class CorridorRouter {
         static bool Positive(double x) => Valid(x) && x > 1e-8;
     }
 
-    /// <summary>The corridor one placement operation shares, as [minX,minY,minZ,maxX,maxY,maxZ] around every
-    /// <paramref name="points" /> for runs up to <paramref name="sizeFt" />. Its height lets a run hop over or under a
-    /// body up to twice its size tall at a point's elevation: the hop's plane sits one bend reach (elbow plus clearance)
-    /// past the body, snapped out by up to a cell, and its bend box needs one more reach inside the corridor.</summary>
     public static double[] Around(IReadOnlyCollection<double[]> points, double sizeFt, double clearanceFt, double cellFt) {
         var reach = 2 * sizeFt + clearanceFt;
         double xy = 10 + 2 * sizeFt, z = sizeFt + 2 * reach + cellFt;
@@ -104,10 +81,6 @@ public sealed partial class CorridorRouter {
             points.Max(p => p[0]) + xy, points.Max(p => p[1]) + xy, points.Max(p => p[2]) + z];
     }
 
-    /// <summary>A placed body's real bounds (a converted fitting's, say) as one straight check run: along its longer
-    /// plan axis, its other plan extent as the width and its Z extent as the height. Both leads together just fit its
-    /// length, so the run is one straight body and <see cref="Envelope" /> of <c>[From.Point, To.Point]</c> reserves
-    /// exactly <paramref name="min" />..<paramref name="max" />. Check it with that two-point CheckPolyline.</summary>
     public static (RoutePort From, RoutePort To, double WidthFt, double HeightFt) BodyRun(double[] min, double[] max) {
         var run = max[0] - min[0] >= max[1] - min[1] ? 0 : 1;
         var across = 1 - run;
@@ -126,8 +99,6 @@ public sealed partial class CorridorRouter {
         d.X != 0 && d.Y == 0 && d.Z == 0 ? 0 : d.Y != 0 && d.X == 0 && d.Z == 0 ? 1 :
         d.Z != 0 && d.X == 0 && d.Y == 0 ? 2 : -1;
 
-    /// <summary>Read the source identities again on the same turn, after the last check.
-    /// A changed placement, missing observation or changed revision withdraws every CLEAR.</summary>
     public RouteAnswer Solve<T>(SpatialEvidence evidence, IReadOnlyList<RouteSource<T>> sources,
         Func<IReadOnlyList<SourceObservation>> observeNow, CancellationToken cancellation = default)
         where T : struct, ITriangle {
@@ -154,7 +125,6 @@ public sealed partial class CorridorRouter {
         if (current is null || !SourceObservations.SameSources(evidence.Sources, current))
             uncertainty = "Source placement or revision changed during routing. Reacquire the corridor.";
         verificationMs += clock.Elapsed.TotalMilliseconds - before;
-        // Rank the final verdicts before limiting options so blocked paths cannot displace uncertain detours.
         var ordered = options.Select(o => uncertainty != null && (o.Verdict == RouteVerdict.Clear || o.Obstacle != null)
                 ? o with { Verdict = RouteVerdict.Unknown, Reason = uncertainty } : o)
             .OrderBy(o => o.Verdict != RouteVerdict.Clear).ThenBy(o => o.Verdict == RouteVerdict.Blocked)

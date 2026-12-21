@@ -7,7 +7,6 @@ using System.Text;
 
 namespace Pe.Revit.DocumentData.Families.Extraction;
 
-/// <summary>Bounded family extraction and its saved-file boundary, shared by serial and worker reads.</summary>
 public static class LoadedFamiliesRead {
     public static LoadedFamiliesMatrixData PrepareFamilyRead(this Document document, LoadedFamiliesFilter? filter,
         IFamilySnapshotCache? cache = null) {
@@ -16,8 +15,6 @@ public static class LoadedFamiliesRead {
         foreach (var family in catalog)
             if (cache?.TryGet(family.FamilyId, out var record) == true)
                 cached.Add(record);
-        // A worker opens a copy of the saved file: it cannot see unsaved memory, and SaveAs would change the
-        // user's document identity. Cloud models stay here until a detached cloud open is proven (family ledger).
         var refusal = document.IsModified
             ? "Reading unsaved changes in this instance."
             : document.IsModelInCloud
@@ -47,9 +44,7 @@ public static class LoadedFamiliesRead {
     }
 
     private static string InputRevision(IEnumerable<Family> families) {
-        // Workers read authored families only. Revit changes the whole-document GUID on rollback and
-        // external-reference loading (even IsModified=false). Project values and schedules stay here.
-        // VersionGuid is a saved-input identity, never a replacement for the host's in-session change marks.
+        // FOOTGUN: Revit changes the document GUID on rollback and external reference loads even when IsModified is false.
         var stamps = families.OrderBy(f => f.UniqueId, StringComparer.Ordinal).SelectMany(family =>
             new[] { $"family/{family.UniqueId}/{family.VersionGuid:D}" }.Concat(family.GetFamilySymbolIds()
                 .Select(id => family.Document.GetElement(id)).OfType<FamilySymbol>()
@@ -60,11 +55,6 @@ public static class LoadedFamiliesRead {
             .Select(value => value.ToString("x2")));
     }
 
-    /// <summary>
-    ///     Remote records are scoped to one call, never seeded into the live document cache. A record whose family is
-    ///     gone or whose types no longer match is dropped, so the matrix leaves it out or extracts that family again:
-    ///     deleted ids cannot say whether a type went with them (<see cref="FamiliesRelevance" />).
-    /// </summary>
     public static IFamilySnapshotCache WithFamilySnapshots(this Document document,
         IReadOnlyList<AuthoredFamilySnapshot> records, IFamilySnapshotCache fallback) {
         var byId = new Dictionary<long, AuthoredFamilySnapshot>();

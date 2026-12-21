@@ -1,9 +1,3 @@
-/**
- * The swatch: the executable design authority (AGENTS.md "Product surfaces"). One grid per `@pe/ui`
- * family, each specimen the family's own export in every face, tone and state, live. Alt+/ lists the
- * families as manual regions. The Revit facsimile has its own page. Tactile controls and the grid
- * live in their own files (`tactile.tsx`, `grid.tsx`); this file draws their family regions.
- */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import * as editor from "@pe/ui/editor";
 import { Code, JsonEditor, stringify, type Problem } from "@pe/ui/editor";
@@ -36,7 +30,6 @@ import { Link } from "#/route/address-link";
 import { GridSpecimen } from "./grid";
 import { TactileSpecimens } from "./tactile";
 
-/** How each ground token draws; no list holds a name ground lacks (`satisfies`). */
 const DRAWN = {
   fill: [
     "page",
@@ -81,7 +74,6 @@ const DRAWN = {
   value: ["motion-control", "motion-release", "ease-settle"],
 } as const satisfies Record<string, readonly Token[]>;
 type Listed = (typeof DRAWN)[keyof typeof DRAWN][number];
-/** And none ground has is missing: an unlisted token makes this `never`, which fails to compile below. */
 const ALL = Object.entries(DRAWN).flatMap(([draw, names]) =>
   names.map((token) => ({ token, draw: draw as keyof typeof DRAWN })),
 ) as Exclude<Token, Listed> extends never ? { token: Listed; draw: keyof typeof DRAWN }[] : never;
@@ -92,7 +84,7 @@ const FAMILIES = { ground, overlay, list, pane, write, teach, editor, tactile, g
 type Export = { family: string; name: string };
 
 function Swab({ token, draw }: (typeof ALL)[number]) {
-  useScheme(); // a scheme flip re-reads the computed value
+  useScheme();
   const v = `var(--${token})`;
   const look = {
     fill: { backgroundColor: v },
@@ -118,7 +110,6 @@ function Swab({ token, draw }: (typeof ALL)[number]) {
   );
 }
 
-/** One family: a manual region (Alt+/) holding its specimens as a grid of sections. */
 const Family = (p: { name: string; says: string; wide?: boolean; children: ReactNode }) => (
   <section
     {...{ "data-teach": p.name, "aria-label": p.name, "aria-description": p.says }}
@@ -550,7 +541,6 @@ function Teach() {
 
 const SCHEMA_OP = "revit.catalog.loaded-families";
 
-/** The op's own example with one wrong type and one unknown key, so the lint is on the page. */
 function miswrite(exampleJson: string | undefined): string {
   let example: Record<string, unknown> = {};
   try {

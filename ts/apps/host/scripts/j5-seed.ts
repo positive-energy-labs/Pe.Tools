@@ -1,16 +1,3 @@
-// J5 seed (driven by tests/e2e/j5-picture.ts): one retained observation, ingested by the host's own Space ingest.
-//   PE_LANE=dev PE_HOST_RUNTIME_ROOT=<state> node --import jiti/register apps/host/scripts/j5-seed.ts <scene.psc1>
-//   ... j5-seed.ts --world
-// `<scene.psc1>`: the Chadds East Garage RV-7 capture, every element deferred (no geometry kept), so
-// the engine can certify nothing in it. `--world`: three host solids with their geometry chunks, so
-// Pe.Space answers sweeps and scene questions over real evidence (`subject` duct, `beam`, `pipe`).
-// Writes a private staging folder exactly as the C# `SpaceStaging` writer leaves it (snapshot.json +
-// scene.psc1 under <state>/cache/space-staging/<token>/) and hands the receipt to `ingestSpaceStaging`,
-// the function the `/call` route runs on every native Space answer: the desktop core verifies the
-// bytes, publishes the observation and its scene into this state's `pe.db` + CAS, and removes the
-// folder (the J4 path of apps/host/tests/space-offline-query.test.ts). There is no Revit here, so the
-// selection is the exact observation (`live` intent, no History point). Prints one JSON line:
-// { observationId, scene (null for --world: ask Pe.Space for one), basis, subject, boxes? }.
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -43,13 +30,11 @@ function chaddsSeed(scenePath: string): Seed {
   const metaLength = new DataView(scene.buffer, scene.byteOffset).getUint32(4, true);
   const meta = JSON.parse(new TextDecoder().decode(scene.subarray(8, 8 + metaLength)));
 
-  // The scene's own host document; the opening fence is this seed's scripted session.
   const DOC: string = meta.evidence.documentKey;
   const REVISION = meta.evidence.revision ?? 1;
   const RV7 = meta.elements.find((e: any) => e.handle.elementId === 6953852);
   if (!RV7) throw Error("The scene does not hold RV-7 (6953852)");
 
-  // C# `SpaceObservationSnapshot` for the scene's own sources: host and loaded link read, three unloaded.
   const sources = meta.evidence.sources.map((s: any) => ({
     placement: s.placement,
     documentKey: s.documentKey || `unloaded:${s.placement.linkUniqueId}`,
@@ -79,7 +64,6 @@ function chaddsSeed(scenePath: string): Seed {
         elementId: e.handle.elementId,
         subjectUniqueId: e.handle.uniqueId,
         chunkSha256: null,
-        // No native chunks are retained by this seed: replay cannot certify any of them.
         outcome: "deferred",
         reason: "none",
       }));
@@ -116,7 +100,6 @@ function chaddsSeed(scenePath: string): Seed {
   };
 }
 
-/** Three host solids, geometry kept: a duct (the subject), a beam 1 ft above it, a pipe 7 ft away. */
 function worldSeed(): Seed {
   const DOC = "doc-j5-world";
   const REVISION = 3;
@@ -209,7 +192,6 @@ function worldSeed(): Seed {
 
 const seed = arg === "--world" ? worldSeed() : chaddsSeed(arg);
 const config = resolveDesktopHostConfig();
-// No Revit session: the roster is complete and empty, and nothing may be exchanged.
 const noRevit = Layer.succeed(
   RevitTransport,
   RevitTransport.of({

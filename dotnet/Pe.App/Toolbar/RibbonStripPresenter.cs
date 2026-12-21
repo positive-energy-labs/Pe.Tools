@@ -18,8 +18,6 @@ internal interface IRibbonStripPresentation : INotifyPropertyChanged {
     void FlyoutPresentationChanged(bool shown);
 }
 
-// The AdWindows flyout is a per-pixel WPF popup. Its Page affordance must participate in the popup's WPF
-// composition and automation tree. The frame still uses AdWindows' own RibbonHwnd template.
 internal sealed class RibbonStripPresenter : ContentControl {
     private const string OpenLabel = "Open in pane";
     private static readonly DataTemplateKey FrameTemplateKey = new(typeof(RibbonHwnd));

@@ -1,16 +1,4 @@
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
-/**
- * The dev-only subject fixture for the ducts scene: the Project A makeup-air path Pea traced on
- * 2026-10-17 (`.artifacts/fixtures/makeup-path.json`, 88 ordered elements) as a minimal
- * `ducts.snapshot`. Mounted only under `?fixture=scene`
- * (`route.tsx`). Sizes, system names and every name but MUAS-1, FC-23 and the silencer are
- * fixture stand-ins: the trace carried ids, kinds and geometry only.
- * Every row connects to the next, as the 2026-10-19 Project A read did, but one: the louver side ends
- * at end cap 14107111 and the MUAS-1 side starts at open duct 14122436, stopping 1.6 in short of
- * the cap's face (Project A's own coordinates), unjoined; the builder joins it by proximity (inferred).
- * The subject leaves out 13761466, 13761629 and 13761574 between FR-1 and FC-23, as Claude's did
- * (an omission).
- */
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
 interface Row {
@@ -20,7 +8,6 @@ interface Row {
   line?: number[][];
 }
 
-/** Main 0 / Upper 12.5 / Attic 24.083 ft. */
 const SCENE_LEVELS = [
   { id: 1, name: "Main", elevationFt: 0 },
   { id: 2, name: "Upper", elevationFt: 12.5 },
@@ -497,11 +484,9 @@ const levelAt = (z: number) =>
 const length = (line: number[][]) =>
   line.slice(1).reduce((sum, p, i) => sum + Math.hypot(...p.map((v, j) => v - line[i]![j]!)), 0);
 
-/** Where the model is not joined: the louver side's end cap and the MUAS-1 side's open duct. */
 const UNJOINED = new Set([14107111, 14122436]);
 const OMITTED = new Set([13761466, 13761629, 13761574]);
 
-/** Connector 1 reaches the row before, connector 2 the row after, except across `UNJOINED`. */
 const connectorsOf = (i: number) =>
   ([ROWS[i - 1], ROWS[i + 1]] as const).map((to, end) => ({
     index: end + 1,

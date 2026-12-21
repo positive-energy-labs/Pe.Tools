@@ -7,7 +7,7 @@ import { revitFocusSchema } from "./revit-observations.ts";
 const { kv } = peDbSchema;
 const ns = "private_activity";
 const ACTIVITY_CAP = 50_000;
-const maxGapMs = 12_000; // Tray samples every five seconds. Never join across sleep or a stalled pump.
+const maxGapMs = 12_000;
 const stamp = z.int().positive().max(8_640_000_000_000_000);
 const foreground = z.strictObject({
   kind: z.literal("foreground"),
@@ -38,8 +38,6 @@ const span = sample
   .omit({ sequence: true })
   .extend({ event: state, through: stamp, end: z.enum(["ended", "unknown"]) });
 type Span = z.infer<typeof span>;
-// A PID can be reused. Preserve the admitted process start to join the right Tray window
-// even after both Revit sessions have left the fleet.
 const focus = revitFocusSchema.extend(foreground.pick({ pid: true, processStartMs: true }).shape);
 type RevitFocus = z.infer<typeof focus>;
 const visible = z.discriminatedUnion("source", [span, focus]);
@@ -97,8 +95,6 @@ type Current = {
   stored?: { key: string; row: Span };
 };
 
-/** The current window can outlive the last input by minutes. Only persist the supported
- * portion. A crash, pause or lock then needs no retrospective edit to undo guessed work. */
 export class ActivityHistory {
   #current?: Current;
 
@@ -114,15 +110,12 @@ export class ActivityHistory {
     this.#current = undefined;
   }
 
-  /** Quiet samples prove continuity, never input. A window switch without input
-   * has no stored span and idle can still backdate across it to the last input. */
   trayCutoff(now: number) {
     const current = this.#current;
     if (!current || current.sampledAt > now || now - current.sampledAt > maxGapMs) return now;
     return current.stored?.row.through ?? current.idleFloor;
   }
 
-  /** The Tray pipe boundary. Never propagate a parser error, statement or payload to logs. */
   line(text: string) {
     try {
       if (text.length > 8192) return this.disconnect();
@@ -170,7 +163,6 @@ export class ActivityHistory {
       observed.kind === "locked" ? { ...observed, lastInputMs: at } : observed;
     if (lastInputMs > at) return this.disconnect();
     const continuing = prior && same(prior.event, event);
-    // Keep this boundary across title/app switches, never across a lock, missed sample or restart.
     const idleFloor =
       prior?.event.kind === "foreground" ? Math.max(prior.idleFloor, lastInputMs) : at;
     const since = continuing ? prior.since : event.kind === "idle" ? idleFloor : at;
@@ -182,7 +174,6 @@ export class ActivityHistory {
     } else if (last || through >= since) {
       current.stored = this.db.transaction("activity.sample", (tx) => {
         if (!continuing && last) update(tx, last.key, { ...last.row, end: "ended" });
-        // A foreground switch with no subsequent input can fall entirely inside an idle break.
         if (through < since) return;
         const row: Span = { source, session, at: since, event, through, end: "unknown" };
         if (continuing && last && update(tx, last.key, row)) return { key: last.key, row };
@@ -193,7 +184,6 @@ export class ActivityHistory {
   }
 }
 
-/** Insertion order shows eviction, never a complete time horizon. */
 export function activityEvicted(db: CoreDb) {
   const first = db
     .select({ key: kv.key })
@@ -205,8 +195,6 @@ export function activityEvicted(db: CoreDb) {
   return first !== undefined && first.key > keyOf(1);
 }
 
-/** Validate stored rows, titles included. Only overlapping rows cross into the reader.
- * Idle and locked rows are exclusion evidence. */
 export function readActivity(db: CoreDb, fromMs: number, toMs: number) {
   const rows = db
     .select({ key: kv.key, value: kv.value })

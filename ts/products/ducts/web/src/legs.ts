@@ -1,4 +1,3 @@
-/** Ordered subject cuts. Snapshot connectivity owns omissions; tolerated connectivity owns inferences. */
 import type { DuctInferenceGrade } from "@pe/ducts-contract/finding";
 import { subjectName } from "@pe/ducts-domain/words";
 import { snapshotById } from "@pe/ducts-domain/readiness";
@@ -18,7 +17,6 @@ type DuctWork = NonNullable<Parameters<typeof tolerated>[1]>;
 
 export interface Run {
   ids: readonly number[];
-  /** The Work whose edit ignore verdicts the cut's proximity inferences honor; null honors none. */
   work?: DuctWork | null;
 }
 
@@ -44,7 +42,6 @@ export interface SubjectCut {
   nodes: Place[];
   gaps: { after: number; before: number }[];
   omissions: { after: number; before: number; skipped: number[] }[];
-  /** Consecutive ids only a proximity inference joins; `findingId` keys the verdict that rules on it. */
   inferred: {
     after: number;
     before: number;
@@ -79,10 +76,6 @@ function neighboursOf(snapshot: DuctSnapshot): Map<number, Set<number>> {
   return out;
 }
 
-/**
- * The elements strictly between `from` and `to` on the shortest connected path that crosses no
- * `subject` element, within `OMISSION_HOPS` connections; null when there is none.
- */
 function skippedBetween(
   neighbours: ReadonlyMap<number, ReadonlySet<number>>,
   from: number,
@@ -129,7 +122,6 @@ export function legsOf(
   };
   const place = (element: Element, kind: Place["kind"]): Place => {
     const label = labelOf(element.id);
-    // A Revit-internal family name (`Damper_Volume_Round`) is not a person's word; its type is.
     const typed = isNode(element)
       ? `${element.family?.includes("_") && element.type ? "" : (element.family ?? "")} ${element.type ?? ""}`.trim()
       : "";

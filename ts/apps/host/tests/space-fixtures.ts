@@ -1,8 +1,3 @@
-/**
- * Shared Space replay fixtures: the real built `Pe.Space.Runner` binary path and a deterministic
- * `PESG` v1 chunk encoder byte-identical to `Pe.Space.SpaceGeometryChunkCodec.Encode` (the runner
- * decodes every chunk with `TryDecodeVerified`, so a drift here fails replay, not silently passes).
- */
 import type { SpaceRunnerChunk } from "@pe/host-core";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
@@ -19,9 +14,7 @@ export const RUNNER_BINARY = join(
 );
 
 export const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-// 90-degree rotation around Z (+X -> +Y, +Y -> -X, +Z -> +Z) translated to (24, 14, 0), det = +1.
 export const ROTATED_LINK = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 24, 14, 0, 1];
-// Mirror across X (-X, +Y, +Z) translated to (16, 0, 0), det = -1 (reflected placement).
 export const REFLECTED_LINK = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 16, 0, 0, 1];
 
 export interface Aabb {
@@ -57,7 +50,6 @@ function boxTriangles(b: Aabb): Array<readonly [number, number, number]> {
   return verts;
 }
 
-/** Deterministic PESG v1 binary encoder matching `Pe.Space.SpaceGeometryChunkCodec`. */
 export function encodeSolidBoxChunk(opts: {
   readonly docKey: string;
   readonly elementId: number;
@@ -70,18 +62,7 @@ export function encodeSolidBoxChunk(opts: {
   const uidBytes = Buffer.from(opts.uniqueId, "utf8");
   const catBytes = Buffer.from(opts.category, "utf8");
 
-  const rowSize =
-    8 + // elementId
-    4 +
-    uidBytes.byteLength +
-    4 +
-    catBytes.byteLength +
-    1 + // PrimKind.Solid = 0
-    1 + // HeightRole.None = 0
-    48 + // 6 * float64 box
-    4 + // row.Triangles
-    4 + // nullable layer = -1
-    1; // hasExtrusion = 0
+  const rowSize = 8 + 4 + uidBytes.byteLength + 4 + catBytes.byteLength + 1 + 1 + 48 + 4 + 4 + 1;
   const totalBytes = 16 + rowSize + triCount * 72;
   const buf = Buffer.alloc(totalBytes);
   let off = 0;
@@ -90,11 +71,11 @@ export function encodeSolidBoxChunk(opts: {
   off += 4;
   buf.writeUInt16LE(1, off);
   off += 2;
-  buf.writeUInt8(0, off); // Float64
+  buf.writeUInt8(0, off);
   off += 1;
-  buf.writeUInt8(0, off); // reserved
+  buf.writeUInt8(0, off);
   off += 1;
-  buf.writeInt32LE(1, off); // rowCount
+  buf.writeInt32LE(1, off);
   off += 4;
   buf.writeInt32LE(triCount, off);
   off += 4;
@@ -109,9 +90,9 @@ export function encodeSolidBoxChunk(opts: {
   off += 4;
   catBytes.copy(buf, off);
   off += catBytes.byteLength;
-  buf.writeUInt8(0, off); // PrimKind.Solid
+  buf.writeUInt8(0, off);
   off += 1;
-  buf.writeUInt8(0, off); // HeightRole.None
+  buf.writeUInt8(0, off);
   off += 1;
   for (const v of [
     opts.box.minX,
@@ -126,9 +107,9 @@ export function encodeSolidBoxChunk(opts: {
   }
   buf.writeInt32LE(triCount, off);
   off += 4;
-  buf.writeInt32LE(-1, off); // layer = null
+  buf.writeInt32LE(-1, off);
   off += 4;
-  buf.writeUInt8(0, off); // hasExtrusion = 0
+  buf.writeUInt8(0, off);
   off += 1;
 
   for (const [x, y, z] of verts) {

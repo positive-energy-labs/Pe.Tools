@@ -2,7 +2,6 @@ import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/de
 import { productRefusal } from "@pe/host-internal/product-command";
 import { requireScriptSuccess } from "./operation-script.ts";
 
-/** Whether a native step's answer is a success; the live step and its recovery read share it. */
 export const stepCheck = (key: string, input: unknown) => (value: unknown) => {
   if (key === "scripting.execute") requireScriptSuccess(value);
   if (isTemporary(key) && !temporarySucceeded(value))

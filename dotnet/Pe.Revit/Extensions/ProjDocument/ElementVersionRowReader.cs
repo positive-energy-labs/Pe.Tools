@@ -6,13 +6,7 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Extensions.ProjDocument;
 
-/// <summary>
-///     Shared Revit element-digest reader backing both sync captures (<c>ElementVersionDigestCollector</c>) and
-///     rehearsal restoration checks (<c>RehearsalRunner</c>), producing <see cref="ElementVersionRow" /> records
-///     consumed by <see cref="ElementVersionDigests" />.
-/// </summary>
 public static class ElementVersionRowReader {
-    /// <summary>Reads one element's <see cref="ElementVersionRow" /> (id, UniqueId, VersionGuid, category, model-space box).</summary>
     public static ElementVersionRow ReadRow(Element element) => new(
         element.Id.Value(),
         element.UniqueId,
@@ -23,11 +17,6 @@ public static class ElementVersionRowReader {
             : null
     );
 
-    /// <summary>
-    ///     Reads <see cref="ElementVersionRow" /> for every element (instances and types) in <paramref name="document" />.
-    ///     An element whose row throws during collection is stored as <c>null</c> so restoration verification flags it
-    ///     as <c>digest-uncomputable</c> if the rehearsal modifies it.
-    /// </summary>
     internal static Dictionary<long, ElementVersionRow?> CollectAllRows(Document document) {
         var rows = new Dictionary<long, ElementVersionRow?>();
         CollectPass(new FilteredElementCollector(document).WhereElementIsNotElementType(), rows);
@@ -35,7 +24,6 @@ public static class ElementVersionRowReader {
         return rows;
     }
 
-    /// <summary>Reads one element's row by id, returning <c>null</c> if absent or if reading throws.</summary>
     internal static ElementVersionRow? TryReadRow(Document document, long elementId) {
         try {
             var element = document.GetElement(elementId.ToElementId());
@@ -45,12 +33,6 @@ public static class ElementVersionRowReader {
         }
     }
 
-    /// <summary>
-    ///     Deterministic SHA-256 over an element's parameter values (keyed by parameter id), complementing
-    ///     <see cref="ElementVersionRow" /> for tracked non-geometric elements (systems, ProjectInformation, comments)
-    ///     on dirty documents where a second unsaved edit does not advance <c>Element.VersionGuid</c>.
-    ///     Returns <c>null</c> if the element is absent or parameter reading throws.
-    /// </summary>
     internal static string? TryReadParameterDigest(Document document, long elementId) {
         try {
             var element = document.GetElement(elementId.ToElementId());

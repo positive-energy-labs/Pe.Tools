@@ -1,7 +1,5 @@
 import type { DuctSnapshot } from "./types.ts";
 
-/** Physical transition inputs, independent of rooted graph traversal. Historical root-relative
- * inlet/area facts and type labels cannot establish these observations. */
 export function transitionGeometry(node: DuctSnapshot["nodes"][number]) {
   const ports = node.connectors;
   const pair =
@@ -23,12 +21,6 @@ export function transitionGeometry(node: DuctSnapshot["nodes"][number]) {
   };
 }
 
-/**
- * A uniform grid of `size` ft cells over boxes `[lo, hi]`: `at(p)` lists, ascending, the indices
- * of the boxes covering `p`'s cell. A box inflated by a search radius makes `at(p)` a superset of
- * everything within that radius of `p`, in index order, so a scan over it finds what an all-pairs
- * scan finds, in the same order.
- */
 export function cells(boxes: readonly (readonly [number[], number[]])[], size: number) {
   const cell = (v: number) => Math.floor(v / size);
   const grid = new Map<string, number[]>();

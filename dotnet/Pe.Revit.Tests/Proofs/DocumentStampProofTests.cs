@@ -3,7 +3,6 @@ using static Pe.Revit.Tests.ElementVersionProofTests;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Reads the document stamps Revit exposes in memory and on disk.</summary>
 public sealed class DocumentStampProofTests {
     [Test]
     public void EditedSavesAdvanceCountAndSameProcessReopenMatchesClosedFileStamp(UIApplication uiApplication) {

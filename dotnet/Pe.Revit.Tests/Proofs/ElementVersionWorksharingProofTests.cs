@@ -4,7 +4,6 @@ using static Pe.Revit.Tests.ElementVersionProofTests;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Reads workset membership and fetched versions from disposable file-based models.</summary>
 public sealed class ElementVersionWorksharingProofTests {
     [Test]
     public void ClosedWorksetWallIsCollectedWithItsSavedVersionAndGeometry(UIApplication uiApplication) {

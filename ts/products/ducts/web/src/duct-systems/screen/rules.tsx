@@ -1,5 +1,4 @@
 import { appliedTableOf, tableOf, type Priced } from "./priced.ts";
-/** proto: copied from losses-view.tsx (round 3, E2 Rules section). */
 import { cellPatches, type RouteStatePatch } from "@pe/host-contracts/agent";
 import { type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import { fanWriteSegments } from "@pe/ducts-contract/product/fans";
@@ -9,7 +8,6 @@ import { Button, Cell, ValueDiff } from "@pe/ui/write";
 import type { LossesWork } from "../../work.ts";
 import { PressureEquivalent } from "./pressure-equivalent.tsx";
 
-/** Stage a rule's table; staging the table already edit takes it back. */
 const tablePatches = (doc: DuctsDesign | null, key: string, table: string): RouteStatePatch[] => {
   const cell = doc?.rules[key] ?? {};
   return cell.edit?.value.table === table
@@ -36,7 +34,6 @@ export function DropCell({
   const cell = work.doc?.[segment][subject] ?? {};
   const authored = cell.edit?.value;
   const at = useRef<HTMLSpanElement>(null);
-  // A landing (a review's go-to) brings the drop into view and focuses it.
   useEffect(() => {
     if (land) at.current?.querySelector("input")?.focus({ preventScroll: true });
     if (land) at.current?.scrollIntoView({ block: "nearest" });
@@ -48,7 +45,6 @@ export function DropCell({
       aria-label={label}
       data-e-cell={`${segment}:${id}`}
     >
-      {/* Drops are stated in Fans; here they read only, with Revit's own value beside an edit. */}
       <Cell
         label={label}
         value={authored ? authored.inWg : held}
@@ -74,7 +70,6 @@ export function Chips({
   const rule = ruleByKey(ruleKey)!;
   const edit = priced.effective.rules[ruleKey]?.table.toUpperCase();
   if (rule.options.length === 1) return <span className="font-mono">{rule.options[0]}</span>;
-  // The pressed chip is the table every instance is looked up under now; a edit one also wears
   return (
     <span
       role="group"
@@ -86,7 +81,6 @@ export function Chips({
         return (
           <Button
             key={table}
-            // A row's second line sets its buttons quiet; a table chip is a framed pick.
             kind="framed"
             label={table}
             hint={
@@ -110,9 +104,7 @@ export function Chips({
     </span>
   );
 }
-/** Every segment the panel counts and discards beside the rules: the catalog links and each written Fans cell. */
 const COUNTED = ["catalogs", ...fanWriteSegments] as const;
-/** The word each is counted under, in the order shown; `tsc` refuses a written cell with no word. */
 const STAGED_WORD: Record<(typeof COUNTED)[number], string> = {
   terminalDrops: "terminal drop",
   componentDrops: "component drop",
@@ -121,7 +113,6 @@ const STAGED_WORD: Record<(typeof COUNTED)[number], string> = {
   equipmentFlows: "unit flow",
   roles: "unit role",
 };
-/** proto: copied from losses-view.tsx (`StagedLosses`, reduced): each edit rule as applied → edit, the edit drops and unit statics with the fan they move, and discard. */
 export function StagedRules({ priced, work }: { priced: Priced; work: LossesWork }) {
   const keys = Object.keys(priced.effective.rules).sort();
   const staged = new Map<string, number>(

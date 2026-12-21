@@ -76,7 +76,6 @@ export interface ClosedWorkNotice {
 
 type Source = NavigationReceipt["source"];
 type Destination = OpenPlaceAct["destination"];
-/** What a caller names to open a Place: its document, its Work and its fields as values. */
 interface Opener {
   readonly document?: DocumentKey | null;
   readonly work?: string | null;
@@ -96,13 +95,10 @@ function placePath(route: string): string | null {
   return builtin ? routeAddress(builtin).path : (manifestByKey.get(route)?.path ?? null);
 }
 
-/** A sendable link to Place `row`: its route and stored fields only. */
 export function linkOf(row: Place): string | null {
   const path = placePath(row.route);
   return path ? placeLink(path, row) : null;
 }
-
-/* ── Place acts (ADR 0063 rule 3): every change is a host act that names a Place by id ───────── */
 
 export type Acted =
   | { readonly kind: "saved"; readonly place: Place; readonly basis: ShellBasis }
@@ -110,24 +106,18 @@ export type Acted =
   | { readonly kind: "refused"; readonly reason: string; readonly message: string };
 
 export interface PlacePorts {
-  /** `places.put`: the host applies the act to the row as it stands. */
   readonly send: (act: PlaceAct) => Promise<ShellActResult>;
-  /** `places.get`: the ticket one open is made under. */
   readonly ticket: () => Promise<PlaceOpenTicket>;
-  /** The Places as this window last saw them. */
   readonly rows: () => readonly Place[];
-  /** How many Save Ases this window has seen: the basis a field patch names. */
   readonly seenSaveAs: () => number;
   readonly now?: () => string;
 }
 
 const refused = (reason: string, message: string): Acted => ({ kind: "refused", reason, message });
 
-/** The window's five verbs over the host's Places. The host record is the only store they write. */
 function placeActs(ports: PlacePorts) {
   const now = ports.now ?? (() => new Date().toISOString());
   let tail: Promise<unknown> = Promise.resolve();
-  /** Field moves land in the order they were made. */
   const inOrder = <T,>(run: () => Promise<T>) => {
     const next = tail.then(run, run);
     tail = next.catch(() => undefined);
@@ -149,7 +139,6 @@ function placeActs(ports: PlacePorts) {
       destination,
     };
     const first = await settle({ ...act, ...(await ports.ticket()) });
-    // The host restarted between the ticket and the send: one renewed ticket, the same request.
     return first.kind === "refused" && first.reason === "open-expired"
       ? settle({ ...act, ...(await ports.ticket()) })
       : first;
@@ -163,11 +152,6 @@ function placeActs(ports: PlacePorts) {
     });
   return {
     open: openAt,
-    /**
-     * A link with fields is a one-shot opener (rule 4): the host shows the Place that holds them
-     * or seeds one, and the address then names that Place. A link that names no document opens on
-     * `fallback`, the document of the Place it was followed from.
-     */
     follow(route: string, search: URLSearchParams, fallback: DocumentKey | null = null) {
       const read = openerOf(route, search);
       if (!read.ok)
@@ -178,7 +162,6 @@ function placeActs(ports: PlacePorts) {
       return openAt(route, { document: document ?? fallback, work, fields });
     },
     duplicate: (id: string) => open({ copyOf: id }),
-    /** A field change, saved while the Place is on the document the person saw it on. */
     patch: (id: string, patch: Readonly<Record<string, JsonValue>>) =>
       inOrder(async () => {
         const row = ports.rows().find((place) => place.id === id);
@@ -195,18 +178,10 @@ function placeActs(ports: PlacePorts) {
       }),
     retarget: (id: string, document: DocumentKey) =>
       inOrder(() => settle({ kind: "retarget-place", reads: {}, id, document, at: now() })),
-    /** A close lands after every move made on the Place before it, never ahead of them. */
     close: (id: string) => inOrder(() => settle({ kind: "close-place", reads: {}, id })),
   };
 }
 
-/**
- * The Place to show once Place `id` is gone: its nearest neighbour in `order` (after it first,
- * then before it) that is still in `live`, the Places as they stand now, else any live Place.
- * `order` only says where `id` sat, and may be partial (a window that read its Places mid-load
- * knew only its own): a neighbour another window closed meanwhile is never chosen, and a Place
- * opened since is chosen before the bare route, whose opener would seed a new Place.
- */
 function besideOf(id: string, order: readonly Place[], live: readonly Place[]): Place | null {
   const showable = (row: Place) => row.id !== id && placePath(row.route) !== null;
   const at = order.findIndex((row) => row.id === id);
@@ -218,18 +193,14 @@ function besideOf(id: string, order: readonly Place[], live: readonly Place[]): 
   );
 }
 
-/* ── The window ──────────────────────────────────────────────────────────────── */
-
 export interface ShellNavigationValue {
   readonly route: RouteKey | null;
   readonly tabs: readonly Place[];
-  /** The Place the address names. */
   readonly active: Place | null;
   readonly canDuplicate: boolean;
   readonly failure: string | null;
   readonly peaOpens: number;
   readonly closedWork: ClosedWorkNotice | null;
-  /** The shown Place's document and its one opening (`useDocuments`). */
   readonly document: {
     readonly key: DocumentKey | null;
     readonly title: string | null;
@@ -246,14 +217,10 @@ export interface ShellNavigationValue {
   ) => Promise<Landing>;
   readonly select: (visit: Visit, tab: Place) => Promise<Landing>;
   readonly close: (tab: Place) => Promise<Landing>;
-  /** Move the shown Place onto `key`; with no Place shown, open the route there. */
   readonly retarget: (visit: Visit, key: DocumentKey) => Promise<Landing>;
-  /** A field change on the shown Place: each name its value, `null` its default. */
   readonly patch: (fields: Readonly<Record<string, JsonValue>>) => Promise<Landing>;
-  /** A window-key move (the desk, the face, a recorded point): never a save, never a Back step. */
   readonly write: (visit: Visit, query: URLSearchParams) => void;
   readonly duplicate: (visit: Visit) => Promise<Landing>;
-  /** Show Place `id` once its row arrives; `"pea"` counts it as Pea's open (reveals the pane). */
   readonly showPlace: (visit: Visit, id: string, source?: "pea") => Promise<void>;
   readonly work: (
     visit: Visit,
@@ -274,12 +241,9 @@ const ShellNavigationContext = createContext<ShellNavigationValue | null>(null);
 export const useShellNavigation = () => useContext(ShellNavigationContext);
 
 const saveAsJournal = z.object({ saveAs: z.array(z.unknown()).default([]) });
-/** A Place as an act left it, shown until the stream reaches that act (`basis`). */
 type Echo = { readonly place: Place; readonly basis: ShellBasis };
 type Fields = Readonly<Record<string, JsonValue>>;
-/** A field change the host has not answered: shown over the row until it does. */
 type Unanswered = { readonly seq: number; readonly id: string; readonly fields: Fields };
-/** `row` with each change laid over it in the order it was made; a `null` clears its field. */
 const withChanges = (row: Place, changes: readonly Unanswered[]): Place =>
   changes.reduce(
     (place, { id, fields }) =>
@@ -301,7 +265,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     select: (state) => ({
       pathname: state.location.pathname,
       searchStr: state.location.searchStr,
-      /** This history entry: every push or replace writes a new one. */
       entry: state.location.state.__TSR_key,
     }),
   });
@@ -313,7 +276,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const [echo, setEcho] = useState<Readonly<Record<string, Echo>>>({});
   const [unanswered, setUnanswered] = useState<readonly Unanswered[]>([]);
   const patches = useRef(0);
-  /** A `?fixture=` window has no host: it applies the same acts to its own Places (ADR 0063). */
   const [local, setLocal] = useState<readonly Place[]>([]);
 
   const manifestEntry = manifestByPath.get(location.pathname);
@@ -351,13 +313,11 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const shown =
     tabs.find((tab) => tab.id === placeParam && placePath(tab.route) === location.pathname) ?? null;
   const lastShown = useRef<Place | null>(null);
-  /** The Places as they stood when `lastShown` was last on screen: where it sat among them. */
   const shownAmong = useRef<readonly Place[]>([]);
   if (shown) [lastShown.current, shownAmong.current] = [shown, tabs];
 
   const seenSaveAs = useRef(0);
   const inventory = cut?.Inventory.outcome;
-  // A failed Inventory reading forgets no Save As it saw (else an old rename would read as a move).
   if (inventory?.kind === "success")
     seenSaveAs.current =
       saveAsJournal.safeParse(inventory.value).data?.saveAs.length ?? seenSaveAs.current;
@@ -374,7 +334,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       },
       send: async (act) => {
         if (fixture === null) return peClient.call("places.put", { body: act });
-        // A fixture window admits whichever document its link names.
         const named =
           act.kind === "retarget-place"
             ? act.document
@@ -392,7 +351,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     });
   }, [fixture]);
 
-  /** Settle one act: its refusal is the frame's failure, its saved row shows before the stream. */
   const settled = useCallback(async (acting: Promise<Acted>): Promise<Acted> => {
     const acted = await acting.catch(
       (error: unknown): Acted => ({
@@ -406,12 +364,10 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       setEcho((all) => ({ ...all, [acted.place.id]: { place: acted.place, basis: acted.basis } }));
     return acted;
   }, []);
-  /** Settle an act and show the Place it saved: the address names it, with the window keys. */
   const land = useCallback(
     async (
       visit: Visit,
       acting: Promise<Acted>,
-      /** `point`: the address is this Place's own opener, so its recorded point stays. */
       options: { replace?: boolean; thread?: string; point?: boolean } = {},
     ): Promise<Landing> => {
       const acted = await settled(acting);
@@ -428,7 +384,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     [router, settled],
   );
 
-  /** Move the address off gone Place `id` onto its live neighbour, else to the bare route. */
   const leave = useCallback(
     async (id: string, order: readonly Place[]): Promise<Landing> => {
       const history = historyOf(router);
@@ -442,10 +397,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     [router],
   );
 
-  // An address that names no Place of this route is an opener: followed once, then replaced. Once
-  // is per history entry, never per address: the same link followed again is a new entry. An
-  // address still naming the Place this entry showed is no opener: another window closed it, so
-  // the address moves to its neighbour as a close here would, instead of seeding a new Place.
   const followed = useRef<string | undefined>(undefined);
   const reading = fixture === null && stream === null;
   useEffect(() => {
@@ -513,11 +464,8 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
 
   const close = useCallback<ShellNavigationValue["close"]>(
     async (tab) => {
-      // Where the tab sat, as the close began; its neighbour is chosen among the rows after it.
       const order = rows.current;
       const history = historyOf(router);
-      // The stream may drop the row before the host answers the close: until the address moves,
-      // the entry that names the closing Place is no opener.
       const opener = followed.current;
       if (rawQuery(router).get("place") === tab.id)
         followed.current = history.location.state.__TSR_key;
@@ -529,8 +477,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       setEcho(({ [tab.id]: _closed, ...rest }) => rest);
       const query = rawQuery(router);
       if (query.get("place") !== tab.id) return { kind: "landed", href: history.location.href };
-      // The address named the closed Place: it moves to the tab beside it, else to the bare route.
-      // Left as it was, it would read as an opener and seed a new Place once the row is gone.
       return leave(tab.id, order);
     },
     [acts, settled, leave, router],
@@ -551,8 +497,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     async (fields) => {
       const place = rows.current.find((tab) => tab.id === placeParam);
       if (!place) return { kind: "stayed", reason: "unchanged" };
-      // The field shows as the person set it while the host saves it; a refusal draws it back.
-      // Each change is held on its own, so one settling never takes another's with it.
       const seq = ++patches.current;
       setUnanswered((all) => [...all, { seq, id: place.id, fields }]);
       const acted = await settled(acts.patch(place.id, fields));
@@ -584,7 +528,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     [acts, land, placeParam],
   );
 
-  // A Place Pea opened may reach this window before its row does: show it when the row arrives.
   const wanted = useRef<{ id: string; visit: Visit } | null>(null);
   const showPlace = useCallback<ShellNavigationValue["showPlace"]>(
     async (visit, id, source) => {
@@ -609,7 +552,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       setClosedWork(closed ? { ...closed, reason: resumed?.reason ?? null } : null);
       const url = resumed?.url ? new URL(resumed.url, "http://app.invalid") : null;
       const resumedRoute = url && manifestByPath.get(url.pathname)?.key;
-      // A resumed link is an opener like any other; the Work's own document wins over the link's.
       const query = new URLSearchParams(url?.search);
       if (resumed?.document) query.set("target", resumed.document);
       await land(visit, acts.follow(resumedRoute ?? nextRoute, query), { thread });
@@ -679,16 +621,8 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/* ── A route's Place ─────────────────────────────────────────────────────────── */
-
-/** A page value as callers may hold it: read-only all the way down. `patch` parses it anyway. */
 type Held<T> = T extends object ? { readonly [K in keyof T]: Held<T[K]> } : T;
 
-/**
- * The Place a route shows, as its declared page: every field its stored value or its default. The
- * route reads its fields here and changes them through `patch`; nothing else holds them. The
- * recorded point (`at`) and the fixture are the window's, read from the address.
- */
 export function usePlace<R extends RouteKey>(route: R) {
   const nav = useShellNavigation();
   const router = useRouter();
@@ -699,9 +633,6 @@ export function usePlace<R extends RouteKey>(route: R) {
       queryTarget: typeof search.target === "string" ? search.target : null,
     }),
   });
-  // A retained route keeps the Place it last showed while another route is on top.
-  // When viewing a recorded checkpoint (?at=), never let a retained Place supply another document
-  // or file-scoped Work.
   const held = useRef<Place | null>(null);
   if (nav?.active?.route === route) held.current = nav.active;
   const row = at ? null : held.current;
@@ -716,7 +647,6 @@ export function usePlace<R extends RouteKey>(route: R) {
     () => (document ? { kind: "document", key: document } : null),
     [document],
   );
-  /** `work` names a file's Work by its key, on its own route; any other Work is the document's. */
   const workBinding = useMemo<WorkBinding>(() => {
     const named = work ? parseWorkKey(work) : null;
     if (named?.binding === "file") return named.route === route ? { file: named.file } : null;
@@ -732,9 +662,6 @@ export function usePlace<R extends RouteKey>(route: R) {
     [router, path],
   );
   const send = nav?.patch;
-  // A patch moves only the keys it names, each checked by its own field schema. Parsing the
-  // change through the whole page schema (`.partial()`) fills every omitted defaulted key
-  // (`system: []`) and clears it: a radius-only change emptied the open systems (mk-w0-1).
   const fieldSchemas: Readonly<Record<string, z.ZodType>> = address.schema.shape;
   const patch = useCallback(
     (change: Held<Partial<RoutePage<R>>>) =>

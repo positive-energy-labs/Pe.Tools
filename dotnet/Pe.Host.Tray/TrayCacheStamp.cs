@@ -2,10 +2,6 @@ using System.Text.Json;
 
 namespace Pe.Host.Tray;
 
-/**
- * Tracks which host version last populated the persistent WebView2 profile so the tray clears
- * cached HTML/assets after an update before its first navigation.
- */
 internal static class TrayCacheStamp {
     private sealed record Stamp(string Version);
 

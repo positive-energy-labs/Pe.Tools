@@ -11,7 +11,6 @@ interface LiveReadOptions<TState> {
   readonly waitReady?: () => Promise<void>;
 }
 
-/** Shared seq/deps + failed-first-read staleness predicate for stateless/resource reads. */
 export const staleBySeq = (
   s: {
     readonly seq?: number;
@@ -24,12 +23,6 @@ export const staleBySeq = (
     ? staleUnder({ seq: s.seq, deps: s.deps }, fact)
     : s.failedAtSeq !== null && fact.seq > s.failedAtSeq;
 
-/**
- * Single-use feed-backed live-read engine: owns debt (`dirtyEpoch`/`clearedEpoch`/`arrived`),
- * `AbortController`, `feed.ready()`, `feed.subscribe`, `hold()`/`release()`, and terminal `stop()`.
- * Only a non-aborted, non-held, non-stopped `load()` settlement retires debt; `inflight && isHeld()`
- * is unrepresentable.
- */
 export function createLiveRead<TState>({
   initial,
   source = feed,
@@ -85,7 +78,6 @@ export function createLiveRead<TState>({
       if (hasDebt(next)) reconcile();
       else publish(project(next, false));
     } catch {
-      // Non-abort errors fold into TState in `fetch`; abort/throw retires zero debt.
     } finally {
       if (inflight === ctrl) inflight = null;
     }
@@ -163,7 +155,6 @@ export function createLiveRead<TState>({
   };
 }
 
-/** StrictMode-safe mount bridge: each effect mount creates and starts a fresh single-use instance. */
 export function mountable<
   TState,
   T extends { get(): TState; subscribe(l: () => void): () => void; start(): () => void },

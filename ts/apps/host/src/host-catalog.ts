@@ -15,7 +15,6 @@ import { bindPageCatalog } from "./pages-route.ts";
 import { type HostWork } from "./pe-routes.ts";
 import { projectRevitCommandRows } from "./revit-command-rows.ts";
 
-/** Catalog readings follow the document opening admitted by `@pe/host-core` `RevitFleet`. */
 export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
   readRecents,
   fleet,
@@ -140,8 +139,6 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     readRecents: () => runRouteEffect(readRecents),
     registrations,
     revitCommands,
-    // A catalog read used to start a census pass of its own (`session list --all` plus holdings per
-    // session: 1 to 3 s here, far more with a big cloud model) although the poll already ran one.
     machine: () => hostMachineFace.current(),
     content: async () => {
       return content.read();
@@ -150,7 +147,6 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     pages: scopedPages,
     admittedRoutes: () => hostWork.workspace.admittedRoutes(),
   });
-  // A Page's own event stream carries its document's catalog changes (pe.followCatalog).
   bindPageCatalog(catalog.observe);
   const knownSessions = new Set<string>();
   const knownDocsBySession = new Map<string, Set<DocumentKey>>();

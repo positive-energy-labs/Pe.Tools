@@ -25,7 +25,6 @@ const snapshot = snapshotOf({
   ],
   groups: [groupOf("g", { rootIds: [1], systemNames: ["SA 1"] })],
 });
-// One fan calc path, from unit 1 to grille 3.
 const solved = [{ terminal: 3, path: [1, 2, 3] }] as unknown as CalcRun[];
 const flows = new Map([[3, { cfm: 100 }]]);
 

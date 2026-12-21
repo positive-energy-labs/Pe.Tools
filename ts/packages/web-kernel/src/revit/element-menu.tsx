@@ -1,10 +1,3 @@
-/**
- * The element menu: anything on any page that stands for Revit elements (`revitTarget(ids)` spread
- * on any element) answers right-click with Revit's own two verbs, anchored to the thing clicked,
- * Selection Box and Select, and answers BX (Revit's Selection Box shortcut) under the pointer or
- * focus. One delegate at the root serves every surface; a surface only declares its ids.
- * Double-click stays free. The nearest displayed-observation scope is mandatory.
- */
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { decode } from "@pe/host-contracts/agent/subject-ref";
 import { Menu, useCollection } from "@pe/ui/list";
@@ -26,7 +19,6 @@ import {
   type ShowElementsResult,
 } from "./element-target.ts";
 import { observedElements, readFamilyPlacements, useNativeObservation } from "./observation.tsx";
-/** Null and legacy scope declarations form a boundary too: they never inherit a parent scope. */
 const revitScope = (scope: Target["scope"] | undefined) => ({
   "data-revit-scope": JSON.stringify(scope ?? null),
 });
@@ -42,11 +34,6 @@ export const ElementActionSubmission = createContext<Submit>(() => {
   throw Error("This surface has no action submission port.");
 });
 
-/**
- * `refProps` for `SubjectText`: each Subject token answers this menu with its own element and
- * the displayed-observation scope, which it carries itself because a popover portals it out of the
- * scope's subtree.
- */
 export function useRevitSubjectProps() {
   const observation = useNativeObservation();
   return useCallback(
@@ -58,17 +45,14 @@ export function useRevitSubjectProps() {
   );
 }
 const SELECTION_BOX_LABEL = "Selection Box in Revit";
-/** The right-click verb's name: it section-boxes Revit's {3D} view around the target. */
 const SECTION_BOX_LABEL = "Section Box";
 
-/** Box: select and section-box the {3D} view, then zoom to fit. Select: select only. */
 export async function showInRevit(
   target: Target,
   selectOnly: boolean,
   submitAction: Submit,
 ): Promise<ShowElementsResult> {
   const act = documentActTargetSchema.safeParse(
-    // A scope read back from a DOM declaration may be a bare legacy string; it carries no act.
     target.scope && typeof target.scope === "object" && "act" in target.scope
       ? target.scope.act
       : null,
@@ -149,8 +133,6 @@ export function useShowInRevit() {
   );
 }
 
-/** The thing right-clicked (COHESION 15): a subject, cell or row, else the element declaring the
- * target. A picture canvas has no element per subject, so a caret at the pointer stands in for it. */
 const ANCHOR =
   "[data-subject], [role=gridcell], [role=option], [data-revit-ids], [data-revit-refs]";
 type Verb = { key: string; label: string; selectOnly?: boolean };
@@ -171,7 +153,6 @@ export function ElementMenu() {
     caret.current!.style.cssText = `left:${x}px;top:${y}px`;
     return caret.current!;
   };
-  // The answer stands by the subject: what Revit did, or why it refused.
   const run = useCallback(
     (target: Target, selectOnly: boolean, at: Element) => {
       setSaid({ text: selectOnly ? "selecting…" : "boxing…", at });
@@ -187,7 +168,6 @@ export function ElementMenu() {
     let at = { x: 0, y: 0 };
     let armed: number | null = null;
     const onMenu = (event: MouseEvent) => {
-      // A surface with its own menu (a thread row) already took the press.
       if (event.defaultPrevented) return;
       const target = targetOf(event.target as Element);
       const node = event.target instanceof Element ? event.target : null;
@@ -219,7 +199,6 @@ export function ElementMenu() {
         armed = event.timeStamp;
         return;
       }
-      // Revit reads a two-letter shortcut typed within a beat; so does this.
       const wasArmed = armed;
       armed = null;
       if (key !== "x" || wasArmed === null || event.timeStamp - wasArmed > 1500) return;
@@ -297,10 +276,6 @@ export function ElementMenu() {
   );
 }
 
-/**
- * The one visible door, for a surface whose selection must offer Revit in plain sight (the
- * selection strip): the BX key and its answer beside it.
- */
 export function SelectionBoxButton({ target }: { target: Target }) {
   const show = useShowInRevit();
   const [result, setResult] = useState<ShowElementsResult | null>(null);

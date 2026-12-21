@@ -56,7 +56,6 @@ export function LineShell({ children }: { children: ReactNode }) {
         ref={attach}
         data-line-shell=""
         data-ground="page"
-        // The fixed point of every move, and the find's home: it never flies.
         {...piece("line", { travel: "fade" })}
       >
         <Edge value={edge}>
@@ -84,7 +83,6 @@ export function LineShell({ children }: { children: ReactNode }) {
   );
 }
 
-/** One row of a frame picker: a pick runs `run`; a row with children is a head that opens them. */
 export type PickRow = {
   label: string;
   sub?: string;
@@ -97,10 +95,6 @@ export type PickRow = {
 type Rows = readonly Node<PickRow>[];
 const flat = (rows: Rows): Node<PickRow>[] => rows.flatMap((n) => [n, ...flat(n.children ?? [])]);
 
-/**
- * The frame's pickers on list's `Menu`. `open` has one owner (the line's state, or the plus's), so
- * the popover follows it and a close of the popover (Escape, a click away, a pick) reports back.
- */
 export function Picker(p: {
   open: boolean;
   onClose: () => void;
@@ -138,7 +132,6 @@ export function Picker(p: {
   );
 }
 
-/** A sentence slot's word and its picker; Tab in the picker walks to the next slot. */
 function SlotPicker(p: {
   slot: Slot;
   triggerLabel: string;
@@ -192,7 +185,6 @@ function SlotPicker(p: {
 }
 
 const leaf = (key: string, item: PickRow): Node<PickRow> => ({ key, item });
-/** A group head over its rows; an unnamed group is its rows. */
 const group = (key: string, label: string, rows: Node<PickRow>[]): Node<PickRow>[] =>
   label && rows.length ? [{ key, item: { label }, children: rows }] : rows;
 

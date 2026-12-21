@@ -1,10 +1,4 @@
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-/**
- * Wave 2 Phase 1 desktop seam proofs (zero mocks):
- * 1. Two independent `HomeFiles.layer` instances own isolated reader maps with duplicate validation (zero module globals).
- * 2. `makeRevitLaunchStep` pre-send exact-process/document fence refusal + `expectSession`/`keepEnvelope` reply classification.
- * 3. Consented read-only `scripting.execute` via `POST /call` runs through `journal.execute` (zero `journal.admit`), preserving caller requestId, exact document target, native body, and receipt status semantics (`succeeded` 200 & `script.failed` 409).
- */
 import { NodeHttpServer } from "@effect/platform-node";
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
@@ -80,7 +74,6 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     expect(aOwn).toEqual({ tag: "secret-A" });
     expect(bOwn).toEqual({ tag: "secret-B" });
 
-    // Host A cannot see Host B's reader and vice versa.
     await expect(
       settle(Effect.flatMap(HomeFiles, (f) => f.home("onlyB", null)).pipe(Effect.provide(layerA))),
     ).rejects.toThrow("Home 'onlyB' has no reader on this host");
@@ -88,7 +81,6 @@ describe("Wave 2 Phase 1 desktop seams", () => {
       settle(Effect.flatMap(HomeFiles, (f) => f.home("onlyA", null)).pipe(Effect.provide(layerB))),
     ).rejects.toThrow("Home 'onlyA' has no reader on this host");
 
-    // Duplicate reader keys fail fast on layer construction.
     expect(() =>
       HomeFiles.layer({
         firm: null,
@@ -137,7 +129,6 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     expect(fenceChecked).toBe(1);
     expect(outcome).toEqual({ kind: "refused", message: "The document key or open fence changed" });
 
-    // W2-C1-SDK-FENCE: default options (no verifyDocumentFence) MUST fail closed before spawning!
     const unverifiedStep = makeRevitLaunchStep("pe-revit-cli", {
       lane: "dev",
       sourceRoot: "/nonexistent-must-not-spawn",
@@ -159,7 +150,6 @@ describe("Wave 2 Phase 1 desktop seams", () => {
       message: "Document and process fence verification is required before running pe-revit.",
     });
 
-    // Reusable SDK reply classifier honors `keepEnvelope` and `expectSession: "absent"`.
     const rawArgv = ["session", "start", "--year", "2026", "--request-id", SDK_REQUEST_ID];
     const args = ["session", "start", "--year", "2026", "--request-id", "req-1"];
     const okEnvelope = {

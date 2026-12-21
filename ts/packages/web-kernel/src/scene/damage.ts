@@ -11,7 +11,6 @@ import type {
   SceneMeshes,
 } from "./types.ts";
 
-/** A row's damage word: its own non-empty `damage` string, else none. */
 const rowDamage = (row: unknown) =>
   (row &&
     typeof row === "object" &&
@@ -37,14 +36,12 @@ export function heartbeat(seconds: number) {
 }
 const FLOOR: Record<IssueState, number> = { rest: 0.45, reach: 0.65, hover: 1, focus: 1.05 };
 const BEAT: Record<IssueState, number> = { rest: 0.55, reach: 0.55, hover: 0.35, focus: 0.35 };
-// Birth belongs to the captured geometry, not a global id map that retains every visited model.
 const births = new WeakMap<SceneMeshes, Map<string, number>>();
 
 export function damageAppearance(at: LayerFrame, born: number) {
   const age = at.seconds - born;
   const strike = !at.reducedMotion && age >= 0 && age < 0.9 ? Math.exp(-age / 0.16) : 0;
   const swell = at.reducedMotion ? 0 : landing(at.landed);
-  // Damage remains visible at rest; perpetual heartbeat must not keep the entire scene awake.
   const animating = !at.reducedMotion && (age < 0.9 || at.landed < 0.65);
   const beat = animating ? heartbeat(at.seconds) : 0.5;
   const heat = at.state === "hover" || at.state === "focus" ? 0.45 : at.state === "reach" ? 0.2 : 0;
@@ -95,8 +92,6 @@ export function damageLayers(meshes: SceneMeshes, rows: readonly DamageRow[]): L
   });
 }
 
-/** Elements over a limit wear the damage skin: the one alarm ink on meshes. No targets, so a pick
- * falls through to the element itself. */
 export function alarmLayers(meshes: SceneMeshes, ids: ReadonlySet<number>): Layer3D[] {
   if (!ids.size) return [];
   return meshes.instances.flatMap((instance) =>
@@ -125,8 +120,6 @@ export function damageLayer(
     findings,
     damage: { meshes, instance, born },
     build(group) {
-      // Picking keeps element identity independently of draw batches. Invisible proxies share
-      // capture bytes and never upload them; Three's raycaster intentionally ignores visibility.
       const geometry = new THREE.BufferGeometry().setAttribute(
         "position",
         new THREE.BufferAttribute(instancePositions(meshes, instance), 3),
@@ -135,7 +128,6 @@ export function damageLayer(
       geometry.computeBoundingSphere();
       const proxy = new THREE.Mesh(
         geometry,
-        // I2's shared surface bias belongs to drawn batches; this raycast proxy stays invisible.
         new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
       );
       proxy.visible = false;

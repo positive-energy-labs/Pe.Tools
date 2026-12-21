@@ -1,7 +1,3 @@
-/**
- * The one design owner: a proposed design replaces every observed selector with the alternative
- * alone (an alternative names its own evidence), and a design the address cannot name asks nothing.
- */
 import { describe, expect, test } from "vite-plus/test";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import { elementIndex } from "@pe/web-kernel/element-index";

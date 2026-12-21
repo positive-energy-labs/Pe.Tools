@@ -61,7 +61,6 @@ public sealed class ViewOpenProbe : PeScriptContainer
             }
         } catch (Exception e) { failure = e.ToString(); }
         finally {
-            // Restore each captured tab before closing only tabs this invocation opened.
             foreach (var item in initial) {
                 try {
                     var v = (View)d.GetElement(new ElementId(item.Key));

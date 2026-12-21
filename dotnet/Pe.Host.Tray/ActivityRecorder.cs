@@ -9,8 +9,6 @@ using System.Threading.Channels;
 
 namespace Pe.Host.Tray;
 
-/// <summary>Installed Tray only. Observe the input desktop, never keys, pointer positions or screenshots.
-/// A pause marker is a preference. Host alone writes history.</summary>
 internal sealed class ActivityRecorder : IDisposable {
     private const uint IdleMs = 5 * 60 * 1000;
     private readonly string _pausePath = Path.Combine(ProductRuntimeLayout.Current.RootPath, "activity.paused");
@@ -37,7 +35,6 @@ internal sealed class ActivityRecorder : IDisposable {
         menu.Items.Add(_toggle);
         _toggle.Click += (_, _) => Toggle();
         _timer.Tick += (_, _) => Sample();
-        // Ensure SystemEvents marshals switches onto the WinForms thread.
         SystemEvents.SessionSwitch += OnSessionSwitch;
         _ = Task.Run(SendAsync);
         try {
@@ -111,15 +108,13 @@ internal sealed class ActivityRecorder : IDisposable {
             Emit(Observe(at), at);
         } catch (Exception e) when (e is Win32Exception or InvalidOperationException or ArgumentException
                                              or NotSupportedException or System.Security.SecurityException) {
-            // Foreground processes and windows can disappear between any two system calls.
             Emit(new { kind = "gap" });
         }
     }
 
     private object Observe(long at) {
         if (_locked) return new { kind = "locked" };
-        // At launch a lock notification may already have passed. Never sample through a secure desktop.
-        var desktop = OpenInputDesktop(0, false, 1); // DESKTOP_READOBJECTS
+        var desktop = OpenInputDesktop(0, false, 1);
         if (desktop == 0) return new { kind = "gap" };
         try {
             var name = new StringBuilder(128);
@@ -131,8 +126,6 @@ internal sealed class ActivityRecorder : IDisposable {
         var last = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
         if (!GetLastInputInfo(ref last)) return new { kind = "gap" };
         var age = unchecked((uint)Environment.TickCount - last.Tick);
-        // Reuse the UTC translation of an unchanged input tick. Sampling jitter between
-        // the two clocks must never look like a fresh input during a break.
         if (_lastInputTick != last.Tick || _lastInputMs > at) {
             _lastInputTick = last.Tick;
             _lastInputMs = at - age;
@@ -162,12 +155,10 @@ internal sealed class ActivityRecorder : IDisposable {
         _lines.Writer.TryWrite("activity " + json);
     }
 
-    // One escaped ASCII line per observation shares Console.Out's synchronized writer with exit reports.
-    // Backpressure must never hold the menu, disposal or the parent's EOF path.
     private async Task SendAsync() {
         try {
             await foreach (var line in _lines.Reader.ReadAllAsync()) Console.WriteLine(line);
-        } catch (IOException) { } // Owning host is gone.
+        } catch (IOException) { }
     }
 
     public void Dispose() {

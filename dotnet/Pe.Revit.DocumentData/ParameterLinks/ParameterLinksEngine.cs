@@ -186,7 +186,6 @@ public static class ParameterLinksEngine {
                     "A definition requires a sourceCategoryId.", definition.Id));
             }
 
-            // Enum.IsDefined(Type, object): the generic overload is net5+, and net48 targets build this file.
             if (!Enum.IsDefined(typeof(ParameterLinkSourceScope), definition.SourceScope))
                 issues.Add(Issue("SourceScopeUnsupported", ParameterLinkIssueSeverity.Error,
                     $"Source scope '{definition.SourceScope}' is unsupported.", definition.Id));

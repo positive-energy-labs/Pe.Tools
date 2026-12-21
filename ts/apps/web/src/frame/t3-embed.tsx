@@ -14,14 +14,8 @@ import { useFace } from "./desk";
 import { useShellLine } from "./line-scope";
 import { useShellNavigation } from "./navigation";
 
-/**
- * Everything the embedded conversation may ask of Pe. P3 consumes the desk's design tokens,
- * but owns rendering, editing, and sending messages inside the same-origin frame.
- * A message that is none of these, or comes from anything but this frame, is ignored.
- */
 const fromEmbed = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("pe:ready") }),
-  /** The conversation the embed now shows; null on a page with none (T3's home, settings). */
   z.strictObject({ type: z.literal("pe:thread"), threadId: z.string().min(1).nullable() }),
   z.strictObject({
     type: z.literal("pe:navigate"),
@@ -35,13 +29,11 @@ const fromEmbed = z.discriminatedUnion("type", [
   }),
 ]);
 
-/** Everything Pe tells the embed: its resolved theme, and the thread a Pe link named. */
 type ToEmbed =
   | { type: "pe:theme"; mode: "dark" | "light" }
   | { type: "pe:select-thread"; environmentId: string; threadId: string };
 
 type ShownOpen = ShellRuns["delivery"]["shown"][string];
-/** Pea's last open for `threadId` in the host's Runs reading (`delivery.shown`). */
 const lastOpen = (threadId: string | null): ShownOpen | undefined =>
   threadId ? currentRegister(readShellCut())?.delivery.shown[threadId] : undefined;
 
@@ -55,11 +47,9 @@ function parseThreadAddress(raw: string): { environmentId: string | null; thread
   return { environmentId: null, threadId: raw };
 }
 
-/** Pea's pane: T3's conversation in a same-origin frame. */
 export function T3Embed() {
   const { remote } = useEnvironmentAccess();
   const frame = useRef<HTMLIFrameElement>(null);
-  /** T3 announces itself once its listener is up; nothing is posted before that. */
   const ready = useRef(false);
   const [environment, setEnvironment] = useState<string | null | undefined>(undefined);
   const go = useDestination();
@@ -68,21 +58,15 @@ export function T3Embed() {
   const face = useFace();
   const thread = useRouterState({ select: (state) => state.location.search.thread });
   const navigation = useShellNavigation();
-  /** The conversation on screen, and the last of its opens this window has followed (or saw
-   *  already standing when it arrived): only an open made while it is on screen moves the window. */
   const following = useRef<{ thread: string | null; open: ShownOpen | undefined }>({
     thread: null,
     open: undefined,
   });
-  // Ground owns the theme; a toggle here or in another tab re-renders with the new scheme.
   const scheme = useScheme();
 
   const post = (message: ToEmbed) => {
     if (ready.current) frame.current?.contentWindow?.postMessage(message, browserAddress().origin);
   };
-  // The Pe desk can already serve pages while T3 is migrating its database. Its startup
-  // 503 refuses framing, so wait for that response to clear before opening the sign-in door.
-  // A host without T3 still gets its normal absent/pairing page.
   useEffect(() => {
     if (!remote) return;
     const controller = new AbortController();
@@ -130,12 +114,9 @@ export function T3Embed() {
     } else if (message.type === "pe:thread") {
       following.current = { thread: message.threadId, open: lastOpen(message.threadId) };
     } else if (message.type === "pe:navigate") {
-      // T3's embed bridge intercepts `/pe/*` links inside chat (t3code-pe AppRoot.tsx); Pe's own
-      // routes live at the root, and the router's admission still refuses anything unknown.
       const target = message.href.startsWith("/pe/") ? message.href.slice(3) || "/" : message.href;
       go(target, visit());
     } else if (message.chord === "teach") face.toggle("tutorial");
-    // Ctrl+K is the line's subject chord, Ctrl+Shift+K its find (frame/line.ts).
     else line.chord(message.shift ? "find" : "subject");
   });
   useEffect(() => {
@@ -151,7 +132,6 @@ export function T3Embed() {
   }, [thread]);
   useEffect(() => post({ type: "pe:theme", mode: scheme }), [scheme]);
 
-  // A fixture window asks the host nothing, so it has no conversation to embed.
   if (!remote)
     return (
       <div className="grid flex-1 place-content-center p-gutter">
@@ -180,11 +160,6 @@ export function T3Embed() {
   );
 }
 
-/**
- * `/_t3/*` answered by Pe itself: this host runs without the T3 server in front of it (a dev host,
- * or the web build served alone), so there is no conversation to draw. Said plainly in the pane
- * instead of a second Tools window nested inside the first.
- */
 export function T3Absent() {
   return (
     <div className="grid h-dvh place-content-center p-gutter">

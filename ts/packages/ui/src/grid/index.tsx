@@ -1,4 +1,3 @@
-// The inline editor wears write's field frame, so its CSS loads with the grid.
 import "../write/write.css";
 import "./grid.css";
 

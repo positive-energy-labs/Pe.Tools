@@ -98,8 +98,6 @@ test("the incoming Revit bridge client can disconnect before the host sends a ha
       Effect.gen(function* () {
         const socket = yield* req.upgrade;
         yield* Deferred.succeed(handled, undefined);
-        // Force the remote client to close after the upgrade request reaches the host but
-        // before the platform accepts it and creates a WebSocket.
         yield* Effect.never;
         yield* socket.reader;
         return HttpServerResponse.empty();

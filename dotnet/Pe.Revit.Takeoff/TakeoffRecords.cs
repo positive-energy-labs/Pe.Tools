@@ -51,7 +51,6 @@ internal sealed record RegionRow(
     [property: JsonProperty(Required = Required.Always)] RoomFields Fields,
     [property: JsonProperty(Required = Required.Always)] RegionProvenance Provenance);
 
-/// <summary>The document's Rooms rows, staged in memory by the caller that owns the transaction.</summary>
 public sealed class RoomsRegionRecord
 {
     [Pe.Shared.Product.NativeHome("regionRecord")]
@@ -74,7 +73,6 @@ public sealed class RoomsRegionRecord
 
     internal RegionRow? this[string uniqueId] => this.Regions.GetValueOrDefault(uniqueId);
 
-    /// <summary>A refusal names the recovery only when the stored record can be replaced.</summary>
     internal static OwnerValue<RoomsRegionRecord> Read(Document document)
     {
         var stored = OwnerBlobStore.Read(document, Owner);
@@ -99,8 +97,6 @@ public sealed class RoomsRegionRecord
             var row = property.Value.ToObject<RegionRow>();
             if (row?.Role is not (TakeoffRecords.RoleZoningRegion or TakeoffRecords.RoleRoomRegion or TakeoffRecords.RoleHeldResidue)
                 || string.IsNullOrWhiteSpace(row.Provenance.RunId) || row.Provenance.Flags is null
-                // Only a partition run holds a solver answer in memory, and Save archives it to runTraces. A stored
-                // row never carries one, so no other operation's Save can reach that home.
                 || row.Provenance.Partition is not null)
                 throw new InvalidOperationException($"Invalid Rooms row '{property.Name}'");
             result.Regions.Add(property.Name, row);
@@ -147,7 +143,6 @@ public sealed class RoomsRegionRecord
 
     internal JObject ToData() => TakeoffJson.Object(new { this.TraceId, this.Regions, this.Runs });
 
-    // Project future rows with a conservative UniqueId length and the archived form they actually store.
     internal T BeforeMutation<T>(Func<T> begin, IEnumerable<RegionRow>? additions = null)
     {
         var data = this.ToData();

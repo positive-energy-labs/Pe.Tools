@@ -4,8 +4,6 @@ using System.Text;
 
 namespace Pe.Shared.Portable.Tests;
 
-/// <summary>J5: the pure halves of a sync occurrence. The ContentId vector is shared with the host's
-/// <c>ts/apps/host/tests/sync-handoff.test.ts</c>, so C# and TypeScript agree to the bit.</summary>
 public sealed class SyncOccurrenceTests {
     internal const string SharedVector = "2214013582dcdd987afaf7510d737ef940903fd8083f1a50d82191557d19d2f4";
 
@@ -70,9 +68,7 @@ public sealed class SyncOccurrenceTests {
         try {
             var self = SyncWriter.Current;
             Assert.That(self.IsGone(), Is.False, "This process is alive and its start time reads back exactly.");
-            // A slow capture of a live writer waits, however old the occurrence.
             var slow = Spool(root, self);
-            // The same pid now held by a process that started at another instant: the writer is gone.
             var reused = Spool(root, self with { StartedAt = self.StartedAt.AddMinutes(-5) });
             var vanished = Spool(root, new SyncWriter(int.MaxValue - 7, self.StartedAt));
             var landed = Spool(root, self with { StartedAt = self.StartedAt.AddMinutes(-5) }, captured: true);
@@ -86,7 +82,6 @@ public sealed class SyncOccurrenceTests {
                 Is.EqualTo(SyncOccurrences.Skipped), "A landed outcome is never overwritten.");
             Assert.That(SyncOccurrences.SettleAbandoned(root), Is.Empty, "Settling is create-only and runs once.");
 
-            // The host's spool schema reads the writer as { pid, startedAt }.
             var occurrence = JObject.Parse(File.ReadAllText(Path.Combine(root, SyncOccurrences.OccurrenceFile(slow))));
             Assert.That(((JObject)occurrence["writer"]!).Properties().Select(p => p.Name), Is.EqualTo(new[] { "pid", "startedAt" }));
         } finally {

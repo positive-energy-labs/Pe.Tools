@@ -33,8 +33,6 @@ public sealed class SpaceSceneScopeProofTests {
                 ElementTransformUtils.MoveElement(doc, link.Id, new XYZ(0, -98, 0));
                 transaction.Commit();
             }
-            // Session memory serves a link capture only inside its own link opening and revision; a host edit or a moved
-            // instance changes neither, so the near element's whole source-local capture is placed again, never re-read.
             int LinkHits() {
                 var linkDoc = link.GetLinkDocument()!;
                 var partition = new Pe.Revit.Space.Partition(1, linkDoc, SourceKind.RevitLink, link.Id.Value(), link.GetTotalTransform(), null, link.UniqueId);
@@ -56,7 +54,6 @@ public sealed class SpaceSceneScopeProofTests {
             Assert.That(linked.Any(e => e.Handle.ElementId == nearId), Is.True);
             Assert.That(linked.Any(e => e.Handle.ElementId == farId), Is.False);
             Assert.That(linked.All(e => !e.Focus), Is.True);
-            // ADR 0035 rule 2: a linked handle carries the REAL RevitLinkInstance.UniqueId read back from the document.
             Assert.That(linked.All(e => e.Handle.LinkInstanceUniqueId is { Length: > 0 } unique
                 && unique == doc.GetElement(new ElementId(e.Handle.LinkInstanceId!.Value)).UniqueId), Is.True,
                 "Every linked handle's LinkInstanceUniqueId is the link instance's own non-empty UniqueId.");

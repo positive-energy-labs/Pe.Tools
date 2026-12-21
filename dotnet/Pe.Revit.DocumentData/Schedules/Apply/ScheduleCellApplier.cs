@@ -7,12 +7,6 @@ using Pe.Shared.RevitData.Schedules;
 
 namespace Pe.Revit.DocumentData.Schedules.Apply;
 
-/// <summary>
-///     Reviewed schedule cells. This door judges only what a cell is (column, parameter, blockers, mixed values,
-///     which targets it fans out to). Each cell's targets then go to <see cref="ParameterValueApplier" /> as one
-///     admission group with their reviewed evidence as Expected, which is where target staleness, alias conflicts
-///     and coalescing are judged.
-/// </summary>
 public static class ScheduleCellApplier {
     public static ScheduleCellApplyData ApplyReviewedScheduleCells(
         this Document document,
@@ -94,10 +88,8 @@ public static class ScheduleCellApplier {
         return new ScheduleCellApplyData(appliedCells, appliedWrites, request.DryRun, results, issues);
     }
 
-    /// <summary>The one cell-level refusal with a code (target-evidence-stale): the web keys staleness on the code.</summary>
     private const string StaleCell = "Reviewed schedule cell evidence is stale.";
 
-    /// <summary>Cell-level evidence only; each target's own evidence is judged by the parameter door.</summary>
     private static string? ValidateCell(ScheduleCellBinding expected, ScheduleCellBinding? current) {
         if (current == null)
             return "Requested schedule cell is unavailable.";
@@ -114,8 +106,6 @@ public static class ScheduleCellApplier {
         return null;
     }
 
-    // Targets compare by identity here (the cell still fans out to the same parameters); their values are the
-    // parameter door's comparison. RawValue is the first target's value, so it is judged there too.
     private static bool SameCell(ScheduleCellBinding left, ScheduleCellBinding right) =>
         left.ColumnNumber == right.ColumnNumber && left.ParameterId == right.ParameterId &&
         string.Equals(left.ParameterName, right.ParameterName, StringComparison.Ordinal) &&

@@ -33,18 +33,11 @@ export interface CasPutResult {
 }
 
 export interface CasReadOptions {
-  /** Recompute SHA-256 on read and fail with `CAS_HASH_MISMATCH` on corruption. Default `true`. */
   readonly verify?: boolean;
 }
 
 export interface CasPutOptions {
-  /**
-   * Fsync the temp file before rename and the parent directory after rename. Default `true`
-   * (authority blobs); `false` skips syncing on first writes to match `cache.db`
-   * `synchronous=NORMAL`, while heals of corrupt blobs always sync.
-   */
   readonly sync?: boolean;
-  /** The digest the caller already holds for these exact bytes (computed or verified); skips hashing. */
   readonly sha256?: string;
 }
 
@@ -54,10 +47,6 @@ export interface CasBlobStat {
   readonly path: string;
 }
 
-/**
- * Transport-agnostic local content-addressed blob store (`blobs/sha256/<aa>/<sha>`).
- * Atomic temp-file-then-rename publication, idempotent deduplication, and SHA-256 verification.
- */
 export interface CasStore {
   readonly rootDir: string;
   readonly pathOf: (sha256: string) => string;
@@ -111,7 +100,6 @@ const fsyncParentDirAsync = async (dir: string): Promise<void> => {
   }
 };
 
-/** Create a local SHA-256 content-addressed store rooted at `<rootDir>/blobs/sha256/<aa>/<sha>`. */
 export function createCasStore(rootDir: string): CasStore {
   const blobsRoot = join(rootDir, "blobs", "sha256");
   const createdDirs = new Set<string>();
@@ -187,8 +175,6 @@ export function createCasStore(rootDir: string): CasStore {
   };
 
   const putBytes = (bytes: Uint8Array): CasPutResult => {
-    // Copy caller bytes before hashing so mutations (including SharedArrayBuffer) cannot
-    // publish bytes whose content disagrees with the computed address.
     const snapshot = new Uint8Array(bytes);
     const sha256 = sha256Hex(snapshot);
     const target = pathOf(sha256);
@@ -232,9 +218,7 @@ export function createCasStore(rootDir: string): CasStore {
     } finally {
       try {
         unlinkSync(tempPath);
-      } catch {
-        // Temp file already renamed or never created.
-      }
+      } catch {}
     }
   };
 
@@ -242,8 +226,6 @@ export function createCasStore(rootDir: string): CasStore {
     bytes: Uint8Array,
     options?: CasPutOptions,
   ): Promise<CasPutResult> => {
-    // Copy caller bytes synchronously before hashing or yielding so post-call mutations
-    // cannot publish mismatched bytes over a concurrent repair.
     const snapshot = new Uint8Array(bytes);
     const sha256 = options?.sha256 ?? sha256Hex(snapshot);
     const target = pathOf(sha256);
@@ -361,7 +343,6 @@ export function createCasStore(rootDir: string): CasStore {
   };
 }
 
-/** Effect service tag for the immutable SHA-256 CAS store. */
 export class CasStoreService extends Context.Service<CasStoreService, CasStore>()(
   "pe/CasStoreService",
 ) {

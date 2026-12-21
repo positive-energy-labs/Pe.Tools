@@ -8,17 +8,6 @@ import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import { useHint } from "@pe/ui/overlay";
 import type { IssueKind } from "@pe/ducts-domain/issues";
-/**
- * The opened groups as a forest of one-line schematics, fan at the left, registers at the right.
- * Each keeps its own root; stacking networks never invents a connection. Straight runs fold into one edge labelled size, developed length and
- * pass-1 cfm; selecting an edge unfolds it. Edges are inked by the drawing's encoding, so a reading
- * (health, velocity, ...) means the same here as on the model. Selection and the hover-lit set come
- * from the caller, so both pictures light together. One component, two slots: `main` is the whole
- * picture (labelled, pans and zooms), `inset` is the corner (no labels, fits its box).
- *
- * The layout is a tidy tree: each vertex's first child continues its row (the longest run first,
- * so it reads straight along the top) and later children hang below.
- */
 import { useContext, useMemo, type ReactNode } from "react";
 
 import {
@@ -38,17 +27,11 @@ const COL = 168;
 const ROW = 40;
 const PAD = 24;
 const ROOT_W = 132;
-/** Room right of the last vertex for its label. */
 const LABEL_W = 340;
 const INSET_LABEL_W = 24;
 
-/** A tone's ink role: `mute` is the one tone with no role of its own name. */
 const inkOf = (tone: Tone | undefined) => ink(tone ?? "ink-mute");
 const issueInk = (kind: IssueKind) => inkOf(ISSUE_KINDS[kind].color.tone);
-/**
- * An extra root keeps the alarm ink the retired `multi-root` issue gave it (ducts LEDGER 2026-10-29
- * retired the kind, not the drawing): the walk-blocking tone, the one `open-end` carries.
- */
 const EXTRA_ROOT_INK = inkOf(ISSUE_KINDS["open-end"].color.tone);
 
 interface Placed {
@@ -66,12 +49,9 @@ export interface TreeLayout {
   height: number;
 }
 
-/** Deterministic tidy layout: x by vertex depth, y by leaf slot, first child on its parent's row. */
 function layoutTree(tree: GroupTree, chains: Chain[], labelW = LABEL_W): TreeLayout {
   const below = new Map<number | null, Chain[]>();
   for (const chain of chains) below.set(chain.from, [...(below.get(chain.from) ?? []), chain]);
-  // A subtree's reach: its farthest terminal first (so the critical-path stand-in runs along the
-  // top row), then its farthest leaf of any kind (open ends and caps have no terminal).
   const reach = new Map<number, [number, number]>();
   const farthest = (chain: Chain): [number, number] => {
     const known = reach.get(chain.to);
@@ -121,16 +101,11 @@ const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n 
 export interface SchematicProps {
   readout: ReactNode;
   index: DuctIndex;
-  /** The opened groups, in section order; shared groups appear once. */
   groups: readonly string[];
   members?: ReadonlySet<number>;
   targets?: ReadonlySet<number>;
-  /** The model's encoding: an edge wears the stroke of its first segment under it. */
   encoding: Encoding;
-  /** Element ids selected; an edge holding one is ringed, and a fold holding one unfolds. */
-  /** Element ids lit by a hover anywhere (a row, the model, a claim); drawn heavy. */
   onSelect: (id: number | null) => void;
-  /** `main` is the whole picture; `inset` the corner, unlabelled, scaled to its box. */
   size?: "main" | "inset";
 }
 
@@ -164,11 +139,7 @@ export function Schematic({
     for (const f of scene.segments) out.set(f.segment.id, f);
     return out;
   }, [index, groups, members]);
-  // The chain a selected fold member sits in unfolds: its members become vertices.
   const base = useMemo(() => trees.flatMap((tree) => chainsOf(tree)), [trees]);
-  // `selected` is a fresh Set on every attention change (hover included). Memoize on the hit chain,
-  // whose identity is stable, so a hover does not rebuild chains -> members -> useMembers -> attention
-  // -> hover again (the "Maximum update depth exceeded" loop).
   const hit = useMemo(
     () => base.find((c) => c.members.slice(0, -1).some((id) => selected.has(id))),
     [base, selected],
@@ -371,7 +342,6 @@ export function Schematic({
   );
 }
 
-/** A vertex's mark: terminal square with design cfm, cap bar, branch dot, open end, extra root. */
 function Vertex({
   tree,
   id,

@@ -4,10 +4,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     `ducts.ports` on one real duct: both end ports with finite frames, and Connector.Flow withheld (absent, never read)
-///     under network-based calculations, where its getter can kill Revit. Rolled back; nothing is committed.
-/// </summary>
 [TestFixture]
 public sealed class DuctPortsTests {
     [Test]

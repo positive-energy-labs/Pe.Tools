@@ -22,11 +22,6 @@ export {
   type CatalogReading,
 };
 
-/**
- * Home registration for `implement(product, ...)`: reads real catalog files across every home
- * via `readDuctCatalogsFromSource` and `@pe/host-internal/home-files` (zero `node:*` imports here).
- * Portable hosts read catalogs via `readDuctCatalogsFromHomes` / `readDuctCatalogsFromContentStore`.
- */
 export const catalogsHome = {
   name: "duct-catalogs",
   schema: catalogReading,

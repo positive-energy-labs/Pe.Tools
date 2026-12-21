@@ -12,7 +12,6 @@ import {
 } from "#/ops/registry";
 import { insertPath, pageNote } from "./viz-cycle";
 
-/** I1: a handle's element id is never printed; it rides the row for the element menu. */
 const idsOf = (handle: Record<string, unknown> | undefined) => {
   const id = asNumber(handle?.elementId);
   return id === undefined ? undefined : [id];

@@ -15,12 +15,6 @@ export interface AnalyticsConfig {
 }
 export const ANALYTICS_PAYLOAD_BUDGET = 256 * 1024;
 
-/**
- * Select the lane before reading keys. A dev host never uses an installed ingest key: its key is
- * the firm keys.json `posthog.api-key`, and with none (or no firm home) export is off. The
- * installed lane's key and host ship in its manifest and are never a firm setting. Nothing here
- * reads a person's own file: no home holds an analytics setting.
- */
 export function analyticsConfig(lane: "dev" | "installed"): AnalyticsConfig | null {
   const root = runtimeRoot();
   const config =
@@ -66,14 +60,7 @@ const installKind = stateKind({
   segments: () => ["install.json"],
 });
 
-/**
- * This install's opaque id, from `state\install.json`. The file is machine state, so its class is
- * A rejected install id is reset before minting a new id.
- * It never yields a null id, so it cannot stop the host. Null only when the disk refuses the write.
- * ponytail: two processes that mint in the same instant each write, and the later rename wins;
- * both then read the file back, so they agree unless the reads straddle the second rename. Publish
- * by exclusive hard link if two hosts ever start on one fresh root together.
- */
+// TODO: 2026-12-21 Publish the install ID exclusively if hosts can start together on a fresh machine and observe different IDs.
 export function readOrCreateInstallId(): string | null {
   try {
     const file = installKind.in(stateTree(runtimeRoot()));
@@ -91,7 +78,6 @@ export function readOrCreateInstallId(): string | null {
   }
 }
 
-/** Keep local stack evidence, including failures before the host's module graph can load. */
 export function writeFatalEvidence(
   code: "process.uncaught" | "process.unhandled-rejection",
   error: unknown,

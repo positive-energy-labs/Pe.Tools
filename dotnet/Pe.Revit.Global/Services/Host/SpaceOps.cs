@@ -5,11 +5,6 @@ using ProjectDocument = Pe.Revit.Operations.ProjectDocument;
 
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>
-///     Document-owned element reads over the operation-owned spatial world. Every spatial question (census, slice,
-///     probe, sweep, route, clearance, scene) answers through host `space.query` and the external engine over retained
-///     evidence; Revit only acquires (`revit.detail.space-scene`). These two remain as native listings, not questions.
-/// </summary>
 internal static class SpaceOps {
     [Op("revit.detail.space-status", OpSubject.Document, OpTouches.Metadata, Does = "Read the current change epoch and level elevations without capturing geometry. Geometry is operation-owned; status reports no retained world.", Title = "Get Space World Status", Finds = ["space", "world", "status", "stamp", "sources", "levels"], Cost = OpCost.Cheap)]
     private static StatusAnswer Status(NoRequest _, ProjectDocument document) => SpaceView.Status(document.Value);

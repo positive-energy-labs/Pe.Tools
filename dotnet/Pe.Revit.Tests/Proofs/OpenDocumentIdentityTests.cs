@@ -16,7 +16,6 @@ public class OpenDocumentIdentityTests {
         try {
             var tracked = tracker.Open.Single(item => item.Matches(document));
             var id = tracked.OpenId;
-            // SDK beta.202: the bridge authority mints; this payload tracker carries the same id.
             Assert.That(PeDocumentIdentity.TryGetOpenId(document, out var authority), Is.True);
             Assert.That(authority, Is.EqualTo(id));
             Assert.That(tracker.FindOpenId(id), Is.SameAs(tracked));
@@ -25,7 +24,6 @@ public class OpenDocumentIdentityTests {
             Assert.That(tracker.Find(document)!.OpenId, Is.EqualTo(id));
             document.Close(false);
             document = null;
-            // The retained id is history; current membership and dispatch reject it.
             Assert.That(tracker.FindOpenId(id), Is.Null);
             document = uiapp.Application.OpenDocumentFile(path);
             Assert.That(tracker.Find(document)!.OpenId, Is.Not.EqualTo(id));

@@ -1,15 +1,3 @@
-/**
- * Typegen: emit browser-safe operation contracts and a separate host-only runtime catalog into
- * ignored `generated/`. They are build output; `scripts/ops-catalog-hash.ts` runs this when the exported
- * catalog or a generator changes.
- *
- * The offline catalog from Pe.Dev.Catalog owns every emitted native schema and row. The one
- * exception is `host-answers.generated.ts`: the public rows of the native operations the host
- * answers in its own shape (`scripts/host-answers.ts` lists them and the positions it changes).
- * A separate verifier checks live bindings without generating files.
- *
- *   node scripts/host-typegen.ts --catalog <file> [--out <path>]
- */
 import { compile } from "json-schema-to-typescript";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -53,8 +41,6 @@ function indent(block: string): string {
     .join("\n");
 }
 
-// json-schema-to-typescript prefers the schema's root `title` (e.g. the C# type
-// name) over the name argument; drop it so the root is always Request/Response.
 function parseUntitled(schemaJson: string): Record<string, unknown> {
   const schema = JSON.parse(schemaJson) as Record<string, unknown>;
   delete schema.title;
@@ -67,7 +53,6 @@ const outPath = argValue("--out", DEFAULT_OUT);
 const catalogOutPath = resolve(dirname(outPath), "host-catalog.generated.ts");
 const catalogPath = argValue("--catalog", "");
 
-/** Contract constants: C# public consts, keyed by camel-cased class then field name. */
 type CatalogConstants = Record<string, Record<string, unknown>>;
 
 if (!catalogPath)
@@ -75,8 +60,6 @@ if (!catalogPath)
     "host-typegen needs an offline --catalog file. Use codegen:verify-live to check a live session.",
   );
 
-// The catalog file is Pe.Dev.Catalog output. A missing
-// file or empty catalog is a hard failure, never a soft skip.
 const raw = await readFile(resolve(catalogPath), "utf8").catch(() => null);
 if (raw === null) {
   console.error(
@@ -98,7 +81,6 @@ if (!nativeHomes) throw Error(`host-typegen: ${catalogPath} contains no native h
 const operationWrites = catalog.operationWrites;
 if (!operationWrites) throw Error(`host-typegen: ${catalogPath} names no operation writes`);
 const operations = [...catalog.operations].sort((a, b) => a.key.localeCompare(b.key));
-/** Natives a host op owns (scripts/host-answers.ts): typed in HostOps, absent from public lists. */
 const ownedNatives: ReadonlySet<string> = new Set(hostAnswers.map((answer) => answer.native));
 const publicOperations = operations.filter((op) => !ownedNatives.has(op.key));
 const constants = catalog.constants ?? {};
@@ -124,7 +106,6 @@ const banner = [
 const chunks: string[] = [...banner];
 const mapEntries: string[] = [];
 
-// Emit the native catalog's vocabulary from the definitions that own it.
 const definitions = operations.map(({ responseSchemaJson }) => {
   const schema = JSON.parse(responseSchemaJson);
   return schema.definitions ?? schema.$defs ?? {};
@@ -208,7 +189,6 @@ chunks.push(
   "",
 );
 
-/** A JSON Pointer's parent and last key inside a schema; a pointer the schema lacks fails the build. */
 function pointed(schema: Record<string, unknown>, pointer: string, key: string) {
   const path = pointer.split("/");
   const last = path.pop()!;
@@ -376,7 +356,6 @@ if (nativeCommands)
 
 for (const [path, content] of outputs) {
   await mkdir(dirname(path), { recursive: true });
-  // Keep a byte-identical file untouched so incremental compilers see no change.
   if ((await readFile(path, "utf8").catch(() => null)) === content) continue;
   await writeFile(path, content, "utf8");
   console.log(`Wrote ${path}`);

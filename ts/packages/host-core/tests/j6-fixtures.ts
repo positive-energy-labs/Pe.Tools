@@ -1,12 +1,3 @@
-/**
- * J6 fixture data, from the shared-schedule-targets example (`f0382ab9e`): one project shown
- * through a grouped Mechanical Equipment schedule and a second, per-instance equipment view. Data
- * only: the shapes are the real `revit.detail.schedules` snapshot bindings, nothing else.
- *
- * `Mitsubishi_SVZ-KP : SVZ-KP24NA` (type `type-svz24`) has six instances; the grouped schedule shows
- * three of them on one row, the equipment view shows all six. `PE_E___MCA` and `PE_M_Fan_Filter` are
- * type parameters; `PE_G___TagInstance` and `PE_G___NotesInstance` are instance parameters.
- */
 import type { scheduleGridSnapshotSchema } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 
@@ -86,7 +77,6 @@ const column = (columnNumber: number, fieldName: string) => ({
   isCombinedParameter: false,
 });
 
-/** Grouped by type: row 1 holds three SVZ-KP24NA instances behind one type row. */
 export const groupedSchedule: ScheduleGridSnapshot = {
   scheduleId: 7001,
   scheduleUniqueId: "sched-grouped",
@@ -119,7 +109,6 @@ export const groupedSchedule: ScheduleGridSnapshot = {
       ],
     },
     {
-      // PEAD_A : PEAD-A18AA8 lacks the shared parameter `PE_M_HP_COP47`.
       rowNumber: 3,
       kind: "Data",
       values: ["", "", ""],
@@ -145,7 +134,6 @@ export const groupedSchedule: ScheduleGridSnapshot = {
 };
 
 const SVZ24 = [101, 102, 103, 108, 109, 110];
-/** One row per instance; every SVZ-KP24NA row shows the type's MCA and its own notes. */
 export const equipmentView: ScheduleGridSnapshot = {
   scheduleId: 7002,
   scheduleUniqueId: "sched-equipment",

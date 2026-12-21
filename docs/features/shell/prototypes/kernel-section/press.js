@@ -1,6 +1,4 @@
 (() => {
-  // Project every mating face from the same assembly coordinates. The rounded
-  // stock, lit creases and fitted collars follow Anatomy’s dial-indicator study.
   let serial = 0;
   const pitch = 1.62;
   const half = pitch / 2;
@@ -114,7 +112,6 @@
   }
 
   function handle() {
-    // The shaft and lever share a projected face; rotation stays in that plane.
     return '<path d="M-3 4L31 -37" stroke="#a5a79d" stroke-width="4.4" stroke-linecap="round"/>'
       + '<path d="M-3 3L31 -38" stroke="#e9eae2" stroke-width="2.1" stroke-linecap="round"/>'
       + '<g transform="translate(28 -34) rotate(38)">'

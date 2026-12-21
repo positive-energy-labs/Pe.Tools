@@ -5,17 +5,13 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Space;
 
-/// <summary>Operation-owned representation reader. Native wrappers never survive an element read.</summary>
 internal sealed class Oriented(SceneBudget budget) {
     private readonly Dictionary<(string, string), LocalBox> _boxes = new();
     internal readonly Ingest.SymbolMeshes Meshes = new();
     private sealed record LocalBox(double[] Min, double[] Max);
 
     internal SceneOrientedBox? Family(Element element, Transform sourceToHost, string? documentKey = null) {
-        // IFC DirectShapes have identity symbol frames with already-positioned geometry. A symbol box
-        // there would merely rotate the document AABB. Only a real family frame establishes orientation.
         if (element is not FamilyInstance family || family.HasModifiedGeometry()) return null;
-        // Some MEP families expose only their cuffs at Medium. Use their full Fine symbol bounds.
         using var options = new Options { DetailLevel = ViewDetailLevel.Fine, ComputeReferences = false };
         budget.Geometry();
         using var geometry = family.get_Geometry(options);
@@ -33,7 +29,6 @@ internal sealed class Oriented(SceneBudget budget) {
                 budget.Native();
                 using var symbol = instance.GetSymbolGeometry();
                 budget.Check();
-                // Nested families retain their actual geometry through the recursive mesh route.
                 var nested = false;
                 foreach (var child in symbol) using (child) nested |= child is GeometryInstance;
                 if (nested) return null;
@@ -53,7 +48,6 @@ internal sealed class Oriented(SceneBudget budget) {
     }
 
     internal static SceneRun? Run(Element element, Transform transform) {
-        // A tessellated centreline does not prove a swept volume. Flex and curved runs retain native meshes.
         if (element is not (Duct or Pipe or Conduit or CableTray) || element is not MEPCurve curve) return null;
         try {
             if (curve.Location is not LocationCurve location) return null;
@@ -80,8 +74,6 @@ internal sealed class Oriented(SceneBudget budget) {
                 if (!Finite(insulation) || insulation < 0) return null;
                 double? width = shape == SceneRunShape.Round ? null : connector.Width + 2 * insulation;
                 double? height = shape == SceneRunShape.Round ? null : connector.Height + 2 * insulation;
-                // Pipe/conduit connectors carry nominal bore, not the physical outside size (Chadds clone).
-                // Missing outside-size data takes the native mesh route, never a nominal-size substitute.
                 double? diameter = shape == SceneRunShape.Round ? element switch {
                     Pipe => element.get_Parameter(BuiltInParameter.RBS_PIPE_OUTER_DIAMETER)?.AsDouble(),
                     Conduit => element.get_Parameter(BuiltInParameter.RBS_CONDUIT_OUTER_DIAM_PARAM)?.AsDouble(),
@@ -100,7 +92,7 @@ internal sealed class Oriented(SceneBudget budget) {
                     || start.DistanceTo(end) <= 1e-9 || x.GetLength() < 0.99) return null;
                 return new SceneRun(V(start), V(end), shape.Value, width, height, diameter, V(x));
             } finally { foreach (var connector in ends) connector.Dispose(); }
-        } catch { return null; } // No inferred frame: unsupported runs use their native mesh.
+        } catch { return null; }
     }
 
     private static double[] V(XYZ v) => [v.X, v.Y, v.Z];

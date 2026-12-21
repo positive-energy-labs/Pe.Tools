@@ -44,7 +44,6 @@ async function ensureDevTray(sourceRoot: string) {
   if (code !== 0) throw new Error("Dev tray isolated compile failed");
 }
 
-/** Own one icon for the checkout; backend and frontend incarnations are read by the native adapter. */
 export async function createDevTraySupervisor(
   sourceRoot: string,
   showWindow = false,

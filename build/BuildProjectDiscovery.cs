@@ -6,7 +6,6 @@ internal static class BuildProjectDiscovery {
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase) {
         ".agents",
         ".artifacts",
-        // Harness-created worktrees nest under .claude/worktrees and carry full source copies.
         ".claude",
         ".git",
         "bin",
@@ -81,8 +80,6 @@ internal static class BuildProjectDiscovery {
         if (IgnoredDirectories.Contains(name))
             return false;
 
-        // Nested repositories and agent worktrees carry their own .git file/directory. They are
-        // separate consumers, not duplicate projects in the repository being packaged.
         if (File.Exists(Path.Combine(directory, ".git")) || Directory.Exists(Path.Combine(directory, ".git")))
             return false;
 

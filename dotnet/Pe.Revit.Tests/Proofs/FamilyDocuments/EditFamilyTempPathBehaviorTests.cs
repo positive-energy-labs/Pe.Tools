@@ -10,8 +10,6 @@ public sealed class EditFamilyTempPathBehaviorTests {
 
     private static string Key(Document document) => PeDocumentIdentity.KeyOf(document).Value;
 
-    // The SDK file key spelling (DocumentKey.File): full path, forward slashes, lower case. An EditFamily document
-    // keeps its draft key until Save As, although its PathName names the loaded family (ADR 0060 witness 7).
     private const string Draft = "family:unsaved:";
 
     private static string FileKey(string path) =>

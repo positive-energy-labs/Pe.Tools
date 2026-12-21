@@ -1,8 +1,3 @@
-/**
- * One input's clock, stamped by its owner at the single point it publishes typed state. `revision`
- * moves only when the actionable projection changes; `sample` moves on every publication, so a
- * read refused for a racing input gets one more chance on the next sample.
- */
 export interface ClockStamp {
   readonly revision: number;
   readonly sample: number;

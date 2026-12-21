@@ -23,7 +23,6 @@ internal static class RevitReceiptClient {
 
     private static async Task<Delivery> PostAsync(string route, string field, JObject value, string? build, CancellationToken cancellationToken) {
         try {
-            // SDK discovery probes synchronously. Keep that work off the Revit API thread.
             return await Task.Run(async () => {
                 var runtime = ProductRuntimeLayout.Current;
                 var host = PeServiceDiscovery.TryDiscover(runtime.RootPath, HostEndpoint.RuntimeServiceName);
@@ -43,7 +42,6 @@ internal static class RevitReceiptClient {
                 return response.IsSuccessStatusCode ? Delivery.Accepted : Delivery.Retry;
             }, cancellationToken).ConfigureAwait(false);
         } catch {
-            // An unavailable host leaves the bounded buffer intact for retry.
             return Delivery.Retry;
         }
     }

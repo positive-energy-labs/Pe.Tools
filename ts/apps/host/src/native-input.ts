@@ -8,7 +8,6 @@ const contracts = new Map<string, string | null | undefined>(
   hostOpCatalog.map((operation) => [operation.key, operation.requestSchemaJson]),
 );
 
-/** C# request metadata validates captured execution again after persistence or recovery. */
 function nativeInputProblem(key: string, input: unknown, json = contracts.get(key)): string | null {
   if (!json) return null;
   let check = compiled.get(json);

@@ -1,12 +1,3 @@
-/**
- * The update, as one state machine over the one persisted fact (`Machine.update`): never a second
- * writable model. The host owns the plan and the update lifecycle. This adds the status of the
- * Settings update check and whether the next plan is available for consent.
- *
- * The SDK's `update apply` downloads, closes Revit, installs, reopens documents and relaunches in
- * one receipt, so a download is the first leg of an admitted apply, not a edit step before it:
- * `ready` means one press from installing, with nothing left to resolve.
- */
 import type { Machine } from "@pe/host-contracts/agent";
 import type { MachineUpdatePlan } from "@pe/host-contracts/decoders";
 
@@ -27,10 +18,6 @@ export type UpdateStatus =
   | { readonly state: "applying"; readonly label: string }
   | { readonly state: "failed"; readonly during: "check" | "apply"; readonly message: string };
 
-/**
- * `checking` is the press in flight on this surface; the host answers a recheck in one request, so
- * no other surface needs to see it.
- */
 export function updateStatus(machine: Machine, checking: boolean): UpdateStatus {
   const { plan, planLeg, lifecycle } = machine.update;
   if (updateInProgress(lifecycle))
@@ -57,7 +44,6 @@ export function updateStatus(machine: Machine, checking: boolean): UpdateStatus 
   return { state: "idle", current: plan?.current ?? null, checkError: planLeg.error };
 }
 
-/** The Update group's header and the chip: the state in a few words. */
 export function updateSaid(machine: Machine, checking = false): Said {
   const status = updateStatus(machine, checking);
   switch (status.state) {

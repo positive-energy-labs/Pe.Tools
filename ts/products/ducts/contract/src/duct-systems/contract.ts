@@ -11,10 +11,6 @@ import { contract } from "@pe/host-contracts/agent/handle";
 import { fanScopeSchema } from "../fan-scope.neutral.ts";
 const scopedNetworkArgs = ductsNetworkArgs.extend({ fan: fanScopeSchema.nullable().optional() });
 
-/**
- * The one declaration of each read this route serves: the pane and the host body both take it from
- * here. `uses` names the catalog Reads a body reaches, through its host-only recipes too.
- */
 export const roster = contract("ducts.roster", {
   input: ductsRosterArgs,
   data: ductsRosterData,

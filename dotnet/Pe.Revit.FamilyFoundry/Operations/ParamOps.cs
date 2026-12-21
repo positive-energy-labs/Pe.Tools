@@ -5,7 +5,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>`FamilyManager.RenameParameter`: rewrites formulas, keeps per-type values (gotcha 26, LAW).</summary>
 public sealed class RenameParams((string From, string To)[] renames) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => $"Rename {renames.Length} parameters: {string.Join(", ", renames.Select(r => $"{r.From}→{r.To}"))}";
 
@@ -22,10 +21,6 @@ public sealed class RenameParams((string From, string To)[] renames) : DocOperat
     }
 }
 
-/// <summary>
-///     Add missing parameters. A family parameter needs its data type; a shared parameter resolves through the
-///     shared-parameter source the caller supplies (APS cache or a shared parameter file), else it is refused.
-/// </summary>
 public sealed class AddParams((string Name, FamilyModelParameter Spec)[] parameters, Func<string, ExternalDefinition?>? sharedSource = null)
     : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => $"Add {parameters.Length} parameters: {string.Join(", ", parameters.Select(p => p.Name))}";
@@ -52,7 +47,6 @@ public sealed class AddParams((string Name, FamilyModelParameter Spec)[] paramet
     }
 }
 
-/// <summary>Instance/type, properties group, tooltip. Data type is not editable after creation; a mismatch is reported.</summary>
 public sealed class SetParamMetadata((string Name, FamilyModelParameter Spec)[] parameters) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => $"Set metadata on {parameters.Length} parameters";
 
@@ -64,10 +58,9 @@ public sealed class SetParamMetadata((string Name, FamilyModelParameter Spec)[] 
                 var p = fm.FindParameter(name) ?? throw new InvalidOperationException($"'{name}' is not in this family.");
                 var notes = new List<string>();
                 if (spec.IsInstance is { } inst && p.IsInstance != inst) { if (inst) fm.MakeInstance(p); else fm.MakeType(p); notes.Add(inst ? "instance" : "type"); }
-                // `null = delete` reaches here as a null field; the empty group and the empty description ARE the deleted forms.
                 var group = spec.PropertiesGroup ?? string.Empty;
                 if (p.Definition is InternalDefinition def && def.GetGroupTypeId() != Group(group)) { def.SetGroupTypeId(Group(group)); notes.Add($"group {(group.Length == 0 ? "Other" : group)}"); }
-                // ponytail: a tooltip has no readback, so an unreadable native tooltip is indistinguishable from a deleted one and is cleared here.
+                // FOOTGUN: The Revit API cannot read a native tooltip here. Reapplying an absent tooltip can clear an existing one.
                 if (!p.IsShared) { fm.SetDescription(p, spec.Tooltip ?? string.Empty); if (spec.Tooltip is not null) notes.Add("tooltip"); }
                 if (spec.DataType is { } dt && !p.IsShared && p.Definition.GetDataType() != Spec(dt)) throw new InvalidOperationException($"'{name}' is {p.Definition.GetDataType().TypeId}, desired {dt}; a data type cannot change in place.");
                 logs.Add(notes.Count == 0 ? new LogEntry(name).Skip("Unchanged.") : new LogEntry(name).Success(string.Join(", ", notes)));
@@ -83,8 +76,6 @@ public sealed class SetParamMetadata((string Name, FamilyModelParameter Spec)[] 
         if (labels.TryGetValue(label, out var forge)) return forge;
         var requested = new ForgeTypeId(label);
         if (Pe.Revit.DocumentData.Parameters.RevitLabelCatalog.GetPropertyGroupToLabelMap().ContainsKey(requested)) return requested;
-        // "Mechanical - Airflow" was refused on 2026-10-08 (family ledger): LabelUtils' text and the UI label differ. The
-        // GroupTypeId property name, letters only, is the fallback that depends on no label table.
         var letters = new string(label.Where(char.IsLetterOrDigit).ToArray());
         var byName = typeof(GroupTypeId).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
             .FirstOrDefault(p => p.PropertyType == typeof(ForgeTypeId) && string.Equals(p.Name, letters, StringComparison.OrdinalIgnoreCase));
@@ -104,7 +95,6 @@ public sealed class SetParamMetadata((string Name, FamilyModelParameter Spec)[] 
     };
 }
 
-/// <summary>A parameter that becomes a value must lose its formula first; a value set on a formula-driven parameter throws.</summary>
 public sealed class ClearFormulas(string[] names) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => $"Clear formulas on {names.Length} parameters";
 
@@ -122,7 +112,6 @@ public sealed class ClearFormulas(string[] names) : DocOperation<DefaultOperatio
     }
 }
 
-/// <summary>Delete named types; refuses to delete the last one (gotcha 11).</summary>
 public sealed class DeleteFamilyTypes(string[] names) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => $"Delete {names.Length} family types: {string.Join(", ", names)}";
 
@@ -143,10 +132,6 @@ public sealed class DeleteFamilyTypes(string[] names) : DocOperation<DefaultOper
     }
 }
 
-/// <summary>
-///     `run.blanksBecome`: per type, a parameter whose spec is in a rule and has no value (`HasValue(FamilyType, FamilyParameter)` false,
-///     no formula) receives the rule's value. Spec-keyed so a blank Length or Yes/No is opt-in (critic F14).
-/// </summary>
 public sealed class SetBlankValues(IReadOnlyList<BlankRule> rules) : TypeOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => $"run.blanksBecome: {string.Join("; ", rules.Select(r => $"{string.Join("/", r.Specs)} → {r.Value.Text}"))}";
 
@@ -162,10 +147,7 @@ public sealed class SetBlankValues(IReadOnlyList<BlankRule> rules) : TypeOperati
         return new OperationLog(this.Name, logs);
     }
 
-    /// <summary>
-    ///     Writes the rule value into a blank cell and returns it, else null. Revit has no blank for numbers: a parameter this run created
-    ///     reads 0 until something writes it, so for created parameters 0 is the blank (kaitpw 2026-09-08). `type` must be the current type.
-    /// </summary>
+    // FOOTGUN: A newly created Revit numeric parameter reads as zero, so a blank is indistinguishable from an intentional zero.
     public static string? Fill(FamilyDocument doc, FamilyType type, FamilyParameter p, IReadOnlyList<BlankRule> rules, bool created) {
         if (!string.IsNullOrWhiteSpace(p.Formula) || p.IsReadOnly) return null;
         var spec = p.Definition.GetDataType();
@@ -179,7 +161,6 @@ public sealed class SetBlankValues(IReadOnlyList<BlankRule> rules) : TypeOperati
     }
 }
 
-/// <summary>The closed `settings` key set onto the family element; every write is read back (harvested from FamilyModelBuilder).</summary>
 public sealed class SetFamilySettings(FamilyModelSettings settings) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => "Set family-level settings (alwaysVertical, shared, cutWithVoidsWhenLoaded, partType, omniClass)";
 

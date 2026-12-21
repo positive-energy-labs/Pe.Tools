@@ -1,10 +1,3 @@
-/**
- * Real-filesystem, real-SQLite (`pe.db` + `HomesService`) tests for Wave 2 C1:
- * - Single walker + per-home SWR cache + hung-drive last-good survival + per-(home, pod) KV flag
- * - Direct `HomesService.apply` shipped-Pod bootstrap (< 2 s, `home_write.seq` undo, user-edit &
- *   deletion detection, upstream file deletion, vendored settings & captures)
- * - Direct `HomesService.apply` `op:pod.promote` (move semantics + exact response shape)
- */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, cp, mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
@@ -120,7 +113,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     const ledger = ledgerFixture(join(stateDir, "shipped-pods.json"));
     const captures = pictureCaptures(join(stateDir, "captures"));
 
-    // 1. Staged installed-mode shipped Pod (`snowdon-ducts` + `default`) bootstraps well under < 2s even under parallel suite I/O.
     const started = performance.now();
     const shippedReport = await importShippedPods({
       shippedRoot: stagedShipped,
@@ -136,7 +128,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(shippedReport.outcomes).toHaveLength(1);
     expect(shippedReport.outcomes[0]!.outcome).toBe("imported");
 
-    // 2. Full dev-mode `examples/pods/` bootstrap admits all remaining repo examples while keeping `snowdon-ducts` idempotent.
     const allReport = await importShippedPods({
       shippedRoot: join(repoRoot, "examples", "pods"),
       podsRoot,
@@ -148,7 +139,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(allReport.outcomes.length).toBeGreaterThanOrEqual(5);
     expect(allReport.outcomes.some((o) => o.outcome === "refused")).toBe(false);
 
-    // Every example Pod + default Pod is discoverable by the ONE walker with its contributions intact.
     const listing = await listPackages({ podsRoots: podsRoot });
     expect(listing.unreadable).toEqual([]);
     const ids = listing.packages.map((p) => p.id).sort();
@@ -161,7 +151,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     );
     expect(ducts.contributions.some((c) => c.key.startsWith("script:@snowdon-ducts/"))).toBe(true);
 
-    // Real home_write.seq undo history was stamped for every bootstrapped file.
     const writes = await homeWriteLog(services);
     expect(writes.length).toBeGreaterThan(20);
     const readmeWrite = writes.find((w) => w.at.relPath === "Pods/snowdon-ducts/README.md")!;
@@ -169,7 +158,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(readmeWrite.priorSha256).toBeNull();
     expect(readmeWrite.sha256).toMatch(/^[a-f0-9]{64}$/);
 
-    // Undoing a bootstrap write removes that file via real HomesService.undo.
     const undone = await undoHome(services, readmeWrite.seq, humanIdentity);
     expect(undone.ok).toBe(true);
     expect(existsSync(join(podsRoot, "snowdon-ducts", "README.md"))).toBe(false);
@@ -245,7 +233,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
       return parsed.installed?.[id]?.fingerprint;
     };
     expect(await readInstalledFp("demo")).toBe(demoF1);
-    // Vendored settings + captures adoption preserved:
     expect(existsSync(join(podsRoot, "demo", "settings", "_vendor", "lib", "shared.json"))).toBe(
       true,
     );
@@ -255,7 +242,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(rewritten.$include).toBe("@local/_vendor/lib/shared.json");
     expect(await captures.blob(pngSha)).not.toBeNull();
 
-    // Falsifier 2: user deletion (both full delete and deleting all files leaving empty dir) stays offered-before and writes nothing:
     await rm(join(podsRoot, "lib"), { recursive: true, force: true });
     await mkdir(join(podsRoot, "lib"), { recursive: true });
     const writesBeforeDeleteBoot = (await homeWriteLog(services)).length;
@@ -271,7 +257,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(existsSync(join(podsRoot, "lib", "pod.json"))).toBe(false);
     expect((await homeWriteLog(services)).length).toBe(writesBeforeDeleteBoot);
 
-    // Prepare upstream v2 where `settings/obsolete.json` is DELETED and `README.md` is updated.
     await cp(shippedV1, shippedV2, { recursive: true });
     await rm(join(shippedV2, "demo", "settings", "obsolete.json"));
     await writeFile(join(shippedV2, "demo", "README.md"), "v2 readme\n");
@@ -280,7 +265,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
       JSON.stringify({ added: 1 }),
     );
 
-    // Falsifier 3: local user edit blocks overwrite, preserves user bytes, keeps installedFingerprint = F1, and surfaces diagnostic warning:
     await writeFile(join(podsRoot, "demo", "README.md"), "my custom edit\n");
     const withEdit = await importShippedPods({
       shippedRoot: shippedV2,
@@ -300,7 +284,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
         ?.diagnostics.some((d) => d.code === "ShippedExampleUpdateKept"),
     ).toBe(true);
 
-    // Falsifiers 3 & 4: revert local edit -> next bootstrap cleanly updates to F2 AND deletes `settings/obsolete.json` with undoable home_write.seq:
     await writeFile(join(podsRoot, "demo", "README.md"), "v1 readme\n");
     const updated = await importShippedPods({
       shippedRoot: shippedV2,
@@ -318,7 +301,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(existsSync(join(podsRoot, "demo", "settings", "obsolete.json"))).toBe(false);
     expect(existsSync(join(podsRoot, "demo", "settings", "added.json"))).toBe(true);
 
-    // Verify deletion stamped a real home_write row (`sha256: null`, `priorSha256 != null`) that undoes cleanly!
     const writes = await homeWriteLog(services);
     const deleteWrite = writes.find(
       (w) => w.at.relPath === "Pods/demo/settings/obsolete.json" && w.sha256 === null,
@@ -348,12 +330,10 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     );
     await writeFile(join(homeA, "alpha", "README.md"), "hello alpha");
 
-    // 1. Healthy scan populates last-good snapshot.
     const initial = await listPackages({ podsRoots: homeA });
     expect(initial.packages.map((p) => p.id)).toEqual(["alpha"]);
     expect(initial.packages[0]!.rereadFailure).toBeUndefined();
 
-    // 2. Drive hangs on next scan: last-good snapshot survives past deadline!
     const neverResolves = () => new Promise<never>(() => {});
     const hung1 = await listPackages({
       podsRoots: homeA,
@@ -364,7 +344,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(hung1.packages[0]!.rereadFailure).toContain("exceeded 40 ms");
     expect(hung1.unknownHomes).toEqual([resolve(homeA)]);
 
-    // 3. Subsequent call while still hung returns last-good immediately (no second wait).
     const t0 = performance.now();
     const hung2 = await listPackages({
       podsRoots: homeA,
@@ -374,12 +353,10 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(performance.now() - t0).toBeLessThan(100);
     expect(hung2.packages.map((p) => p.id)).toEqual(["alpha"]);
 
-    // 4. Cold hung home (no prior last-good) throws typed PackageDiscoveryExceeded.
     await expect(
       listPackages({ podsRoots: coldHung, timeoutMs: 30, walkHome: neverResolves }),
     ).rejects.toBeInstanceOf(PackageDiscoveryExceeded);
 
-    // 5. Direct pe.db KV enabled flag per (home, pod slug):
     const stateDir = join(root, "state");
     const machine = stateMachine(stateDir);
     const index = createPodIndex({
@@ -395,7 +372,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(index.packages()).toEqual([]);
     expect(index.inventory().find((p) => p.id === "pod:alpha")?.status).toBe("disabled");
 
-    // Verify ONE KV row in pe.db (`ns = "pod-enabled"`):
     const kvRows = sharedPeDb(join(stateDir, "pe.db"))
       .db.select({ ns: peDbSchema.kv.ns, key: peDbSchema.kv.key, value: peDbSchema.kv.value })
       .from(peDbSchema.kv)
@@ -463,7 +439,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
         key: "page:@quick-calc-pod/pages/quick-calc",
       });
 
-      // Target Pod files written byte-for-byte:
       expect(
         await readFile(
           join(home, "Pods", "quick-calc-pod", "pages", "quick-calc", "index.html"),
@@ -482,10 +457,8 @@ describe("pod-index and HomesService bootstrap/promote", () => {
       expect(manifest.id).toBe("quick-calc-pod");
       expect(manifest.name).toBe("Quick Calc Pod");
 
-      // Move semantics: scratch Page folder removed!
       expect(existsSync(scratchDir)).toBe(false);
 
-      // Real home_write.seq rows stamped for BOTH creations and scratch removals:
       const writes = await homeWriteLog(services);
       expect(writes.some((w) => w.at.relPath === "Pods/quick-calc-pod/pod.json" && w.sha256)).toBe(
         true,
@@ -553,7 +526,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
         return result;
       };
 
-      // A. Read-only scratch subdirectory causes real EACCES on unchanged bytes: must refuse, roll back target, keep full source intact.
       try {
         await expect(
           runPromote("locked-page", "locked-pod", async () => {
@@ -566,7 +538,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
       } finally {
         await chmod(lockedSub, 0o755);
       }
-      // Retry after restoring permissions succeeds cleanly and moves the page:
       const retriedLocked = (await runPromote("locked-page", "locked-pod")) as Record<
         string,
         unknown
@@ -577,7 +548,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
         existsSync(join(home, "Pods", "locked-pod", "pages", "locked-page", "sub", "helper.js")),
       ).toBe(true);
 
-      // B. Concurrent edit to math.js after capture: must refuse (409), retain edited math.js AND index.html, and roll back target.
       await expect(
         runPromote("race-page", "race-pod", async () => {
           await writeFile(join(raceDir, "math.js"), "export const n = 2;\n");
@@ -587,7 +557,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
       expect(await readFile(join(raceDir, "math.js"), "utf8")).toBe("export const n = 2;\n");
       expect(existsSync(join(home, "Pods", "race-pod"))).toBe(false);
 
-      // Retry after concurrent edit captures the updated math.js cleanly:
       const retriedRace = (await runPromote("race-page", "race-pod")) as Record<string, unknown>;
       expect(retriedRace.key).toBe("page:@race-pod/pages/race-page");
       expect(existsSync(raceDir)).toBe(false);
@@ -640,13 +609,10 @@ describe("pod-index and HomesService bootstrap/promote", () => {
         offered: Record<string, { archive: string; outcome: string }>;
       };
 
-    // Falsifier 1 setup: obstruct `Pods/demo/pod.json/` with a directory.
     await mkdir(join(podsRoot, "demo", "pod.json"), { recursive: true });
-    // Falsifier 5 setup: create `Pods/occupied/notes.txt` with no `pod.json`.
     await mkdir(join(podsRoot, "occupied"), { recursive: true });
     await writeFile(join(podsRoot, "occupied", "notes.txt"), "user notes\n");
 
-    // Boot 1: BOTH return `refused`; 0 files remain in `demo`; `occupied/notes.txt` untouched; ledger unstamped for BOTH!
     const boot1 = await importShippedPods({
       shippedRoot,
       podsRoot,
@@ -662,14 +628,11 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(existsSync(join(podsRoot, "occupied", "pod.json"))).toBe(false);
     expect(Object.keys((await readLedger()).offered)).toEqual([]);
 
-    // Falsifier 1 recovery: remove ONLY `Pods/demo/pod.json/` (leaving empty `Pods/demo/` intact!).
     await rmdir(join(podsRoot, "demo", "pod.json"));
     expect(existsSync(join(podsRoot, "demo"))).toBe(true);
-    // Falsifier 5 recovery: remove ONLY `Pods/occupied/notes.txt` (leaving empty `Pods/occupied/` intact!).
     await rm(join(podsRoot, "occupied", "notes.txt"));
     expect(existsSync(join(podsRoot, "occupied"))).toBe(true);
 
-    // Boot 2: BOTH return `imported` with valid Pods, real `home_write.seq` rows, and stamped ledger!
     const boot2 = await importShippedPods({
       shippedRoot,
       podsRoot,
@@ -694,7 +657,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(stamped.some((e) => e.archive === "demo" && e.outcome === "imported")).toBe(true);
     expect(stamped.some((e) => e.archive === "occupied" && e.outcome === "imported")).toBe(true);
 
-    // PUR-016 edge: after successful import of `demo`, replacing `Pods/demo` with a manifest-less folder containing only `notes.txt` returns `refused` (NOT `offered-before`) and leaves `notes.txt` intact!
     await rm(join(podsRoot, "demo"), { recursive: true, force: true });
     await mkdir(join(podsRoot, "demo"), { recursive: true });
     await writeFile(join(podsRoot, "demo", "notes.txt"), "keep after import\n");
@@ -740,7 +702,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     const ledger = ledgerFixture(ledgerPath);
     const capturesDir = join(stateDir, "captures");
 
-    // 1. Real PictureCaptures at capacity (4 bytes < 12-byte PNG) -> refuses BEFORE writing any Pod files or manifest!
     const fullCaptures = new PictureCaptures(stateFixture(capturesDir), 4, Date.now);
     const boot1 = await importShippedPods({
       shippedRoot: shippedV1,
@@ -759,7 +720,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(Object.keys(ledgerAfterRefusal.offered)).toEqual([]);
     expect(ledgerAfterRefusal.installed?.["cap-pod"]).toBeUndefined();
 
-    // 2. Restore capacity -> retry succeeds cleanly (`imported`) with capture available and single ledger state stamped!
     const roomyCaptures = new PictureCaptures(stateFixture(capturesDir), 1024 * 1024, Date.now);
     const boot2 = await importShippedPods({
       shippedRoot: shippedV1,
@@ -774,7 +734,6 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(await readFile(join(podsRoot, "cap-pod", "README.md"), "utf8")).toBe("cap v1\n");
     expect(await roomyCaptures.blob(pngSha)).not.toBeNull();
 
-    // 3. Subsequent pristine F2 update succeeds cleanly (`updated`) using the single ledger state!
     await cp(shippedV1, shippedV2, { recursive: true });
     await writeFile(join(shippedV2, "cap-pod", "README.md"), "cap v2\n");
     const boot3 = await importShippedPods({

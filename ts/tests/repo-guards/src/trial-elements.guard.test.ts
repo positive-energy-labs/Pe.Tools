@@ -4,27 +4,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 
-/*
- * A rehearsal's bare created set (ADR 0075, J9) is its run row's one private column. Ingest spells
- * the native outcome once (`spelledOutcome`), stores the spelled row, and sets the bare set aside
- * (`RehearsalOutcomes.trialElements`, kv namespace `rehearsal_created`), outside the row type, so a
- * route that serializes a run row cannot carry it. This guard holds the other way out: no HTTP or
- * MCP route module, nor any other module, can name the set, its accessor or the spelling step.
- *
- * Threat model: an accident, not an adversary. It reads the syntax tree, so it sees each name as an
- * identifier, a member (`.trialElements`, `["trialElements"]`), a binding (`{ trialElements }`) or a
- * type, and the namespace in any quoting. Reaching it through an alias or built text is deliberate
- * and out of scope.
- */
 const root = resolve(import.meta.dirname, "../../..");
 const rehearsal = (file: string) => `packages/host-core/src/rehearsal/${file}`;
-/** Each name of the private set, and the only modules that may write it. */
 const homes: Readonly<Record<string, readonly string[]>> = {
-  /** The reader: the store declares it, and the rehearsed Space answer's re-spelling reads it. */
   trialElements: [rehearsal("store.ts"), rehearsal("trial.ts")],
   TrialElements: [rehearsal("outcome.ts"), rehearsal("store.ts"), rehearsal("trial.ts")],
   trialElementsSchema: [rehearsal("outcome.ts"), rehearsal("store.ts")],
-  /** The one spelling step: it returns the bare set beside the answer, to ingest alone. */
   spelledOutcome: [rehearsal("trial.ts"), rehearsal("ingest.ts")],
 };
 const NAMESPACE = "rehearsal_created";
@@ -35,7 +20,6 @@ const production = (path: string) =>
   !/\.(test|spec)\.tsx?$/.test(path) &&
   !path.includes("/generated/");
 
-/** Every place `text` names the private created set outside its homes. */
 export function privateSetReaches(path: string, text: string): string[] {
   const file = ts.createSourceFile(path, text, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TSX);
   const offenders: string[] = [];
@@ -100,6 +84,5 @@ test("the guard sees every accidental spelling of the private set", () => {
     caught.every((n) => n > 0),
     JSON.stringify(caught),
   ).toBe(true);
-  // Its homes pass.
   expect(privateSetReaches(rehearsal("trial.ts"), "yield* store.trialElements(run);")).toEqual([]);
 });

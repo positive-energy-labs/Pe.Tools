@@ -70,12 +70,6 @@ import { resolveSessionInRoster } from "./session-inventory.ts";
 
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
-/**
- * The one operation a Page may not run, at `/call` and at Host Do: the Autodesk access token (owner,
- * 2026-12-20). No other operation is withheld from a Page by name. This is a refusal at the Host's
- * doors, not a sandbox: a Page that starts a local process (a Revit script, or `host.shell.open` on a
- * file it wrote) acts as the machine's user, as ADR 0017 rule 1 and ADR 0062 rule 7 accept.
- */
 export const pageMayNotRun = (key: string): boolean => key === "aps.auth.token";
 
 export const actRefusal = (
@@ -111,7 +105,6 @@ const doRequestIntentSha = (request: CapabilityActRequest): Sha256 =>
     }),
   );
 
-/** Resolve an operation's door and needs purely from linked contracts — zero catalog enrichment. */
 export function resolveOperationIntent(key: string) {
   if (Object.hasOwn(commands, key))
     return {
@@ -413,7 +406,6 @@ export async function actCapability(
     const isCommandLike =
       kind === "script" || kind === "revit" || !preIntent || preIntent.door === "command";
 
-    // Journal-owned early recovery runs BEFORE writer(identity), target/input validation, preflight, and script expansion.
     if (explicitActionId && (isCommandLike || options?.sentAt !== undefined)) {
       const parsedCmd = cmd?.input.safeParse(input);
       const wantInput = (parsedCmd?.success ? parsedCmd.data : input) as Record<string, unknown>;

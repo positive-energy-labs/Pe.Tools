@@ -17,7 +17,6 @@ type Anchor = { at: Point; ghost?: string | null; drawn: boolean };
 export type FootnoteProject = (ref: Ref) => Anchor | null;
 const CHIP = 18;
 const CHIP_BOX = CHIP + 4;
-/** Footnotes clear one another and the anchor dots. */
 export function placeChips<T extends Point>(
   anchors: readonly T[],
   size: { width: number; height: number },
@@ -59,7 +58,6 @@ export function useFootnotes(
     })),
   };
 }
-/** Projection is the only picture-specific seam. Citation and reference identity stay app-wide. */
 export function Footnotes({
   project,
   size,
@@ -105,7 +103,6 @@ export function Footnotes({
                 strokeWidth={2}
               />
             ) : null}
-            {/* The leader: a cased ink line from the chip to a dot on the element. */}
             <line
               x1={chip.x}
               y1={chip.y}
@@ -131,8 +128,6 @@ export function Footnotes({
               stroke={varOf("page")}
               strokeWidth={1.5}
             />
-            {/* The kit's subject mark: the same chip the text draws after the name, lit together.
-                Hover lights its token in the text; a press goes to the subject, as the token does. */}
             <g
               className="subject-badge"
               data-lit={sameRef(cited.focus, ref) ? "" : undefined}

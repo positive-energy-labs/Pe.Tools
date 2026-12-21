@@ -1,9 +1,3 @@
-/**
- * The J10 world: two private locals of one central (`doc:central-local-1`, `doc:central-local-2`),
- * each a host document holding a wall and a duct; a beam that one local synchronizes and the other
- * receives. Space captures are C#-shaped host-only snapshots over PESG solid boxes whose UniqueIds are
- * the sync digest's, so a sync and a capture join by `uniqueId` and nothing else.
- */
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import { basis, duct, wall } from "./sync-spool-fixtures.ts";
 import { IDENTITY, encodeSolidBoxChunk, type Aabb } from "./space-fixtures.ts";
@@ -13,7 +7,6 @@ export const FENCE = basis(0).fence;
 type Row = typeof duct;
 const REACH: Aabb = { minX: -5, minY: -5, minZ: -2, maxX: 40, maxY: 25, maxZ: 16 };
 
-/** The beam a sync brings into Alternative A's pipe route (x 14..15 across every y). */
 export const beam: Row = {
   elementId: 303,
   uniqueId: "beam-uid-303",
@@ -24,7 +17,6 @@ export const beam: Row = {
 export const BEFORE = [wall(0), duct];
 export const AFTER = [wall(0), duct, beam];
 
-/** A digest row Space can draw: one with a box (a digest may carry a row without one). */
 const boxOf = (row: Row): Aabb => {
   if (!row.box) throw new Error(`${row.uniqueId} has no box to capture`);
   return row.box;
@@ -38,7 +30,6 @@ const chunkOf = (doc: DocumentKey, row: Row) =>
     box: boxOf(row),
   });
 
-/** One Space capture of `doc` at `revision` holding exactly `rows`, as C# `SpaceStaging` stages it. */
 export const capture = (
   stateDir: string,
   doc: DocumentKey,
@@ -124,12 +115,10 @@ export const capture = (
   };
 };
 
-/** B's crossing: a vertical 0.5 ft sweep at (10, 5.5) through the duct (z 8..9). */
 export const CROSSING = [
   [10, 5.5, 6],
   [10, 5.5, 11],
 ];
-/** A's proposed pipe at y = 15, z = 4, crossing x = 14..15 where the beam will arrive. */
 export const PIPE = {
   id: "pipe-a",
   kind: "add",

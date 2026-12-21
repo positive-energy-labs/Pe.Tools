@@ -1,9 +1,3 @@
-/**
- * THE SDK FEED GUARD. `sdk adopt` reads a version folder in the manifest's release feed (ADR 0011).
- * `dotnet restore` says NU1301 with no fix; this guard says which files and where they come from.
- * The two pins move in lockstep (SDK doctor `lockstep-pins`); the guard repeats that so a half bump
- * fails here before it fails in Revit.
- */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 

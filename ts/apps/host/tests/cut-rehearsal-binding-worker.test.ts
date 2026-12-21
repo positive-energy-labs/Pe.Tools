@@ -1,17 +1,3 @@
-/**
- * Cutover Track 3 · Detached rehearsal worker saved-file identity (`own-cut-astra-worker-basis`).
- *
- * Real desktop host (`bootSpaceHost`), real on-disk model file, real `pe.db`, real `RehearsalWorker`
- * supervisor with `scriptedCli` (only `pe-revit` process spawn replaced). Zero mocks.
- *
- * - Detached runs bind to immutable saved-file identity (path + year + sizeBytes + mtimeMs + sha256).
- * - Resaving or replacing the model at the same path (including same size + same mtime, different
- *   bytes) recycles the warm worker (`session stop --force`, `session start`, `doc open --detach`)
- *   instead of reusing an earlier save, and durably stamps the new `savedFile` on the outcome row.
- * - Unchanged bytes at the same path reuse the warm worker (`op run` only).
- * - When the saved file cannot be read on disk, detached dispatch refuses cleanly
- *   (`rehearsal.worker-basis-unresolved`) without touching the worker.
- */
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,7 +47,6 @@ test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps 
     fence: FENCE,
     sessions: true,
     rehearsalWorkerCli: cli.layer,
-    // Person's workshared document: native refuses in place so dispatch routes to detached worker.
     reply: (key, body) => {
       if (key !== "rehearsal.native-run") return null;
       const req = body as { run: string; alternative: { id: string; revision: number } };
@@ -118,7 +103,6 @@ test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps 
         createdUniqueIds: [],
       });
 
-    // ── Run 1: cold start on v1 bytes at modelPath. ──
     const run1 = crypto.randomUUID();
     cli.script("session start", ok());
     cli.script("doc open", ok());
@@ -132,7 +116,6 @@ test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps 
     expect(res1.status, res1.text).toBe(200);
     expect(verbs(cli.calls)).toEqual(["session start", "doc open", "op run"]);
 
-    // ── Run 2: resave DIFFERENT bytes at the SAME path -> must recycle warm worker, not reuse. ──
     const pinnedTime = new Date(1_700_000_100_000);
     const v2Bytes = Buffer.from("RVT-SAVE-V2-UPDATED-MODEL-WITH-BEAM", "utf8");
     writeFileSync(modelPath, v2Bytes);
@@ -160,7 +143,6 @@ test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps 
     expect(runRow(host, run1)?.savedFile).toEqual(v1);
     expect(runRow(host, run2)?.savedFile).toEqual(v2);
 
-    // ── Run 3: overwrite same path with SAME size & SAME mtime, different bytes -> sha256 differs -> must recycle. ──
     const v3Bytes = Buffer.from("RVT-SAVE-V3-UPDATED-MODEL-WITH-DUCT", "utf8");
     expect(v3Bytes.byteLength).toBe(v2Bytes.byteLength);
     writeFileSync(modelPath, v3Bytes);
@@ -185,7 +167,6 @@ test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps 
     expect(verbs(cli.calls)).toEqual(["session stop", "session start", "doc open", "op run"]);
     expect(runRow(host, run3)?.savedFile).toEqual(v3);
 
-    // ── Run 4: unchanged file at same path -> warm worker IS reused (`op run` only). ──
     cli.calls.length = 0;
     const run4 = crypto.randomUUID();
     cli.script("op run", opRunOk(workerOutcome(run4)));
@@ -199,7 +180,6 @@ test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps 
     expect(verbs(cli.calls)).toEqual(["op run"]);
     expect(runRow(host, run4)?.savedFile).toEqual(v3);
 
-    // ── Run 5: file removed/unreadable -> refused cleanly before touching worker. ──
     unlinkSync(modelPath);
     cli.calls.length = 0;
     const res5 = await host.http(

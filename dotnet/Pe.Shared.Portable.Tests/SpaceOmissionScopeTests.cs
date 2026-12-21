@@ -6,14 +6,6 @@ using Pe.Space;
 
 namespace Pe.Shared.Portable.Tests;
 
-/// <summary>
-///     What one capture's searched boxes carry. A Scene capture searches one box per focus member (Walden EX 37: 216,
-///     Chadds SA 7: 501). Every box used to repeat the capture's whole omission list, so the snapshot grew members ×
-///     omissions: 150 × 700 bounded deferrals wrote 34 MiB and 501 × 2,000 unbounded overview deferrals 246 MiB, past the
-///     runner's 32 MiB frame (Cleremont SA 19 "Invalid string length", Walden "Request JSON length 278116120") and Revit's
-///     heap (Chadds "Insufficient memory"). Each box now carries only the omissions that bear on it, and a placement's
-///     unbounded deferrals are one omission. These proofs hold both to the same coverage verdicts.
-/// </summary>
 [TestFixture]
 public sealed class SpaceOmissionScopeTests {
     private const string Host = "host-doc";
@@ -56,12 +48,6 @@ public sealed class SpaceOmissionScopeTests {
             "A bounded omission wholly outside a box is not repeated on it.");
     }
 
-    /// <summary>
-    ///     Soundness: a covered point of an omitted element lies in its box, so every searched box that covers it overlaps
-    ///     that box and keeps the omission. Over many asks the scoped boxes give exactly the verdicts and disclosed
-    ///     omissions the unscoped ones gave: strict verbs (clearance, Pea, pins) never read full-clear through an omission.
-    ///     Gap kinds match too, except where the only omissions in the ask lie outside every searched box.
-    /// </summary>
     [Test]
     public void ScopedBoxesGiveEveryVerdictTheUnscopedBoxesGave() {
         var random = new Random(20261218);
@@ -89,8 +75,6 @@ public sealed class SpaceOmissionScopeTests {
                         var got = SpaceCoverage.Cover(basis, scoped, question);
                         var context = $"trial {trial} ask {box} detail {detail} disclosed {disclosed}";
                         Assert.That(got.IsCovered, Is.EqualTo(want.IsCovered), context);
-                        // One refinement: an omission inside the ask but outside every searched box no longer
-                        // withholds the boxes, so the gap names the unsearched reach to acquire instead.
                         var inAsk = omissions.Where(o => o.Box is { } ob && ob.Overlaps(box)
                             && !(o.Reason == CoverageReason.Approximate && detail == SpaceDetail.Outline)).ToArray();
                         var refined = want.Gap?.Kind == SpaceReplayGapKind.Omitted && got.Gap?.Kind == SpaceReplayGapKind.OutsideReach
@@ -132,7 +116,6 @@ public sealed class SpaceOmissionScopeTests {
         var bytes = JsonBytes(snapshot);
         TestContext.WriteLine($"150 members x 700 bounded omissions: {bytes} bytes ({bytes / 1048576.0:F2} MiB)");
         Assert.That(bytes, Is.LessThan(2L * 1024 * 1024), "Today's shape wrote 34.2 MiB.");
-        // Overview then detailed of one basis travel in one replay request.
         var request = new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot,
             new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene,
                 Scene: new SceneReplayRequest([], 10, SceneContextRepresentation.Meshes)),
@@ -166,11 +149,6 @@ public sealed class SpaceOmissionScopeTests {
         Assert.That(bytes, Is.LessThan(2L * 1024 * 1024), "Today's shape wrote about 280 MiB.");
     }
 
-    /// <summary>
-    ///     A collapsed overview slice still reads as incomplete: its picture is drawn, discloses a deferral and is not
-    ///     complete (what the host's warm continuation keys on), a strict ask over it is a gap, and a later complete
-    ///     slice of the same basis supersedes it.
-    /// </summary>
     [Test]
     public void CollapsedOverviewSliceStillContinuesAndDisclosesItsGap() {
         var basis = Basis();
@@ -190,7 +168,6 @@ public sealed class SpaceOmissionScopeTests {
                 partialElements.Add(approx);
                 perElementCoverage.Add(new CoverageGap(HostPlacement, uid, CoverageReason.Approximate, 1));
             } else {
-                // Scene.cs slice stop: deferred without reading bounds, so no element row, one counted unbounded gap.
                 perElement.Add(new Omission(HostPlacement, uid, CoverageReason.Deferred));
                 perElementCoverage.Add(new CoverageGap(HostPlacement, uid, CoverageReason.Deferred, 1));
             }

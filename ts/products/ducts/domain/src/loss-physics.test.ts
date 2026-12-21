@@ -13,11 +13,8 @@ import {
 
 describe("shared Altshul-Tsal friction physics", () => {
   test("matches hand-computed ASHRAE/Darcy values for round and rectangular ducts", () => {
-    const roughness = materials["galvanized steel"]; // 0.0003 ft
+    const roughness = materials["galvanized steel"];
 
-    // 12 in round, 1000 cfm, 50 ft, standard air (rho = 0.075 lb/ft³):
-    // A = pi/4 ft², V = 1273.2395 fpm, Re = 130787.17, f' = 0.0186139 (>= 0.018),
-    // Pv = 0.101034 in.wg, dp = 0.094032 in.wg
     const round = solve({
       shape: "round",
       a: 12,
@@ -39,9 +36,6 @@ describe("shared Altshul-Tsal friction physics", () => {
     expect(roundPhys.pv).toBeCloseTo(0.101034, 6);
     expect(roundPhys.dp).toBeCloseTo(0.094032, 6);
 
-    // 18 x 12 in rect, 1500 cfm, 100 ft, standard air (rho = 0.075 lb/ft³):
-    // A = 1.5 ft², Dh = 14.4 in, V = 1000 fpm, Re = 123264, f' = 0.0185093 (>= 0.018),
-    // Pv = 0.062323 in.wg, dp = 0.096130 in.wg
     const rect = solve({
       shape: "rect",
       a: 18,
@@ -66,8 +60,6 @@ describe("shared Altshul-Tsal friction physics", () => {
   });
 
   test("honors non-default air density in velocity pressure and duct loss (altitude 0.062 lb/ft³)", () => {
-    // Same 18 x 12 in rect, 1500 cfm, 100 ft, galvanized steel (0.0003 ft), altitude rho = 0.062 lb/ft³:
-    // Pv = 0.062 * (1000 / 1097)^2 = 0.051520 in.wg, dp = 0.079467 in.wg (vs 0.096130 at 0.075)
     const altitude = solve({
       shape: "rect",
       a: 18,
@@ -83,11 +75,6 @@ describe("shared Altshul-Tsal friction physics", () => {
   });
 
   test("altshulTsalFriction applies the 0.85f' + 0.0028 branch below 0.018", () => {
-    // 24 in round, 3000 fpm, smooth aluminum/PVC (roughness = 0.0001 ft):
-    // Re = 8.56 * 24 * 3000 = 616320
-    // f' = 0.11 * (12 * 0.0001 / 24 + 68 / 616320)^0.25 = 0.0123779 (< 0.018)
-    // f = 0.85 * 0.0123779 + 0.0028 = 0.0133212
-    // Pv = 0.075 * (3000 / 1097)^2 = 0.560907 in.wg, dp(100 ft) = 0.373599 in.wg
     const re = reynoldsNumber(24, 3000);
     expect(re).toBe(616320);
     const f = altshulTsalFriction(24, 0.0001, re);

@@ -100,12 +100,6 @@ export const parameterLinksRuntimeStatusSchema = z.object({
   activeAssignmentCount: z.number().int(),
 });
 
-/**
- * Parameter Links Work: one StateCell per authored id (ADR 0030 rules 2 and 8), so a person and Pea
- * staging different definitions never overwrite each other. Staged ids lay over the stored profile at
- * plan (catalog-work.ts `mergeParameterProfile`); unstaged ids keep their stored value, a delete rung removes its id. Strict, so the old `{ draft }`
- * and whole-`profile` shapes fail closed rather than lose their value.
- */
 const idCells = <V extends z.ZodType>(value: V) =>
   z.record(z.string().min(1), draftCellSchema(value, { deletable: true })).default({});
 export const parameterLinksDocumentSchema = z.strictObject({
@@ -114,11 +108,9 @@ export const parameterLinksDocumentSchema = z.strictObject({
 });
 export type ParameterLinksDocument = z.infer<typeof parameterLinksDocumentSchema>;
 
-/** A host reading, stored by the capture owner: what Revit holds and what the draft would do. */
 export const parameterLinksReadingSchema = z.object({
   basis: z.string().min(1),
   workRevision: z.number().int().nonnegative(),
-  /** `stored` observes Revit; `evaluation` observes the profile named by `basis`. */
   evaluated: z.boolean(),
   stored: parameterLinkProfileSchema.nullish().default(null),
   status: parameterLinksRuntimeStatusSchema,

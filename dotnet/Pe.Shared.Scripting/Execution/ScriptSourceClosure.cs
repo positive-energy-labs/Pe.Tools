@@ -30,7 +30,6 @@ public static class ScriptSourceClosure {
             var tree = pending.Dequeue();
             var model = compilation.GetSemanticModel(tree);
             foreach (var node in tree.GetRoot().DescendantNodes()) {
-                // Partial types and inherited members belong to the same executable dependency.
                 if (node is BaseTypeDeclarationSyntax declaration)
                     IncludeSymbol(model.GetDeclaredSymbol(declaration));
                 if (node is not ExpressionSyntax && node is not AttributeSyntax)

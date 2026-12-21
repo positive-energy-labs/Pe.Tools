@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** Protocol support does not establish that a native shell is present. */
 export const NATIVE_ADAPTER_VERSION = 2;
 const text = z.string().min(1);
 

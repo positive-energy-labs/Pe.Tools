@@ -1,12 +1,5 @@
 import type { PersonRole } from "@pe/host-core";
 
-/**
- * T3's verdict on a request's own T3 credential (`T3PluginHost.authenticateRequest`). `rejected`
- * is a credential T3 refused and is never read as `absent`, the local person on the loopback.
- * Roles: `owner` (desktop bootstrap or administrative pairing), `client` (any other pairing:
- * read-only on Pe), `guest` (Guest Share: refused everywhere on Pe). Pea is not a browser role:
- * it is a T3 thread bearer at `/pe/mcp`, resolved by `T3PluginHost.resolveMcpSession`.
- */
 export type T3PluginAuthResult =
   | { readonly kind: "absent" }
   | { readonly kind: "rejected" }
@@ -21,15 +14,11 @@ export interface T3RunRef {
   readonly turn: string;
 }
 
-/** What a T3 per-thread MCP bearer names right now (`T3PluginHost.resolveMcpSession`). */
 export interface T3McpSession {
   readonly thread: string;
-  /** The thread's live turn (or bearer's pinned turn); null between turns. */
   readonly turn: string | null;
   readonly stopRequested: boolean;
-  /** Live turns of the subagent ancestors, nearest first; the last is the root run. */
   readonly ancestors: ReadonlyArray<T3RunRef>;
-  /** Who initiated this turn. Only `owner` retains Pea write authority; `client` stays read-only; `guest` is refused. */
   readonly initiatingRole: PersonRole;
 }
 
@@ -40,7 +29,6 @@ export type T3RunLifecycleEvent =
 const isLoopbackPeer = (peerAddress: string | undefined): boolean =>
   peerAddress !== undefined && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peerAddress);
 
-/** Any header a proxy, tunnel or Tailscale Serve adds: such a request is never the local person. */
 const FORWARDING_HEADERS = new Set(["forwarded", "via", "x-real-ip"]);
 const FORWARDING_PREFIXES = ["x-forwarded-", "tailscale-user-"];
 
@@ -58,10 +46,6 @@ export const isLocalConnection = (
   peerAddress: string | undefined,
 ): boolean => isLoopbackPeer(peerAddress) && !hasForwardingHeaders(headers);
 
-/**
- * The one local-person predicate (Pe's sign-in door and every role check): a loopback peer, no
- * forwarding header, and Host exactly `127.0.0.1:<port>`. A rebinding name or `localhost` is not it.
- */
 export const isDirectLoopback = (
   headers: Readonly<Record<string, string | undefined>>,
   peerAddress: string | undefined,

@@ -1,4 +1,3 @@
-/** The stage verbs: a chord each, and the sentence the picture pane's help teaches. */
 export const STAGE_ACTIONS = {
   frame: {
     label: "frame",
@@ -28,8 +27,6 @@ export const STAGE_ACTIONS = {
   },
 } as const satisfies Record<string, { label: string; description: string; chord: string }>;
 
-/** The picture's two modes, the model and a surface's flat picture, as the pane strip and Help
- * teach them; `S` swaps them. */
 export const pictureModes = (flat: { key: string; label: string; says?: string }) => [
   { key: "model", label: "model", says: "The model large, the other in the corner" },
   {

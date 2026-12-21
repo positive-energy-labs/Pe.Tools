@@ -7,12 +7,6 @@ using Newtonsoft.Json.Linq;
 
 namespace Pe.Shared.RevitData.Serialization;
 
-/// <summary>
-///     One owner of one Pe blob stored inside a Revit model (ADR 0032 storage amendment, rule 8). It lives beside the
-///     owner's DTO. <see cref="Guid" /> and <see cref="Name" /> are the hidden shared Text parameter that holds the
-///     blob (or, for the duct results entity, the schema Revit's API requires). Changing the GUID orphans every model
-///     that holds the blob. Owner data never holds secrets: a hidden parameter can leak through IFC or DWG export.
-/// </summary>
 public sealed record OwnerDescriptor(string Owner, int Version, Guid Guid, string Name, string Description,
     Func<OwnerBlobRead, string?> ValidateData) {
     public Func<OwnerBlobRead, string?> ValidateData { get; } = ValidateData ?? throw new ArgumentNullException(nameof(ValidateData));
@@ -20,23 +14,15 @@ public sealed record OwnerDescriptor(string Owner, int Version, Guid Guid, strin
 
 [JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
 public enum OwnerBlobStatus {
-    /// <summary>
-    ///     No envelope is stored: the parameter is empty, or it holds an old un-enveloped shape (valid JSON with no
-    ///     <c>owner</c> key). The owner starts from its defaults and the next write replaces what is there.
-    /// </summary>
     Absent,
     Ok,
-    /// <summary>An envelope that is broken or another owner's, or text that is not JSON. Replacement requires preview evidence.</summary>
     Invalid,
-    /// <summary>This owner's envelope at another version. An older one needs preview evidence; a newer one is never replaced.</summary>
     UnknownVersion
 }
 
 public sealed record OwnerBlobReplacement(string Owner, OwnerBlobStatus Status, string Reason, string RawUtf8Sha256);
 
-/// <summary>A strict read of one stored blob. <see cref="Raw" /> is the stored text, unchanged; it is null only when nothing is stored.</summary>
 public sealed record OwnerBlobRead(OwnerDescriptor Owner, OwnerBlobStatus Status, JObject? Data, string? Raw, string? Error) {
-    /// <summary>A newer Pe wrote it. It carries no replacement evidence, and <see cref="OwnerBlob.Replace" /> refuses every write.</summary>
     public bool Newer { get; init; }
 
     public OwnerBlobReplacement? Replacement => !this.Newer && this.Status is OwnerBlobStatus.Invalid or OwnerBlobStatus.UnknownVersion
@@ -44,14 +30,7 @@ public sealed record OwnerBlobRead(OwnerDescriptor Owner, OwnerBlobStatus Status
         : null;
 }
 
-/// <summary>
-///     The one codec for every Pe blob stored in a model: <c>{"owner":"…","version":N,"data":{…}}</c>. There is no
-///     migration. Older versions, broken envelopes and unreadable owner data require sealed replacement.
-///     An old un-enveloped shape reads as absent
-///     (kaitpw, 2026-11-11: no client model carries one).
-/// </summary>
 public static class OwnerBlob {
-    /// <summary>ADR 0032 storage amendment, rule 3. Provisional until it is measured on real models.</summary>
     public const int MaxBytes = 256 * 1024;
 
     public const int MaxDepth = 32;
@@ -65,7 +44,6 @@ public static class OwnerBlob {
 
         JToken root;
         try {
-            // Dates stay strings so a decode followed by an encode returns the same text.
             using var reader = new JsonTextReader(new StringReader(raw!)) { MaxDepth = MaxDepth, DateParseHandling = DateParseHandling.None };
             root = JToken.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             while (reader.Read())
@@ -75,7 +53,6 @@ public static class OwnerBlob {
             return Refused(OwnerBlobStatus.Invalid, $"is not strict JSON ({ex.Message})");
         }
 
-        // No envelope at all: an old shape. Unparseable text is not provably old, so it was refused above.
         if (root is not JObject candidate || !candidate.ContainsKey("owner"))
             return new OwnerBlobRead(owner, OwnerBlobStatus.Absent, null, raw, null);
 
@@ -97,7 +74,6 @@ public static class OwnerBlob {
             : read;
     }
 
-    /// <summary>The stored text for the data. Throws when it is over the cap or would not decode back to the same data.</summary>
     public static string Encode(OwnerDescriptor owner, JObject data) {
         var text = new JObject { ["owner"] = owner.Owner, ["version"] = owner.Version, ["data"] = data }.ToString(Formatting.None);
         var bytes = Encoding.UTF8.GetByteCount(text);
@@ -114,7 +90,6 @@ public static class OwnerBlob {
         return BitConverter.ToString(sha.ComputeHash(StoredFile.ModelRecordBytes(raw))).Replace("-", "").ToLowerInvariant();
     }
 
-    /// <summary>Validates the next envelope and completes recovery before returning replacement text.</summary>
     public static string? Replace(OwnerBlobRead stored, JObject data, Action<OwnerBlobReplacement, string> recover,
         OwnerBlobReplacement? replacing = null) {
         if (stored.Newer)
@@ -132,11 +107,6 @@ public static class OwnerBlob {
         return text;
     }
 
-    /// <summary>
-    ///     The keep policy for a read (ADR 0039): an owner's value, or the reason it cannot be read. A refused envelope
-    ///     and data the owner cannot parse both come back as a refusal value, never an exception, so one bad blob
-    ///     cannot stop a listing, a read or the host. The stored bytes are untouched either way.
-    /// </summary>
     public static OwnerValue<T> Parse<T>(this OwnerBlobRead read, Func<JObject, T?> parse) where T : class {
         if (read.Status == OwnerBlobStatus.Absent) return new OwnerValue<T>(null, null);
         if (read.Status != OwnerBlobStatus.Ok) return new OwnerValue<T>(null, read.Error);
@@ -150,19 +120,10 @@ public static class OwnerBlob {
     }
 }
 
-/// <summary>
-///     What an owner read gives back. Both null: nothing is stored. <see cref="Refusal" /> set: the stored blob is
-///     "can't read, kept" for this reason, and defaults stay in force until a replacement is written.
-/// </summary>
 public sealed record OwnerValue<T>(T? Value, string? Refusal) where T : class {
-    /// <summary>Require readable data when the caller needs it to compute a change.</summary>
     public T? OrThrow() => this.Refusal is null ? this.Value : throw new InvalidOperationException(this.Refusal);
 }
 
-/// <summary>
-///     The project pointer (homes freeze shape 4): the model names its project home as a forward-slash path relative
-///     to the shared drive root, with no drive letter. Pe's files sit in <c>&lt;path&gt;/Pe.Tools</c>. Nothing writes it yet.
-/// </summary>
 public sealed record ProjectHomePointer {
     [Pe.Shared.Product.NativeHome("projectHome")]
     private const string OwnerId = "3c1f6f0e-7d0b-4a53-9a55-6f2f0f1c7a11";
@@ -177,10 +138,6 @@ public sealed record ProjectHomePointer {
 
     public JObject ToData() => new() { ["path"] = this.Path };
 
-    /// <summary>
-    ///     Null with the reason when the path is not a pointer the project-home rule accepts
-    ///     (<see cref="ProductPathing.IsProjectPointer" />, the one syntax the resolvers and TS share).
-    /// </summary>
     public static (ProjectHomePointer? Pointer, string? Error) Create(string? path) {
         if (string.IsNullOrEmpty(path)) return (null, "the project home path is empty");
         return ProductPathing.IsProjectPointer(path)

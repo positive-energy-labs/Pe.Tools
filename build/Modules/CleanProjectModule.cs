@@ -5,9 +5,6 @@ using ModularPipelines.Modules;
 
 namespace Build.Modules;
 
-/// <summary>
-///     Clean isolated artifact directories without touching interactive bin/obj outputs.
-/// </summary>
 [SkipIf<IsCI>]
 [DependsOn<ResolveBuildLayoutModule>]
 public sealed class CleanProjectModule : Module {

@@ -1,17 +1,7 @@
-/**
- * Every string position of a native answer schema, and the check that a host answer classifies
- * each one (`host-answers.ts`). A position is a JSON Pointer to the schema node that holds the
- * string (a definition's property, not each place the definition is used); its value paths are
- * every way an answer reaches it (`*` is any array item), which is what the host walks at runtime.
- *
- * A closed `enum` string is not a position: a value outside its set fails the native decode, so it
- * can never carry an element id.
- */
 import type { HostAnswer } from "./host-answers.ts";
 
 type Schema = Record<string, unknown>;
 
-/** Each string position, with every value path that reaches it from the answer's root. */
 export function stringPositions(root: Schema, key: string): Map<string, string[][]> {
   const found = new Map<string, string[][]>();
   const definitions = (root.definitions ?? {}) as Record<string, Schema>;
@@ -48,7 +38,6 @@ export function stringPositions(root: Schema, key: string): Map<string, string[]
   return found;
 }
 
-/** A pointer into the answer's own properties as the value path it names (`items` is `*`). */
 function valuePath(pointer: string): string[] {
   const parts = pointer.split("/");
   const path: string[] = [];
@@ -59,11 +48,6 @@ function valuePath(pointer: string): string[] {
   return path;
 }
 
-/**
- * Holds `answer` to classifying every string position of its native schema exactly once (a
- * withheld subtree is classified whole), and to naming no string position the schema lacks.
- * Returns the value paths of its free-text positions: the only strings the text pass reads.
- */
 export function classifiedFreeText(native: Schema, answer: HostAnswer): string[][] {
   const positions = stringPositions(native, answer.key);
   const classes: Record<string, readonly string[]> = {

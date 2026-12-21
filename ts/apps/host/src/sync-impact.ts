@@ -1,25 +1,3 @@
-/**
- * J10 · `document.sync.impact`: which design alternatives a synced change reaches, and why. Reads
- * host storage only (zero Revit calls):
- *
- * 1. `compareSyncOccurrences` diffs the two retained captures by element `uniqueId` (two locals of one
- *    central join there, never by document key or element id); syncs of two Sources refuse. A missed
- *    capture is the honest gap.
- * 2. The alternatives' document must be the later sync's document or a local of the same central
- *    (its own syncs name the same Source); anything else refuses before a byte is read.
- * 3. The post-sync world resolves through `DesignSelectionResolver` against the later sync's whole
- *    After basis (key, Source, fence, revision): a named capture of another revision, document or a
- *    rehearsal never stands in for it, whether or not anything is swept.
- * 4. Every alternative at its latest revision is read through the exact-revision proposal reader, so
- *    unreadable proposal bytes or kept evidence are that alternative's named unknowns, never "nothing
- *    to check". It is checked against each synced element: a proposal that edits it (by full
- *    placement), a kept crossing pin whose subject or recorded obstruction it is.
- * 5. Scope `observed-post-sync-path`: each kept pin's path and each proposed round run is swept alone
- *    through `querySpace` over the observed post-sync capture. Other proposed edits are not applied
- *    there, so they are disclosed as unchecked. Only Pe.Space's conclusive `full-clear` (complete
- *    coverage) proves an element left a path; any other verdict, a witness list capped now or when
- *    pinned, or a pin the host never measured is an unknown, never `now-clears` or `unaffected`.
- */
 import {
   documentKeySchema,
   subjectOf,
@@ -48,9 +26,7 @@ type Synced = { uniqueId: string; elementId: number; change: SyncImpactFinding["
 type Question = Parameters<typeof querySpace>[0]["question"];
 type Edit = Proposals["edits"][number];
 
-/** A stored pin retains at most this many witnesses, without the sweep's attribution flag. */
 const PIN_WITNESS_LIMIT = 64;
-/** A sweep's verdict and witnesses, as Pe.Space answers a clearance question. */
 const sweepSchema = z.looseObject({
   verdict: z.enum(["full-clear", "full-blocked", "sampled-gap", "unknown"]),
   minClearanceFt: z.number().nullish(),
@@ -63,7 +39,6 @@ const handleSchema = z.looseObject({
     linkInstanceUniqueId: z.string().nullish(),
   }),
 });
-/** Host-document obstructions by unique id: a sync digest names host elements only. */
 const hostObstructions = (obstructions: ReadonlyArray<unknown>) =>
   obstructions.flatMap((o) => {
     const parsed = handleSchema.safeParse(o);
@@ -78,7 +53,6 @@ const feet = (value: number | null) => (value === null ? "no clearance value" : 
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 
-/** The round run this scope sweeps for an edit, or why the edit is not checked here. */
 const sweptRun = (edit: Edit) => {
   const what = `${edit.kind} ${edit.id}`;
   if (edit.kind === "move" || edit.kind === "remove")
@@ -86,14 +60,12 @@ const sweptRun = (edit: Edit) => {
   if (!("run" in edit.shape)) return `${what} proposes a box; only runs are swept.`;
   if (edit.shape.run.profile.kind !== "round")
     return `${what} is a rectangular run; its orientation is not swept, so it is not checked.`;
-  // A replacement's subject is still in the observed capture, so its own sweep cannot be trusted.
   if (edit.kind === "replace")
     return `${what} replaces ${edit.subject.uniqueId}, which the observed capture still holds; its run is not checked.`;
   return edit.shape;
 };
 
 export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: SyncImpactRequest) {
-  // The row carries the document key as a string (the root contract cannot name the agent brand).
   const parsed = documentKeySchema.safeParse(request.document);
   if (!parsed.success)
     return yield* refuse("sync.impact-invalid", 400, `Not a document key: ${request.document}`);
@@ -107,7 +79,6 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
   for (const change of ["arrived", "departed", "moved", "changed"] as const)
     for (const e of diff[change]) synced.set(e.uniqueId, { ...e, change });
 
-  // The post-sync world, bound to the whole After basis by the one selection owner.
   const resolver = yield* DesignSelectionResolver;
   const evidence = yield* resolver.evidence({
     document: afterBasis.key,
@@ -128,7 +99,6 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
         ? `No Space capture was taken at sync ${compared.after.id}'s basis (${afterBasis.key} revision ${afterBasis.revision}); nothing was swept again.`
         : `${evidence.gap.kind}: ${evidence.gap.reason}`;
 
-  /** One sweep over exactly the resolved set, with whatever it leaves unknown. */
   const sweep = Effect.fn("SyncHandoff.impactSweep")(function* (
     kind: SyncSweepCheck["kind"],
     id: string,
@@ -226,7 +196,6 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
         ),
       );
     for (const edit of proposed) {
-      // Only a host placement is a synced element: a linked subject is another model's element.
       const target =
         edit.kind !== "add" && edit.subject.placement.linkUniqueId === undefined
           ? synced.get(edit.subject.uniqueId)
@@ -267,8 +236,6 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
       }
       sweepable = true;
       const recorded = hostObstructions(measured.obstructions);
-      // A capped list when pinned is not every obstruction then: a departed element beyond it, or one
-      // a clear path today no longer meets, cannot be ruled out of the pin's past.
       if (measured.obstructions.length >= PIN_WITNESS_LIMIT)
         unknowns.push(
           `pin ${pin.id}: Pe.Space named only its nearest ${PIN_WITNESS_LIMIT} obstructions when it was pinned; a synced element beyond them is not seen.`,
@@ -342,10 +309,6 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
   } satisfies Compared;
 });
 
-/**
- * One model or none: the alternatives' document is the later sync's own, or a local whose own syncs
- * name the same central Source. Element unique IDs join only inside one model.
- */
 const sameModel = Effect.fn("SyncHandoff.impactModel")(function* (
   document: DocumentKey,
   after: DocumentBasisRef,

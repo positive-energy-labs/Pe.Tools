@@ -4,20 +4,6 @@ import {
   type ServiceHostHandle,
   serviceCredentials,
 } from "@pe/host-contracts/node/service-credentials";
-/**
- * Real-`p3` Chromium falsifier for Trap 2 & Trap 3 (`w1-b1-caller-host-owns-do`):
- * - Serves a published HTML Page framed inside a host shell under the real `ADR 0062`
- *   opaque-origin CSP sandbox (`window.origin === "null"`).
- * - Records every real HTTP request arriving at the booted Host server from Chromium.
- * - Proves:
- *   1. `<pe-do>` op mutation (`op:scripting.execute`) sends **exactly 1 `page.act` and 0 `page.call`**,
- *      settles `succeeded`, and dispatches to Revit.
- *   2. `<pe-do>` op queries (`op:revit.context.summary` + `op:host.status`) send **1 `page.act`
- *      and 0 `page.call`** each and answer with live data.
- *   3. The Autodesk token (`op:aps.auth.token`) is refused on `<pe-do>` AND refused (`grant.context-cannot-hold`)
- *      when invoked through `pe.do("op:aps.auth.token")` (`page.act`), with 0 `page.call`.
- *   4. Raw mutation sent to read-only `pe.call("scripting.execute", ...)` is refused with 403.
- */
 import { NodeHttpServer } from "@effect/platform-node";
 import { openBrowser } from "@pe/browser";
 import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
@@ -94,7 +80,7 @@ function rawHttp(
 
 const PAGE_HTML = `<!doctype html>
 <html>
-  <head><meta charset="utf-8"><title>Page Do Witness</title><script>window.__errs=[];window.addEventListener("error",(e)=>window.__errs.push(e.message));</script><script src="/pages/pe.js"></script></head>
+  <head><meta charset="utf-8"><title>Page Do Witness</title><script>window.__errs=[];window.addEventListener("error",(e)=>window.__errs.push(e.message));</script><script src="/pages/pe.js"></script><script src="/pages/revit.js"></script></head>
   <body>
     <h1>Page Do Witness</h1>
     <pe-do id="do-mutate" key="op:scripting.execute" input='{"scriptContent":"WriteLine(\\"browser-ok\\");","permissionMode":"WriteTransaction"}'>Run Script</pe-do>
@@ -109,6 +95,7 @@ const PAGE_HTML = `<!doctype html>
       const snapshot = () => ({
         origin: window.origin,
         hasPe: typeof window.pe === "object",
+        warning: window.rv?.render(window.rv.fromWarnings([{severity:"Warning", description:"Duct disconnected", elementIds:[623]}]))?.includes("Duct disconnected"),
         errs: window.__errs ?? [],
         mutateState: document.querySelector("#do-mutate")?.getAttribute("data-state") ?? null,
         docQueryState: document.querySelector("#do-doc-query")?.getAttribute("data-state") ?? null,
@@ -438,6 +425,7 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
       type PageSnapshot = {
         origin: string;
         hasPe: boolean;
+        warning: boolean;
         mutateState: string | null;
         docQueryState: string | null;
         hostQueryState: string | null;
@@ -463,7 +451,6 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
           ),
         ) as T;
 
-      // Wait for the sandboxed Page iframe to boot pe.js and resolve all <pe-do> buttons.
       await expect
         .poll(
           async () => {
@@ -472,6 +459,7 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
               return {
                 origin: snap.origin,
                 hasPe: snap.hasPe,
+                warning: snap.warning,
                 errs: snap.errs ?? [],
                 mutateState: snap.mutateState,
                 docQueryState: snap.docQueryState,
@@ -488,6 +476,7 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
         .toEqual({
           origin: "null",
           hasPe: true,
+          warning: true,
           errs: [],
           mutateState: "ready",
           docQueryState: "ready",
@@ -501,7 +490,6 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
           (r) => r.method === "POST" && r.path === `/pages/page-do-witness${suffix}`,
         ).length;
 
-      // 1. Click <pe-do id="do-mutate"> (op:scripting.execute): MUST send 1 page.act and 0 page.call!
       wireRequests.length = 0;
       await askPage("click", "#do-mutate");
       await expect
@@ -516,7 +504,6 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
       expect(countDoor("/call")).toBe(0);
       expect(dispatchedOps.filter((k) => k === "scripting.execute")).toHaveLength(1);
 
-      // 2. Click <pe-do id="do-doc-query"> (op:revit.context.summary): MUST send 1 page.act and 0 page.call!
       wireRequests.length = 0;
       await askPage("click", "#do-doc-query");
       await expect
@@ -538,7 +525,6 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
       expect(countDoor("/act")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 3. Click <pe-do id="do-host-query"> (op:host.status): documentless op query via act (1 act, 0 call)!
       wireRequests.length = 0;
       await askPage("click", "#do-host-query");
       await expect
@@ -552,7 +538,6 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
       expect(countDoor("/act")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 4. Click <pe-do id="do-denied" key="op:aps.auth.token"> -> 1 page.act, 0 page.call, refused!
       wireRequests.length = 0;
       await askPage("click", "#do-denied");
       await expect
@@ -577,7 +562,6 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
       expect(countDoor("/act")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 4b. Also invoke `pe.do("op:aps.auth.token")` directly -> 1 page.act, 0 page.call, refused!
       wireRequests.length = 0;
       const deniedAct = await askPage<{
         ok: boolean;
@@ -589,7 +573,6 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
       expect(countDoor("/act")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
-      // 5. Raw mutation via `pe.read("scripting.execute", ...)` -> refused 403 on read-only page.call door!
       wireRequests.length = 0;
       const deniedCall = await askPage<{
         ok: boolean;

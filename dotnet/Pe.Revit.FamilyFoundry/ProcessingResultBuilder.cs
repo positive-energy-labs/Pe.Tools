@@ -8,9 +8,6 @@ using System.Reflection;
 
 namespace Pe.Revit.FamilyFoundry;
 
-/// <summary>
-///     Writes run and family processing artifacts in a stable, verification-friendly shape.
-/// </summary>
 public class ProcessingResultBuilder(OutputStorage runOutput) {
     private readonly List<FamilyProcessingContext> _familyContexts = [];
     private readonly OutputStorage _runOutput = runOutput ?? throw new ArgumentNullException(nameof(runOutput));
@@ -36,7 +33,6 @@ public class ProcessingResultBuilder(OutputStorage runOutput) {
         null => "UNKNOWN"
     };
 
-    /// <summary>The desired document (family.json or patch) this run applies; written as input-profile.json.</summary>
     public ProcessingResultBuilder WithProfile(object profile, string profileName) {
         this._profilePayload = profile;
         this._profileName = profileName;
@@ -48,7 +44,6 @@ public class ProcessingResultBuilder(OutputStorage runOutput) {
         return this;
     }
 
-    /// <summary>Per family, the reconciler's plan and receipt; written as plan.json and receipt.json.</summary>
     public ProcessingResultBuilder WithReconcile(ReconcileFamily op) {
         this._reconcile = _ => (op.LastPlan, op.LastReceipt);
         return this;

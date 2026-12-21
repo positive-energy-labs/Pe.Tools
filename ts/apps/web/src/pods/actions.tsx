@@ -23,9 +23,7 @@ export function podMemberKind(schemaRef: string | null | undefined, draft?: stri
     try {
       if (batchFilesSchema.safeParse(JSON.parse(draft.replace(/^\uFEFF/, ""))).success)
         return "schedule-batch";
-    } catch {
-      /* non-JSON drafts stay "other" */
-    }
+    } catch {}
   }
   return "other";
 }

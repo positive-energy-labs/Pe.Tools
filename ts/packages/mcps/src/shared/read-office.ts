@@ -1,8 +1,5 @@
 import { inflateRawSync } from "node:zlib";
 
-/** Reads .xlsx and .docx straight from their zip XML, so no LibreOffice is needed. Text only, read-only. */
-
-/** Every entry of a zip, inflated. ponytail: no zip64 or encryption; Office files under 4 GB never need them. */
 function unzip(zip: Buffer): Map<string, Buffer> {
   let eocd = zip.length - 22;
   while (eocd >= 0 && zip.readUInt32LE(eocd) !== 0x06054b50) eocd--;
@@ -37,7 +34,6 @@ const unescapeXml = (s: string) =>
 const attr = (tag: string, name: string) =>
   unescapeXml(new RegExp(String.raw`\b${name}="([^"]*)"`).exec(tag)?.[1] ?? "");
 
-/** The text runs of a fragment: `<t>` in spreadsheets, `<w:t>` in Word; tabs and breaks kept. */
 const runs = (xml: string, tag: "t" | "w:t") =>
   [
     ...xml.matchAll(
@@ -53,7 +49,6 @@ function part(files: Map<string, Buffer>, name: string): string {
 
 function xlsxText(files: Map<string, Buffer>): string {
   const shared = [...part(files, "xl/sharedStrings.xml").matchAll(/<si>([\s\S]*?)<\/si>/g)].map(
-    // Phonetic guides (`<rPh>`) are a second reading of the same cell, not text.
     (m) => runs(m[1]!.replace(/<rPh\b[\s\S]*?<\/rPh>/g, ""), "t"),
   );
   const targets = new Map(
@@ -107,7 +102,6 @@ function docxText(files: Map<string, Buffer>): string {
           .join("\n")
       : paragraph(block),
   );
-  // A comment's anchor is the text between its range markers; the comment body lives in word/comments.xml.
   const comments = [
     ...part(files, "word/comments.xml").matchAll(/<w:comment\b([^>]*)>([\s\S]*?)<\/w:comment>/g),
   ].map(([, tag, body]) => {
@@ -128,7 +122,6 @@ function docxText(files: Map<string, Buffer>): string {
 
 export const officeExtensions = [".xlsx", ".docx"];
 
-/** Cell grid (xlsx) or paragraphs, tables and review comments (docx) of an Office file's bytes. */
 export function readOfficeText(extension: string, bytes: Buffer): string {
   const files = unzip(bytes);
   return extension === ".xlsx" ? xlsxText(files) : docxText(files);

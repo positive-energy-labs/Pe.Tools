@@ -5,25 +5,13 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.Revit.Partition;
 
-/// <summary>
-///     The pure core: slice pieces plus a zone loop in, a partition out. No Document, no Revit call,
-///     same answer for the same input. The rail network decides the faces; this class carries locked
-///     proposals, measurements and accounting, and <see cref="Judge" /> the dispositions.
-/// </summary>
 public static class Solve {
-    // Constants, not knobs. Each names the line that measured it.
-    // FOOTGUN: zone-edge exemption. Boundary within this of the zone loop is not the room's own
-    // boundary and is exempt from the ink gate. SHAPE.md stage 8.
     private const double ZoneEdgeExemptFt = 1.0;
 
-    // FOOTGUN: header-only runs longer than this are not counted as backing. The evidence line
-    // measured a doorway at 4 ft; a longer header-only run is a soffit, not a door head.
     private const double HeaderOnlyRunFt = 4.0;
 
-    // FOOTGUN: boundary sampling pitch for support and ink-backing. solve_lines.py SAMPLE_FT.
     internal const double SampleFt = 0.25;
 
-    // FOOTGUN: accounting closes here or the solve throws. Domain law, ledger.
     private const double AreaTolSqft = 1e-6;
 
     private const int BufferQuadSegs = 2;
@@ -31,7 +19,6 @@ public static class Solve {
 
     private static readonly GeometryFactory Gf = new NetTopologySuite.NtsGeometryServices(GeometryOverlay.NG).CreateGeometryFactory();
 
-    /// <summary>Wall ink shared by zones from one capture. A zone still contributes its own proposal boundaries.</summary>
     public sealed class BufferedBands {
         private readonly PartitionInput _capture;
         private readonly Lazy<Geometry> _knee;
@@ -52,17 +39,12 @@ public static class Solve {
                 throw new ArgumentException("Buffered bands require the slices and knobs of their original capture.", nameof(input));
 
             var knobs = input.Knobs;
-            // Union proposals into raw ink before buffering. Unioning prepared reach instead changes the edge geometry.
             var knee = taken.IsEmpty ? this._kneeReach.Value
                 : Reach(UnionOf([this._knee.Value, taken.Boundary.Buffer(knobs.InkHalfWidthFt, BufferQuadSegs)]), knobs);
             return new Backing(knee, this._headerReach.Value);
         }
     }
 
-    /// <summary>
-    ///     Rooms from the rail network; the partition verb's solver. Layer 1 (<see cref="Faces" />) partitions by
-    ///     geometry, layer 2 (<see cref="Judge.Dispose" />) disposes each face; accounting closes or the solve throws.
-    /// </summary>
     public static PartitionAnswer RunRails(PartitionInput input, Func<double, double, ProbeAnswer> probe,
         BufferedBands? bands = null) {
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -73,7 +55,6 @@ public static class Solve {
             return new Room(i, d, reason, Loop(f.Shape), Math.Round(f.Shape.Area, 9), f.LabelX, f.LabelY, Math.Round(f.Backed, 6),
                 f.FloorZ, f.CeilingZ, f.Shared, Enumerable.Range(0, f.Shape.NumInteriorRings)
                     .Select(f.Shape.GetInteriorRingN)
-                    // Overlay can leave collinear triangles that Revit rejects as boundaries.
                     .Where(h => Math.Round(Gf.CreatePolygon(h.Coordinates).Area, 9) > 0)
                     .Select(h => Flat(h.Coordinates)).ToArray(), f.Proposal);
         }).ToList();
@@ -93,13 +74,6 @@ public static class Solve {
             input.Resolved, input.EnclosureSource, Math.Round(sw.Elapsed.TotalMilliseconds, 3), trace);
     }
 
-    /// <summary>
-    ///     Layer 1: the zone tiled by geometry alone, each face with its measurements and no judgment. Proposals are
-    ///     carried through whole: a person's locked room regions (from Rooms.cs), so they survive a rerun, and architect
-    ///     Rooms, adopted. The rail faces fill the rest of the zone. Order is the answer's Room.Index: proposed rooms,
-    ///     rail rooms, bands too wide to be wall, proposal overlaps, then envelope bands. The rails and the network it
-    ///     built come back beside the facts for the answer's <see cref="Trace" />.
-    /// </summary>
     public static (IReadOnlyList<FaceFacts> Facts, IReadOnlyList<Rail> Rails, RailNetwork Network) Faces(
         PartitionInput input, Func<double, double, ProbeAnswer> probe, BufferedBands? bufferedBands = null) {
         var zone = GeometryOf(input.ZoneLoops);
@@ -119,10 +93,6 @@ public static class Solve {
         var faces = Rails.Faces(net);
         var proposedParts = proposed.SelectMany(p => Polys(p.Geom.Difference(contested)).Select(g => (Geom: (Geometry)g, p.Proposal))).ToList();
         List<Polygon> Free(IEnumerable<Polygon> parts) => taken.IsEmpty ? parts.ToList() : parts.SelectMany(f => Polys(f.Difference(taken))).ToList();
-        // A rail room clipped by a locked room leaves scraps where the person's edge runs beside a rail. A clipped
-        // piece thinner than a face goes to the locked room it borders longest, as Rails.Faces absorbs thin faces;
-        // Rooms.cs never redraws a locked room, so the scrap is accounted and never drawn. An architect Room keeps
-        // its own area: Project C's 92 sf corridor 111-E swallowed 70 sf of neighbouring scraps when it took them.
         var free = new List<Polygon>();
         foreach (var f in faces.Rooms) {
             var parts = Free([f]);
@@ -140,8 +110,6 @@ public static class Solve {
             }
         }
         var bands = Free(faces.Bands).Select(b => (Shape: b, Width: Rails.Width(b))).ToList();
-        // ponytail: index order and the probe set still split bands at Judge.BandHoldFt, so Room.Index and probe calls
-        // stay as they were; a pure layer 1 would order and probe every band alike.
         var wide = bands.Where(x => x.Width > Judge.BandHoldFt).ToList();
         var layout = new List<(Polygon Shape, RoomProposal? Proposal, FaceKind Kind, double? Width)>();
         foreach (var (geom, proposal) in proposedParts)
@@ -153,7 +121,6 @@ public static class Solve {
         foreach (var b in bands.Except(wide)) layout.Add((b.Shape, null, FaceKind.Band, b.Width));
         var shapes = layout.Select(x => (Geometry)x.Shape).ToList();
         AssertCoverage(shapes, zone, "rails partition", true);
-        // A proposed room's edge is a wall, as the zone edge is: it backs its neighbours and never floats.
         var knobs = input.Knobs;
         var backing = (bufferedBands ?? new BufferedBands(input)).For(input, taken);
         var floating = Rails.Floating(net, taken.IsEmpty ? null : taken.Boundary);
@@ -168,7 +135,6 @@ public static class Solve {
                 if (s is null || s.Length <= SampleFt) continue;
                 shared.Add(new SharedEdge(j, Math.Round(s.Length, 6), Math.Round(Support(s, backing, knobs), 6)));
             }
-            // The face's own boundary is what is not zone edge.
             var own = g.Boundary.Difference(zoneEdge);
             var ownEmpty = own.IsEmpty || own.Length <= SampleFt;
             var label = g.InteriorPoint;
@@ -180,7 +146,6 @@ public static class Solve {
         return (facts, rails, net);
     }
 
-    // ---------------------------------------------------------------- ink
 
     private static Geometry Buffered(SliceAnswer band, double half) {
         var parts = new List<Geometry>();
@@ -193,7 +158,6 @@ public static class Solve {
         return UnionOf(parts);
     }
 
-    /// <summary>A slice piece is a convex x,y projection. Point projections are dropped.</summary>
     private static Geometry? Piece(double[] xy) {
         var n = xy.Length / 2;
         if (n < 2) return null;
@@ -203,17 +167,9 @@ public static class Solve {
         return hull is NetTopologySuite.Geometries.Point ? null : hull;
     }
 
-    // ---------------------------------------------------------------- support and audits
 
-    /// <summary>
-    ///     Fraction of a boundary within reach of raw ink. Knee ink backs a sample outright; header
-    ///     ink backs it only along runs of <see cref="HeaderOnlyRunFt" /> or less, which is the
-    ///     doorway width the evidence line measured — a longer header-only run is a soffit.
-    /// </summary>
     internal sealed record Backing(IPreparedGeometry? Knee, IPreparedGeometry? Header);
 
-    /// <summary>Prepare reach once for every geometry. FOOTGUN: building it per Support call cost
-    /// 5.2 minutes on Main Level#09 against 5.2 seconds for the Python reference.</summary>
     private static IPreparedGeometry? Reach(Geometry raw, Knobs knobs) {
         var r = knobs.InkHalfWidthFt + knobs.CloseFt;
         return raw.IsEmpty ? null : PreparedGeometryFactory.Prepare(raw.Buffer(r, CloseQuadSegs));
@@ -226,7 +182,7 @@ public static class Solve {
         var headBuf = back.Header;
 
         var n = Math.Max(2, (int)(total / SampleFt));
-        var flags = new byte[n];   // 0 none, 1 knee, 2 header only
+        var flags = new byte[n];
         var ind = new NetTopologySuite.LinearReferencing.LengthIndexedLine(line);
         for (var i = 0; i < n; i++) {
             var c = ind.ExtractPoint(total * (i + 0.5) / n);
@@ -251,7 +207,6 @@ public static class Solve {
         return (double)backed / n;
     }
 
-    /// <summary>The shared boundary of two faces, or null when they only touch at a point.</summary>
     private static Geometry? SharedLine(Geometry a, Geometry b) {
         if (!a.EnvelopeInternal.Intersects(b.EnvelopeInternal)) return null;
         var s = a.Boundary.Intersection(b.Boundary);
@@ -266,7 +221,6 @@ public static class Solve {
         return lines.Count == 0 ? null : Gf.BuildGeometry(lines);
     }
 
-    /// <summary>Coverage validity: no sibling overlap, and the parts sum to the zone. Throws; never holds.</summary>
     private static void AssertCoverage(List<Geometry> parts, Geometry zone, string where, bool complete) {
         foreach (var part in parts)
             if (!part.IsValid) throw new PartitionException($"invalid polygon {where}");
@@ -281,9 +235,7 @@ public static class Solve {
             throw new PartitionException($"coverage leaves an unaccounted gap {where}");
     }
 
-    // ---------------------------------------------------------------- small helpers
 
-    /// <summary>Even-odd area of complete boundary loops; shared by capture, solve and Takeoff scope.</summary>
     public static Geometry GeometryOf(IReadOnlyList<double[]> loops) {
         Geometry result = Gf.CreatePolygon();
         foreach (var xy in loops) {
@@ -308,7 +260,6 @@ public static class Solve {
         };
     }
 
-    // Area overlays can also contain isolated line/point contacts; those are not room area.
     private static Geometry IntersectArea(Geometry a, Geometry b) =>
         Area(a.Intersection(b));
 

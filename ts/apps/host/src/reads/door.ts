@@ -1,10 +1,3 @@
-/**
- * Desktop read door adapter over `@pe/host-core` `ReadDoor` (ADR 0072, ADR 0075).
- *
- * Serves `POST /pe/reads/value`. The shared History header parser names this side: a viewed
- * point's saved side, or live (no point, or Compare `now`). `ReadDoor` resolves a saved side
- * through the one `DesignSelectionResolver`; this adapter never matches saved answers itself.
- */
 import {
   documentKeySchema,
   executionTargetSchema,
@@ -50,13 +43,6 @@ const mapRefused = (error: Refused): InvalidRead =>
     problem: error.problem,
   });
 
-/**
- * Evaluate one `POST /pe/reads/value` request through `@pe/host-core` `ReadDoor`.
- * - A viewed point (local History only) reads its saved side: `ReadDoor.value({ ..., selection })`.
- *   A read naming no document has no saved side at any point.
- * - Live, and Compare `now`, evaluate live.
- * - When `x-pe-history-page` carries a valid Page pose on a live document read, keeps it off-path.
- */
 export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
   readDoor: ReadDoor["Service"],
   history: CheckpointHistory["Service"] | undefined,

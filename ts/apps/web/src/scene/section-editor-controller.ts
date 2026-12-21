@@ -5,13 +5,11 @@ import type { Bounds } from "@pe/web-kernel/scene/types";
 type Source = { document: string | null; section: SceneSection | null };
 type Draft = { section: SceneSection; refusal: string | null };
 
-// A ten-thousandth of a host foot keeps rounding well below a screen pixel.
 const roundCut = (cut: Cut): Cut => ({
   ...cut,
   polyline: cut.polyline.map(([u, v]) => [Number(u.toFixed(4)), Number(v.toFixed(4))]),
 });
 
-/** Interaction lifetime only. Canonical Page and document are checked again at release. */
 export class SectionEditorController {
   private draft: Draft | null = null;
   private basis: string | null = null;

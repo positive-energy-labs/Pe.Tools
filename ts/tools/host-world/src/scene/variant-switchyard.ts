@@ -34,16 +34,14 @@ import {
 } from "./geometry-kit";
 import { hostWorldTopologyKey, isRevitDamaged, type WorldLayout } from "./layout-contract";
 
-/** A pin plus the meaning its colour claims; stage.ts reads `tone` (I3: one hue, one word). */
 type ToneInfo = PickableInfo & { tone?: Tone; priority?: number };
 
-// Surface heights (plinth top is y = 0). Ticket groups have their origin at their base.
-const FLOOR_Y = 0.12; // stall plates and floor conveyor
-const HOST_Y = 0.9; // top of the kernel manifold
-const BAY_Y = 0.3; // recessed Revit bay floor
-const BRIDGE_Y = 4.25; // off-Revit bypass deck centre
+const FLOOR_Y = 0.12;
+const HOST_Y = 0.9;
+const BAY_Y = 0.3;
+const BRIDGE_Y = 4.25;
 const DRUM_RIBS = 16;
-const STALL_X = [4.25, 3.3, 2.35]; // FIFO stalls 1, 2, 3 outside each bay's entry
+const STALL_X = [4.25, 3.3, 2.35];
 
 interface RevitBay {
   id: string;
@@ -108,12 +106,6 @@ function disposeMeshes(group: THREE.Group) {
   for (const resource of resources) resource.dispose();
 }
 
-/**
- * Switchyard: pure dynamic 3D projection of HostWorld.tla state.
- * Actors, Revits, Documents, Off-Revit lanes, and Operation capsules are generated
- * directly from the TLC state domains so editing HostWorld.tla rebuilds the geometry.
- * Every track and ticket moves strictly from causal TLA+ state (zero idle theater).
- */
 export function createSwitchyardLayout(
   initialState: HostWorldState,
   palette: ThemePalette,
@@ -139,12 +131,10 @@ export function createSwitchyardLayout(
   const bypassZ = -gateHalfZ - 0.55 - bypassDepth / 2;
   const plinthD = Math.max(spanZ + 2.2, 2 * (Math.abs(bypassZ) + bypassDepth / 2 + 0.9));
 
-  // Drafting floor plinth sized dynamically to the spec's entity count
   const floor = makeArchBox(27, 0.28, plinthD, pal.desk, pal.edgeSoft);
   floor.group.position.set(1.3, -0.14, 0);
   root.add(floor.group);
 
-  // ---------------------------------------------------------------- LEFT: Actors Dock (DOMAIN actors)
   const docks = new Map<string, ActorDock>();
   actorIds.forEach((aId, idx) => {
     const z = distributeZ(idx, actorIds.length, 3.8);
@@ -157,7 +147,6 @@ export function createSwitchyardLayout(
     dock.group.position.set(X, 0.25, z);
     root.add(dock.group);
 
-    // Dispatch indicators: a ring on the dock deck and a chevron aimed at the host light while this actor sends.
     const ringMat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
@@ -186,7 +175,6 @@ export function createSwitchyardLayout(
 
     const figure = new THREE.Group();
     if (isHuman) {
-      // Engineer at a drafting desk facing the host: legs, desktop, monitor, keyboard, seated figure.
       for (const lz of [-0.62, 0.62]) {
         const leg = makeArchBox(0.6, 0.7, 0.06, pal.slab, pal.edge);
         leg.group.position.set(0.15, 0.85, lz);
@@ -220,7 +208,6 @@ export function createSwitchyardLayout(
       head.castShadow = true;
       figure.add(top.group, monitor.group, neck.group, keys.group, seat.group, torso.group, head);
     } else {
-      // Pea agent dock with a triangular prism and an octahedral crown.
       const plinth = makeArchCylinder(0.55, 0.62, 0.16, 6, pal.slabAlt, pal.edge);
       plinth.group.position.y = 0.58;
       const prism = makeArchCylinder(0.52, 0.52, 0.95, 3, color, pal.edge, { roughness: 0.45 });
@@ -266,8 +253,6 @@ export function createSwitchyardLayout(
     docks.set(aId, { anchor, ringMat, arrowMat, track, lit: false });
   });
 
-  // ---------------------------------------------------------------- CENTRE: Pe.Host Kernel Spine
-  // Stepped manifold: three tiers, the top tier edged in host blue.
   const tiers = [
     { w: 4.6, d: spineLen + 0.9, y: 0.15, color: pal.slabAlt, edge: pal.edge },
     { w: 4.0, d: spineLen + 0.4, y: 0.45, color: pal.slab, edge: pal.edge },
@@ -361,7 +346,6 @@ export function createSwitchyardLayout(
     }),
   );
 
-  // Durable Action Journal drum: ribbed, on a cradle, indexed one rib per published cut.
   const drumPos = new THREE.Vector3(-1.4, HOST_Y, -spineLen * 0.22);
   for (const dz of [-0.6, 0.6]) {
     const cradle = makeArchBox(1.5, 0.22, 0.24, pal.slab, pal.edge, { partId: "journal-drum" });
@@ -403,7 +387,6 @@ export function createSwitchyardLayout(
   drum.position.set(drumPos.x, HOST_Y + 0.22 + 0.65, drumPos.z);
   tagPickable(drum, "journal-drum");
   root.add(drum);
-  // Fixed index pointer facing the viewer; its lamp flashes done-green when a write is committed.
   const pointer = makeArchBox(0.16, 0.5, 0.34, pal.slab, pal.edge, { partId: "journal-drum" });
   pointer.group.position.set(drumPos.x, HOST_Y + 0.87, drumPos.z + 1.02);
   root.add(pointer.group);
@@ -417,7 +400,6 @@ export function createSwitchyardLayout(
   root.add(lamp);
   partAnchors.set("journal-drum", new THREE.Vector3(drumPos.x, HOST_Y + 1.7, drumPos.z));
 
-  // OpenFence Gate: portal pillars, lintel, scanner comb, scan beam, deflection spark and refused chute.
   const GX = 0.75;
   const gateTop = 3.35;
   const pillarL = makeArchBox(0.34, gateTop, 0.4, pal.host, pal.edge, { partId: "fence-gate" });
@@ -484,7 +466,6 @@ export function createSwitchyardLayout(
   root.add(spark);
   partAnchors.set("fence-gate", new THREE.Vector3(GX, gateTop + 0.5, 0));
 
-  // Refused chute: slopes from the south end of the gate down into a caution-edged bin.
   const chuteX = GX + 0.62;
   const chuteZ0 = gateHalfZ + 0.2;
   const binZ = gateHalfZ + 1.75;
@@ -509,7 +490,6 @@ export function createSwitchyardLayout(
   const binAnchor = new THREE.Vector3(chuteX, 0.1, binZ);
   partAnchors.set("fence-bin", new THREE.Vector3(chuteX, 0.9, binZ));
 
-  // ---------------------------------------------------------------- OVERHEAD: Off-Revit Compute Bypass (DOMAIN offThread)
   const bridgeX0 = -7.6;
   const bridgeX1 = 5.2;
   const bridgeW = bridgeX1 - bridgeX0;
@@ -524,7 +504,6 @@ export function createSwitchyardLayout(
   const sideZ = [bypassZ - bypassDepth / 2 + 0.1, bypassZ + bypassDepth / 2 - 0.1];
   const member = (a: THREE.Vector3, b: THREE.Vector3, t: number) =>
     root.add(makeStrut(a, b, t, pal.slab, pal.edge, "offthread-bay"));
-  // Warren truss under each deck edge: bottom chord plus alternating diagonals.
   const bays = Math.max(6, Math.round(bridgeW / 0.85));
   for (const z of sideZ) {
     member(
@@ -543,7 +522,6 @@ export function createSwitchyardLayout(
       );
     }
   }
-  // Column bents anchored to the plinth on footings, with a portal beam and X-bracing; placed clear of the lanes.
   for (const cx of [-6.6, -3.3, 3.0]) {
     for (const z of sideZ) {
       const foot = makeArchBox(0.62, 0.16, 0.62, pal.slabAlt, pal.edge, {
@@ -589,7 +567,6 @@ export function createSwitchyardLayout(
     offTracks.set(jobId, ot);
   });
 
-  // ---------------------------------------------------------------- RIGHT: Quarantined Revit Bays (DOMAIN revitPhase)
   const BX = 7.4;
   const BW = 5.2;
   const BD = 3.2;
@@ -599,7 +576,6 @@ export function createSwitchyardLayout(
     const z = distributeZ(idx, revitIds.length, rowSpacing);
     const partId = `revit-${rId}`;
 
-    // Rim with an entry gap on the west wall, around a recessed floor of three shards.
     const rimMats: THREE.MeshStandardMaterial[] = [];
     const rim = (w: number, d: number, x: number, rz: number) => {
       const r = makeArchBox(w, 0.56, d, pal.slab, pal.edge, { partId });
@@ -631,7 +607,6 @@ export function createSwitchyardLayout(
     cage.group.position.set(BX, 1.4, z);
     root.add(cage.group);
 
-    // API Thread Piston: frame, crosshead, cylinder housing, and a ram whose head stamps the running op.
     const PX = bayX0 + 1.1;
     const pistonMats: THREE.MeshStandardMaterial[] = [];
     const pistonRig = new THREE.Group();
@@ -661,7 +636,6 @@ export function createSwitchyardLayout(
     ram.add(rod.group, head.group);
     ram.position.y = 1.15;
     pistonRig.add(ram);
-    // Hung: a frozen lock ring clamped around the housing.
     const lockRing = new THREE.Group();
     const lock = new THREE.Mesh(
       new THREE.TorusGeometry(0.46, 0.07, 10, 32),
@@ -693,7 +667,6 @@ export function createSwitchyardLayout(
     tagPickable(pistonRig, partId);
     root.add(pistonRig);
 
-    // Modal: a crimson dialog slab that slams down across the entry, with a title bar and a "!" face.
     const dialog = new THREE.Group();
     const slab = makeArchBox(0.16, 1.6, gap + 0.9, pal.alarm, pal.edge, { opacity: 0.95 });
     const dialogMat = slab.mat;
@@ -710,7 +683,6 @@ export function createSwitchyardLayout(
     tagPickable(dialog, partId);
     root.add(dialog);
 
-    // Numbered FIFO stalls 1, 2, 3 outside the entry.
     const stallMats = STALL_X.map((sx, i) => {
       const st = makeArchBox(0.82, FLOOR_Y, 0.82, pal.slab, pal.edge, { partId });
       st.group.position.set(sx, FLOOR_Y / 2, z);
@@ -722,7 +694,6 @@ export function createSwitchyardLayout(
     });
 
     const gatePass = new THREE.Vector3(GX, HOST_Y, z * 0.65);
-    // Side guide rail beside the stalls: beads run only while this bay is healthy and has traffic.
     const qTrack = makeTrack(
       [
         new THREE.Vector3(GX + 0.5, HOST_Y - 0.05, z * 0.65 + 0.5),
@@ -771,7 +742,6 @@ export function createSwitchyardLayout(
   const entryPoint = (bay: RevitBay) => new THREE.Vector3(bayX0 - 0.15, FLOOR_Y, bay.z);
   const rampFoot = (bay: RevitBay) => new THREE.Vector3(1.95, FLOOR_Y, bay.z * 0.85);
 
-  // ---------------------------------------------------------------- Documents (DOMAIN docs, seated in their owning bay)
   const docVisuals = new Map<string, DocVisual>(
     docIds.map((docId) => {
       const dv = makeDocVisual(pal, `doc-${docId}`, pal.host);
@@ -853,7 +823,6 @@ export function createSwitchyardLayout(
     });
   }
 
-  // ---------------------------------------------------------------- Operation capsules (DOMAIN ops)
   const tickets = new Map<string, PathTicket>();
   for (const slotId of opSlotIds) {
     const visual = makeTicketVisual(pal.edge);
@@ -884,11 +853,9 @@ export function createSwitchyardLayout(
   let evalErrors: string[] = [];
   let targetDrumAngle = 0;
   let lastEventKey = "";
-  // The first state after a (re)build is a reading, not a step: seat everything where it is, animate nothing.
   let primed = false;
   let motionPaused = false;
   let trackTime = 0;
-  // Event flashes and tracks age on the scene's motion clock.
   let beamFlash = 0;
   let beamColor = pal.host;
   let lampFlash = 0;
@@ -907,7 +874,6 @@ export function createSwitchyardLayout(
     applyState(snapshot, p) {
       const s = snapshot.state as unknown as HostWorldState;
       latestState = s;
-      // An invariant that failed to evaluate is not a verdict (house law 2): track it apart from violations.
       const checks = snapshot.invariants.filter(({ name }) => fenceChecks.has(name));
       violated = checks.filter((i) => !i.ok && !i.error).map((i) => i.name);
       evalErrors = checks.filter((i) => !i.ok && i.error).map((i) => i.name);
@@ -941,7 +907,6 @@ export function createSwitchyardLayout(
         module.mat.emissiveIntensity = fault ? 0.25 : synced ? 0.32 : 0;
       }
 
-      // Host & OpenFence
       hostTop.mat.color.setHex(s.hostPhase === "crashed" ? p.alarm : p.slabAlt);
       for (const m of gateMats) m.color.setHex(violated.length ? p.alarm : p.host);
       if (freshEvent) beamFlash = lampFlash = sparkFlash = 0;
@@ -966,7 +931,6 @@ export function createSwitchyardLayout(
           lampFlash = 1;
       }
 
-      // Actor docks: lit and feeding only on the step this actor acted, or while it owns an op a healthy Revit is moving.
       for (const aId of actorIds) {
         const d = docks.get(aId)!;
         const owns = opSlotIds.some((slot) => {
@@ -992,7 +956,6 @@ export function createSwitchyardLayout(
             freshEvent && !settle && le?.detail === jobId && s.offThread[jobId] === "running";
       }
 
-      // Revit bays
       for (const rId of revitIds) {
         const bay = revitBays.get(rId)!;
         bay.phase = s.revitPhase[rId] ?? "ready";
@@ -1016,7 +979,6 @@ export function createSwitchyardLayout(
           m.color.setHex(i < queue.length ? (dmg ? p.recess : p.slab) : p.slabAlt),
         );
 
-        // Crashed: the piston rig collapses and the recessed floor fractures.
         bay.pistonRig.rotation.z = crashed ? -0.32 : 0;
         bay.pistonRig.position.y = crashed ? BAY_Y - 0.12 : BAY_Y;
         bay.shards.forEach((sh, i) => {
@@ -1056,7 +1018,6 @@ export function createSwitchyardLayout(
         });
       }
 
-      // The capped sheet stack uses the document's epoch and digest. The clip marks staged Work.
       for (const docId of docIds) {
         const doc = s.docs[docId];
         const dv = docVisuals.get(docId);
@@ -1073,7 +1034,6 @@ export function createSwitchyardLayout(
         dv.damageMat.opacity = doc.sandboxDirty ? 0.9 : 0;
       }
 
-      // Operation capsules: monotonic op.seq + real waypoints
       for (const slotId of opSlotIds) {
         const op = s.ops[slotId];
         const pt = tickets.get(slotId)!;
@@ -1165,7 +1125,6 @@ export function createSwitchyardLayout(
         ];
 
         if (isFreshOp) {
-          // Spawn at the sender's dock so recycled slots never glide backward.
           const dock = docks.get(op.actor);
           const start = dock
             ? new THREE.Vector3(dock.anchor.x + 0.9, 0.5, dock.anchor.z)
@@ -1229,7 +1188,6 @@ export function createSwitchyardLayout(
 
       drum.rotation.y += (targetDrumAngle - drum.rotation.y) * Math.min(1, dt * 5);
 
-      // Motion time freezes on pause. A manually stepped state seats immediately.
       beamFlash = Math.max(0, beamFlash - dt * 1.4);
       lampFlash = Math.max(0, lampFlash - dt * 0.9);
       sparkFlash = Math.max(0, sparkFlash - dt * 1.6);
@@ -1255,7 +1213,6 @@ export function createSwitchyardLayout(
         }
       }
 
-      // Tickets glide along their waypoints; arriving at a commit or refusal fires its pulse once.
       if (paused) return;
       const step = 12 * dt;
       for (const pt of tickets.values()) {

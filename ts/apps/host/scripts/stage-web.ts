@@ -1,5 +1,3 @@
-// Stages the built web SPA and the single-server plugin into the host payload (contract with the
-// C# installer: static root = <dir of Pe.Host.exe>/web/client, plugin beside the executable). Run via `pnpm --filter @pe/host build:payload`.
 import { webClient as src } from "../../../scripts/web-paths.ts";
 import {
   cpSync,
@@ -10,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { classicRevit } from "../src/pages/classic.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { splitWebMaps } from "./web-maps.mjs";
@@ -22,9 +21,7 @@ if (!existsSync(src)) {
   console.error(`web build not found at ${src} — run \`pnpm --filter @pe/web build\` first`);
   process.exit(1);
 }
-// light-dark() lowered to a prefers-color-scheme query ignores a saved theme (ground's inline
-// color-scheme): the web and Pages CSS must be built for Chromium (apps/web/vite.config.ts).
-// Any @supports left is a branch for another engine the build did not strip (tools/chromium-css.ts).
+// FOOTGUN: Lowering light-dark() to a media query ignores an explicit color-scheme and can render the wrong saved theme.
 const lowered = (file: string) => {
   const css = readFileSync(file, "utf8");
   if (css.includes("--lightningcss-dark"))
@@ -36,17 +33,14 @@ const lowered = (file: string) => {
 };
 for (const name of readdirSync(join(src, "assets")).filter((n) => n.endsWith(".css")))
   lowered(join(src, "assets", name));
-// Maps stay private: outside dist-installed (the installer payload), keyed by chunk debug id.
 const maps = join(here, "..", "dist", "web-maps");
 const split = splitWebMaps(src, dest, maps);
 console.log(`staged web SPA -> ${dest}; ${split.length} private maps -> ${maps}`);
 
-// The single-server plugin ships beside the web root it serves: <dir of Pe.Host.exe>/pe-plugin.mjs.
 for (const name of readdirSync(join(here, "..", "dist")).filter((file) => file.endsWith(".mjs"))) {
   cpSync(join(here, "..", "dist", name), join(here, "..", "dist-installed", name));
 }
 
-// Page assets (pages-route.ts reads them from <dir of Pe.Host.exe>/pages when installed).
 const pages = join(here, "..", "dist-installed", "pages");
 rmSync(pages, { recursive: true, force: true });
 const { createJiti } = await import("jiti");
@@ -59,16 +53,17 @@ for (const [name, source] of Object.entries(PAGE_LIBRARY_SOURCES)) {
   );
   const to = join(pages, name);
   mkdirSync(dirname(to), { recursive: true });
-  // A UI bundle built outside NODE_ENV=production calls jsxDEV, which production React lacks: no control would draw.
   if (name === "ui/pe-ui.css") lowered(from);
   if (name === "ui/pe-ui.js" && readFileSync(from, "utf8").includes("jsxDEV"))
     throw Error(`${from} is a development build (jsxDEV); rebuild @pe/ui with NODE_ENV=production`);
+  if (name === "revit.js") {
+    writeFileSync(to, classicRevit(readFileSync(from, "utf8")));
+    continue;
+  }
   cpSync(from, to);
 }
 console.log(`staged page assets -> ${pages}`);
 
-// Shipped Pods (installed-pods.ts copies <dir of Pe.Host.exe>/pods/<id>/ folders via
-// HomesService.apply on first run). Stage admitted example Pod folders directly — zero ZIPs.
 process.env.PE_LANE ??= "dev";
 const { listPackages } = await createJiti(import.meta.url).import<
   typeof import("../src/pod-index.ts")

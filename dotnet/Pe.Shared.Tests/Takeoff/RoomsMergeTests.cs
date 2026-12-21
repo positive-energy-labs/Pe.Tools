@@ -1,10 +1,8 @@
-
 using Pe.Revit.Takeoff;
 using Pe.Shared.RevitData.Takeoffs;
 
 namespace Pe.Takeoff.Tests;
 
-// rooms.merge, pure: rooms and held regions of one zone on one view, at most one RHVAC link, one polygon.
 public sealed class RoomsMergeTests
 {
     private static readonly string Zone = Guid.NewGuid().ToString("D") + "-00000042";
@@ -40,7 +38,6 @@ public sealed class RoomsMergeTests
     {
         var seam = RoomsMerge.Union([Box(0, 0, 10, 10), Box(10.004, 0, 20, 10)]);
         Assert.That(Area(seam.Outer), Is.EqualTo(200).Within(0.1));
-        // Four rooms around a 10x10 court.
         var ring = RoomsMerge.Union([Box(0, 0, 30, 10), Box(0, 20, 30, 30), Box(0, 10, 10, 20), Box(20, 10, 30, 20)]);
         Assert.Multiple(() => {
             Assert.That(Area(ring.Outer), Is.EqualTo(900).Within(1e-6));
@@ -68,7 +65,6 @@ public sealed class RoomsMergeTests
             var twice = Member(a);
             Refused("twice", twice, twice);
         });
-        // One link rides along even from the smaller member; the same link on both is one link.
         Assert.Multiple(() => {
             Assert.That(RoomsMerge.Plan(1, [Member(a, 50, link: link), Member(b, 100)]).Rhvac, Is.EqualTo(link));
             Assert.That(RoomsMerge.Plan(1, [Member(a, link: link), Member(b, link: link with { SyncedAt = "u" })]).Rhvac, Is.Not.Null);

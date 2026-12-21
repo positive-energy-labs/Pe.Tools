@@ -66,8 +66,6 @@ type Observation = {
   run: <A, E>(effect: Effect.Effect<A, E>, options?: Effect.RunOptions) => Promise<A>;
 };
 
-// Losing a bridge connection says nothing about the process. Keep the Windows wait alive
-// across roster changes, keyed by both PID and creation time to exclude PID reuse.
 export function observeRevitExits(
   commands: Writable,
   replies: Readable,
@@ -127,7 +125,6 @@ export function observeRevitExits(
   });
 }
 
-/** Claim-owned child: EOF asks the shim to dispose, and the finalizer awaits its actual exit. */
 export async function startInstalledTray(
   handle: ServiceHostHandle,
   observation: Observation,
@@ -194,8 +191,6 @@ export async function startInstalledTray(
     const { child, exited } = current;
     const requestId = shutdownRequestId();
     child.stdin?.end(requestId ? `update ${requestId}\n` : undefined);
-    // A shim that does not dispose on EOF must not hold the host: the installer stub gives a
-    // handed-off host 120 s to exit, and a successor's claim waits on this pid. Bounded, then killed.
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const timer = new Promise<"timeout">((resolve) => {
       timeout = setTimeout(() => resolve("timeout"), 5_000);

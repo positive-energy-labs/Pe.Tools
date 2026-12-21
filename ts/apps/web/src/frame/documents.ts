@@ -9,7 +9,6 @@ import {
 import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types";
 import { previousOf, useInventory } from "#/host/environment-state";
 
-/** One open of a document in one Revit: its key, and the fence of this exact opening. */
 interface OpenDocument {
   readonly key: DocumentKey;
   readonly fence: OpenFence | null;
@@ -24,7 +23,6 @@ interface RevitSession {
   readonly title: string;
   readonly label: string | undefined;
 }
-/** What a document key is bound to now. Two opens of one key are ambiguous, never guessed. */
 type Opening =
   | { readonly kind: "none" }
   | { readonly kind: "checking" }
@@ -33,7 +31,6 @@ type Opening =
   | {
       readonly kind: "bound";
       readonly document: OpenDocument;
-      /** The opening an act names; null while the host has not fenced it. */
       readonly act: DocumentActTarget | null;
     };
 export interface Documents {
@@ -44,7 +41,6 @@ export interface Documents {
 }
 
 type Open = NonNullable<BridgeSessionListEntry["openDocuments"]>[number];
-/** What the binding reads of one Revit session: who it is and what it has open. */
 type SessionDocuments = Pick<
   BridgeSessionListEntry,
   "connected" | "sessionId" | "revitVersion" | "sdkSessionId" | "processId"
@@ -54,7 +50,6 @@ type SessionDocuments = Pick<
     | null;
 };
 
-/** The open documents of every connected Revit, from one inventory value. */
 function documentsOf(sessions: readonly SessionDocuments[] | undefined, ready: boolean): Documents {
   const connected = (sessions ?? []).filter((session) => session.connected);
   const all = connected.flatMap((session) =>
@@ -90,17 +85,12 @@ function documentsOf(sessions: readonly SessionDocuments[] | undefined, ready: b
       const opens = all.filter((doc) => doc.key === key);
       if (opens.length > 1) return { kind: "ambiguous" };
       const [document] = opens;
-      // A list not yet read says nothing about a document it does not name.
       if (!document) return { kind: sessions && ready ? "closed" : "checking" };
       return { kind: "bound", document, act: document.fence && { key, fence: document.fence } };
     },
   };
 }
 
-/**
- * The single opening and document binding of the window: the sentence line, the shown Place and
- * the frame all read this one answer. `titleOf` remembers a document's name after it closes.
- */
 export function useDocuments(enabled = true) {
   const inventory = useInventory(enabled);
   const sessions = previousOf(inventory)?.sessions;

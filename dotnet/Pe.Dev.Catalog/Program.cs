@@ -7,14 +7,7 @@ using System.Reflection;
 
 namespace Pe.Dev.Catalog;
 
-/// <summary>
-///     Offline projection of the bridge op catalog, plus the native home table: the public-contract
-///     authority host-contracts typegen emits. A live session's host.ops.catalog reports only the
-///     keys it binds; codegen:verify-live checks those keys against this catalog.
-/// </summary>
 internal static class Program {
-    // Mirror of the SDK op response serializer (SdkOperationReply) so offline catalog JSON matches
-    // what a live /ops round-trip yields: camelCase, string enums, nulls omitted.
     private static readonly JsonSerializerSettings JsonSettings = new() {
         NullValueHandling = NullValueHandling.Ignore,
         ContractResolver = new DefaultContractResolver {
@@ -38,7 +31,6 @@ internal static class Program {
             .Select(HostOpsCatalogEntry.FromDefinition)
             .OrderBy(entry => entry.Key, StringComparer.Ordinal)
             .ToArray();
-        // Each writing op with the identities of the homes it names. A name no [NativeHome] carries stops the catalog.
         var homeKeys = nativeHomes.Values.SelectMany(homes => homes).ToDictionary(home => home.Key, home => home.Value);
         var operationWrites = definitions.Where(definition => definition.Writes.Count > 0)
             .OrderBy(definition => definition.Key, StringComparer.Ordinal)
@@ -92,7 +84,6 @@ internal static class Program {
         return (definitions.Values.ToArray(), ReadNativeHomes(assemblies), ReadCommands(app));
     }
 
-    /// <summary>Every compiled Pe.App command class: the codes a usage event may carry.</summary>
     private static string[] ReadCommands(Assembly app) =>
         app.GetTypes()
             .Where(type => type is { IsClass: true, IsAbstract: false }

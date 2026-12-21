@@ -32,14 +32,8 @@ public sealed class ScriptEntryPointResolver(
         return root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().Any();
     }
 
-    /// <summary>True when the file is a statement body: it declares no type, so it runs only once wrapped.</summary>
     public bool IsStatementBody(string sourceContent) => !this.ContainsTypeDeclaration(sourceContent);
 
-    /// <summary>
-    ///     The one wrapping of a statement body, for an inline snippet and a Pod entrypoint alike: leading using
-    ///     directives stay at file scope and the rest becomes `Execute()` of one container. A file that declares a
-    ///     type is returned as written.
-    /// </summary>
     public string WrapStatementBody(string sourceContent) {
         if (!this.IsStatementBody(sourceContent))
             return sourceContent;

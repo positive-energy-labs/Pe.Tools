@@ -29,12 +29,9 @@ public sealed class SpaceRouteTests {
         public RouteAnswer Solve(RouteRequest request, Func<IReadOnlyList<SourceObservation>>? now = null) =>
             new CorridorRouter(request).Solve(this.Evidence, [this.Source], now ?? (() => this.Evidence.Sources));
 
-        // The in-process seam Placement's Commit uses; no wire request can name self members.
         public RouteAnswer Solve(RouteRequest request, params SubjectExclusion[] self) =>
             new CorridorRouter(request, self).Solve(this.Evidence, [this.Source], () => this.Evidence.Sources);
 
-        // Placement's terminal leg (Engine.Solve, Clearance.Check): the route's own members plus its mating terminal
-        // and its real connector origin (Clearance.Mating).
         public RouteAnswer Approach(RouteRequest request, SubjectExclusion terminal, double[] connector) =>
             new CorridorRouter(request, [], new(terminal, connector)).Solve(this.Evidence, [this.Source], () => this.Evidence.Sources);
 
@@ -131,7 +128,6 @@ public sealed class SpaceRouteTests {
     [TestCase(false)]
     [TestCase(true)]
     public void BendOrWaypointWithLeadExitsOutsideTheCorridorIsRefusedButTheStraightRunIsNot(bool waypoint) {
-        // Both lead exits (x = 4.5 and 1.5 ft) fall outside this 1.75 to 4.25 ft corridor.
         var straightOnly = Corridor with {
             Corridor = [1.75, 0, .5, 4.25, 20, 11.5],
             To = Corridor.To with { Point = [4, 10, 6] }
@@ -144,7 +140,6 @@ public sealed class SpaceRouteTests {
         Assert.That(refused.Refusal, Is.EqualTo("A lead exit or steering point is outside the corridor."));
         Assert.That(refused.Certified, Is.Empty);
         Assert.That(refused.Advisory, Is.Empty);
-        // The straight exception: no bend, no waypoint, so the exits never need corridor room.
         var straight = read.Solve(straightOnly);
         Assert.That(straight.Refusal, Is.Null);
         Assert.That(straight.Certified.Single().Polyline,
@@ -204,8 +199,6 @@ public sealed class SpaceRouteTests {
         Assert.That(route.Polyline.Any(p => p[1] == 14.1), Is.True);
         Unknown(read.Solve(request with { CheckPolyline = Straight }));
         Unknown(read.Solve(request with { Waypoints = [[22,10,6], [9,10,6]], CheckPolyline = Straight }));
-        // A steering point inside a keep-out boxes the search in. The proposal still passes through the exact,
-        // unsnapped point, and Verify names the keep-out that holds it.
         var boxed = read.Solve(request with { KeepOuts = [[8,14,5,9,15,7]] });
         Blocked(boxed);
         Assert.That(boxed.Advisory.Single().KeepOutIndex, Is.Zero);
@@ -224,7 +217,6 @@ public sealed class SpaceRouteTests {
         Unknown(Capture(LeadBox).Solve(request));
         Unknown(Capture(new(0, 8, 5, 5, 12, 7)).Solve(request));
         Unknown(Capture(new(0, 9, 5, 2, 11, 7), Packed).Solve(request));
-        // A flush connection cannot waive clearance where a later leg returns to the same subject.
         double[][] returning = [Corridor.From.Point, [10,10,6], [10,15,6], [2,15,6],
             [2,15,9], [24,15,9], [24,10,9], [24,10,6], Corridor.To.Point];
         var conflict = Capture(new(0, 9, 5, 2, 16, 7)).Solve(request with { CheckPolyline = returning });
@@ -309,7 +301,6 @@ public sealed class SpaceRouteTests {
         Unknown(mesh.Solve(Corridor));
         Unknown(Capture(b, faces => faces[..^1]).Solve(Corridor));
         Unknown(Capture(b, faces => [..faces, ..Box(new(11,3,4), new(13,4,5), 2)]).Solve(Corridor));
-        // Fold a corner through the opposite side, keeping every directed edge paired.
         static Vec3 Fold(Vec3 v) => v == new Vec3(14,5,7) ? new(11,3,2) : v;
         Unknown(Capture(b, faces => faces.Select(t => new Triangle3(Fold(t.A), Fold(t.B), Fold(t.C), 2)).ToArray()).Solve(Corridor));
         Blocked(Capture(new(-5,-5,-1,45,25,13)).Solve(Corridor));
@@ -317,7 +308,6 @@ public sealed class SpaceRouteTests {
 
     [Test]
     public void ClosedObliqueConvexShellSteersAndIsCheckedAtTheEnd() {
-        // A skew tetrahedron has no axis-aligned faces. Reverse every face as on a mirror placement.
         static Triangle3[] Tetra(Triangle3[] original) {
             var i = original[0].Prim;
             Vec3 a = new(12, 9, 5), b = new(16, 9.5, 5.5), c = new(13, 12, 5.25), d = new(13.5, 10, 8);
@@ -378,7 +368,6 @@ public sealed class SpaceRouteTests {
 
     [Test]
     public void UncertainDetourRanksAheadOfShorterBlockedRouteBeforeTruncation() {
-        // The direct path hits the keep-out. Detours have only a precision-limited gap on the lead.
         var read = Capture(new(2.03,10.667,5.5,2.2,11.5,6.5), Packed);
         var request = Corridor with { KeepOuts = [[15,9,5,16,11,7]] };
         Blocked(read.Solve(request with { CheckPolyline = Straight }));
@@ -386,7 +375,6 @@ public sealed class SpaceRouteTests {
         Assert.That(options.Any(o => o.Verdict == RouteVerdict.Unknown && o.LengthFt > 28), Is.True);
         Assert.That(options.First().Verdict, Is.EqualTo(RouteVerdict.Unknown));
         Assert.That(read.Solve(request).Advisory.Single().Verdict, Is.EqualTo(RouteVerdict.Unknown));
-        // A stale model obstruction also becomes UNKNOWN before the one-option cut.
         var stale = Capture(new(2.03,10.5,5.5,2.2,11.5,6.5)).Solve(request, () => []);
         Assert.That(stale.Advisory.Single().Verdict, Is.EqualTo(RouteVerdict.Unknown));
     }
@@ -458,22 +446,16 @@ public sealed class SpaceRouteTests {
         var edit = Corridor with { CheckPolyline = Straight };
         Blocked(read.Solve(edit));
         Assert.That(read.Solve(edit, mine).Certified.Single().Polyline, Is.EqualTo(Straight));
-        // Identity is qualified by placement: the same id through another placement is not the route.
         Blocked(read.Solve(edit, mine with { Placement = new("doc", "other") }));
-        // Naming some other real element as self leaves the real obstacle blocking.
         var other = read.Solve(edit, new SubjectExclusion("doc", Host, "body-2"));
         Blocked(other);
         Assert.That(other.Advisory.Single().Obstacle, Is.EqualTo(mine));
-        // An acquisition that left anything out stays untrusted, even when it left out the route itself.
         var filtered = read with { Evidence = read.Evidence with {
             Resolved = read.Evidence.Resolved with { Exclusions = [mine] } } };
         Unknown(filtered.Solve(edit, mine));
-        // A self member is still acquired honestly: its lost triangles withdraw every CLEAR.
         Unknown((read with { Source = read.Source with { Triangles = read.Source.Triangles[..^1] } }).Solve(edit, mine));
     }
 
-    // The live route op and offline replay bind RouteRequest straight from the wire, so a self set there would let any
-    // caller clear a path by naming a real obstacle. Self members are an in-process constructor argument only.
     [Test]
     public void NoWireRouteRequestCanNameSelfMembers() {
         Assert.That(typeof(RouteRequest).GetProperties().Where(p => p.PropertyType.IsAssignableTo(typeof(IEnumerable<SubjectExclusion>)))
@@ -494,29 +476,23 @@ public sealed class SpaceRouteTests {
         double[][] straight = [Branch.From.Point, Branch.To.Point];
         Assert.That(read.Solve(Branch).Certified.Single().Polyline, Is.EqualTo(straight));
         Assert.That(read.Solve(Branch with { CheckPolyline = straight }).Certified, Has.Count.EqualTo(1));
-        // Without the named face the trunk's own keep-out blocks the port it feeds.
         var unnamed = read.Solve(Branch with { From = Branch.From with { ConnectionKeepOut = null }, CheckPolyline = straight });
         Blocked(unnamed);
         Assert.That(unnamed.Advisory.Single().KeepOutIndex, Is.Zero);
-        // The exemption needs exact flush contact at the outward face, never near it or inside it.
         foreach (var y in new[] { 3.6, 3.4 }) {
             var off = Branch with { From = Branch.From with { Point = [16, y, 6] } };
             Unknown(read.Solve(off with { CheckPolyline = [off.From.Point, off.To.Point] }));
         }
         Unknown(read.Solve(Branch with { From = Branch.From with { ConnectionKeepOut = 1 }, CheckPolyline = straight }));
-        // Only the first straight run is exempt: a branch that turns back through its trunk is blocked.
         var back = Branch with { To = new([8, .8, 6], [0, 1, 0], 1) };
         var crossing = read.Solve(back with { CheckPolyline = [back.From.Point, [16, 8, 6], [8, 8, 6], back.To.Point] });
         Blocked(crossing);
         Assert.That(crossing.Advisory.Single().KeepOutIndex, Is.Zero);
-        // Another planned trunk segment beside the branch is not exempt.
         var beside = read.Solve(Branch with { KeepOuts = [Trunk, [16.3, 5, 5.5, 17, 6, 6.5]], CheckPolyline = straight });
         Blocked(beside);
         Assert.That(beside.Advisory.Single().KeepOutIndex, Is.EqualTo(1));
     }
 
-    // Placement plans every accepted sibling branch's envelope after the trunk's (Engine.Solve, Clearance.Check). The
-    // port leaves only its tapped trunk run, so a sibling that shares the tap point or runs 0.5 ft beside it blocks.
     [Test]
     public void ASiblingBranchEnvelopeBlocksTheNextBranchEvenAtItsTrunkFace() {
         var read = Capture(request: Branch);
@@ -529,7 +505,6 @@ public sealed class SpaceRouteTests {
                 KeepOuts = [Trunk, ..sibling]
             };
             double[][] straight = [next.From.Point, next.To.Point];
-            // Without the sibling planned, the trunk alone clears it: the false CLEAR this rule removes.
             Assert.That(read.Solve(next with { KeepOuts = [Trunk], CheckPolyline = straight }).Certified, Has.Count.EqualTo(1));
             var checkedNext = read.Solve(next with { CheckPolyline = straight });
             Blocked(checkedNext);
@@ -554,19 +529,13 @@ public sealed class SpaceRouteTests {
         var bodies = router.Envelope(Offset);
         Assert.That(bodies.Count(b => b.Bend), Is.EqualTo(4));
         Assert.That(bodies.Count(b => !b.Bend), Is.EqualTo(5));
-        // The bend box at (7,10,6) reserves two outside sizes around the vertex.
         Assert.That(bodies.First(b => b.Bend).Box, Is.EqualTo(new double[] { 5, 8, 4, 9, 12, 8 }));
         Assert.That(bodies.First().Box, Is.EqualTo(new double[] { 2, 9.5, 5.5, 7, 10.5, 6.5 }));
     }
 
-    // The native J7 placement fixtures, in host feet: a 12x8 in trunk (0,0,9) -> (20,0,9), a 1 ft terminal box whose
-    // round 8 in connector faces up at (10,10,6), 2 in clearance, 0.5 ft cells, and the shared corridor around them.
     private static readonly Aabb Trunk12x8 = new(0, -.5, 9 - 4d / 12, 20, .5, 9 + 4d / 12);
     private const double J7Clearance = 2d / 12;
 
-    // Lead plus setback (1.25 ft) is shorter than a bend box (1.5 ft), so the run must leave the trunk face and land on
-    // the terminal stand-off straight, turning once where neither body is near. Both exits sit inside a bend box's
-    // reach of the body behind them; neither carries a bend.
     [TestCase(false)]
     [TestCase(true)]
     public void BranchRunsStraightOffItsTrunkFaceAndOntoTheTerminalStandOff(bool model) {
@@ -584,9 +553,6 @@ public sealed class SpaceRouteTests {
         TestContext.WriteLine(string.Join(" -> ", route.Polyline.Select(Vec3.Of)));
     }
 
-    // B5: a branch's own terminal is exempt only on the confirmed final approach: the last straight run, arriving
-    // along the connector axis from its outward side, and only for the part of the terminal behind the connector face.
-    // A 4.5 ft tall terminal (body-7) whose 8 in connector faces up at (10,10,6) on its top face.
     private static readonly Aabb TallTerminal = new(9.5, 9.5, 1.5, 10.5, 10.5, 6);
     private static readonly SubjectExclusion Terminal7 = new("doc", Host, "body-7");
     private static readonly double[] Connector7 = [10, 10, 6];
@@ -606,32 +572,26 @@ public sealed class SpaceRouteTests {
     [Test]
     public void AnEditedBranchThroughItsOwnTallTerminalIsBlockedAndOnlyTheFinalApproachIsExempt() {
         var read = Capture(TallTerminal, request: Approach(Crossing), slabs: false);
-        // Through the terminal's lower body, up past it, back over it and down onto its upward connector.
         var crossing = read.Approach(Approach(Crossing), Terminal7, Connector7);
         Blocked(crossing);
         Assert.That(crossing.Advisory.Single().Obstacle, Is.EqualTo(Terminal7), "the terminal blocks its own branch");
         Assert.That(crossing.Advisory.Single().Index, Is.Zero, "the first run, through the terminal's lower body");
-        // The same terminal-free route around it lands on the connector: only the final approach is exempt.
         Assert.That(read.Approach(Approach(AroundIt), Terminal7, Connector7).Certified.Single().Polyline, Is.EqualTo(AroundIt));
         var unexempt = read.Solve(Approach(AroundIt));
         Blocked(unexempt);
         Assert.That(unexempt.Advisory.Single().Index, Is.EqualTo(3), "without the exemption only the final approach meets it");
-        // A bend is never exempt: a turn at the top of a short drop reaches into the terminal's clearance.
         var shortDrop = read.Approach(Approach(ShortDrop), Terminal7, Connector7);
         Blocked(shortDrop);
         Assert.That(shortDrop.Advisory.Single().Obstacle, Is.EqualTo(Terminal7));
         Assert.That(shortDrop.Advisory.Single().Index, Is.EqualTo(1), "the bend above the connector");
-        // A run grazing the connector face sideways is no approach along the connector axis: never clear.
         var sideways = read.Approach(Approach(Sideways), Terminal7, Connector7);
         Assert.That(sideways.Certified, Is.Empty);
         Assert.That(sideways.Advisory.Single().Reason, Does.StartWith("Insufficient straight lead, wrong port direction"));
-        // Terminal geometry in front of its connector face (a connector recessed 0.5 ft) blocks even the final approach.
         var recessed = Capture(TallTerminal with { MaxZ = 6.5 }, request: Approach(AroundIt), slabs: false)
             .Approach(Approach(AroundIt), Terminal7, Connector7);
         Blocked(recessed);
         Assert.That(recessed.Advisory.Single().Obstacle, Is.EqualTo(Terminal7));
         Assert.That(recessed.Advisory.Single().Index, Is.EqualTo(3));
-        // Search (Engine.Solve) still lands on the connector, and no searched run or bend before that lands in it.
         var searched = read.Approach(Approach(Crossing) with { CheckPolyline = null, MaxOptions = 3 }, Terminal7, Connector7);
         Assert.That(searched.Certified, Is.Not.Empty, searched.Refusal ?? string.Join("; ", searched.Advisory.Select(o => o.Reason)));
         foreach (var route in searched.Certified) {
@@ -645,9 +605,6 @@ public sealed class SpaceRouteTests {
             $"recessed: {recessed.Advisory.Single().Reason}");
     }
 
-    // B5 near-connect: connect=false or an occupied terminal ends the leg Draft.Setback (0.15 ft) out along the
-    // connector axis, so the duct end (To, z=6.15) and the connector face (z=6) are two planes. Only the terminal
-    // behind the connector face is exempt; a body protruding between them, inside the requested 1 in clearance, is not.
     private const double Inch = 1d / 12;
     private static readonly double[] NearEnd = [10, 10, 6.15];
     private static readonly double[][] NearConnect = [[10, 2, 3], [10, 6, 3], [10, 6, 9], [10, 10, 9], NearEnd];
@@ -657,7 +614,6 @@ public sealed class SpaceRouteTests {
         new(NearConnect[0], [0, 1, 0], .25), new(NearEnd, [0, 0, 1], .25),
         8d / 12, 8d / 12, Inch, .5, polyline == null ? 3 : 1, CheckPolyline: polyline);
 
-    // The edited leg (Clearance.Check at Commit) and the searched leg (Engine.Solve) onto a terminal topped at `top`.
     private static (RouteAnswer Edited, RouteAnswer Searched) NearConnectLeg(double top) {
         var read = Capture(TallTerminal with { MaxZ = top }, request: NearApproach(NearConnect), slabs: false);
         return (read.Approach(NearApproach(NearConnect), Terminal7, Connector7),
@@ -666,7 +622,6 @@ public sealed class SpaceRouteTests {
 
     [Test]
     public void ANearConnectLegIsBlockedByItsTerminalProtrudingPastTheConnectorFaceInsideItsClearance() {
-        // Top at 6.125: 0.3 in below the duct end, so the 1 in clearance (down to ~6.067) reaches into it.
         var (edited, searched) = NearConnectLeg(6.125);
         Blocked(edited);
         Assert.That(edited.Advisory.Single().Obstacle, Is.EqualTo(Terminal7), "the protrusion is the terminal's");
@@ -675,13 +630,10 @@ public sealed class SpaceRouteTests {
         Assert.That(searched.Advisory, Is.Not.Empty, searched.Refusal);
         Assert.That(searched.Advisory.Where(o => o.Verdict == RouteVerdict.Blocked).Select(o => o.Obstacle),
             Is.Not.Empty.And.All.EqualTo(Terminal7), string.Join("; ", searched.Advisory.Select(o => $"{o.Verdict} {o.Reason}")));
-        // A connector origin named past the duct end never widens the exemption beyond To: a body the run sweeps
-        // through (top 6.2, above To at 6.15) still blocks.
         var past = Capture(TallTerminal with { MaxZ = 6.2 }, request: NearApproach(NearConnect), slabs: false)
             .Approach(NearApproach(NearConnect), Terminal7, [10, 10, 6.25]);
         Blocked(past);
         Assert.That(past.Advisory.Single().Obstacle, Is.EqualTo(Terminal7));
-        // A connector origin that is no finite host point, or a terminal named as self, fails fast.
         Assert.Throws<ArgumentException>(() => _ = new CorridorRouter(NearApproach(NearConnect), [], new(Terminal7, [10, 10])));
         Assert.Throws<ArgumentException>(() => _ = new CorridorRouter(NearApproach(NearConnect), [], new(Terminal7, [10, 10, double.NaN])));
         Assert.Throws<ArgumentException>(() => _ = new CorridorRouter(NearApproach(NearConnect), [Terminal7], new(Terminal7, Connector7)));
@@ -691,7 +643,6 @@ public sealed class SpaceRouteTests {
 
     [Test]
     public void ANearConnectLegOverAFlushTerminalClears() {
-        // Flush at the connector face (6.0) leaves 1.8 in; a protrusion to 6.05 still leaves 1.2 in. Both clear.
         foreach (var top in new[] { 6.0, 6.05 }) {
             var (edited, searched) = NearConnectLeg(top);
             Assert.That(edited.Certified.Single().Polyline, Is.EqualTo(NearConnect), $"top {top}: {edited.Advisory.FirstOrDefault()?.Reason}");
@@ -700,10 +651,6 @@ public sealed class SpaceRouteTests {
         }
     }
 
-    // The native sibling fixture (Engine.Solve): terminals at x=25 and x=30 lie past the trunk end, so both takeoffs
-    // clamp to one tap on the trunk face. The first branch certifies and becomes a planned body; every route of the
-    // second leaves through it, so the search finds nothing. Space must still name that body (the keep-out after the
-    // trunk's) by verifying a proposal, never answer with a bare "No path found".
     [Test]
     public void ABranchBoxedInAtASharedTapNamesItsSiblingAsTheBlocker() {
         double[][] terminals = [[25, 10, 6], [30, 10, 6]];
@@ -715,8 +662,6 @@ public sealed class SpaceRouteTests {
         var trunk = read.Solve(trunkRequest).Certified.First();
         Assert.That(trunk.Polyline, Is.EqualTo(new[] { trunkRequest.From.Point, trunkRequest.To.Point }));
         var bodies = new CorridorRouter(trunkRequest).Envelope(trunk.Polyline).Select(b => b.Box).ToArray();
-        // Engine.TakeoffOn keeps the tap 2 trunk sizes + a branch + clearance from the run end; Clearance.Tap puts the
-        // port on the trunk's outward face.
         double[] tap = [20 - (2 + 8d / 12 + J7Clearance), .5, 9];
         RouteRequest Branch(double[] t, double[][] planned) => new(corridor, new(tap, [0, 1, 0], .25, ConnectionKeepOut: 0),
             new([t[0], t[1], t[2] + J7Clearance + .01], [0, 0, 1], .25), 8d / 12, 8d / 12, J7Clearance, .5, 3,
@@ -729,7 +674,6 @@ public sealed class SpaceRouteTests {
 
         var farRequest = Branch(terminals[1], sibling);
         var far = read.Solve(farRequest);
-        // Alone, the far branch clears: only its planned sibling can refuse it.
         Assert.That(read.Solve(Branch(terminals[1], [])).Certified, Is.Not.Empty);
         Assert.That(far.Certified, Is.Empty, "two branches through one tap are never both clear");
         Assert.That(far.Refusal, Is.Null, "a boxed-in search still verifies a proposal");
@@ -742,8 +686,6 @@ public sealed class SpaceRouteTests {
             string.Join(" -> ", blocked.Polyline.Select(Vec3.Of)));
     }
 
-    // Every searched proposal must hold both bend setbacks between its turns, as Verify requires. With no bodies in
-    // the corridor the search once dropped 1.57 ft between two bends (2 ft owed), and every option came back UNKNOWN.
     [Test]
     public void SearchedBendsHoldBothSetbacksBetweenThem() {
         var request = new RouteRequest(CorridorRouter.Around([[0, 0, 9], [20, 0, 9], [25, 10, 6]], 1, J7Clearance, .5),
@@ -755,8 +697,6 @@ public sealed class SpaceRouteTests {
         Assert.That(answer.Certified, Is.Not.Empty);
     }
 
-    // A new 12x8 run crosses a kept 12x8 duct at its own elevation, and the duct spans the corridor's plan room. The
-    // shared corridor must leave height for the hop over or under it, within the native maxBends default of 8.
     [Test]
     public void ACrossingRunHopsOverOrUnderAKeptDuctAtItsOwnElevation() {
         var request = new RouteRequest(CorridorRouter.Around([[10, -6, 9], [10, 6, 9]], 1, J7Clearance, .5),
@@ -779,9 +719,6 @@ public sealed class SpaceRouteTests {
         return faces.Select(t => Triangle3.FromPacked(Pack(t.A), Pack(t.B), Pack(t.C), t.Prim)).ToArray();
     }
 
-    // Placement's converted-fitting check (Clearance.Fittings): a fitting's real bounds become one straight run whose
-    // reserved body is exactly that box, along its longer plan axis. Only clearance-deep bodies past a face block it,
-    // and the fitting's own acquired body blocks unless it is named self.
     [TestCase(10, 9.5, 5.6, 11.2, 10.3, 6.2, 0)]
     [TestCase(10, 9, 5.6, 10.8, 11, 6.3, 1)]
     public void AFittingBodyRunReservesExactlyItsBoundsPlusClearance(double x0, double y0, double z0, double x1, double y1,

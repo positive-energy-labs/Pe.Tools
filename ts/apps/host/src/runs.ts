@@ -19,27 +19,19 @@ type NoticeRow = z.infer<typeof noticeRowSchema>;
 type NavigationSnapshot = z.infer<typeof navigationSnapshotSchema>;
 type NavigationWork = NavigationSnapshot["works"][number];
 
-/**
- * A row as built. Its revision is its source's own durable counter (a
- * receipt's revision, a Work's revision), so a host restart moves no revision and raises no card.
- */
 type NoticeDraft = Omit<NoticeRow, "act"> & Partial<Pick<NoticeRow, "act">>;
 
 export interface NoticeSources {
-  /** Action receipts with their envelope's revision. */
   readonly receipts: readonly { readonly revision: number; readonly action: ActionReceipt }[];
   readonly works: readonly NavigationWork[];
   readonly machine: Machine | null;
   readonly outwardSends?: readonly OutwardSend[];
 }
 
-/** A held act leaves the feed after this long; its receipt still holds it. */
 const HELD_FOR_MS = 24 * 3_600_000;
 
-/** Outward sends stay visible for seven days. */
 const OUTWARD_SEND_FOR_MS = 7 * 24 * 3_600_000;
 
-/** Who admitted the action, in words: a principal, never a password. */
 const callerWord = (caller: ActionReceipt["caller"]) =>
   caller.kind === "pea"
     ? "Pea"
@@ -78,8 +70,6 @@ function receiptRow(
   hold: ReturnType<typeof receiptHold>,
 ): NoticeDraft | null {
   const who = callerWord(receipt.caller);
-  // A held act (ADR 0038) is one row that waits on the person, in its own words, never a failure.
-  // A held send's one row is its `held` source, which carries Confirm; its receipt adds no second.
   const { heldRefusal, resultHeld, origin } = hold;
   if (heldRefusal || resultHeld)
     return now - Date.parse(receipt.startedAt) > HELD_FOR_MS
@@ -98,9 +88,6 @@ function receiptRow(
             ? {}
             : { refusal: "Nothing to open: do this in Revit or the web app yourself" }),
         };
-  // A known refusal is not a human hold and reads as stale or refused, with its reason. An incomplete act
-  // whose last step was refused still waits on the person, because its earlier steps changed
-  // something (an acquisition's local copies) that needs cleanup before it runs again.
   const last = receipt.steps?.at(-1);
   const refusedTail =
     receipt.state === "incomplete" && last?.state === "failed" && last.notDispatched === true;
@@ -153,7 +140,6 @@ function receiptRow(
     where: who,
     says: `${refused && "error" in receipt ? receipt.error : failure.summary}${refusedTail ? " Earlier steps already changed something; clean up before running it again." : ""}`,
     at: receipt.startedAt,
-    // The failure's door is the row's address; a receipt itself has no page yet.
     url: failure.door
       ? `${routeAddress("settings").link({ section: failure.door.section })}${failure.door.hash ? `#${failure.door.hash}` : ""}`
       : null,
@@ -199,7 +185,6 @@ function nativeTouchedRows(receipt: ActionReceipt): NoticeDraft[] {
     const touched = step.touched;
     return [
       {
-        // One card per native step, even when the parent receipt advances after its terminal.
         key: `native:${step.id}`,
         group: "failed" as const,
         revision: 0,
@@ -223,7 +208,6 @@ function nativeTouchedRows(receipt: ActionReceipt): NoticeDraft[] {
   });
 }
 
-/** Project current Register items from the owner snapshots and the publication clock. */
 function identify(
   row: NoticeDraft,
   source?: NoticeSources["receipts"][number],
@@ -289,7 +273,6 @@ export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
           url: null,
         }),
       ),
-    // Staged Work includes human edits and scope choices; it carries no proposal-actor count.
     ...sources.works
       .filter((work) => work.staged > 0)
       .map((work) =>

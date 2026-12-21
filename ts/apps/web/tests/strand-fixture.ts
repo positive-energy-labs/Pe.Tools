@@ -1,11 +1,4 @@
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
-/**
- * Dev only (`?strands=fixture`): strands made from a picture's own centrelines, so the strand
- * drawing can be seen on any fixture route without a surface supplying them. Joins elements whose
- * ends meet, roots the walk at a leaf, and runs one strand to each of the three farthest leaves
- * (the farthest heavy), so they share a trunk; the heavy strand's middle element is `over`.
- * Unjoined lines (loose segments) get overlapping windows of three instead.
- */
 import { browserAddress } from "#/route/url";
 import { elementKey } from "@pe/web-kernel/element-index";
 import type { SubjectKey } from "@pe/web-kernel/attention";
@@ -20,7 +13,6 @@ export const strandFixtureOn = () =>
   browserHasDocument() &&
   browserAddress().searchParams.get("strands") === "fixture";
 
-/** A focus mesh's box as a centreline along its longest axis: the fixture's stand-in line. */
 const meshLines = (meshes: SceneMeshes | null): PictureLine[] =>
   (meshes?.instances ?? []).flatMap((i) => {
     const b = i.focus && i.revitId != null ? boundsOfInstances(meshes!, (j) => j === i) : null;

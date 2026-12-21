@@ -2,7 +2,6 @@ using Pe.Revit.Extensions.FamParameter.Formula;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Name-level half of the formula reference primitive; the FamilyParameter overloads stand on it.</summary>
 [TestFixture]
 public sealed class FormulaReferenceTests {
     [Test]

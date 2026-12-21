@@ -41,7 +41,6 @@ public static class ElectricalCircuitsCatalogCollector {
             ))
             .ToList();
 
-        // Restrict native acquisition before reading candidate locations; filters on the output are too late.
         var nearbyCandidatePool = options?.IncludeNearbyProxyContext == true
             ? BuildNearbyProxyCandidatePool(doc, requestedParameters, matchedCandidates, options.NearbyRadiusFeet)
             : null;

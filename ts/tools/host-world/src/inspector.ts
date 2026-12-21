@@ -121,7 +121,6 @@ export function renderPartInspector(
   const refinement = refinementForPart(partId);
   if (refinement) els.inspectBody.append(refinementCard(refinement, actions.openSource));
 
-  // Live TLA+ state readout for this part
   let slice: unknown = { hostPhase: s.hostPhase, cutRev: s.cutRev, offThread: s.offThread };
   if (docId) {
     const doc = s.docs[docId];

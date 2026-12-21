@@ -2,7 +2,6 @@ import type { DetachedAction } from "@pe/host-contracts/agent";
 import { documentKeySchema, type ActionReceipt, type DocumentKey } from "@pe/host-contracts/agent";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 
-/** Structural projection of a native element handle (COHESION 14: declarations live beside their reader). */
 export type RevitElementReference = {
   elementId: number | null;
   uniqueId?: string | null;
@@ -10,7 +9,6 @@ export type RevitElementReference = {
   kind?: string;
   linkInstanceIds?: readonly number[];
 };
-/** What `elementTargetOf` reads: spread on any element that stands for Revit elements. */
 export const revitTarget = (
   ids: readonly number[] | null | undefined,
   refs?: readonly RevitElementReference[],
@@ -20,14 +18,10 @@ export const revitTarget = (
 });
 
 type RevitTargetSource = "native" | "fixture" | "saved" | "dry-run";
-/** Construct from the displayed observation, never the current route selector or thread head. */
 export type RevitObservationScope = {
-  /** The displayed document's key; a handle that carries a key must carry this one. */
   document: DocumentKey | null;
   source: RevitTargetSource;
-  /** The exact open lifetime the observation was read on; an action needs it. */
   act?: import("@pe/host-contracts/agent").DocumentActTarget;
-  /** Identity of the displayed reading, used to fence deferred native resolution. */
   observationId?: string;
 };
 export type FamilyPlacementTarget = Pick<
@@ -38,7 +32,6 @@ export type ElementTarget = {
   ids: readonly number[];
   refs?: readonly RevitElementReference[];
   family?: FamilyPlacementTarget;
-  /** A deferred target must still belong to the same mounted observation at dispatch. */
   isCurrent?: () => boolean;
   scope: RevitObservationScope | null;
 };
@@ -160,7 +153,6 @@ export function elementTargetOf(el: Element | null): ElementTarget | null {
   if (!host) return null;
   try {
     const rawIds = host.dataset.revitIds;
-    // Number('') is zero; reject empty tokens rather than silently discarding them.
     const ids =
       rawIds === undefined
         ? []
@@ -195,7 +187,6 @@ export function elementTargetOf(el: Element | null): ElementTarget | null {
   }
 }
 
-/** A complete native family result is the only set that may become an element action. */
 export function prepareFamilyPlacements(
   data: OpResponseOf<"revit.resolve.family-instances">,
   family: FamilyPlacementTarget,
@@ -262,7 +253,6 @@ export type ShowElementsResult =
 export function showElementsMessage(result: ShowElementsResult): string {
   if (result.kind !== "action" || !result.data) return result.message;
   const data = result.data;
-  // I1: counts and messages, never element ids; the pointer already says which elements.
   const issues = [...new Set(data.issues.map((issue) => issue.message))].join("; ");
   const n = (count: number) => `${count} element${count === 1 ? "" : "s"}`;
   const unverified = data.shown.filter((id) => !data.identityVerified.includes(id));

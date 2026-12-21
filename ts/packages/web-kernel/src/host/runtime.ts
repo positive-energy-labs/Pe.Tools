@@ -10,10 +10,8 @@ import { createReadFetch } from "./read-fetch.ts";
 
 const readFetch = createReadFetch((...args) => fetch(...args));
 
-// Frozen into the served page's module graph: a reused port must never change its owner.
 const serviceName: string = import.meta.env.PE_RUNTIME_SERVICE;
 
-// A door answers `{ error }`; the admission layer, ahead of every door, answers `{ refusal }`.
 const contextCode = z.object({ code: z.literal("context.missing") });
 const contextRefusal = z.union([
   z.object({ error: contextCode }),
@@ -71,12 +69,6 @@ export const isMissingHostContext = async (response: Response) =>
   ).success;
 
 let readmitting: Promise<void> | undefined;
-/**
- * A host keeps its browser contexts in memory, so a restarted host reads this tab's cookie as
- * anonymous, and only a navigation mints a new one (host `mintBrowserContext`). This is that
- * navigation, the door a fresh load uses, in a hidden frame that runs no script: the page and
- * what the person typed stay. One at a time for the tab; it settles whether or not a context came.
- */
 const readmit = () =>
   (readmitting ??= new Promise<void>((resolve) => {
     const frame = document.createElement("iframe");
@@ -88,7 +80,6 @@ const readmit = () =>
     };
     const timer = setTimeout(done, 10_000);
     frame.hidden = true;
-    // Same origin so the cookie is this site's; no `allow-scripts`, so the app never boots in it.
     frame.setAttribute("sandbox", "allow-same-origin");
     frame.addEventListener("load", done, { once: true });
     frame.addEventListener("error", done, { once: true });
@@ -96,15 +87,8 @@ const readmit = () =>
     document.body.append(frame);
   }));
 
-/** A request the viewed History point (`?at=`) answers: reads come from it, writes are refused. */
 export const hostFetch = (url: string, init?: RequestInit) => sendToHost(url, init, true);
 
-/**
- * A request that names its own selection in its body, so the viewed point never travels with it:
- * `decision.compare` (each side one explicit selection) and forking an alternative from a named point.
- * The rule that a viewed point never writes (`history.read-only`) still holds for every other request;
- * here the point is the request's subject, not the screen's ambient side.
- */
 export const explicitHostFetch = (url: string, init?: RequestInit) => sendToHost(url, init, false);
 
 async function sendToHost(url: string, init: RequestInit | undefined, viewed: boolean) {
@@ -116,12 +100,10 @@ async function sendToHost(url: string, init: RequestInit | undefined, viewed: bo
   headers.set(HOST_RUNTIME_SERVICE_HEADER, serviceName);
   headers.set("x-pe-web-build", webBuildStamp.build);
   const write = (init?.method ?? "GET").toUpperCase() !== "GET";
-  // Writes wait for in-flight re-admission so a refused write can be replayed in order.
   if (write && readmitting) await readmitting;
   const response = await readFetch(url, { ...init, headers });
   if (checkBuildMismatch(response)) return response;
   if (!(await isMissingHostContext(response))) return response;
-  // A stream body is spent; every other write is sent again under the context the navigation minted.
   const again =
     init?.body instanceof ReadableStream
       ? response
@@ -134,12 +116,6 @@ async function sendToHost(url: string, init: RequestInit | undefined, viewed: bo
   return again;
 }
 
-/**
- * A framed Page's address: its navigation sends no header, so the URL names this tab's runtime
- * owner. With the person's cookie that is what lets the host mint the Page's load (ADR 0062 rule 7).
- * With no owner (an example, a test) the address stays bare: the host does not take the frame's
- * request as the person's, refuses the Page document (403 `context.missing`), and nothing draws.
- */
 export function runtimeFrameUrl(address: string): string {
   if (currentFixture() !== null || !serviceName) return address;
   const bound = new URL(address, browserAddress().href);

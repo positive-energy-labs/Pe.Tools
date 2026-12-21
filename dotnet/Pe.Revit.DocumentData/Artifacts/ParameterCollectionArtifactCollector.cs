@@ -17,8 +17,6 @@ public static class ParameterCollectionArtifactCollector {
         if (doc == null)
             throw new ArgumentNullException(nameof(doc));
 
-        // The artifact feeds FamilyFoundry migration planning: binding categories are load-bearing,
-        // and the bindings collector strips them below Rows/Full projection.
         var bindings = ProjectParameterBindingsCollector.Collect(
             doc,
             filter,

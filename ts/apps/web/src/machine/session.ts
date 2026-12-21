@@ -1,8 +1,3 @@
-/**
- * One SDK census row, read the way every machine surface speaks of it. Custody and phase are the
- * SDK's (`row.case`, the bridge observation); nothing here infers either, and nothing reads the
- * host bridge socket as a phase (connected-or-not left product chrome, host ledger 2026-10-09).
- */
 import { unsaved } from "@pe/host-contracts/agent";
 import type { MachineSession } from "@pe/host-contracts/agent";
 import type { ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
@@ -39,7 +34,6 @@ export function processOf(row: SessionObservation): ProcessIdentity | null {
 
 export const pidOf = (row: SessionObservation) => processOf(row)?.pid ?? null;
 
-/** The SDK owns eligibility; diagnostic visibility never grants execution. */
 export const executionRefusal = (row: SessionObservation): string | null =>
   row.execution?.allowed === true
     ? null
@@ -70,14 +64,12 @@ export function phaseOf(row: SessionObservation): Phase {
   }
 }
 
-/** The SDK selection a verb sends: an icon-started Revit has no name, so its pid. */
 export const selectionOf = (row: SessionObservation): { pid: number } | { id: string } =>
   row.case === "observed-active" ? { pid: row.process.pid } : { id: row.id };
 
 export const selectorWords = (row: SessionObservation) =>
   row.case === "observed-active" ? `--pid ${row.process.pid}` : `--id ${row.id}`;
 
-/** A stable React key and launcher target for one Revit incarnation. */
 export const keyOf = (session: MachineSession) =>
   session.row.case === "observed-active" ? `pid:${session.row.process.pid}` : session.row.id;
 

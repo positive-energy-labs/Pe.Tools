@@ -19,13 +19,10 @@ using SdkWireReply = (string Verdict, string? Code, string? Message, string? Res
 
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>Product call policy and execution for the SDK operation catalog.</summary>
 internal static class ProductOpDispatcher {
-    // Process lifetime is deliberate: uncertain in-flight operations remain tracked until late settlement.
     internal static readonly BridgeRequestEvidence RequestEvidence = new();
     internal static bool AllowsFind(OpEffect effect) => HostOperationDefinition.AllowsFindEffect(effect);
 
-    /// <summary>Queue an authenticated Person request. The admission callback runs before control returns to Revit.</summary>
     internal static async Task<(JObject Frame, bool Forward)> RunFindAsync(
         RevitTaskQueue queue, Op op, Guid requestId, string body, string? expectedOpenId,
         Func<bool> isCurrent, Action? onAdmit, CancellationToken ct) {
@@ -112,7 +109,6 @@ internal static class ProductOpDispatcher {
         try {
             cancellationToken.ThrowIfCancellationRequested();
             OpCallGate.Require(op.Definition, via, body);
-            // Family build and workspace bootstrap can write, but neither acts on an existing document.
             var target = SdkOperationTarget.Parse(targetJson,
                 required: op.Definition.Needs != OpNeeds.Nothing || op.Key == "document.temporary.release");
             RequestEvidence.Begin(requestId);
@@ -124,16 +120,12 @@ internal static class ProductOpDispatcher {
                     var (document, resolved) = target is null ? (null, null) : ResolveSdkDocument(op, target, body,
                         app ?? throw new InvalidOperationException("The Revit API context is unavailable."));
                     using var scope = RevitReceiptTransport.EnterRequest(requestId);
-                    // Keep script execution in this API turn so the queue can track a stuck script.
-                    // Other handlers use their normal entry point, including those that return an incomplete Task.
                     var running = op.Key == "scripting.execute"
                         ? OpRunner.RunAsync(op, document, scope => Task.FromResult<object?>(scripting.ExecuteOnApiThread(
                             JsonConvert.DeserializeObject<ExecuteRevitScriptRequest>(body, SdkOperations.Json)
                             ?? throw BridgeOperationExceptions.BadRequest("scripting.execute needs a request body."),
                             (RevitDocument)document!, beforeDispatch, scope)))
                         : OpRunner.RunAsync(op, body, document, cancellationToken, via);
-                    // A reviewed step that finished in this API turn states the basis it left: nothing else could
-                    // edit between its last commit and this read, so the next step of its command can chain on it.
                     var after = target?.ChangeRevision is not null && resolved is not null && running.IsCompleted
                         ? PeDocumentIdentity.Observe(resolved)
                         : null;
@@ -161,8 +153,6 @@ internal static class ProductOpDispatcher {
                 execution = ExecuteAsync(null, cancellationToken);
             }
 
-            // The API queue only knows when a handler returns its Task. A handler that has yielded
-            // can still be writing in a subsequent API turn, so use its eventual result for settlement.
             if (!execution.IsCompleted && !await CompletesWithinCancellationGrace(execution, cancellationToken).ConfigureAwait(false)) {
                 settlingLate = true;
                 _ = SdkOperationReply.SettleLateAsync(RequestEvidence, requestId, execution, lateSettle);
@@ -195,8 +185,6 @@ internal static class ProductOpDispatcher {
             new DocumentActTarget(new DocumentKey(target.Key), new OpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch)));
         if (document is null)
             throw DocumentActRefused(refusal ?? "stale-fence");
-        // The reviewed basis (or the one the previous step of the command returned) can already be stale while its
-        // SSE update is still in flight. Revision and source are checked here, exactly; the host's roster check may lag.
         if (target.ChangeRevision is { } reviewed && PeDocumentIdentity.Observe(document) is var observed
             && (observed.Revision != reviewed || target.Source is { } source && observed.Source.Value != source))
             throw DocumentActRefused("stale-fence", "The reviewed document changed. Read and plan again.");

@@ -1,16 +1,5 @@
 import { FANS_LEDGER_ESP } from "./fan-selectors.ts";
 import { plan } from "./fans-plan.ts";
-// E2E-J6 · Fans mutation: Pea stages ESP for a fan, the human plans, Write consumes
-// the stage, and a re-plan refuses with "no staged edit". Real host, real Pea, real Revit.
-// Data by env: E2E_FAN (mark, default MUAS-1), E2E_PORT (default 2), E2E_VALUE (ESP in. wg, default 1.25).
-// Use an unshared ESP type for success; a shared-type target is expected to refuse (H1's claim).
-// The isolated T3 workspace needs a ready default provider for the embedded composer.
-//
-// Chaos moves (E2E_CHAOS, comma-separated; real gestures only):
-//   leave-return  leave /fans by a link and come back through a link before Plan   (implemented)
-//   switch        open another fan while the first one's sheet still loads
-//   untouched     Pea edits while the page gets no input: no click until the turn settles
-//   cold          close and reconnect the browser page between the Pea turn and Plan
 import { expectText, journey, requireRevit, revit, sendChat } from "../../../../tests/e2e/cdp.ts";
 import { fansPanes } from "@pe/ducts-contract/product/fans";
 import type { Page } from "../../../../tests/e2e/cdp.ts";
@@ -28,10 +17,8 @@ const ROSTER = `[data-pane-id="${fansPanes.roster}"]`;
 const POPOVER = "[data-write-popover]";
 const fanRow = fanRosterRow(FAN, PORT);
 
-/** The resolved unit ESP as drawn; calculated required ESP need not change after an ESP write. */
 const esp = (page: Page) => page.textOf(FANS_LEDGER_ESP);
 
-// Not the README's J6 (old-shape /families Work): its own id keeps the proof directories apart.
 await journey("J6-fans", async (page, step) => {
   step(`open /fans, chaos=${[...CHAOS].join(",") || "none"}`);
   await page.open(revit.url("/fans"));
@@ -50,7 +37,6 @@ await journey("J6-fans", async (page, step) => {
   const selected = await page.read<boolean>(
     `[...document.querySelectorAll(${JSON.stringify(`${ROSTER} [aria-selected="true"]`)})].some((e) => ${fanRow}.test(e.innerText.trim()))`,
   );
-  // Pressing a selected row closes it.
   if (!selected) await page.click(fanRow, ROSTER);
   const baseline = await page.until(() => esp(page), "the ledger unit ESP", 300_000);
   step(`baseline unit ESP: ${baseline}`);

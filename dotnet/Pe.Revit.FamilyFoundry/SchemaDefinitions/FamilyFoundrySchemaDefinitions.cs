@@ -21,7 +21,6 @@ internal sealed class PatchSelectSchemaDefinition : SettingsSchemaDefinition<Pat
 }
 
 public static class FamilyFoundrySchemaDefinitionBootstrapper {
-    // ponytail: [ModuleInitializer] is the only entry and the runtime already serialises it, so no lock.
     [ModuleInitializer]
     internal static void RegisterOnModuleLoad() {
         try { Register(); } catch (Exception ex) when (IsMissingRevitAssembly(ex)) { }

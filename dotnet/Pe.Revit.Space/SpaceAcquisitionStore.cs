@@ -3,26 +3,13 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Space;
 
-/// <summary>
-///     Single session-scoped acquisition owner for <c>Pe.Revit.Space</c>, consolidating the prior
-///     <c>SessionAcquisition.Geometries</c>, <c>CroppedPictures</c>, and <c>SourceLocalChunkCache</c>
-///     into ONE bounded <see cref="SourceGeometryCache{TEntry}" /> with ONE revision source and ONE regions table.
-///     Stores only pure managed source-local geometry, lazily memoized <c>PESG</c> chunks on the same entry,
-///     and completed <see cref="SearchedRegion" /> records — never Revit <c>Document</c>/<c>Element</c>/<c>World</c> references.
-/// </summary>
 internal static partial class SpaceAcquisitionStore {
     internal static readonly Aabb WholeModelReach = new(-1e7, -1e7, -1e7, 1e7, 1e7, 1e7);
 
     private const int MaxRegionsPerOpening = 64;
-    // 8M x 40-byte triangles (~320 MB) holds one full warm scene plus headroom so same-order re-reads never self-evict.
     private const long MaxRetainedTriangles = 8_000_000;
     private const long MaxRetainedOverviews = 500_000;
 
-    /// <summary>
-    ///     The session keys one bounded scene call's processed prefix (focus, then context candidates in order) needs for
-    ///     the identical next call to replay that whole prefix as warm hits. Collected as elements are captured and checked
-    ///     only when a slice is about to promise <c>slice-budget</c> (<see cref="SceneSlicePolicy" />).
-    /// </summary>
     internal sealed class ReplayPrefix {
         private readonly List<(SourceContentScope Scope, ObservationKey Key)> _keys = [];
         private readonly List<(SourceContentScope Scope, ObservationKey Key)> _overviewKeys = [];
@@ -30,9 +17,7 @@ internal static partial class SpaceAcquisitionStore {
 
         internal void Add(SourceContentScope scope, ObservationKey key) => this._keys.Add((scope, key));
         internal void AddOverview(SourceContentScope scope, ObservationKey key) => this._overviewKeys.Add((scope, key));
-        /// <summary>An element read outside session memory: the next call re-reads it and spends slice budget again.</summary>
         internal void Unsessioned() => this._unsessioned = true;
-        /// <summary>True only when every prefix element is live in session memory right now.</summary>
         internal bool Retained() => !this._unsessioned && ArePrefixKeysRetained(this._keys, this._overviewKeys);
     }
 
@@ -73,10 +58,8 @@ internal static partial class SpaceAcquisitionStore {
     );
 
     private static readonly object Sync = new();
-    // ONE bounded cache with ONE revision table for both LocalGeometry and lazily memoized PESG chunks.
     private static readonly SourceGeometryCache<CachedLocalCapture> Entries =
         new(MaxRetainedTriangles, entry => entry.Local.Triangles.Length);
-    // Lightweight source-local overview bounds/run cache so cold Overview slices >64 resume warm via slice-budget.
     private static readonly SourceGeometryCache<CachedOverview> Overviews =
         new(MaxRetainedOverviews, static _ => 1);
     private static readonly Dictionary<(string HostDocumentKey, DocumentOpenFence Fence), List<RecordedRegion>> Regions = new();
@@ -222,7 +205,6 @@ internal static partial class SpaceAcquisitionStore {
         return box;
     }
 
-    /// <summary>Returns the memoized <c>PESG</c> chunk on the single cached capture entry, or encodes and memoizes it once.</summary>
     internal static EncodedGeometryChunk GetOrEncodeChunk(
         SourceContentScope scope,
         ObservationKey key,

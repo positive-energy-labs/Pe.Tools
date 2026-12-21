@@ -3,11 +3,6 @@ using Pe.Revit.Extensions.FamManager;
 namespace Pe.Revit.Extensions.FamDocument;
 
 public static class FamilyDocumentAddParameter {
-    /// <summary>
-    ///     Add a family parameter. Returns the existing parameter if it already exists. PropertiesGroup must be a
-    ///     <c>GroupTypeId</c> and DataType must be a <c>SpecTypeId</c>.
-    ///     NOTE: To get a groupTypeId for "Other", use <c> new ForgeTypeId("")</c>
-    /// </summary>
     public static FamilyParameter AddFamilyParameter(
         this FamilyDocument famDoc,
         string name,

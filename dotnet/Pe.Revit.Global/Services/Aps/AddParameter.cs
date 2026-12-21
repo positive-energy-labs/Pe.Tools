@@ -47,10 +47,10 @@ public static class FamilyDocumentAddParameter {
     }
 #else
     public static Result<SharedParameterElement> AddApsParameterSlow(
-#pragma warning disable IDE0060 // Remove unused parameter
+#pragma warning disable IDE0060
         this FamilyDocument famDoc,
         ParamModelRes apsParamModel
-#pragma warning restore IDE0060 // Remove unused parameter
+#pragma warning restore IDE0060
     ) => new Exception("This functionality is not available in this Revit version.");
 #endif
 }

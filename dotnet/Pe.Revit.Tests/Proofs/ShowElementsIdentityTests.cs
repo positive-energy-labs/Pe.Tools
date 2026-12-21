@@ -5,7 +5,6 @@ using Pe.Revit.Extensions.ProjDocument;
 
 namespace Pe.Revit.Tests.Proofs;
 
-/// <summary>Native identity and unavailable-geometry behavior. Window activation and undo require a windowed session proof.</summary>
 [TestFixture]
 public class ShowElementsIdentityTests {
     [Test]

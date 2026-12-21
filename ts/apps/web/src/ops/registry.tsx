@@ -43,7 +43,6 @@ export function text(value: unknown): string {
   return String(value as string | number | boolean);
 }
 
-/** The host's issues, one line each; anything above Info wears caution. */
 export const Issues = ({ issues }: { issues: unknown }) =>
   asRecords(issues).map((issue, i) => (
     <p

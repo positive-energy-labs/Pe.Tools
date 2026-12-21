@@ -21,7 +21,6 @@ public static class SnapshotReader {
         if (bytes.Length > MaxSourceBytes) throw new ArgumentException("Source exceeds 32 MiB.");
         var extension = Path.GetExtension(fileName).ToLowerInvariant();
         if (extension != ".rh9" && extension != ".rh10" && extension != ".r10") throw new ArgumentException("Expected .rh9, .rh10 or .r10.");
-        // Capture the original before the driver is invoked. The driver only sees an owned copy.
         bytes = (byte[])bytes.Clone();
         var source = new JObject { ["fileName"] = Path.GetFileName(fileName), ["sha256"] = Hash(bytes), ["bytesBase64"] = Convert.ToBase64String(bytes) };
         var temp = Path.Combine(ProductRuntimeLayout.Current.ScratchPath, "pe-rhvac-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(temp);
@@ -43,7 +42,6 @@ public static class SnapshotReader {
         var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysWOW64", "WindowsPowerShell", "v1.0", "powershell.exe");
         if (!File.Exists(executable)) throw new PlatformNotSupportedException("32-bit Windows PowerShell and the Jet ODBC driver are required.");
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
-        // Arguments are only generated owned paths, never JSON, SQL, file names or user text.
         start.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(script) + " -InputPath " + Quote(input) + " -OutputPath " + Quote(output);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start Jet reader.");
         var error = process.StandardError.ReadToEndAsync(); var stdout = process.StandardOutput.ReadToEndAsync();

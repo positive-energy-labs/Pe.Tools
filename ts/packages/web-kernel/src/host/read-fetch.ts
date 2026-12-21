@@ -1,5 +1,3 @@
-/** One GET in flight per request identity. Each caller owns its wait and response body.
- * Aborting HTTP does not cancel host work or an already queued Revit operation. */
 export function createReadFetch(fetcher: typeof fetch) {
   const flights = new Map<
     string,
@@ -10,8 +8,6 @@ export function createReadFetch(fetcher: typeof fetch) {
     }
   >();
   return async (url: string, init: RequestInit): Promise<Response> => {
-    // Only bodyless GETs join: their full payload is the URL and headers. Native operation
-    // POSTs keep their complete body (representation, reach, etc.) and never join here.
     if ((init.method ?? "GET").toUpperCase() !== "GET" || init.body != null)
       return fetcher(url, init);
     const signal = init.signal;
@@ -37,7 +33,6 @@ export function createReadFetch(fetcher: typeof fetch) {
       const forget = () => {
         if (flights.get(key) === current) flights.delete(key);
       };
-      // Both paths release the index; the original promise still delivers failures to callers.
       void response.then(forget, forget);
     }
     const current = flight;
@@ -49,7 +44,6 @@ export function createReadFetch(fetcher: typeof fetch) {
         finished = true;
         signal?.removeEventListener("abort", abort);
         current.readers--;
-        // StrictMode tears down and remounts in one task; let the next reader join first.
         queueMicrotask(() => {
           if (!current.readers && flights.get(key) === current) {
             flights.delete(key);

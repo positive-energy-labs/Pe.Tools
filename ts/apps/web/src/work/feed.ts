@@ -9,9 +9,7 @@ import { browserHasDocument, browserHasWindow } from "@pe/web-kernel/shell/brows
 import { currentFixture, fixtureName } from "@pe/web-kernel/shell/fixture-name";
 
 export interface FeedSubscriber {
-  /** One host fact, in `seq` order, never twice. */
   readonly fact?: (fact: FeedFact) => void;
-  /** Facts were missed and will not be replayed: read every held snapshot again. */
   readonly gap?: () => void;
 }
 
@@ -24,7 +22,6 @@ interface FeedAddress {
   subscribe(listener: () => void): () => void;
 }
 
-/** Retry `attempt` (from 1) waits 1 s doubled each time up to 30 s, drawn from the upper half. */
 const retryDelayMs = (attempt: number) => {
   const full = Math.min(30_000, 1000 * 2 ** (attempt - 1));
   return full / 2 + Math.random() * (full / 2);
@@ -33,11 +30,6 @@ const retryDelayMs = (attempt: number) => {
 const eventData = (event: Event): string =>
   "data" in event && typeof event.data === "string" ? event.data : "";
 
-/**
- * The tab's one `/feed` SSE stream (ADR 0067, Contract 3; Seam 1 & 2). Every subscriber shares this
- * stream; it opens lazily while someone listens, releases when hidden or in `?fixture=` mode,
- * tracks `seq`, emits canonical `{ seq, event }` facts, and notifies subscribers on `gap`.
- */
 export class FeedClient {
   private readonly subscribers = new Set<FeedSubscriber>();
   private source?: FeedSource;
@@ -57,12 +49,10 @@ export class FeedClient {
     private readonly delay: (attempt: number) => number = retryDelayMs,
   ) {}
 
-  /** The last `seq` this tab has seen, or null before the first stream opens. */
   get seq(): number | null {
     return this.cursor;
   }
 
-  /** Settles once the stream is live or could not open (blind reads hear `gap` once it does). */
   ready(): Promise<void> {
     if (this.cursor !== null || this.blind || this.fixtureActive()) return Promise.resolve();
     return (this.settled ??= new Promise((resolve) => (this.settle = resolve)));
@@ -81,7 +71,6 @@ export class FeedClient {
     };
   }
 
-  /** Re-evaluate whether the current URL allows a live stream (leaving or entering `?fixture=`). */
   syncLocation() {
     if (!this.subscribers.size) return;
     if (this.fixtureActive()) {
@@ -92,7 +81,6 @@ export class FeedClient {
     this.open();
   }
 
-  /** Re-evaluate fixture mode whenever client-side router navigation changes the URL. */
   bindAddress(history: FeedAddress): () => void {
     this.unbindAddress?.();
     this.address = history;
@@ -128,7 +116,6 @@ export class FeedClient {
       this.cursor = fact.seq;
       for (const subscriber of this.subscribers) subscriber.fact?.(fact);
     });
-    // A browser's own retry was seen never to fire after a host restart: close and reconnect here.
     source.onerror = () => {
       this.release();
       this.unseen();
@@ -182,5 +169,4 @@ export class FeedClient {
   }
 }
 
-/** This tab's feed. */
 export const feed = new FeedClient();

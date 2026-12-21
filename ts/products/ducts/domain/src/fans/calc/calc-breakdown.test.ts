@@ -27,7 +27,6 @@ const path = (
   blockerIds: [],
 });
 
-// Trunk a feeds three runs; b feeds two of them; c, d and e are the branches.
 const sheet = {
   legs: Object.fromEntries(
     [
@@ -45,7 +44,6 @@ const sheet = {
     path(["a1", "a2", "e6"], 60, 0.08),
     path(["a1", "x7"], 70, 0.05, "sibling-fan"),
   ],
-  // d5 is unpriced, so the claim the engine makes of this sheet is incomplete.
   claim: { kind: "incomplete" },
 } as unknown as Calc;
 Object.assign(sheet.legs, { x7: leg("x7", 0, 0, 0) });
@@ -53,7 +51,6 @@ Object.assign(sheet.legs, { x7: leg("x7", 0, 0, 0) });
 it("sections are where the run bundle keeps its count; residual and velocity-over per run", () => {
   const w = calcBreakdown(sheet, { maxFpm: { supply: 900, return: 700 } }).supply;
   const sec = (id: string) => w.sections.find((s) => s.id === `supply:${id}`)!;
-  // a1 carries all four ends, a2 only the three terminal runs: the sibling peels off between them.
   expect(w.sections.map((s) => [s.legIds.join("+"), s.runIds.length])).toEqual([
     ["a1", 4],
     ["a2", 3],
@@ -77,12 +74,10 @@ it("sections are where the run bundle keeps its count; residual and velocity-ove
   expect(run(60).overLegIds).toEqual(["a1", "a2"]);
   expect(run(70)).toMatchObject({ critical: false, residualInWg: null });
   expect(w.worstKnownInWg).toBe(0.14);
-  // A trunk element sits in one section; the picture's pick selects it and opens the critical run.
   expect(w.elementSections["2"]).toEqual(["supply:a2"]);
 });
 
 it("a leg merging back into a run starts a new section", () => {
-  // Two runs share x, part at y/z, and the second leg of each is its own: no section spans a junction.
   const s = {
     legs: Object.fromEntries(
       [leg("x1", 2, 0, 0), leg("y2", 1, 0, 0), leg("z3", 1, 0, 0)].map((l) => [l.id, l]),
@@ -93,7 +88,6 @@ it("a leg merging back into a run starts a new section", () => {
   expect(
     calcBreakdown(s, { maxFpm: { supply: 900, return: 700 } }).supply.sections.map((x) => x.legIds),
   ).toEqual([["x1"], ["y2"], ["z3"]]);
-  // P-033(d): only a `complete` claim certifies a critical run or a residual; `to-boundary` does not.
   const certified = (kind: string) =>
     calcBreakdown({ ...s, claim: { kind } } as unknown as Calc, {
       maxFpm: { supply: 900, return: 700 },
@@ -110,8 +104,6 @@ it("a leg merging back into a run starts a new section", () => {
 });
 
 it("a side with no terminal: other fans' ports and streams it delivers to set the worst (UI5, MUAS-1 supply)", () => {
-  // MUAS-1's supply ends at RV-7's and RV-15's inlets and joins FC-23's return: three priced runs,
-  // no terminal. The worst was null ("worst known —") over rows reading 0.0281.
   const muas = {
     legs: sheet.legs,
     paths: [
@@ -127,6 +119,5 @@ it("a side with no terminal: other fans' ports and streams it delivers to set th
   const run = (end: number) => w.runs.find((r) => r.end.elementId === end)!;
   expect(run(6953852)).toMatchObject({ critical: false, residualInWg: null });
   expect(run(13760945).residualInWg).toBeNull();
-  // An open end delivers nothing: never the worst, no residual.
   expect(run(8)).toMatchObject({ critical: false, residualInWg: null });
 });

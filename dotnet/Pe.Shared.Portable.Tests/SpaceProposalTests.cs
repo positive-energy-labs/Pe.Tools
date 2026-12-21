@@ -7,8 +7,6 @@ using static Pe.Shared.Portable.Tests.SpaceGeometryTests;
 
 namespace Pe.Shared.Portable.Tests;
 
-/// <summary>Shared J8 world: one observed host box with a floor, a duct across the aisle and a fan outside the question,
-/// over real <see cref="SpaceGeometryChunkCodec" /> chunks.</summary>
 internal static class ProposalFixture {
     internal static readonly Placement Host = new("host-doc", null);
     internal static readonly DocumentOpenFence Fence = new("inc-1", "open-1", 0);
@@ -53,7 +51,6 @@ internal static class ProposalFixture {
 
     internal static (SpaceObservationSnapshot Snapshot, Dictionary<string, byte[]> Chunks) J8World() =>
         Snapshot([HostObs()], [new PlacedSourceSnapshot(0, SourceKind.Host, Host, "host-doc", [
-            // Live captures carry host boxes; a moved subject must never be filtered by its stale one.
             Acquired(100, "floor-1", Floor, new(0, 0, 0, 60, 30, 0.5)), Acquired(101, "fan-1", Fan, new(45, 20, 4, 47, 22, 6)),
             Acquired(102, "duct-1", Duct, new(8, 9, 4, 9, 15, 6))
         ])], [Floor, Fan, Duct]);
@@ -61,7 +58,6 @@ internal static class ProposalFixture {
     internal static SpaceProposalShape RoundRun(string category, double[] start, double[] end, double diameter) =>
         new(category, new SpaceProposalRun(start, end, new SpaceProposalProfile(SpaceProposalProfileKind.Round, DiameterFt: diameter)));
 
-    /// <summary>J8: move the fan into the aisle, lift the duct as a round replacement, add a pipe through the moved fan.</summary>
     internal static readonly SpaceProposals J8 = new([
         new SpaceProposalEdit("move-fan", SpaceProposalEditKind.Move, new SpaceProposalSubject(Host, "fan-1"), Translate(-30, -9, 0)),
         new SpaceProposalEdit("replace-duct", SpaceProposalEditKind.Replace, new SpaceProposalSubject(Host, "duct-1"),
@@ -77,14 +73,12 @@ internal static class ProposalFixture {
         return SpaceReplay.Execute(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot, question, Proposals: proposals), chunks);
     }
 
-    /// <summary>Runs a bounds scene through the engine and returns the metadata header of the PSC1 bytes it staged.</summary>
     internal static JObject Scene(SpaceProposals? proposals, Aabb bounds) {
         var (response, header) = RunScene(proposals, new SceneReplayRequest([], 0, SceneContextRepresentation.Meshes, Bounds: bounds));
         Assert.That(response.Status, Is.EqualTo(SpaceReplayStatus.Answered), response.Gap?.Reason);
         return header!;
     }
 
-    /// <summary>Any scene question over the J8 world: the response, and the PSC1 metadata header when one was staged.</summary>
     internal static (SpaceReplayResponse Response, JObject? Header) RunScene(SpaceProposals? proposals, SceneReplayRequest scene) {
         var (snapshot, chunks) = J8World();
         byte[]? staged = null;
@@ -104,7 +98,6 @@ internal static class ProposalFixture {
     internal static SpaceReplayQuestion Sweep(Region region, double[][] polyline, double size, double clearance, FilterRequest? filter = null) =>
         new(SpaceReplayQuestionKind.Sweep, Sweep: new SweepRequest(region, polyline, size, size, clearance, filter));
 
-    /// <summary>Response JSON with timing members removed, so two runs of one question compare byte for byte.</summary>
     internal static string Stable(SpaceReplayResponse response) {
         var token = JToken.FromObject(response, JsonSerializer.Create(SpaceReplayProtocol.CreateJsonSettings()));
         foreach (var timing in token.SelectTokens("$..*").OfType<JValue>()
@@ -125,13 +118,11 @@ public sealed class SpaceProposalTests {
 
     [Test]
     public void MovedFanFromOutsideTheQuestionBlocksTheAisleAndLeavesItsOldPositionClear() {
-        // Observed reality: the duct blocks the aisle; the fan sits outside the aisle question, blocking only its own spot.
         var observed = ProposalFixture.Ask(AisleSweep, null);
         Assert.That(observed.Sweep!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullBlocked));
         Assert.That(observed.Sweep.Obstructions!.Select(o => (o.Handle.UniqueId, o.Handle.Proposal)), Is.EquivalentTo(new[] { ("duct-1", (string?)null) }));
         Assert.That(ProposalFixture.Ask(OldFanClearance, null).Clearance!.Obstructions!.Single().Handle.UniqueId, Is.EqualTo("fan-1"));
 
-        // The alternative: the fan was observed OUTSIDE the aisle box and is found inside it; the replaced duct is no phantom.
         var proposed = ProposalFixture.Ask(AisleSweep, ProposalFixture.J8);
         Assert.That(proposed.Status, Is.EqualTo(SpaceReplayStatus.Answered));
         Assert.That(proposed.Sweep!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullBlocked));
@@ -144,7 +135,6 @@ public sealed class SpaceProposalTests {
         Assert.That(fan.Subject, Is.EqualTo(new SubjectExclusion("host-doc", ProposalFixture.Host, "fan-1")));
         Assert.That(fan.ClosestPoint![0], Is.InRange(15.0, 17.0));
 
-        // Both positions: the fan's old spot is now clear under complete coverage.
         var oldSpot = ProposalFixture.Ask(OldFanClearance, ProposalFixture.J8);
         Assert.That(oldSpot.Clearance!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullClear));
         Assert.That(oldSpot.Clearance.Obstructions, Is.Empty);
@@ -163,7 +153,6 @@ public sealed class SpaceProposalTests {
             Is.EqualTo(("duct-1", 102L, "Ducts", (string?)"replace-duct")));
         Assert.That(replacement.Verdict, Is.EqualTo("HIT"));
 
-        // The old duct slot answers clear at its old height: a sweep through x=8.5, z=5 meets nothing but the moved fan's absence.
         var oldSlot = ProposalFixture.Sweep(ProposalFixture.BoxRegion(0, 8, 0, 12, 16, 10), [[2, 12, 5], [12, 12, 5]], 1, 0.1);
         Assert.That(ProposalFixture.Ask(oldSlot, null).Sweep!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullBlocked));
         Assert.That(ProposalFixture.Ask(oldSlot, ProposalFixture.J8).Sweep!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullClear));
@@ -179,18 +168,15 @@ public sealed class SpaceProposalTests {
         Assert.That(clash.Obstructions!.Select(o => o.Handle.Proposal), Is.EqualTo(new[] { "move-fan" }), "the added pipe runs through the moved fan");
         Assert.That(answered.Provenance.ProposalExclusions, Is.EqualTo(new[] { "add-pipe" }));
 
-        // Exclusions name this request's edits on filtered kinds only.
         var unknown = ProposalFixture.Ask(alongPipe with { ProposalExclusions = ["no-such-edit"] }, ProposalFixture.J8);
         Assert.That((unknown.Gap!.Kind, unknown.Gap.Proposal), Is.EqualTo((SpaceReplayGapKind.UnsupportedQuestion, (string?)"no-such-edit")));
         Assert.That(ProposalFixture.Ask(alongPipe, null).Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.UnsupportedQuestion), "nothing to exclude without proposals");
 
-        // Without the exclusion the pipe meets itself too; observed reality has neither proposal on that line.
         var unfiltered = ProposalFixture.Sweep(ProposalFixture.BoxRegion(10, 0, 0, 25, 25, 10), [[16, 3, 5], [16, 20, 5]], 0.5, 0);
         Assert.That(ProposalFixture.Ask(unfiltered, ProposalFixture.J8).Sweep!.Obstructions!.Select(o => o.Handle.Proposal),
             Is.EquivalentTo(new[] { "move-fan", "add-pipe" }));
         Assert.That(ProposalFixture.Ask(unfiltered, null).Sweep!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullClear));
 
-        // Containment inside the tessellated pipe and the moved fan names each proposal; the fan's old interior is empty.
         SpaceReplayResponse Contain(double x, double y, double z) => ProposalFixture.Ask(
             new SpaceReplayQuestion(SpaceReplayQuestionKind.Containment, Containment: new PointContainmentRequest([x, y, z])), ProposalFixture.J8);
         var inPipe = Contain(16, 7, 5).Containment!;
@@ -240,7 +226,6 @@ public sealed class SpaceProposalTests {
 
     [Test]
     public void ObliqueProposedSolidsPassTheRoutersExactConvexityProof() {
-        // An empty observed room and a straight route along y=5, z=5: each shape sits well away from it, or crosses it.
         var room = ProposalFixture.Snapshot([ProposalFixture.HostObs()],
             [new PlacedSourceSnapshot(0, SourceKind.Host, ProposalFixture.Host, "host-doc", [])], [], new Aabb(0, 0, 0, 40, 30, 12));
         var route = new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: new RouteRequest([0, 0, 0, 40, 30, 12],
@@ -261,7 +246,6 @@ public sealed class SpaceProposalTests {
             ["box turned on two axes"] = new("Mechanical Equipment", Box: new SpaceProposalBox([15, 20, 5],
                 [c30 * tilt, s30 * tilt, tilt], [-s30, c30, 0], [-c30 * tilt, -s30 * tilt, tilt], [1, 1, 1]))
         };
-        // The old failure hung on rounding luck, so sweep seeded random directions and sizes too.
         var random = new Random(8785);
         for (var i = 0; i < 48; i++) {
             var (dx, dy, dz) = (random.NextDouble() * 2 - 1, random.NextDouble() * 2 - 1, random.NextDouble() * 2 - 1);
@@ -277,7 +261,6 @@ public sealed class SpaceProposalTests {
             Assert.That(option.Verdict, Is.EqualTo(RouteVerdict.Clear), $"{name}: {option.Reason}");
         }
 
-        // The same proof blocks honestly: a 45-degree pipe across the route is a verified obstacle named by its edit.
         var crossing = Ask(Round([10, 2, 3], [15, 8, 7]));
         Assert.That((crossing.Verdict, crossing.ObstacleProposal), Is.EqualTo((RouteVerdict.Blocked, (string?)"shape")), crossing.Reason);
     }
@@ -301,7 +284,6 @@ public sealed class SpaceProposalTests {
             "an added shape is never acquired evidence");
         Assert.That(proposed["evidence"]!["coverage"]!.Select(g => (string?)g["subjectUniqueId"]), Does.Not.Contain(""));
 
-        // The fan's old neighbourhood draws without it.
         Assert.That(Members(ProposalFixture.Scene(ProposalFixture.J8, new Aabb(35, 15, 0, 55, 28, 12))),
             Is.EqualTo(new[] { ("floor-1", (string?)null) }));
 
@@ -311,7 +293,6 @@ public sealed class SpaceProposalTests {
 
     [Test]
     public void ASceneNeverAnswersWithoutTheProposedGeometryItsBudgetCouldNotDraw() {
-        // Every budget from one triangle up to the whole picture: the alternative is drawn whole, or refused by edit id.
         string[] proposed = ["move-fan", "replace-duct", "add-pipe"];
         var aisle = new Aabb(0, 0, 0, 30, 25, 12);
         var whole = ProposalFixture.Scene(ProposalFixture.J8, aisle);
@@ -333,7 +314,6 @@ public sealed class SpaceProposalTests {
                 Assert.That((string?)row["subjectUniqueId"], Is.Not.Empty, $"budget {budget}: a proposal disclosed under no subject");
             outcomes.Add((bool)header["completeness"]!["complete"]! ? "whole" : "observed-deferred");
         }
-        // Proposals draw before observed context: some budget fits every proposal and defers only the observed floor.
         Assert.That(outcomes.Distinct(), Is.EquivalentTo(new[] { "refused", "observed-deferred", "whole" }));
     }
 
@@ -355,7 +335,6 @@ public sealed class SpaceProposalTests {
         Assert.That(header["evidence"]!["coverage"]!.Select(g => (string?)g["subjectUniqueId"]), Does.Not.Contain("fan-1"),
             "nothing was omitted: the alternative has no fan to draw");
 
-        // With nothing else to draw, the refusal names the edit rather than calling the fan confirmed absent.
         var (refused, _) = ProposalFixture.RunScene(removeFan, Focus(null));
         Assert.That((refused.Gap!.Kind, refused.Gap.Proposal), Is.EqualTo((SpaceReplayGapKind.Omitted, (string?)"remove-fan")));
         Assert.That(refused.Gap.Reason, Does.Not.Contain("confirmed absent at this model state"));
@@ -366,13 +345,11 @@ public sealed class SpaceProposalTests {
         var first = ProposalFixture.Stable(ProposalFixture.Ask(AisleSweep, null));
         Assert.That(first, Does.Not.Contain("proposal"), "no proposal member or digest leaks into an observed answer");
 
-        // An alternative with no edits answers exactly the observed world, differing only by the echoed digest.
         var empty = new SpaceProposals([]);
         var emptyAnswer = ProposalFixture.Ask(AisleSweep, empty);
         Assert.That(emptyAnswer.Provenance.ProposalsSha256, Is.EqualTo(empty.Sha256()));
         Assert.That(ProposalFixture.Stable(emptyAnswer with { Provenance = emptyAnswer.Provenance with { ProposalsSha256 = null } }), Is.EqualTo(first));
 
-        // The engine is stateless: asking the alternative, then observed reality again, returns the first observed answer.
         Assert.That(ProposalFixture.Stable(ProposalFixture.Ask(AisleSweep, ProposalFixture.J8)), Is.Not.EqualTo(first));
         Assert.That(ProposalFixture.Stable(ProposalFixture.Ask(AisleSweep, null)), Is.EqualTo(first));
     }

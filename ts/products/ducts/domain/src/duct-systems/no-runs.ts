@@ -1,4 +1,3 @@
-/** Branches in a system's pricing scope that carry no positive-flow fan-to-terminal run. */
 import type { CalcRun } from "../calc-runs.ts";
 import type { SystemScope } from "../system-scope.ts";
 import { isVacant, peerTarget } from "../kernel/inferred-joins.ts";
@@ -9,10 +8,6 @@ import { elementLabeler } from "../element-label.ts";
 import type { NoRunBranch } from "../no-run-types.ts";
 export type { NoRunBranch, NoRunReason } from "../no-run-types.ts";
 
-/**
- * Uses the fan calcs' actual paths, every fan's. An unpriced leg does not erase a run; a flowless
- * or foreign terminal does. The flows must be the survey's, so edit flow is respected.
- */
 export function noRunBranches(
   snapshot: DuctSnapshot,
   runs: readonly CalcRun[],
@@ -73,7 +68,6 @@ export function noRunBranches(
     }
     branch.elements.sort((a, b) => a - b);
     const inspect = new Set(branch.elements);
-    // A foreign terminal can be just outside the pricing scope at the end of this branch.
     for (const id of branch.elements)
       for (const to of adjacent.get(id) ?? [])
         if (elements.get(to)?.kind === "terminal") inspect.add(to);

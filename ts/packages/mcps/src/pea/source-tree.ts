@@ -27,7 +27,6 @@ export async function peSourceTree(): Promise<PeSourceTree> {
   );
 }
 
-/** Installed Hosts ship tracked source as one archive; first use extracts it under the install root. */
 export async function installedSourceTree(
   installedRoot: string,
   builtCommit: string,

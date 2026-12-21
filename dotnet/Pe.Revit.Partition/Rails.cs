@@ -3,53 +3,24 @@ using Pe.Shared.RevitData.Space;
 
 namespace Pe.Revit.Partition;
 
-/// <summary>
-///     One straight run of wall: the centerline <see cref="A" /> to <see cref="B" /> (x, y host feet)
-///     between two parallel faces <see cref="ThicknessFt" /> apart. <see cref="Source" /> is
-///     <see cref="Rails.Wall" /> for a Walls element's own faces or <see cref="Rails.Dwg" /> for two
-///     parallel lines on a DWG wall layer; <see cref="Handle" /> is the element, or the layer row
-///     of the first face.
-/// </summary>
 public sealed record Rail(double[] A, double[] B, double ThicknessFt, string Source, Handle Handle);
 
-/// <summary>
-///     Rails from the knee slab, pure. A rail is two parallel face lines, so a wall's own geometry
-///     decides axis and thickness, a door opening in a wall leaves a gap between two rails, and a
-///     bent wall yields one rail per leg. Only enclosure evidence is read: the Walls category and
-///     DWG layers <c>A_WALL*</c> and <c>A_GLAZ*</c>, and with <see cref="Knobs.FramingRails" /> rows of Structural
-///     Framing studs. Generic Models, Columns and door or stair layers never become rails, whatever their shape.
-/// </summary>
 public static partial class Rails {
     public const string Wall = "wall";
     public const string Dwg = "dwg";
 
-    // FOOTGUN: face spacing band. Project D Level 1 walls measure 0.04 to 0.94 ft between faces
-    // (.artifacts/runs/rails/w1/REPORT.md, per-element minimum rectangles); 0.03 keeps the
-    // half-inch glazing walls and drops float-coincident duplicates, 1.25 admits a thick
-    // exterior wall and refuses a room-scale pair.
     private const double MinThicknessFt = 0.03;
     private const double MaxThicknessFt = 1.25;
 
-    // FOOTGUN: faces are parallel within this. IFC pieces are float-quantized near 300 ft from the
-    // origin (Tri ponytail), which bends a 0.1 ft sliver by well under a tenth of a degree.
     private const double ParallelRad = 0.5 * Math.PI / 180;
 
-    // FOOTGUN: two face lines are one line within this offset, and join across this gap. A
-    // triangulated face repeats its edges with float noise; a DWG line is drawn in pieces.
     private const double CollinearFt = 0.01;
     private const double JoinFt = 0.05;
 
-    // FOOTGUN: a face line shorter than this is not a wall face. project-a A_WALL_7 is 7,864
-    // pieces with a 0.09 ft median, the batt-insulation zigzag between the wall lines.
     private const double MinLineFt = 0.5;
 
-    // FOOTGUN: pairing samples each face at this pitch; a rail end lands within half of it.
     private const double StationFt = 0.1;
 
-    // FOOTGUN: side-by-side spans merge when they overlap along at least this share of the shorter.
-    // Project D Level 1 exterior walls drew two and three parallel centerlines per element before the
-    // merge (project-d-level1-rails.png, first run); a half share keeps a wall that only abuts at a
-    // corner as its own rail.
     private const double SharedLengthMin = 0.5;
 
     private static readonly string[] WallLayers = ["A_WALL", "A_GLAZ"];
@@ -75,7 +46,6 @@ public static partial class Rails {
 
     private sealed record Line(double C, double T0, double T1, Handle Handle);
 
-    /// <summary>A collinear piece is one segment, its two farthest points; any other piece is its edges.</summary>
     private static IEnumerable<Seg> Segments(double[] xy) {
         var n = xy.Length / 2;
         var (a, b, far) = (0, 0, -1.0);
@@ -102,7 +72,6 @@ public static partial class Rails {
         }
     }
 
-    /// <summary>Group by direction, merge collinear pieces into lines, then pair each line with its nearest parallel neighbor.</summary>
     private static IEnumerable<Rail> Pair(List<(Seg Seg, Handle Handle)> segs, string source) {
         double Angle(Seg s) {
             var t = Math.Atan2(s.Y1 - s.Y0, s.X1 - s.X0);
@@ -132,7 +101,6 @@ public static partial class Rails {
             return new Line((C(g.Seg.X0, g.Seg.Y0) + C(g.Seg.X1, g.Seg.Y1)) / 2, Math.Min(t0, t1), Math.Max(t0, t1), g.Handle);
         }).OrderBy(l => l.C).ToList();
 
-        // Collinear merge: offset runs within CollinearFt, then interval union within JoinFt.
         var lines = new List<Line>();
         var from = 0;
         for (var i = 1; i <= projected.Count; i++) {
@@ -153,8 +121,6 @@ public static partial class Rails {
         }
         lines = lines.Where(l => l.T1 - l.T0 >= MinLineFt).OrderBy(l => l.C).ToList();
 
-        // Each station on a line pairs with the nearest line on its + side that also spans it, so a
-        // pairing is mutual by construction; runs of one partner become one span.
         var spans = new List<Span>();
         for (var i = 0; i < lines.Count; i++) {
             var a = lines[i];
@@ -179,8 +145,6 @@ public static partial class Rails {
             }
         }
 
-        // A layered wall draws a face per layer, so its layers pair into side-by-side spans. Spans
-        // that touch across a face and share most of their length are one wall.
         for (var merged = true; merged;) {
             merged = false;
             for (var i = 0; i < spans.Count && !merged; i++)

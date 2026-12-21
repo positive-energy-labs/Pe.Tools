@@ -1,7 +1,6 @@
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { snapshot } from "@pe/ducts-domain/test-fixture";
 
-/** EX 1's failing shape: a fan discharges through a duct's open end, with no terminal path. */
 export function noTerminalSnapshot(): DuctSnapshot {
   const raw = structuredClone(snapshot);
   const fan = raw.nodes.find((node) => node.id === 100)!;

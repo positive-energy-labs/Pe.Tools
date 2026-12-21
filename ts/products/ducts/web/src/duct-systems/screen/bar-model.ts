@@ -5,7 +5,6 @@ import type { Split } from "@pe/ducts-domain/duct-systems/loss-split";
 type Node = DuctSnapshot["nodes"][number];
 export type BarRow = ReturnType<typeof barRows>[number];
 
-/** Assigning a rule can rename and regroup the same fittings. Keep their editor open. */
 export function selectedBarRow<T extends { key: string; ids: readonly number[] }>(
   rows: readonly T[],
   selected: { key: string; ids: readonly number[] } | null,
@@ -16,7 +15,6 @@ export function selectedBarRow<T extends { key: string; ids: readonly number[] }
     : undefined;
 }
 
-/** Read the run already priced for this bar, never scan every system on opening. */
 export function barRows(split: Split, scale: number, nodes: ReadonlyMap<number, Node>) {
   let pos = 0;
   return split.groups.map((group) => {
@@ -91,7 +89,6 @@ export function barRows(split: Split, scale: number, nodes: ReadonlyMap<number, 
   });
 }
 
-/** The assignment overrides automatic matching; make that bypass visible, including 0.75 D. */
 export function ruleConditions(rule: LossRule, row: BarRow) {
   const ratio = rule.key === "elbow-075d" ? 0.75 : rule.key.startsWith("elbow-1d") ? 1 : null;
   const actual = row.members.map((node) => node.facts.find((f) => f.key === "rOverD")?.value);

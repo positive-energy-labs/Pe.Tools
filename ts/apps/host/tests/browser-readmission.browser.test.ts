@@ -18,21 +18,16 @@ import { RequestIdentity, RunRegistry } from "@pe/host-core";
 import { coreRequestIdentityMiddleware, makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import {
+  DesktopHostConfig,
   desktopPeDbPath,
   resolveDesktopHostConfig,
   toDesktopCapabilities,
 } from "../src/desktop-config.ts";
-import { HostLifecycle } from "../src/host-lifecycle.ts";
+import { acquireHostServiceClaim, HostLifecycle } from "../src/host-lifecycle.ts";
 import { desktopPrincipalVerifierLayer } from "../src/local/principal-verifier.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { effectTest } from "./effect-test.ts";
 
-/**
- * The crossing the web's `readmit` (apps/web/src/host/runtime.ts) depends on, on real parts: a real
- * browser, the real admission layer. A tab holding a cookie this host never minted (what a restart
- * leaves) is anonymous and its write is refused; a hidden, script-less frame navigating the origin
- * is admitted as the navigation a fresh load makes, and the same tab's next write is a human's.
- */
 effectTest(
   "a tab whose cookie the host forgot is re-admitted by a hidden frame navigation, with no reload",
   () =>
@@ -51,7 +46,6 @@ effectTest(
         requestShutdown: () => {},
       });
       const routes = Layer.mergeAll(
-        // The page says when its script ran, so a frame that booted the app would show.
         HttpRouter.add("GET", "/", () =>
           Effect.succeed(
             HttpServerResponse.html(
@@ -113,11 +107,9 @@ effectTest(
             );
             return { status: sent.status, body: JSON.parse(sent.body) as unknown };
           };
-          // A fresh load runs the page's script, and is a human.
           expect(await page.evaluate(() => document.title)).toBe("booted");
           expect(await write()).toEqual({ status: 200, body: { caller: "human" } });
 
-          // The restart, as the tab holds it: the same cookie, with a value this host never minted.
           await page.send("Network.setCookie", {
             name: `pe-browser-${hostOwnership.serviceName}`,
             value: "minted-by-the-host-that-stopped",
@@ -130,7 +122,6 @@ effectTest(
             body: { refusal: { code: "context.missing" } },
           });
 
-          // The frame `readmit` makes, attribute for attribute.
           const frame = await page.evaluate(
             () =>
               new Promise<{ ranScript: boolean; pageTitle: string }>((resolve) => {
@@ -151,7 +142,6 @@ effectTest(
                 document.body.append(frame);
               }),
           );
-          // No script ran in the frame, and the page was not reloaded.
           expect(frame).toEqual({ ranScript: false, pageTitle: "the page that stayed" });
           expect(await write()).toEqual({ status: 200, body: { caller: "human" } });
         } finally {
@@ -226,6 +216,11 @@ effectTest(
         ),
       );
 
+      yield* acquireHostServiceClaim(port(), 0).pipe(
+        Effect.provideService(DesktopHostConfig, hostOwnership),
+        Effect.provideService(HostLifecycle, { handle }),
+      );
+
       yield* Effect.promise(async () => {
         const base = `http://127.0.0.1:${port()}`;
         const browser = await openBrowser({ mode: "headless" });
@@ -265,7 +260,6 @@ effectTest(
                   },
                 };
               };
-              // Wait briefly for initial Machine census frame so `settings.machine` answers 200.
               let held = await readSettings();
               for (let i = 0; i < 60 && held.status !== 200; i++) {
                 await new Promise((r) => setTimeout(r, 50));
@@ -300,7 +294,6 @@ effectTest(
                     event?: { kind?: string; dep?: string };
                   };
                   seenEvents.push(parsed);
-                  // Must be invalidated by the settings save READING fact itself (NOT the command fact)!
                   if (
                     parsed.seq > held.body.seq &&
                     parsed.event?.kind === "reading" &&
@@ -334,7 +327,6 @@ effectTest(
                 }),
               });
               const feedFact = await invalidated;
-              // Re-read the held settings read after invalidation and read updated value from it directly!
               const fresh = await readSettings();
               const firmTier = fresh.body.value?.settings?.ducts?.find((t) => t.tier === "firm");
               return {

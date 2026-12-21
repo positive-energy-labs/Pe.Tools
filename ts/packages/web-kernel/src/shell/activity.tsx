@@ -13,10 +13,8 @@ import { browserAddress, browserHasDocument } from "./browser-address";
 
 type Disposable = { dispose(): void };
 
-/** A retained tree owns local state, but only the addressed tab may affect the outside world. */
 export interface RouteActivityScope {
   pathname: string;
-  /** Retained address codec text; semantic decoding belongs to its Page, after capture. */
   search: Record<string, unknown>;
   readonly current: () => boolean;
   retain(owner: Disposable): void;
@@ -26,7 +24,6 @@ export interface RouteActivityScope {
 export const RouteActivity = createContext<RouteActivityScope | null>(null);
 export const useRouteActivity = () => useContext(RouteActivity);
 
-/** Unlike Activity's retained UI state, heavyweight resource owners must leave the hidden tree. */
 export const RouteVisibility = createContext(true);
 export function VisibleRouteResource({ children }: { children: ReactNode }) {
   return useContext(RouteVisibility) ? children : null;
@@ -38,7 +35,6 @@ function searchOf(search: Record<string, unknown>, route?: RouteKey) {
   if (!pages) decoded.set(search, (pages = new Map()));
   let page = pages.get(route);
   if (!page) {
-    // Shell readers own carry only; admitted routes own their semantic field codecs.
     const read = routeAddress(route ?? "chat").read(
       route
         ? search
@@ -60,7 +56,6 @@ function searchOf(search: Record<string, unknown>, route?: RouteKey) {
   return page;
 }
 
-/** A URL publication wakes only readers whose selected fields changed, including retained tabs. */
 export function useRouteSearchSlice<S>(select: (search: Record<string, unknown> & Carry) => S): S {
   const scope = useRouteActivity();
   const router = useRouter({ warn: false });
@@ -87,7 +82,6 @@ export function useRouteSearchSlice<S>(select: (search: Record<string, unknown> 
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
-/** Route descendants read their own captured search even when Activity renders them hidden. */
 export function useRouteSearch<R extends RouteKey>(route: R): UrlPage<R> & Carry;
 export function useRouteSearch(): Record<string, unknown> & Carry;
 export function useRouteSearch(route?: RouteKey) {

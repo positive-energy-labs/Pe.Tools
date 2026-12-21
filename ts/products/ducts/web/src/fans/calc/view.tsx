@@ -1,14 +1,6 @@
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import { cellSource, espWord } from "@pe/host-contracts/agent/slots";
-/**
- * The fan sheet view of /ducts (`?stage=sheet`, the head's "Pricing fans" stage; protoui rounds 1 to 3, 2026-10-28, variant A "Ledger"
- * promoted): pane bodies for the kernel's graph layout, using the house `ListView`. The
- * roster and the inputs fold share one full-height sidebar; the picture sits over the tier ledger on
- * the right, each in its own resizable pane. The ledger is ONE scroll with every tier's items
- * grouped taken / accept / preview, counts in each group header, one batch verb per group that runs
- * every live closer (`kind="commit"` when live).
- */
 import { List, Table, useCollection, type Node } from "@pe/ui/list";
 import { useHint } from "@pe/ui/overlay";
 import { Button, Empty } from "@pe/ui/write";
@@ -43,7 +35,6 @@ export function Roster({ props }: { props: RosterProps }) {
   const subject = useAdmittedSubject();
   const elements = useElementIndex();
   const wait = props.busy || props.loading ? "Wait for the current read" : null;
-  // A blank firm tag falls back to the unit's Mark or family.
   const nameOf = props.nameOf;
   const named = useMemo(
     () => props.roster.map((fan) => ({ ...fan, mark: fan.mark || nameOf(fan.unitId) })),
@@ -68,7 +59,6 @@ export function Roster({ props }: { props: RosterProps }) {
     selected,
     onPick: (key) => props.open(named.find((fan) => stableFanKey(fan) === key)!),
     refused: (fan) => subject?.toggleRefusal(stableFanKey(fan)) ?? wait,
-    // A row is its fan's Revit element: hover lights it here and in the picture (attention).
     subject: (fan) => elements.keyOf(fan.unitId) ?? "",
   });
   return (
@@ -95,7 +85,6 @@ export function Roster({ props }: { props: RosterProps }) {
           { field: "kind", cell: (fan) => fan.kind, width: "10ch" },
           {
             field: "state",
-            // Incomplete is partial work with open blockers, not calm: caution's own word ("partial").
             cell: (fan) => (
               <span
                 className="font-mono text-small"
@@ -109,7 +98,6 @@ export function Roster({ props }: { props: RosterProps }) {
             ),
           },
         ]}
-        // F4: the box stays at zero ports; the story sits under the column heads.
         empty={
           <Empty story="scope" exit="Read a model with air movers">
             No fan ports on the roster
@@ -129,7 +117,6 @@ function Sides({ props }: { props: LedgerProps }) {
     );
   const currentEsp = props.inputs?.units[String(fan.unitId)]?.esp;
   const ws = props.sheet?.calcBreakdown;
-  // One aligned overview: the required ESP line, then a side per row with fixed numeric columns,
   return (
     <section aria-label="Required ESP" className="flex flex-col gap-1" data-sheet-esp="">
       <h3 className="text-head">
@@ -147,14 +134,11 @@ function Sides({ props }: { props: LedgerProps }) {
           {totals.requiredEspAssumedInWg != null &&
             ` · with assumptions ${pressure(totals.requiredEspAssumedInWg)} ${espWord(true)}`}
         </span>
-        {/* The resolver includes staged Work; a Read plan cannot claim a native write. */}
-        {/* Rated ESP is only ever a stated value (P-030, P-033c): unstated, the row says so and shows no number. */}
         <span className="text-ink-2">
           {currentEsp?.value == null ? "rated unknown" : `rated (${currentEsp.source})`}
         </span>
         <span className="font-mono">{pressure(currentEsp?.value ?? null)}</span>
       </div>
-      {/* L3: one line per cell, ellipsized at the last second; heads never break mid-word. */}
       <div className="text-small grid grid-cols-[4rem_auto_repeat(2,minmax(0,6rem))] gap-x-3 [&_span]:truncate">
         <span className="contents">
           <span />
@@ -165,7 +149,6 @@ function Sides({ props }: { props: LedgerProps }) {
         {(["supply", "return"] as const).map((side) => (
           <span key={side} className="contents" data-side={side}>
             <span>{side}</span>
-            {/* F1: a side counts its known branches and names a worst only over complete ones. */}
             <span className={totals[side].worstPath != null ? "" : "text-ink-2"}>
               {ws
                 ? branchesKnown(ws[side].runs)
@@ -210,12 +193,10 @@ function TierGroup({
   props,
 }: {
   tier: Tier;
-  /** The tier's cause rows; R-B consequences arrive through `consequencesOf`, never as rows of their own. */
   blockers: readonly CalcBlocker[];
   consequencesOf: (id: string) => readonly CalcBlocker[];
   props: LedgerProps;
 }) {
-  // The batch runs each row's closer with no typed value: the firm shim for drops, the pair for
   const closers: Closer[] = blockers.map((b) => props.closerOf(b, null));
   const live = closers.filter((c) => c.refusal == null);
   const batch =
@@ -301,7 +282,6 @@ function TierGroup({
 }
 
 export function Ledger({ props }: { props: LedgerProps }) {
-  // R-B: consequence rows nest under their cause; only cause rows take a tier and a verb.
   const present = presentIds(props.blockers);
   const causes = props.blockers.filter((b) => !isConsequence(b, present));
   const consequencesOf = (id: string) => props.blockers.filter((b) => b.causedBy === id);
@@ -316,7 +296,6 @@ export function Ledger({ props }: { props: LedgerProps }) {
         <p role="status">{props.loading ? "reading roster…" : "computing…"}</p>
       )}
       <Sides props={props} />
-      {/* The worksheet is the body (ducts LEDGER 2026-10-29); the tiers below are the gaps to close. */}
       {props.sheet && (
         <CalcBreakdown
           ws={props.sheet.calcBreakdown}

@@ -3,10 +3,6 @@ using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.Extensions.ProjDocument;
 
 public static class DocumentIdentityExtensions {
-    /// <summary>
-    ///     API thread only. The exact open lifetime of <paramref name="doc" /> (ADR 0060): its SDK key and full fence.
-    ///     False when no SDK authority can name the document.
-    /// </summary>
     public static bool TryGetOpenLifetime(this Document doc, out DocumentKey key, out OpenFence fence) {
         try {
             var basis = PeDocumentIdentity.Observe(doc);
@@ -19,13 +15,11 @@ public static class DocumentIdentityExtensions {
         }
     }
 
-    /// <summary>Capture the admitted opening before handing an effect off to another API turn.</summary>
     public static DocumentActTarget CaptureQueuedAct(this Document doc, Func<string, Exception> refuse) =>
         doc.TryGetOpenLifetime(out var key, out var fence)
             ? new DocumentActTarget(key, fence)
             : throw refuse("stale-fence");
 
-    /// <summary>Resolve on the callback's API turn, immediately before running the effect.</summary>
     public static Document ResolveQueuedAct(this DocumentActTarget act, Autodesk.Revit.UI.UIApplication ui,
         CancellationToken cancellationToken, Func<string, Exception> refuse) {
         cancellationToken.ThrowIfCancellationRequested();
@@ -33,10 +27,6 @@ public static class DocumentIdentityExtensions {
         return document ?? throw refuse(refusal is null or "not-found" or "document-closed" ? "stale-fence" : refusal);
     }
 
-    /// <summary>
-    ///     Returns <c>doc.ParameterBindings</c> as an IEnumerable of <c>(Definition, ElementBinding)</c>.
-    ///     Revit exposes <c>DefinitionBindingMapIterator</c>, which is awkward for LINQ and composition.
-    /// </summary>
     public static IEnumerable<(Definition definition, ElementBinding binding)> GetProjectParameterBindings(
         this Document doc
     ) {
@@ -60,7 +50,6 @@ public static class DocumentIdentityExtensions {
             if (doc.IsWorkshared)
                 return doc.GetWorksharingCentralModelPath();
         } catch {
-            // Fall through to non-workshared path handling.
         }
 
         return doc switch {
@@ -81,9 +70,7 @@ public static class DocumentIdentityExtensions {
                 if (!string.IsNullOrWhiteSpace(userVisiblePath)) return userVisiblePath;
             }
         } catch {
-            // Fall through to the loaded file path when the model path is unavailable.
         }
-        // Workshared links can expose an empty central path and a valid PathName (Cleremont, READING-REVIT U6).
         return string.IsNullOrWhiteSpace(doc.PathName) ? null : doc.PathName;
     }
 
@@ -130,7 +117,6 @@ public static class DocumentIdentityExtensions {
         }
     }
 
-    ////////////////////////////////////////
 
 
 

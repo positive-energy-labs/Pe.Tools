@@ -6,7 +6,6 @@ import {
 } from "@pe/ducts-domain/duct-systems/inbox-rows";
 import { Prose } from "./words.tsx";
 
-/** One ruling as the inbox list draws it: plain text for search, the row's parts, and its detail. */
 export type RulingRow = {
   key: string;
   group: InboxGroup;
@@ -22,7 +21,6 @@ export type RulingRow = {
   detail?: () => ReactNode;
 };
 
-/** The Write row uses the same kernel placement and ticket as the Situation. */
 export interface WriteVerbs {
   control: ReactNode;
   row: WriteRow;

@@ -1,9 +1,3 @@
-/**
- * THROWAWAY (protoui round 3, E2): a person's name for each grille a sidebar lists, never its id.
- * The node's label, else its type (else family), plus a short place: its level when the snapshot
- * gives one. Grilles that would read the same take the leg nearest each grille that the others'
- * runs do not share ("via <where it starts>"); any still the same take an ordinal, never an id.
- */
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
 import { typeName } from "../../element-names.tsx";
@@ -34,7 +28,6 @@ export function grilleLabels(
     return c;
   };
   const first = count(base);
-  /** The leg nearest the grille that no other grille of the same name walks. */
   const ownLeg = (id: number, name: string) => {
     const others = [...base]
       .filter(([o, n]) => o !== id && n === name)

@@ -7,11 +7,6 @@ using Serilog.Events;
 
 namespace Pe.App.Commands;
 
-/// <summary>
-/// Close the active model after showing everything the user holds in it, by place: unsaved in Revit, saved on
-/// this PC but not synced, owned in central. State read now, never history (SDK <see cref="Holdings"/>).
-/// A TaskDialog has at most four command links, so a link that would do the same as another is left out.
-/// </summary>
 [Transaction(TransactionMode.Manual)]
 public class CmdCloseModel : IExternalCommand {
     private const int ListCap = 100;

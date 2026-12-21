@@ -12,15 +12,11 @@ import { isAbsolute, resolve } from "node:path";
 
 import type { HostLane } from "@pe/host-contracts/runtime-owner";
 
-/** Spawn plumbing: a supervisor tells the host it just spawned which checkout it serves. */
 const sourceRootVariable = "PE_TOOLS_SOURCE_ROOT";
 
 export type ResolveRuntimeOwnerOptions = {
-  /** Require PE_LANE (or PE_HOST_LANE) to be explicitly configured ('dev' or 'installed') rather than defaulting. */
   readonly requireConfiguredLane?: boolean;
-  /** Require the installed app to have this role. */
   readonly app?: "host" | "pea";
-  /** Whether the runtime explicitly runs without Revit (--no-revit, dev lane only). */
   readonly noRevit?: boolean;
 };
 
@@ -32,11 +28,9 @@ export type ResolvedLaneAndRoot = {
 };
 
 export type ResolvedRuntimeOwner = ResolvedLaneAndRoot & {
-  /** The one verified state root for this runtime, computed from the resolved lane and root. */
   readonly rootPath: string;
 };
 
-/** Resolve the checkout or installed payload from the modules and executable that actually run. */
 export function resolveLaneAndRoot(options: ResolveRuntimeOwnerOptions = {}): ResolvedLaneAndRoot {
   const rawLane = (process.env.PE_HOST_LANE || process.env.PE_LANE)?.trim().toLowerCase();
   const override = process.env.PE_HOST_RUNTIME_ROOT?.trim();
@@ -94,9 +88,6 @@ export function resolveLaneAndRoot(options: ResolveRuntimeOwnerOptions = {}): Re
   }
 
   const owner: ResolvedLaneAndRoot = { lane, sourceRoot, installedRoot, serviceName };
-  // Departs from "operator cwd picks the checkout": a host-spawned child (the Pea MCP server) carries
-  // the host's URL and context, so the host already named the runtime, and the harness's cwd (its
-  // world root) may sit in any checkout. The source-root variable and checkout location still hold.
   const hostSpawned =
     /^https?:\/\//i.test(process.env[hostProcessIdentity.hostBaseUrlVariable]?.trim() ?? "") &&
     Boolean(process.env[HOST_CONTEXT_VARIABLE]?.trim());
@@ -114,7 +105,6 @@ export function resolveLaneAndRoot(options: ResolveRuntimeOwnerOptions = {}): Re
   return owner;
 }
 
-/** Resolve the runtime's canonical owner and verified state root in one pass. */
 export function resolveRuntimeOwner(
   options: ResolveRuntimeOwnerOptions = {},
 ): ResolvedRuntimeOwner {
@@ -128,5 +118,4 @@ export function resolveRuntimeOwner(
   return { ...owner, rootPath: productRoot(owner) };
 }
 
-/** This runtime's state root, from the owner it resolved (never a default). */
 export const runtimeRoot = (): string => resolveRuntimeOwner().rootPath;

@@ -28,9 +28,6 @@ export function networkCalcs(
   });
   const suggested = suggestRoster(snapshot, [], rosterInputs(inputs));
   const ports = [...suggested.fans, ...suggested.suggestions];
-  // One calc per roster port, each on this read's network and inputs, the way the fans read builds
-  // one. ponytail: every port is priced on every read; price only the opened systems' ports if a
-  // document-wide read measures slow.
   const calcs = ports.map((fan) =>
     buildCalc({
       snapshot,

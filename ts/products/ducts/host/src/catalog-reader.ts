@@ -1,7 +1,3 @@
-/**
- * Portable duct catalogs reader over `@pe/host-core`'s `HomeRead` / `ContentStore`
- * (ADR 0072, Seam 3). Zero `node:*` imports, zero `@pe/host-internal` imports.
- */
 import { catalogSchema, type CatalogTable } from "@pe/ducts-domain/catalog";
 import { ductCatalogReadingSchema } from "@pe/ducts-contract/duct-catalog";
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -20,13 +16,8 @@ import type { z } from "zod";
 const textDecoder = new TextDecoder();
 
 export type CatalogReading = z.infer<typeof ductCatalogReadingSchema>;
-/** The catalogs' own contract: a recorded input decodes only if it is still that input. */
 export const catalogReading = ductCatalogReadingSchema.strict();
 
-/**
- * Pure POSIX containment check for a catalog table's `source.file` relative to its catalog folder.
- * Refuses absolute paths, backslashes, drive prefixes, and `..` escapes without touching `node:path`.
- */
 export function resolveCatalogSourceRelPath(
   catalogPrefix: string,
   sourceFile: string,
@@ -111,10 +102,6 @@ function ingestCatalog(
   }
 }
 
-/**
- * Portable Effect reader for duct catalogs over `@pe/host-core`'s `HomeRead`.
- * A table id is unique across every catalog in every home: duplicates admit no table, with a finding.
- */
 export const readDuctCatalogsFromHomes = (
   homes: ReadonlyArray<HomeRef>,
 ): Effect.Effect<CatalogReading, Refused, HomeRead | FeedDeps> =>
@@ -180,9 +167,6 @@ export const readDuctCatalogsFromHomes = (
     return { tables, findings };
   });
 
-/**
- * Portable Effect reader for duct catalogs directly over `@pe/host-core`'s `ContentStore`.
- */
 export const readDuctCatalogsFromContentStore: Effect.Effect<
   CatalogReading,
   Refused,
@@ -256,7 +240,6 @@ export const readDuctCatalogsFromContentStore: Effect.Effect<
   return { tables, findings };
 });
 
-/** Portable async directory source for reading duct catalogs without importing Node builtins. */
 export interface CatalogDirectorySource {
   readonly listCatalogFolders: (
     home: Home,
@@ -270,11 +253,6 @@ export interface CatalogDirectorySource {
   readonly readFileBytes: (home: Home, relPath: string) => Promise<Uint8Array | null>;
 }
 
-/**
- * Portable duct catalog reader over an injected `CatalogDirectorySource`.
- * Shared by the desktop `HomeFiles` registration (`duct-catalogs.ts`) so desktop hosts read real
- * catalog files with zero `node:*` imports inside `@pe/ducts-host`.
- */
 export async function readDuctCatalogsFromSource(
   homes: readonly Home[],
   source: CatalogDirectorySource,

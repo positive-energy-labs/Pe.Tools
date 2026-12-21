@@ -1,23 +1,19 @@
 namespace Pe.Space.Ifc;
 
-/// <summary>Named reason an IFC product falls back to native Revit geometry.</summary>
 public enum IfcOmissionReason {
     None = 0, OpeningElement, SpaceVolume, HasOpening, HasBoolean, NoBodyRepresentation, CurveOnly, UnsupportedItem, EmptyGeometry
 }
 
-/// <summary>One indexed IFC product (with its own body shape) or bodyless aggregate parent (e.g. <c>IfcElementAssembly</c>).</summary>
 public sealed record IfcProductInfo(
     int EntityId, string GlobalId, string ClassName, int PlacementId, int ShapeId, bool HasOpening, int[]? ChildEntityIds = null
 ) {
     public bool IsAssembly => this.ChildEntityIds is { Length: > 0 };
 }
 
-/// <summary>Result of tessellating one strictly faceted IFC product or assembly into link-local feet.</summary>
 public sealed record IfcTessellation(
     Triangle3[] Triangles, Aabb Bounds, bool IsSolid, IfcOmissionReason Omission, string? UnsupportedClass = null
 );
 
-/// <summary>Portable direct IFC reader: single-pass STEP index, strictly faceted on-demand tessellation in feet.</summary>
 public sealed class IfcDocument : IDisposable {
     private readonly StepFile _file;
     private readonly IfcGeometry _geometry;
@@ -51,8 +47,6 @@ public sealed class IfcDocument : IDisposable {
             RegisterGuid(globalId, info);
         }
 
-        // Index bodyless aggregate parents (IfcElementAssembly, IfcRoof, IfcStair, ...) from their direct geometric children.
-        // Direct children only: sub-assemblies carry their own Revit elements (verified on Chadds BOTH-type assemblies).
         foreach (var kv in file.Aggregates) {
             int parentId = kv.Key;
             if (this._byEntityId.ContainsKey(parentId) || !file.TryReadLeaf(parentId, ref scratch, out var buf, out var p, out var end)) continue;

@@ -3,36 +3,22 @@ import { handle } from "./command-handle.ts";
 
 export const writeSettingTier = handle("settings.tiers.write");
 
-/*
- * Tiered settings (ADR 0037 rule 8; homes MAP slice 6b). A setting is one value at `path` inside
- * `Settings/<owner>.json`, and that file may sit in each home. The host reads every tier's file as
- * it stands and says which home it came from. Routes draw the host's resolved inputs, including
- * Work; `serveSetting` resolves home tiers where no more specific input serves the value.
- */
-
-/** The home tiers a setting may declare, most specific first: the first tier that states the value serves it. */
 export const SETTING_TIERS = ["user", "project", "firm"] as const;
 export type SettingTier = (typeof SETTING_TIERS)[number];
 
-/** Who last wrote a tier's file and when. One stamp per file; the write door sets it. */
 export const settingWrittenSchema = z.strictObject({
   by: z.string().min(1),
   at: z.string().min(1),
 });
 
-/** One tier's `Settings/<owner>.json` as the host read it. */
 const settingTierSchema = z.strictObject({
   tier: z.enum(SETTING_TIERS),
-  /** The home's folder. Null: this machine or model has no such home, and `notFound` says where it looked. */
   home: z.string().nullable(),
-  /** The home's name as a person knows it (the folder the humans use). */
   name: z.string().nullable(),
   notFound: z.string().optional(),
   path: z.string().nullable(),
-  /** The file's hash, the basis of the next write; null when the home holds no file yet. */
   sha256: z.string().nullable(),
   json: z.unknown().optional(),
-  /** The file is there and was not used: unreadable, or not a JSON object. Its bytes are kept. */
   error: z.string().optional(),
 });
 export type SettingTierRead = z.infer<typeof settingTierSchema>;
@@ -47,23 +33,14 @@ const at = (json: unknown, path: readonly string[]) =>
     json,
   );
 
-/** What served a setting: the tier, its home, and what the sheet says about it. */
 interface ServedSetting<T = unknown> {
   readonly value: T | null;
-  /** `default` when no declared tier states a valid value. It is never a tier whose home was not found. */
   readonly tier: SettingTier | "default";
   readonly home: string | null;
-  /** The label beside the tier word: the home's name, the writer and the time; or why a tier did not serve. */
   readonly ref?: string;
-  /** The less specific tiers this value overrides ("overrides firm 900"). */
   readonly note?: string;
 }
 
-/**
- * The first declared tier, most specific first, whose file states a value the schema accepts. A
- * tier whose home was not found states nothing, so it can never be the label: the value falls to
- * the next tier or to `fallback`, and the ref names the home that was not found.
- */
 export function serveSetting<T>(
   tiers: readonly SettingTierRead[] | null | undefined,
   declared: readonly SettingTier[],

@@ -10,7 +10,6 @@ import {
   type CapabilityIcon,
 } from "@pe/host-contracts/agent";
 import type { PageNeeds } from "./pod-index.ts";
-/** The Page projection, with no HTTP: one descriptor per Page the host serves. */
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
@@ -21,30 +20,20 @@ import { imageMediaType, isPackageMember, type AdmittedPackage } from "./pod-ind
 import { contentHomes, ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
 import { sha256Hex as sha } from "./page-artifacts.ts";
 
-/** One Page the host serves, as anything that lists, ranks or opens Pages reads it. */
 export type PageDescriptor = {
-  /** `page:@pages/<folder>` or `page:@<id>/pages/<page>`; null for an unsafe or case-colliding scratch folder. */
   key: string | null;
-  /** Why `key` is null; null when the Page has a key. */
   reason: string | null;
   slug: string;
-  /** The host's own URL for the Page, never derived from a folder by a consumer; null when it has no key. */
   openUrl: string | null;
   title: string;
   icon: CapabilityIcon;
-  /** What the Page needs to open, from `<meta name="pe-needs">` (ADR 0062). */
   needs: PageNeeds;
-  /** The contributing package's manifest id; null for a scratch Page. */
   pod: string | null;
-  /** The admitted entry: the package member's bytes and hash, or the scratch file's. */
   entry: { path: string; sha256: string; bytes: Uint8Array };
-  /** The scratch file's mtime; null for a packaged Page (its hash is its freshness). */
   modifiedAt: string | null;
-  /** The local folder; host-internal, never a key. */
   directory: string;
 };
 
-/** Links that leave the RPC scope carry enough selection to read the same content homes. */
 export function scopedPageUrl(path: string, documentKey: string | undefined): string {
   if (!documentKey) return path;
   const url = new URL(path, "http://127.0.0.1");
@@ -54,7 +43,6 @@ export function scopedPageUrl(path: string, documentKey: string | undefined): st
 
 const titleOf = (html: string, slug: string) =>
   /<title>([^<]*)<\/title>/i.exec(html)?.[1]?.trim() || slug;
-/** The first `<meta name="pe-needs">` in the parsed document; comments are not elements. */
 function declaredNeed(node: DefaultTreeAdapterMap["node"]): string | undefined {
   if (
     "tagName" in node &&
@@ -70,10 +58,6 @@ function declaredNeed(node: DefaultTreeAdapterMap["node"]): string | undefined {
   }
 }
 
-/**
- * A Page's declared need. None declared is `none` (owner ruling 2026-11-29). A value outside the four
- * reads as `document`: a misspelt need asks for a document rather than opening a model Page on none.
- */
 const needsOf = (html: string): PageNeeds => {
   const declared = declaredNeed(parse(html));
   return declared === undefined
@@ -109,7 +93,6 @@ async function pageIcon(
       const url = new URL(href, base);
       if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) continue;
       const path = url.pathname.slice(base.pathname.length);
-      // The Page file door reads only these literal URL segments.
       if (
         path.split("/").every((segment) => /^[a-z0-9_-][a-z0-9_.-]*$/i.test(segment)) &&
         imageMediaType(path) &&
@@ -164,13 +147,11 @@ export function pageCapabilityRows(descriptors: readonly PageDescriptor[]): Capa
   });
 }
 
-/** Scratch folder names that differ only by case, each group sorted: none of them is a Page. */
 export function pageFolderCollisions(names: readonly string[]): string[][] {
   const folded = Map.groupBy(names, (name) => name.toLowerCase());
   return [...folded.values()].filter((group) => group.length > 1).map((group) => group.toSorted());
 }
 
-/** The ordinary folders under the Pages root; a dot-folder is private. */
 async function scratchPageFolders(pagesRoot: string) {
   const entries = await readdir(pagesRoot, { withFileTypes: true }).catch((error) => {
     if ((error as { code?: string }).code === "ENOENT") return [];
@@ -179,7 +160,6 @@ async function scratchPageFolders(pagesRoot: string) {
   return entries.filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name);
 }
 
-/** The scratch Page key (the folder as named), or why the folder has none. */
 function scratchPageKey(
   slug: string,
   collisions: readonly string[][] = [],
@@ -199,16 +179,10 @@ function scratchPageKey(
       };
 }
 
-/** One Pages folder, or the product's Pages in every home, in list order (user, project, firm). */
 export type PagesRoots = string | readonly string[];
 export const productPagesRoots = (pointer?: string | null) =>
   contentHomes(pointer).map((home) => join(home.root, productPathNames.pagesDirectoryName));
 
-/**
- * Every scratch folder holding an `index.html`, in every home, with its key or why it has none.
- * A Page slug is unique across homes (homes freeze shape 7: Page state is keyed by slug alone), so
- * the same folder in two homes refuses both. Nothing shadows.
- */
 async function scratchPages(pagesRoots: PagesRoots) {
   const found: {
     directory: string;
@@ -253,10 +227,6 @@ async function scratchPages(pagesRoots: PagesRoots) {
   });
 }
 
-/**
- * The folder a scratch slug names, in whichever home holds it; else the user home's (the first
- * root), unwritten yet: a new Page starts in the user home. A slug with no key names no folder.
- */
 export async function scratchPageDirectory(slug: string, pagesRoots?: PagesRoots) {
   if (pagesRoots === undefined) {
     await contentRootsReady();
@@ -268,7 +238,6 @@ export async function scratchPageDirectory(slug: string, pagesRoots?: PagesRoots
     (page) => page.folder.toLowerCase() === slug.toLowerCase(),
   );
   if (named.length) {
-    // A scratch Page is its folder as named: the exact name, never another spelling or a twin.
     const page = named.find((one) => one.folder === slug);
     return page?.named.key ? { dir: page.directory, key: page.named.key, exists: true } : null;
   }
@@ -276,7 +245,6 @@ export async function scratchPageDirectory(slug: string, pagesRoots?: PagesRoots
   return key && roots[0] ? { dir: join(roots[0], slug), key, exists: false } : null;
 }
 
-/** Scratch Pages: every folder under a Pages root holding an `index.html`, newest first. */
 export async function scratchPageDescriptors(pagesRoots?: PagesRoots): Promise<PageDescriptor[]> {
   if (pagesRoots === undefined) {
     await contentRootsReady();
@@ -309,16 +277,11 @@ export async function scratchPageDescriptors(pagesRoots?: PagesRoots): Promise<P
   return pages.sort((a, b) => (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? ""));
 }
 
-/** The one Page projection: scratch Pages newest first, then the given packages' Pages by key. */
 export const pageDescriptors = async (
   packages: readonly AdmittedPackage[],
   pagesRoots?: PagesRoots,
 ) => [...(await scratchPageDescriptors(pagesRoots)), ...(await packagePageDescriptors(packages))];
 
-/**
- * Packaged Pages, pure over one admitted snapshot (`listPackages()`): no read of its own, so every
- * consumer of that snapshot sees the same keys, URLs and hashes. Ordered by key.
- */
 export async function packagePageDescriptors(
   packages: readonly AdmittedPackage[],
 ): Promise<PageDescriptor[]> {

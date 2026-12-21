@@ -38,7 +38,6 @@ const direction = (a: Point, b: Point): Point => {
   return [d[0] / length, d[1] / length];
 };
 
-/** Offset is authored in feet and applied once, before closure and packing. */
 export const offsetCut = offsetSpaceCut;
 
 export function axisBounds(bounds: Bounds, axis: CutAxis): [Point, Point] {
@@ -58,7 +57,6 @@ export function axisBounds(bounds: Bounds, axis: CutAxis): [Point, Point] {
         ];
 }
 
-/** Open ends reach a common outer rectangle, then close counterclockwise, keeping the left side. */
 export function cutPolygon(cut: Cut, extent: [Point, Point]): Point[] {
   if (!cut.polyline.length) return [];
   validatePolyline(cut.polyline, cut.closed);
@@ -98,7 +96,6 @@ export function cutPolygon(cut: Cut, extent: [Point, Point]): Point[] {
     const start = ray(p[0], direction(p[1], p[0])),
       end = ray(p[p.length - 1], direction(p[p.length - 2], p[p.length - 1]));
     const closure: Point[] = [];
-    // Same-side ends may still need a full boundary traversal.
     const edgeDirection = sub(corners[(end.side + 1) % 4], corners[end.side]);
     const forward = sub(start.at, end.at);
     const sameAhead =
@@ -110,7 +107,6 @@ export function cutPolygon(cut: Cut, extent: [Point, Point]): Point[] {
       }
     p.splice(0, 0, start.at);
     p.push(end.at, ...closure);
-    // A ray through a rectangle corner names the same point as the boundary walk.
     for (let i = p.length - 1; i > 0; i--)
       if (Math.hypot(...sub(p[i], p[i - 1])) < 1e-8) p.splice(i, 1);
     if (Math.hypot(...sub(p[0], p[p.length - 1])) < 1e-8) p.pop();
@@ -158,7 +154,6 @@ export function packCuts(cuts: Cuts, bounds: Bounds, origin: readonly number[]) 
   };
 }
 
-/** Conversions are explicit authoring, never saved-view migration. */
 export function sectionCuts(section: SceneSection | null, bounds: Bounds): Cuts {
   if (section?.kind === "cuts") return structuredClone(section.cuts);
   const cuts = emptyCuts();
@@ -195,7 +190,6 @@ export function sectionCuts(section: SceneSection | null, bounds: Bounds): Cuts 
   return cuts;
 }
 
-/** A release within ten screen pixels merges neighbours; a collapsed bevel drops both ends. */
 export function mergeCut(cut: Cut, pixelsPerFoot: number): Cut {
   const p = cut.polyline.map((p): Point => [...p]);
   for (let i = p.length - 1; i > 0; i--)
@@ -205,7 +199,6 @@ export function mergeCut(cut: Cut, pixelsPerFoot: number): Cut {
   return { ...cut, polyline: p };
 }
 
-/** Move an edge along its normal, retaining the neighbouring lines. A bevel folds to their corner. */
 export function moveCutEdge(cut: Cut, edge: number, delta: Point): Cut {
   const p = cut.polyline.map((p): Point => [...p]),
     n = p.length;

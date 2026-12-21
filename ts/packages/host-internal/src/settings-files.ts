@@ -12,10 +12,6 @@ import {
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { firmOwner } from "./firm-file.ts";
 
-/**
- * The project settings home's identity, from the accepted home's canonical path: it exists before
- * the first write creates `Pe.Tools` and stays the same afterwards. Null when the pointer is refused.
- */
 export function projectSettingsHomeId(pointer: string | null | undefined): string | null {
   const home = projectHomeAcceptance(pointer);
   return home.kind === "bound" ? desktopProject(home).publicId : null;
@@ -63,7 +59,6 @@ export function readTier(
   return at.path === null ? at : { ...at, ...readSettingsFile(at.path) };
 }
 
-/** Project only the bytes observed by HomeRead. Re-resolving a different home is a miss. */
 export function projectSettingTiers(
   owner: string,
   observations: readonly import("@pe/host-core").SettingTier[],
@@ -88,6 +83,5 @@ export function projectSettingTiers(
   });
 }
 
-/** Every tier's file for one owner, most specific first. `pointer` is the target model's project pointer. */
 export const readSettingTiers = (owner: string, pointer?: string | null): SettingTierRead[] =>
   SETTING_TIERS.map((tier) => readTier(tier, owner, pointer));

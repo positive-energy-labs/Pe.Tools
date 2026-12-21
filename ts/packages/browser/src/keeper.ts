@@ -50,10 +50,6 @@ const ignore = (body: () => Promise<unknown>) =>
   });
 
 export const defaultViewport = { width: 1600, height: 900 };
-/**
- * Size the real window until the page viewport is exactly `want`. An Emulation override would lift
- * whenever its CDP client detached, so every connect and disconnect would relayout the page.
- */
 async function holdViewport(
   cdp: CdpClient,
   targetId: string,
@@ -172,7 +168,6 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
       throw new BrowserError("PageBusy", "Page is not leased by this client", {
         outcome: "not-sent",
       });
-    // Borrowed tabs can be released, never closed by lifecycle cleanup.
     if (close && targetId === info.targetId)
       throw new BrowserError("AppTargetReleaseOnly", "Release the app page or stop its session", {
         outcome: "not-sent",
@@ -194,7 +189,6 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
   const program = Effect.scoped(
     Effect.gen(function* () {
       const mutex = yield* Semaphore.make(1);
-      // The scope is acquired before any process/profile mutation, so partial launch failures unwind too.
       yield* Effect.acquireRelease(Effect.void, () =>
         Effect.gen(function* () {
           closing = true;
@@ -223,7 +217,6 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
                 }
               });
             }
-            // Owned browser shutdown closes all tabs once; only attachments need per-target retirement.
             for (const targetId of config.open ? [] : created)
               yield* ignore(() =>
                 trace("target.close.begin", targetId)
@@ -291,7 +284,6 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           const executable = await chromeExecutable(options.executablePath);
           const profile = resolve(options.profile ?? join(directory, "profile"));
           allocatedProfile = profile;
-          // Owned launch never adopts the daily Chrome user-data root.
           const daily = resolve(defaultChromeProfile());
           if (
             daily &&
@@ -319,7 +311,6 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           }
           await writeFile(join(profile, ".pe-browser-owner"), config.id);
           if (options.restrictedContent) await prepareContentProfile(profile);
-          // Endpoint freshness is tied to this owned launch, never a stale prior file.
           await rm(join(profile, "DevToolsActivePort"), { force: true });
           let args = options.args ?? [];
           if (
@@ -356,7 +347,6 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
               "--no-default-browser-check",
               "--disable-background-timer-throttling",
               "--disable-renderer-backgrounding",
-              // Without it a covered or off-screen visible window stops drawing (0 frames in 2 s).
               "--disable-backgrounding-occluded-windows",
               `--window-size=${viewport.width},${viewport.height}`,
               ...(info.mode === "headless" ? ["--headless=new"] : []),
@@ -489,8 +479,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
             await cdp.send("Target.closeTarget", { targetId: source.targetId });
           } else {
             for (const target of pages) {
-              // A restored headless tab may start hidden. Chromium defers the renderer's resize
-              // until that tab is selected, even though its browser window bounds have changed.
+              // FOOTGUN: Chromium defers resizing a restored hidden headless tab until selection, even after its window bounds change.
               if (info.mode === "headless")
                 await cdp.send("Target.activateTarget", { targetId: target.targetId });
               await holdViewport(cdp, target.targetId, viewport);

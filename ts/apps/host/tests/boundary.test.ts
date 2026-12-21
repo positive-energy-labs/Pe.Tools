@@ -29,12 +29,6 @@ import { addPeHttpRoutes } from "../src/pe-routes.ts";
 import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 import { effectTest } from "./effect-test.ts";
 
-/**
- * The one vertical boundary test (owner's philosophy: one seam test, no unit sprawl). It boots the
- * built host plugin on an ephemeral port, then asserts the whole seam: service file,
- * status, static SPA fallback, the host-owned `/pe` routes, and graceful token-authorized shutdown.
- */
-
 const bootHostMount = (
   method: "GET" | "POST",
   path: `/${string}`,
@@ -101,7 +95,6 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
   process.env.PE_TOOLS_PRODUCT_HOME = join(localAppData, "content");
   process.env.PE_TOOLS_WEB_DIST = webDir;
   const hostOwnership = resolveDesktopHostConfig();
-  // appBase is resolved the same way the running host resolves it (LOCALAPPDATA now = temp).
   const appBase = hostOwnership.rootPath;
 
   writeFileSync(
@@ -131,7 +124,6 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
         { timeout: 90_000 },
       )
       .toBe(true);
-    // (1) service file exists with the ACTUAL bound port + token.
     const file = await waitFor(() =>
       serviceCredentials.readServiceFile(appBase, hostOwnership.serviceName),
     );
@@ -146,13 +138,10 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       "utf8",
     );
 
-    // (2) GET /host/status → 200 (confirms the recorded port is the real bound one).
     const status = await fetch(`${base}/host/status`);
     expect(status.status).toBe(200);
     expect(((await status.json()) as { lane?: string }).lane).toBe("dev");
 
-    // Discovery uses the same selector surface as /call and echoes its resolved identity so
-    // typegen can reject an accidental dev-vs-installed lane mismatch.
     const ops = await fetch(`${base}/ops`, {
       headers: { [HOST_RPC_BRIDGE_SESSION_HEADER]: "missing-attachment" },
     });
@@ -161,7 +150,6 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       bridgeCatalogError: "The exact bridge attachment is no longer available",
     });
 
-    // Naming no session serves the static catalog and says why; the host never picks a Revit.
     const unnamedOps = await fetch(`${base}/ops`);
     expect(unnamedOps.status).toBe(200);
     expect(await unnamedOps.json()).toMatchObject({
@@ -174,8 +162,6 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     });
     expect(conflictingOps.status).toBe(400);
 
-    // (2b) /call envelope rejects unknown top-level body keys. A `bridgeSessionId` in the body
-    // once silently mis-routed to the user's live Revit — it must 400 and point at the header.
     const misTargeted = await fetch(`${base}/call`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-pe-context": terminal },
@@ -186,7 +172,6 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     expect(misTargetedBody.error.message).toContain("bridgeSessionId");
     expect(misTargetedBody.error.message).toContain(HOST_RPC_BRIDGE_SESSION_HEADER);
 
-    // A clean TS-only envelope still passes the key gate (no Revit session → Disconnected, not 400).
     const cleanCall = await fetch(`${base}/call`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-pe-context": terminal },
@@ -240,19 +225,16 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       error: { message: expect.stringContaining("The requested document opening is unavailable.") },
     });
 
-    // /call reads what rolls back (TransactRead) as it reads a Read; every other builtin is a mutation.
     for (const { key, effect } of builtinLocalCatalog) {
       if (isReadEffect(effect)) continue;
       const mutation = await call(key);
       expect(mutation.status, key).toBe(409);
       expect(mutation.headers.get("x-pe-refusal"), key).toBe("operation.mutation");
     }
-    // A document read with no document named is a typed refusal, never a host failure.
     const untargeted = await call("rehearsal.run");
     expect(untargeted.status).toBe(409);
     expect(untargeted.headers.get("x-pe-refusal")).toBe("read.target");
 
-    // (3) The plugin serves static bytes and falls back to the SPA on a Pe navigation.
     const asset = await fetch(`${base}/a.txt`);
     expect(asset.status).toBe(200);
     expect(await asset.text()).toBe("alpha");
@@ -265,7 +247,6 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     expect(opsPage.headers.get("cache-control")).toBe("no-cache");
     expect(await opsPage.text()).toContain("pe-spa");
 
-    // (4) the /pe JSON contract responds cleanly through the host boundary.
     const features = await fetch(`${base}/pe/features`, {
       headers: { "x-pe-context": terminal },
     });
@@ -273,16 +254,13 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     expect(features.headers.get("content-type")).toContain("application/json");
     expect(await features.json()).toHaveProperty("features");
 
-    // (5) the release readout is lane-truthful: a source-lane host reports no installed release.
     const installStatus = await fetch(`${base}/host/install`);
     expect(installStatus.status).toBe(200);
     expect(await installStatus.json()).toMatchObject({ installed: false, releaseVersion: null });
 
-    // (6) the tray's Open window needs the claim token too; without it nothing is spawned.
     const window = await fetch(`${base}/admin/window`, { method: "POST" });
     expect(window.status).toBe(403);
 
-    // (7) graceful shutdown: the SDK claim token authorizes, then the server stops + file deleted.
     const shutdown = await fetch(`${base}/admin/shutdown`, {
       method: "POST",
       headers: {

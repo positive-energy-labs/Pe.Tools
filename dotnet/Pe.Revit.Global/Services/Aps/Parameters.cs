@@ -35,7 +35,6 @@ public class Parameters(HttpClient httpClient, IParametersTokenProvider tokenPro
 
             allResults.AddRange(page.Results);
 
-            // Check if we've retrieved all results
             if (page.Pagination == null || allResults.Count >= page.Pagination.TotalResults) break;
 
             offset += limit;
@@ -71,7 +70,6 @@ public class Parameters(HttpClient httpClient, IParametersTokenProvider tokenPro
 
             allResults.AddRange(page.Results);
 
-            // Check if we've retrieved all results
             if (page.Pagination == null || allResults.Count >= page.Pagination.TotalResults) break;
 
             offset += limit;
@@ -120,7 +118,6 @@ public class Parameters(HttpClient httpClient, IParametersTokenProvider tokenPro
 
             allResults.AddRange(page.Results);
 
-            // Check if we've retrieved all results
             if (page.Pagination == null || allResults.Count >= page.Pagination.TotalResults) break;
 
             offset += limit;
@@ -132,7 +129,6 @@ public class Parameters(HttpClient httpClient, IParametersTokenProvider tokenPro
                 new ParametersApi.Pagination { Offset = 0, Limit = allResults.Count, TotalResults = allResults.Count }
         };
 
-        // Write to cache if it implements JsonWriter
         if (cache is JsonWriter<ParametersApi.Parameters> cacheWriter) _ = cacheWriter.Write(deserializedResponse);
         return deserializedResponse;
     }

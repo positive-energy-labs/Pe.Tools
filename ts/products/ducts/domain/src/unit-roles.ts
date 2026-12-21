@@ -1,4 +1,3 @@
-/** Every unit's role, `fan` or `passive`, with why (pressure-drop ledger, 2026-10-21, multi-fan spike). */
 import { elementSubject } from "./work-subject.ts";
 import type { DuctUnitRole } from "@pe/ducts-contract/fans/fans";
 
@@ -11,23 +10,15 @@ export type UnitRoleWhy = "ruled" | "edit" | "proposed";
 export interface UnitRole {
   role: Role;
   why: UnitRoleWhy;
-  /** The suggestion's ground in a person's words; a ruling names who ruled. */
   reason: string;
 }
 
-/** A through-flow device has an inlet and an outlet at least. */
 export const PASSIVE_MIN_PORTS = 2;
 
-/** "ReturnAir" as a person says it: "Return Air". */
 const classWord = (c: string) => c.replace(/([a-z])([A-Z])/g, "$1 $2");
 
-/** A design flow at or below this is no flow, cfm. */
 export const NO_FLOW_CFM = 0;
 
-/**
- * The role of every unit that roots a group. `edit` is Work's roles as every reader sees them
- * (`withStoredRulings`: the store's rulings under Work's own), `store` tells a ruling from a pending one.
- */
 export function unitRoles(
   snapshot: Pick<DuctSnapshot, "groups" | "nodes" | "store" | "slots"> &
     Partial<Pick<DuctSnapshot, "systems">>,
@@ -35,7 +26,6 @@ export function unitRoles(
   edit: Readonly<Record<string, { role: Role }>>,
 ): Map<number, UnitRole> {
   const nodes = new Map(snapshot.nodes.map((n) => [n.id, n]));
-  // The system names each unit's own groups carry: a base-equipment claim counts only there.
   const served = new Map<number, Set<string>>();
   for (const g of snapshot.groups)
     for (const id of g.rootIds) {
@@ -102,7 +92,6 @@ export function unitRoles(
   return out;
 }
 
-/** A through-flow unit proposed passive stays a fan when nothing else moves air in the network its ports join (an inline fan has one class on both ports, like a filter): proposing it passive would leave that network with no fan, and a suggestion never makes the route price less than before. */
 function keepTheOnlyMover(groups: DuctSnapshot["groups"], out: Map<number, UnitRole>) {
   const proposedPassive = (id: number) =>
     out.get(id)?.role === "passive" && out.get(id)?.why === "proposed";
@@ -131,6 +120,5 @@ function keepTheOnlyMover(groups: DuctSnapshot["groups"], out: Map<number, UnitR
       });
 }
 
-/** The units whose role is `passive`. */
 export const passiveOf = (roles: ReadonlyMap<number, UnitRole>) =>
   new Set([...roles].flatMap(([id, r]) => (r.role === "passive" ? [id] : [])));

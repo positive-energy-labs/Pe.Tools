@@ -1,11 +1,3 @@
-/**
- * Space captures in (model-knowledge J4, ADR 0075 J9): a native read's private staging receipt
- * becomes an immutable `SpaceObservations` capture (bytes before references) before any caller sees
- * the answer. The producer names the origin: a live read is observed reality, a rehearsal ingest
- * names its run. The receipt is stripped and the authority observation ID stamped in its place.
- *
- * Portable: no Node module.
- */
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -26,7 +18,6 @@ const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 const textDecoder = new TextDecoder();
 
-/** The `inputSchema` of a manifest whose `replay` is a C# `SpaceObservationSnapshot` v1. */
 export const SPACE_SNAPSHOT_INPUT_SCHEMA = "pe.space-snapshot/1";
 
 const stagedFileSchema = z.strictObject({
@@ -40,11 +31,6 @@ export const stagingReceiptSchema = z.strictObject({
   scene: stagedFileSchema.nullish().transform((v) => v ?? null),
 });
 
-/**
- * The producer snapshot exactly as the manifest's `replay` admits it, plus each chunk's observation
- * key, which the manifest's chunk rows are built from. One schema, so staging and publication never
- * disagree on what a capture must carry.
- */
 const snapshotSchema = replaySnapshotSchema.safeExtend({
   chunks: z.array(
     replaySnapshotSchema.shape.chunks.element.extend({
@@ -58,11 +44,6 @@ const snapshotSchema = replaySnapshotSchema.safeExtend({
   ),
 });
 
-/**
- * The host manifest for one producer snapshot. Every manifest field derives from the snapshot, so
- * the two cannot disagree; `spaceObservationManifestSchema` then checks the bindings again. The
- * producer names the origin: a live read says observed, a rehearsal ingest names its run.
- */
 export const manifestOfSnapshot = (
   raw: unknown,
   scene: { readonly sha256: string; readonly byteLength: number } | null,
@@ -85,27 +66,15 @@ export const manifestOfSnapshot = (
   };
 };
 
-/** A native answer's `evidence` object, if it carries one. */
 export const evidenceOf = (value: unknown): Record<string, unknown> | null => {
   if (!value || typeof value !== "object") return null;
   const evidence = (value as { evidence?: unknown }).evidence;
   return evidence && typeof evidence === "object" ? (evidence as Record<string, unknown>) : null;
 };
 
-/**
- * Take one staging receipt's verified files and publish its capture under `origin` (bytes before
- * references). Null when Revit staged no searched region; a picture without a capture goes only to
- * the disposable cache. The one producer of a staged capture, live or rehearsed.
- *
- * A rehearsal's own picture is taken (its staging folder cleared) but never kept or cached: its
- * PSC1 bytes name the trial's created elements by their bare Revit ids, and the host does not
- * re-encode PSC1/PESG (that would be a second codec beside Pe.Space). Rehearsed pictures are refused
- * by name in `space.query` until native writes trial ids at encode time.
- */
 export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(function* (
   raw: unknown,
   origin: SelectionOrigin,
-  /** Captures this one replaces (a fresh live read resolving a digest conflict). */
   supersedes: readonly string[] = [],
   beforeCommit?: SpaceCapture["beforeCommit"],
 ) {
@@ -143,11 +112,6 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
   return null;
 });
 
-/**
- * Ingest a native Space answer's staging receipt (if any) and return the public answer: receipt
- * removed, `evidence.observationId` the authority ID (null when Revit captured no searched region).
- * A live read is observed reality.
- */
 export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (
   value: unknown,
   supersedes: readonly string[] = [],

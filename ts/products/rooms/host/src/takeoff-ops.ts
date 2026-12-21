@@ -12,7 +12,6 @@ import type {
 import type { RevitCatalogProjectIndex, TakeoffsSnapshot } from "@pe/host-contracts/generated";
 import { Schema, SchemaGetter } from "effect";
 
-/** The native Takeoffs projection exposes each room row's provenance as JSON. */
 export const ZoneProvenance = Schema.fromJsonString(
   Schema.Struct({
     view: Schema.optionalKey(Schema.String),
@@ -21,13 +20,11 @@ export const ZoneProvenance = Schema.fromJsonString(
   }),
 );
 const RunKey = Schema.optionalKey(Schema.NullOr(Schema.String));
-/** What is on the wire: both key cases, the PascalCase ones from the pre-camelCase blobs. */
 const RegionBlob = Schema.Struct({
   runId: RunKey,
   RunId: RunKey,
   sourceRoomId: RunKey,
   SourceRoomId: RunKey,
-  /** `Pe.Revit.Partition.Room`: the enum is a number, a string from a string-enum writer. */
   originalTrace: RunKey,
   partition: Schema.optionalKey(
     Schema.NullOr(
@@ -38,7 +35,6 @@ const RegionBlob = Schema.Struct({
     ),
   ),
 });
-/** What readers get: one camelCase field per fact, the key case settled here and nowhere else. */
 const Region = Schema.toType(
   Schema.Struct({
     runId: Schema.optionalKey(Schema.String),
@@ -74,8 +70,6 @@ export const takeoffProjectIndexRequest = {
 
 const PLAN_VIEW_TYPES = new Set(["FloorPlan", "CeilingPlan", "EngineeringPlan", "AreaPlan"]);
 
-// ADR 0011 deleted takeoffs.views with the raster. The view list comes from the project index; the
-// per-view FilledRegion count went with the op rather than being faked at zero.
 export function projectTakeoffViews(
   projectIndex: RevitCatalogProjectIndex.Res.Response,
 ): ViewFacts[] {
@@ -178,7 +172,7 @@ export function projectTakeoffSnapshot(
         .filter((item) => item.reason !== ORIGINAL_UNAVAILABLE)
         .reduce((sum, item) => sum + item.rawSqft, 0),
       runs: [],
-      driftSqft: null, // Coverage drift has not been measured by this projection.
+      driftSqft: null,
       savedReview: savedReview(
         response.reading.at,
         region.guid ?? "",

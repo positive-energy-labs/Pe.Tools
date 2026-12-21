@@ -1,6 +1,5 @@
 namespace Pe.Shared.Product;
 
-/// <summary>The user home's <c>Pods</c> folder, where a person's new pod is created. A pod in another home is named by the host, by absolute folder.</summary>
 public sealed record ScriptingWorkspaceLayout(string RootPath) {
     public const string DefaultWorkspaceKey = "default";
     public const string ProjectFileName = "PeScripts.csproj";
@@ -10,8 +9,6 @@ public sealed record ScriptingWorkspaceLayout(string RootPath) {
     public const string SourceDirectoryName = "src";
     public const string SampleScriptFileName = "SampleScript.cs";
 
-    /// <summary>The per-machine props file every pod's <see cref="ProjectFileName" /> imports (homes freeze shape 8).</summary>
-    /// <remarks>Its path and its import spelling are <see cref="ProductPathing.MachinePropsPath" /> and <see cref="ProductPathing.MachinePropsImport" />.</remarks>
     public const string MachinePropsFileName = "PeScripts.props";
 
     public string ResolveWorkspaceRoot(string? workspaceKey) =>

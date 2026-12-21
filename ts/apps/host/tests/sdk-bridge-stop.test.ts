@@ -1,8 +1,3 @@
-/**
- * P-024 / P-029 desktop Stop integrity witnesses over real loopback HTTP+SSE Revit bridge,
- * real `desktopRevitTransportLayer`, and real `@pe/host-core` `RevitFleet` + `ActionJournal` + `RunRegistry`
- * (ZERO mocks!).
- */
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -230,12 +225,10 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
             Effect.provide(FeedDepsNoopLayer),
           );
 
-      // Hold the session's serial slot with command 1.
       const act1 = `act-hold-${randomUUID()}`;
       await settle(runSessionCmd(act1, { first: true }));
       await settle(Deferred.await(firstEntered));
 
-      // Queue command 2 behind it, then cancel command 2 BEFORE it ever enters POST /op/run.
       const act2 = `act-stop-${randomUUID()}`;
       await settle(runSessionCmd(act2, { second: true }));
       await settle(journal.cancel(act2, by));
@@ -252,7 +245,6 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
       if (r2Step?.state === "cancelled") {
         expect(r2Step.status).toBe(499);
       }
-      // Only command 1 ever hit POST /op/run on Revit!
       expect(opRunCount).toBe(1);
     } finally {
       settleSync(Deferred.succeed(releaseFirst, undefined));
@@ -310,7 +302,6 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
           }),
         run: (_prepared, step) =>
           Effect.gen(function* () {
-            // Run stops right before the command dispatches its Revit step!
             yield* runs.apply({
               type: "stop-requested",
               thread: "thread-lm2",
@@ -434,7 +425,6 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
       );
       const stepId = await settle(Deferred.await(runStarted));
 
-      // Cancel MUST hit POST /op/:id/cancel concurrently without blocking behind held POST /op/run.
       const cancelResult = await settle(journal.cancel(actId, by));
       expect(cancelResult.signalled).toBe(true);
 

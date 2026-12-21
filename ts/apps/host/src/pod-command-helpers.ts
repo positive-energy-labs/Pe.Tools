@@ -29,7 +29,6 @@ export type PodDependencies = {
   homesServices?: Context.Context<HomesServices>;
 };
 
-/** Run one Pod filesystem Effect with `NodeFileSystem` and map errors into typed `Refused`. */
 export const runPodFs = <A>(
   effect: Effect.Effect<A, unknown, FileSystem.FileSystem>,
   problem = "pod.fs",
@@ -43,11 +42,6 @@ export const runPodFs = <A>(
     }),
   );
 
-/**
- * The run output a command declares and a native run writes: `state\Runs\<pod-id>`, or `_no-pod`
- * for a supplied draft (homes freeze shape 7). Pure: no write, and no pod is copied anywhere. The
- * pod must exist; its home does not matter, because a run never lands in a home.
- */
 export const sourceRunDirectory = Effect.fnUntraced(function* (
   pod: string | null | undefined,
   pods: PodContext,
@@ -56,7 +50,6 @@ export const sourceRunDirectory = Effect.fnUntraced(function* (
   return runsDirectory(pod, pods);
 });
 
-/** A conditional member write that refused wrote nothing: a clean refusal, never an unknown effect. */
 export const writeMemberOnce = (
   request: PodMemberWriteRequest | PodMemberSaveRequest,
   pods: PodContext,
@@ -69,10 +62,6 @@ export const writeMemberOnce = (
     "pod.member.write",
   );
 
-/**
- * The composed member as authored, and the exact root and dependency bytes that one composition read.
- * Native family and schedule runs keep those bytes with the composed spec.
- */
 export const sealPodSpec = Effect.fnUntraced(function* (
   member: PodMemberSource | PodDraftSource,
   pods: PodContext,
@@ -84,7 +73,6 @@ export const sealPodSpec = Effect.fnUntraced(function* (
   };
 });
 
-/** Document-scoped Pod context (target project home, booted `HomesServices`, and read-only Fleet). */
 export const podContextFor = (
   deps: PodDependencies,
   fleet: RevitFleet["Service"],
@@ -107,11 +95,6 @@ export const podContextFor = (
     };
   });
 
-/**
- * A capture run's receipt. A receipt's member fields name what the run consumed; a capture consumed
- * Revit (origin Operation), so they are null. The member it wrote is its product: the run lists it
- * as `written-member.json` beside its other outputs.
- */
 export const writeCaptureRun = (
   pods: PodContext,
   at: string,

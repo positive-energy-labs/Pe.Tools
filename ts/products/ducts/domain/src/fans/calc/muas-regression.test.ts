@@ -6,15 +6,7 @@ import type { CalcSnapshot } from "./build.ts";
 import { buildCalc } from "./build.ts";
 import { inputsFor, withAssumedVacantUnresolved, withFamilyFlipped } from "../../inputs.fixture.ts";
 import { suggestRoster } from "../../roster.ts";
-// Deterministic replay control: the historical capture pre-dated DuctPeer (no independent
-// IsConnected flag), so vacancy is stated explicitly here and assessed by real C# DuctHealth
-// via `withHealth` rather than baked into the saved JSON fixture.
 const snapshot = withHealth(withAssumedVacantUnresolved(raw as unknown as CalcSnapshot));
-// Retained Chadds topology: .artifacts/tmp/ducts-sheet/chadds-snapshot-health.json,
-// reduced to MUAS walked elements and its neighboring units. r52 values and the accepted
-// intake join come from .artifacts/tmp/muas900/f1-inputs.json (2026-10-30).
-// TODO: Re-drive current Chadds with r52 slots (fan PE_M_Fan_AirFlow, terminal revit:Flow)
-// and its accepted intake join before certifying the exact pressure total. K2 geometry differs.
 const flows = {
   14577391: 900,
   14088043: 1120,
@@ -27,9 +19,6 @@ const flows = {
   13760867: 1200,
 };
 const joins = [{ pair: ["14106988:1", "14122436:1"] as const, verdict: "accept" as const }];
-// Q4 (kaitpw 2026-11-16): MUAS-1's family reads c2 out, c1 in, against its network. Before Q4 the ends chose
-// the roles and this capture priced as recorded; now the family does, so the roles the numbers below were
-// certified under are stated on the capture. The roster still comes from the capture as read.
 const asNetworkReads = withFamilyFlipped(snapshot, 14577391);
 function replay(restore: boolean, on: CalcSnapshot = asNetworkReads) {
   const roster = suggestRoster(snapshot);
@@ -88,7 +77,6 @@ it("silencer and heater are always editable Parts, including before a drop is ty
   );
 });
 it("Q4: the family's connector direction sets MUAS-1's roles, and the network's other reading is a mismatch fact", () => {
-  // Unit 14577391 states c2 out and c1 in; its ends (the louver plenum, FC-23's return) read the other way.
   const sheet = replay(true, snapshot);
   expect(sheet.fan).toMatchObject({
     dischargePortIndex: 2,
@@ -98,7 +86,6 @@ it("Q4: the family's connector direction sets MUAS-1's roles, and the network's 
   expect(sheet.notes.find((n) => n.kind === "direction")!.text).toContain(
     "family connector direction",
   );
-  // The unmodified capture never yields `complete`: the mismatch is a blocking issue on the fan.
   for (const s of [sheet, replay(false, snapshot)]) {
     expect(s.claim.kind).toBe("incomplete");
     expect(s.claim.blockingIds).toContain("direction-mismatch:14577391");

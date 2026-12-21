@@ -5,7 +5,6 @@ import { z } from "zod";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 
 const revitConnections = new Map<string, string>();
-// Retain positive observations through a disconnect before settlement. Process times stay local.
 const starts = new Set<number>();
 export function observeRevitRoster(sessions: readonly { process: { startUtcUnixMs: number } }[]) {
   for (const { process } of sessions) {

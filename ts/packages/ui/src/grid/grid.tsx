@@ -1,14 +1,3 @@
-/**
- * Clean-room virtualized 2D Excel grid on `@tanstack/react-virtual` + pure `grid-core` reducer.
- * Host-first state split: the grid owns only cursor, range selection, inline draft, and TSV
- * clipboard; commits, async Host refusals, drift, provenance, and undo/redo live in caller props.
- *
- * It owns no keys, scroller, alarm paint or field frame of its own: structural keys go through
- * list's key door (`useListKeys`), the viewport is list's `Scroll` (the body virtualizes against
- * it through `useOwner`), drift and refusal wear ground's `data-damage`, Pea's stage ground's pea
- * tone, and the inline editor is write's framed `Field`. Columns virtualize like rows: a pinned
- * column (a row head) stays mounted and stuck at the inline start, and bands name column spans.
- */
 import {
   useCallback,
   useEffect,
@@ -66,13 +55,10 @@ export interface GridColumn<TRow> {
   readonly kind?: GridColumnKind;
   readonly editable?: boolean;
   readonly format?: (value: string, row: TRow) => string;
-  /** A row head: stays mounted and stuck at the inline start while the other columns scroll under it. */
   readonly pinned?: boolean;
-  /** Head content in place of the label text; the label stays the accessible name. */
   readonly head?: ReactNode;
 }
 
-/** A name over adjacent columns `from`..`to` (a family over its types), drawn above the heads. */
 export interface GridBand {
   readonly key: string;
   readonly from: number;
@@ -81,11 +67,8 @@ export interface GridBand {
 }
 
 export interface GridCellDrift {
-  /** What the cell's home holds now, beneath the value drawn. */
   readonly value: string;
-  /** Who holds it (a model store's "Store"); defaults to Revit. */
   readonly holder?: string;
-  /** Optional custom short badge text; defaults to `${holder}: ${value}`. */
   readonly label?: string;
 }
 
@@ -95,11 +78,8 @@ export interface GridCellData {
   readonly pending?: boolean;
   readonly drift?: GridCellDrift | null;
   readonly editable?: boolean;
-  /** Why the cell reads as it does (a lock's reason, who staged it): overlay's hint. */
   readonly hint?: string;
-  /** A control after the value (a row head's popover). */
   readonly trail?: ReactNode;
-  /** A choice cell: its editor is this picker in a popover, and `choose` commits the text. */
   readonly pick?: (choose: (text: string) => void) => ReactNode;
 }
 
@@ -110,12 +90,7 @@ export interface GridCellEdit {
   readonly value: string;
 }
 
-/**
- * The Host's latest refusal: the one refusal input. It marks its cell refused and reopens that
- * cell's draft with the refused text once per `id` (deferred while another cell is editing).
- */
 export interface GridRefusal {
-  /** Monotonic or unique identifier so each async refusal reopens the draft once. */
   readonly id: string | number;
   readonly rowId: string;
   readonly columnKey: string;
@@ -123,10 +98,6 @@ export interface GridRefusal {
   readonly reason: string;
 }
 
-/**
- * One refusal for a whole commit (a paste, a fill): the first refused cell reopens with its own
- * reason, and that reason counts and says why the other cells were refused. Null when none were.
- */
 export const gridRefusalOf = (refused: readonly Omit<GridRefusal, "id">[]): GridRefusal | null => {
   const [first, ...rest] = refused;
   if (!first) return null;
@@ -154,15 +125,11 @@ export interface GridProps<TRow> {
   readonly getRowId: (row: TRow) => string;
   readonly getCell: (row: TRow, column: GridColumn<TRow>, coord: GridCellCoord) => GridCellData;
   readonly isRowLocked?: (row: TRow) => boolean;
-  /** The one commit path: an inline edit sends one edit; paste and Delete send the whole block. */
   readonly onCommit?: (edits: readonly GridCellEdit[]) => void | Promise<void>;
   readonly refusal?: GridRefusal | null;
   readonly bands?: readonly GridBand[];
-  /** The cell a link located: it takes the cursor and focus once, and keeps its mark (N4). */
   readonly landed?: { readonly rowId: string; readonly columnKey: string } | null;
-  /** What a row stands for, as data attributes over the default `data-subject` (its row id). */
   readonly rowAttrs?: (row: TRow) => Readonly<Record<`data-${string}`, string | undefined>>;
-  /** Shown under the heads when there are no rows. */
   readonly empty?: ReactNode;
   readonly onActiveCellChange?: (active: GridActiveCell<TRow> | null) => void;
   readonly onActiveRowChange?: (rowId: string | null) => void;
@@ -175,12 +142,10 @@ export interface GridProps<TRow> {
   readonly className?: string;
 }
 
-/** Matches ground's `--spacing-row`. */
 const DEFAULT_ROW_HEIGHT = 24;
 const DEFAULT_HEADER_HEIGHT = 28;
 const DEFAULT_OVERSCAN = 6;
 const DEFAULT_PAGE_SIZE = 16;
-/** Keys that move the cursor, and with Shift grow the range (grid-core's `movedCell`). */
 const NAV_KEYS = [
   "ArrowUp",
   "ArrowDown",
@@ -288,17 +253,14 @@ function reduceTrackedGrid(state: TrackedGridState, action: TrackedGridAction): 
 interface GridBodyProps {
   readonly count: number;
   readonly rowHeight: number;
-  /** The whole sticky head: the bands' row and the heads' row. */
   readonly headHeight: number;
   readonly widths: readonly number[];
   readonly pinnedWidth: number;
   readonly overscan: number;
   readonly initialRect: { readonly width: number; readonly height: number };
   readonly getItemKey: (index: number) => string;
-  /** Rows and columns kept mounted whatever the offset (active, editing, pinned), so focus never drops. */
   readonly keepRows: readonly (number | null)[];
   readonly keepCols: readonly (number | null)[];
-  /** Scrolls the least that shows a cell clear of the sticky head and the pinned columns. */
   readonly reveal: RefObject<((cell: GridCellCoord) => void) | null>;
   readonly children: (
     items: readonly VirtualItem[],
@@ -307,9 +269,8 @@ interface GridBodyProps {
   ) => ReactNode;
 }
 
-/** The default range plus the indexes in `keep`, which stay mounted whatever the offset. */
 function useKeeping(keep: readonly (number | null)[], count: number) {
-  const key = keep.filter((i) => i !== null).join(); // `keep` by value
+  const key = keep.filter((i) => i !== null).join();
   return useCallback(
     (range: Range) => {
       const base = defaultRangeExtractor(range);
@@ -322,7 +283,6 @@ function useKeeping(keep: readonly (number | null)[], count: number) {
   );
 }
 
-/** The virtual body, both ways: it reads its scroller from the enclosing `Scroll` owner, never a ref. */
 function GridBody(p: GridBodyProps) {
   const el = useOwner()?.el ?? null;
   const { widths } = p;
@@ -412,7 +372,6 @@ export function Grid<TRow>({
   const template = useMemo(() => columns.map((c) => `${c.width}px`).join(" "), [columns]);
   const totalWidth = useMemo(() => columns.reduce((sum, c) => sum + c.width, 0), [columns]);
   const widths = useMemo(() => columns.map((c) => c.width), [columns]);
-  /** Each pinned column's stuck offset: the widths of the pinned columns before it. */
   const pins = useMemo(() => {
     let left = 0;
     return columns.map((c) => (c.pinned ? (left += c.width) - c.width : null));
@@ -501,7 +460,6 @@ export function Grid<TRow>({
   const draftRow = state.draft?.cell.row ?? null;
   const getItemKey = useCallback((index: number) => getRowIdRef.current(rows[index]!), [rows]);
   const initialRect = useMemo(
-    // Capped, so a wide matrix never mounts every column before the scroller is measured.
     () => ({ width: Math.min(Math.max(totalWidth, 320), 1920), height: rowHeight * pageSize }),
     [totalWidth, rowHeight, pageSize],
   );
@@ -527,7 +485,6 @@ export function Grid<TRow>({
   );
 
   const commitDraft = useCallback(
-    // `draft` is the render-resolved draft: its `cell` was already rebased onto its identity.
     (draft: GridDraft, rawText: string) => {
       const coord = draft.cell;
       const row = rows[coord.row];
@@ -564,7 +521,6 @@ export function Grid<TRow>({
     [rows, columns, canEditCell, commitEdits],
   );
 
-  // Reconcile coordinates with row/column identity on reorder or shrink, and drop drafts whose row disappeared.
   useEffect(() => {
     if (draftRowMissing) {
       draftSettledRef.current = true;
@@ -605,7 +561,6 @@ export function Grid<TRow>({
     identityOf,
   ]);
 
-  // A located cell takes the cursor once per locate; the focus move below then claims DOM focus.
   const landedRow = landed ? rowIndexById.get(landed.rowId) : undefined;
   const landedCol = landed ? colIndexByKey.get(landed.columnKey) : undefined;
   const landedKey =
@@ -620,7 +575,6 @@ export function Grid<TRow>({
     dispatch({ type: "focus", cell: { row: landedRow!, col: landedCol! } });
   });
 
-  // Move DOM focus to the active cell after navigation or when closing an inline editor.
   useLayoutEffect(() => {
     const closing = hadDraft.current && state.draft === null;
     hadDraft.current = state.draft !== null;
@@ -637,7 +591,6 @@ export function Grid<TRow>({
     }
   }, [state.active, state.draft, rows.length, landedKey]);
 
-  // Compute active cell snapshot without making effects depend on inline getCell/callback identities.
   const activeRowObj = state.active ? rows[state.active.row] : undefined;
   const activeColObj = state.active ? columns[state.active.col] : undefined;
   const activeSnapshot: GridActiveCell<TRow> | null =
@@ -686,8 +639,6 @@ export function Grid<TRow>({
     activeCellEditable,
   ]);
 
-  // Reopen the inline draft with the Host's refusal reason when a new async refusal arrives,
-  // deferring if another draft is currently active so in-progress edits are never clobbered.
   useEffect(() => {
     if (!refusal || refusal.id === lastRefusalId.current) return;
     if (state.draft !== null) return;
@@ -711,7 +662,6 @@ export function Grid<TRow>({
     });
   }, [refusal, state.draft, rowIndexById, colIndexByKey, rows, columns, dispatch]);
 
-  /** Open the inline draft on the active cell, seeded with `text` (the cell's value by default). */
   const beginEdit = (cell: GridCellCoord, text?: string): boolean => {
     if (!canEditCell(cell)) return false;
     const row = rows[cell.row]!;
@@ -728,13 +678,6 @@ export function Grid<TRow>({
     return true;
   };
 
-  /**
-   * Structural keys go through list's key door, scoped to this grid's root, so they never reach a
-   * sibling grid. A binding returns `false` to let its key through: while a draft is open the
-   * editor owns Enter, Tab and Escape, and a move that changes nothing (Tab at the last column,
-   * Escape with no range) leaves the key to the page. Mod+C and Mod+V are not bound: the browser's
-   * own copy and paste events carry the clipboard (`onCopy`, `onPaste`).
-   */
   const at =
     (run: (active: GridCellCoord, e: KeyboardEvent) => unknown) =>
     (e: KeyboardEvent): unknown =>
@@ -784,7 +727,6 @@ export function Grid<TRow>({
   }
   useListKeys(rootRef, keys);
 
-  /** The one raw key listener: a printable character opens the draft seeded with it (IME-guarded). */
   const onCellKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e) || state.draft || !state.active) return;
     if (!isPrintableKey(e) || e.key === " ") return;
@@ -795,7 +737,6 @@ export function Grid<TRow>({
     if (isImeComposing(e)) return;
     if (!state.draft) return;
     if (e.key === "Escape") {
-      // Swallow Escape so a surrounding popover/dialog stays open when cancelling a cell edit.
       e.preventDefault();
       e.stopPropagation();
       draftSettledRef.current = true;
@@ -818,7 +759,6 @@ export function Grid<TRow>({
     if (!target) return;
     const coord = parseCellAttr(target.dataset.gridCell);
     if (!coord) return;
-    // Ignore pointer down inside the inline editor's frame so text selection works normally.
     if ((e.target as HTMLElement).closest("[data-control]")) return;
 
     dispatch({ type: "focus", cell: coord, shift: e.shiftKey });
@@ -1011,7 +951,6 @@ export function Grid<TRow>({
                             key={col.key}
                             role="gridcell"
                             aria-colindex={colIndex + 1}
-                            // Ground's selection wash; a damage ring and fill paint above it.
                             aria-selected={isSelected || isActive}
                             aria-label={
                               cell.drift
@@ -1039,9 +978,7 @@ export function Grid<TRow>({
                             data-grid-pending={cell.pending ? "" : undefined}
                             data-grid-drift={cell.drift ? cell.drift.value : undefined}
                             data-grid-refused={refused ? "" : undefined}
-                            // Revit drift and a Host refusal are the one alarm (ground's damage).
                             data-damage={cell.drift || refused ? "" : undefined}
-                            // Unsaved is write's bold; Pea's stage wears ground's pea tone and wash.
                             data-staged={cell.stagedBy}
                             data-tone={cell.stagedBy === "pea" ? "pea" : undefined}
                             data-wash={cell.stagedBy === "pea" ? "" : undefined}
@@ -1084,7 +1021,6 @@ export function Grid<TRow>({
                                     }}
                                     onKeyDown={onInputKeyDown}
                                     onBlur={(ev) => {
-                                      // A picker holds focus while it is open; its close settles.
                                       if (!state.draft || draftSettledRef.current || cell.pick)
                                         return;
                                       commitDraft(state.draft, ev.currentTarget.value);

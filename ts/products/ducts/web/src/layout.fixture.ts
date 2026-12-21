@@ -21,7 +21,6 @@ const named = <T extends { systemName?: string | null }>(element: T): T => ({
     : element.systemName,
 });
 
-/** Layout stress only: Project A geometry with Chadds-sized synthetic names and rosters. */
 export const LAYOUT_FIXTURE = {
   ...SCENE_FIXTURE,
   snapshot: {

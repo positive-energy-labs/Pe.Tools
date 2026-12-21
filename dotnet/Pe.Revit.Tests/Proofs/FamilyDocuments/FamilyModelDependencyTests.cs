@@ -29,7 +29,6 @@ public sealed class FamilyModelDependencyTests {
             if (nested is not null) _ = nested.Close(false);
             _ = reopened.Close(false);
         }
-        // Native sidecar fallback uses the same loader and must not modify the saved dependency.
         var hash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(output));
         var native = FamilyModelBuild.Build(ui.Application, Model("native-parent", "parent"), modelDirectory: directory).Document;
         _ = native.Close(false);
@@ -63,7 +62,6 @@ public sealed class FamilyModelDependencyTests {
 
     private const string SchemaPath = "/schemas/settings/FamilyFoundry/models.json";
 
-    /// <summary>A family model member: nested resolution finds it by `$schema` and `family.name`, never by filename.</summary>
     private static string Member(FamilyModel model) {
         var member = JObject.Parse(FamilyModelJson.Serialize(model));
         member.AddFirst(new JProperty("$schema", SchemaPath));

@@ -3,17 +3,10 @@ import { join } from "node:path";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 
-/**
- * The one oversize rule for every Pea tool result (pe_find, pe_read, pe_do, the full action receipt).
- * Past the cap the model gets the path, size and a short head, and the whole result sits in the product
- * scratch folder as pretty JSON so Read and Grep work on it by line. Claude Code's own fallback is one
- * unreadable line (Grep prints "[Omitted long matching line]"); the cap keeps us under it.
- */
 const RESULT_CAP_CHARS = 20_000;
 const HEAD_CHARS = 1_500;
 const KEEP_MS = 3 * 24 * 3_600_000;
 
-/** Text for the model: `text` itself, or a pointer to the full `result` written under `dir`. */
 export function capResultText(
   toolId: string,
   result: unknown,
@@ -22,8 +15,6 @@ export function capResultText(
 ): string {
   if (text.length <= RESULT_CAP_CHARS) return text;
   try {
-    // A script's WriteLine output is one JSON string whose newlines are escapes, so it would still be one
-    // line for Grep and Read. A long multi-line string is written as an array of its lines instead.
     const pretty =
       typeof result === "string"
         ? result
@@ -53,13 +44,11 @@ export function capResultText(
       head: head.slice(0, head.lastIndexOf("\n") + 1 || HEAD_CHARS),
     });
   } catch (error) {
-    // A scratch that cannot be written leaves the status quo (the harness's own overflow file), not a failed tool.
     console.error("tool-output spill failed", error);
     return text;
   }
 }
 
-/** Spilled files are working copies for the turn that asked, so a few days is plenty. */
 function prune(dir: string): void {
   const cutoff = Date.now() - KEEP_MS;
   for (const name of readdirSync(dir)) {

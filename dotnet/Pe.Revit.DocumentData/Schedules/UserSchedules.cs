@@ -2,10 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Pe.Revit.DocumentData.Schedules;
 
-/// <summary>
-///     The one door to schedules a user sees: never a titleblock revision schedule, an internal keynote schedule, or a
-///     sheet-filtered internal copy. Templates stay the caller's filter. Only unique-name and template lookups bypass it.
-/// </summary>
 public static class UserScheduleDoor {
     public static IEnumerable<ViewSchedule> UserSchedules(this Document doc) =>
         new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(IsUserSchedule);
@@ -20,8 +16,7 @@ public static class UserScheduleDoor {
     private static bool IsUserSchedule(ViewSchedule schedule) =>
         !schedule.IsTitleblockRevisionSchedule && !schedule.IsInternalKeynoteSchedule && !IsSheetFilteredInternalCopy(schedule);
 
-    // Revit backs each sheet-filtered placement with a hidden "<schedule> InternalN" view carrying the parent's filter flag.
-    // FOOTGUN: sheet-filtered internal copy naming rule unproven in a session (localized builds, renames, user names ending "InternalN").
+    // FOOTGUN: Revit creates hidden InternalN schedule views for sheet-filtered placements. Counting every view duplicates schedules.
     private static bool IsSheetFilteredInternalCopy(ViewSchedule schedule) {
         if (schedule.Definition?.IsFilteredBySheet != true) return false;
         var at = schedule.Name.LastIndexOf(" Internal", StringComparison.OrdinalIgnoreCase);

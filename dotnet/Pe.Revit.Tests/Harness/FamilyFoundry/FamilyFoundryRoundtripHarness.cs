@@ -33,7 +33,6 @@ internal static class FamilyFoundryRoundtripHarness {
             buildA = null;
 
             reopenedA = RevitFamilyFixtureHarness.OpenFamilyDocument(application, savedAPath);
-            // This is the black-box boundary: capture receives only the reopened RFA, never authored/compiler state.
             var captured = reopenedA.CaptureFamilyModel();
             var second = FamilyModelBuild.Build(application, captured, modelDirectory: Path.GetDirectoryName(fixturePath));
             buildB = second.Document;
@@ -61,14 +60,6 @@ internal static class FamilyFoundryRoundtripHarness {
         }
     }
 
-    /// <summary>
-    ///     The run directory for intent-oracle SVG galleries. `.artifacts` is outside version control, so
-    ///     galleries accumulate there. The date is read at call time; it is never a baked-in constant.
-    ///     `PE_FF_ORACLE_GALLERY_DIR` wins when set, taken verbatim: under
-    ///     `test fresh` the test assembly runs from a shadow copy in %TEMP% that carries its own
-    ///     Pe.Tools.slnx, so walking up from the assembly finds the copy's root and the gallery lands in a
-    ///     directory nobody looks at. The walk stays as the fallback for in-place lanes.
-    /// </summary>
     public static string OracleGalleryDirectory() {
         var pinned = Environment.GetEnvironmentVariable("PE_FF_ORACLE_GALLERY_DIR");
         if (!string.IsNullOrWhiteSpace(pinned)) {

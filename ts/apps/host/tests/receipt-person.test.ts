@@ -2,7 +2,6 @@ import { hostname, userInfo } from "node:os";
 import { expect, test } from "vite-plus/test";
 import { installedPerson, withPerson } from "../src/receipt-export.ts";
 
-// A producer's fields as they reach the egress, including every attempt to name or un-name a person.
 const spoof = {
   op: "host.ops.catalog",
   install_id: "11111111-1111-4111-8111-111111111111",

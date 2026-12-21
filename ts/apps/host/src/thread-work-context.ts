@@ -1,6 +1,5 @@
 import type { Address, DocumentKey, WorkKey } from "@pe/host-contracts/agent";
 
-/** Remembered context never participates in resolution, native consent, or turn targeting. */
 export type ThreadWorkContext = {
   documents: {
     id: string;

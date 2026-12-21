@@ -9,24 +9,6 @@ import {
   type ServiceHostHandle,
   serviceCredentials,
 } from "@pe/host-contracts/node/service-credentials";
-/**
- * Zero-mock live-integrity falsifiers for `w1-b1-caller-host-owns-do`:
- * 1. Trap 1: Admitted mutations run 100% in-process with ZERO loopback HTTP, ZERO `/ops` /
- *    `revit.commands.list` fetches, and ZERO `content.read`/`build` catalog enrichment.
- * 2. Trap 3: A Page cannot obtain the Autodesk token (`aps.auth.token`) at any door; the other
- *    operations it once could not run answer through its door; `page.call` stays read-only.
- * 3. Trap 4 (P-107): Read-only external MCP clients whose label is NOT `"t3-client"` (and T3
- *    client turns) fail closed on `pe_do` mutations while still answering `pe_read`.
- * 4. Trap 5: Pea Stop preserves `runRef` across in-process Host Do for BOTH `op:scripting.execute`
- *    AND named `script:@<pod>/...` — cancelling in-flight native work and refusing the next attempt.
- * 5. Trap 6: CLI retry-by-id runs caller-authorized journal recovery BEFORE target resolution,
- *    preflight, and script lookup for BOTH `pea host call --action-id` AND `pea script execute
- *    --action-id` even after document reopen (new opening fence), refuses cross-caller recovery,
- *    and enforces detached/unacknowledged resend semantics (`ADMISSION_RESEND_HEADER`).
- * 6. Trap 7: Documentless calls never auto-pick active document, SDK session selector resolves,
- *    and held project-document acts (`synchronize` + `discard`) refuse `action.held` before any
- *    SQLite `command` / `op_attempt` row allocation or native dispatch.
- */
 import { NodeHttpServer } from "@effect/platform-node";
 import {
   ADMISSION_RESEND_HEADER,
@@ -541,7 +523,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     requests.subscribe(observe);
     const cliCtx = mintContext({ kind: "human", via: "cli" });
     try {
-      // On a fresh boot, content.build() has not materialized the projected skills tree yet.
       const projectedSkillsDir = stateTree(host.stateDir).agent;
       expect(existsSync(projectedSkillsDir)).toBe(false);
 
@@ -567,15 +548,11 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         expect(outcome.result.receipt.state).toBe("succeeded");
       }
 
-      // Zero loopback HTTP / *.pe.invalid calls inside Host during admitted mutation.
       expect(loopbackFetches).toEqual([]);
-      // Zero revit.commands.list or catalog enrichment calls on the wire.
       expect(dispatched.some((d) => d.key === "revit.commands.list")).toBe(false);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
-      // Zero content.read / content.build calls during admitted mutation (skills dir still unbuilt!).
       expect(existsSync(projectedSkillsDir)).toBe(false);
 
-      // Non-vacuity check: calling GET /pe/capabilities DOES trigger content.read/build and creates skills/.
       const capRes = await rawHttp(`${host.baseUrl}/pe/capabilities`, {
         headers: { [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
       });
@@ -593,7 +570,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
     const humanCtx = mintContext({ kind: "human", via: "local" });
     try {
-      // Publish a real Page through /actions and wait for completion.
       const pubId = randomUUID();
       const pubRes = await rawHttp(`${host.baseUrl}/actions`, {
         method: "POST",
@@ -630,9 +606,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         [PAGE_LOAD_HEADER]: reveal(pageLoadToken),
       };
 
-      // The one operation a Page cannot run (owner, 2026-12-20), refused at each door it could reach.
       const tokenKey = "op:aps.auth.token";
-      // 1. Refused through /pages/:slug/act
       const pageActRes = await rawHttp(
         `${host.baseUrl}/pages/door-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
         {
@@ -641,14 +615,11 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           body: JSON.stringify({ key: tokenKey, input: {} }),
         },
       );
-      // Host Do answers the refusal as its outcome, as it answers every Page act.
       expect(pageActRes.status, `${tokenKey} via /pages/act`).toBe(200);
       expect(JSON.parse(pageActRes.text), pageActRes.text).toMatchObject({
         kind: "refused",
         code: "grant.context-cannot-hold",
       });
-      // 2. Also refused at Host Do directly (HTTP door refuses opaque-origin direct /pe/do with 403,
-      //    AND actCapability itself refuses Page callers with grant.context-cannot-hold).
       const directDoRes = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
         headers: pageHeaders,
@@ -668,7 +639,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       if (directAct.kind === "refused")
         expect(directAct.code, `${tokenKey} via actCapability`).toBe("grant.context-cannot-hold");
 
-      // 2b. Reads the Page door once refused now answer through it.
       for (const [opKey, input] of [
         ["op:pointers.list", { thread: "t" }],
         ["op:settings.tiers.read", { owner: "toolbar" }],
@@ -681,7 +651,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         expect((JSON.parse(res.text) as CapabilityActOutcome).kind, opKey).toBe("executed");
       }
 
-      // 3. Allowed documentless read (op:host.status) succeeds through /pages/:slug/act on a document-bound Page.
       const statusActRes = await rawHttp(
         `${host.baseUrl}/pages/door-witness/act?target=${encodeURIComponent(DOC_KEY)}`,
         {
@@ -694,7 +663,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const statusOutcome = JSON.parse(statusActRes.text) as CapabilityActOutcome;
       expect(statusOutcome.kind).toBe("executed");
 
-      // 4. Raw mutation sent to read-only /pages/:slug/call is refused 403.
       const callMutRes = await rawHttp(
         `${host.baseUrl}/pages/door-witness/call?target=${encodeURIComponent(DOC_KEY)}`,
         {
@@ -720,10 +688,8 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
     try {
-      // Unpaired external MCP client with custom label (NOT "t3-client") -> readOnly: true!
       const mcp = await openMcpSession(host.baseUrl, {}, "custom-readonly-agent");
 
-      // 1. pe_do mutation MUST fail closed with zero Revit dispatches and zero DB rows.
       const doRes = await mcp.callTool("pe_do", {
         key: "op:scripting.execute",
         documentKey: DOC_KEY,
@@ -741,7 +707,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         db.close();
       }
 
-      // 2. pe_read on a read-only op (op:host.status) STILL works for this read-only client.
       const readRes = await mcp.callTool("pe_read", { key: "op:host.status" });
       expect(readRes.isError, readRes.text).toBe(false);
       expect(readRes.parsed.ok).toBe(true);
@@ -847,7 +812,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     });
 
     try {
-      // --- Sub-case A: op:scripting.execute ---
       await settle(host.runs.open({ thread: "thr-stop-op", turn: "turn-stop-1" }, [], false));
       const mcpA = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-stop-turn-1" });
       holdGate = Deferred.makeUnsafe<void>();
@@ -865,7 +829,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       expect(cancelledRequestIds).toContain(reqIdA);
       expect(settledA.parsed.ok).toBe(false);
 
-      // Next op:scripting.execute attempt on the stopped run MUST be refused with 0 new dispatches.
       holdGate = null;
       inFlightSeen = null;
       const beforeAfterStopA = scriptDispatches.length;
@@ -877,7 +840,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       expect(nextA.isError || nextA.parsed.ok === false).toBe(true);
       expect(scriptDispatches.length).toBe(beforeAfterStopA);
 
-      // --- Sub-case B: named script:@stop-pod/src/Mutate.cs ---
       await settle(host.runs.open({ thread: "thr-stop-script", turn: "turn-stop-2" }, [], false));
       const mcpB = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-stop-turn-2" });
       holdGate = Deferred.makeUnsafe<void>();
@@ -895,7 +857,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       expect(cancelledRequestIds).toContain(reqIdB);
       expect(settledB.parsed.ok).toBe(false);
 
-      // Next script:@stop-pod/src/Mutate.cs attempt on the stopped run MUST be refused with 0 new dispatches.
       holdGate = null;
       inFlightSeen = null;
       const beforeAfterStopB = scriptDispatches.length;
@@ -921,7 +882,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     process.env[HOST_CONTEXT_VARIABLE] = cliToken;
 
     try {
-      // --- Sub-case A: pea host call --action-id across document reopen ---
       const callActionId = randomUUID();
       const cli = new PeaCliCommands({ hostBaseUrl: host.baseUrl });
       const callCmd = cli.hostCommand().subCommands!.call!;
@@ -955,10 +915,8 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const dispatchesAfterCall1 = dispatched.filter((d) => d.key === "scripting.execute").length;
       expect(dispatchesAfterCall1).toBe(1);
 
-      // Reopen the document with a BRAND NEW opening fence!
       await host.reopenDocument("open-b1-reopened-2", 2);
 
-      // Retry pea host call with the SAME --action-id -> MUST recover original receipt with 0 new dispatches!
       capturedLogs.length = 0;
       console.log = (...args: unknown[]) => capturedLogs.push(args.map(String).join(" "));
       try {
@@ -992,7 +950,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         dispatchesAfterCall1,
       );
 
-      // --- Sub-case B: dedicated pea script execute --action-id across document reopen ---
       const scriptActionId = randomUUID();
       const firstScriptResult = await ScriptingTools.fromContext({
         hostBaseUrl: host.baseUrl,
@@ -1006,7 +963,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const dispatchesAfterScript1 = dispatched.filter((d) => d.key === "scripting.execute").length;
       expect(dispatchesAfterScript1).toBe(2);
 
-      // Reopen the document AGAIN with a third opening fence!
       await host.reopenDocument("open-b1-reopened-3", 3);
 
       const recoveredScriptResult = await ScriptingTools.fromContext({
@@ -1023,7 +979,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         dispatchesAfterScript1,
       );
 
-      // --- Sub-case C: detached/unacknowledged resend with ADMISSION_RESEND_HEADER ---
       const resendId = randomUUID();
       const sentAt = new Date().toISOString();
       const resend1 = await rawHttp(`${host.baseUrl}/pe/do`, {
@@ -1044,7 +999,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       expect((JSON.parse(resend1.text) as CapabilityActOutcome).kind).toBe("executed");
       expect(dispatched.filter((d) => d.key === "scripting.execute").length).toBe(3);
 
-      // Resending the same original ID + ADMISSION_RESEND_HEADER recovers without re-dispatching.
       const resend2 = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
         headers: {
@@ -1062,7 +1016,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       expect(resend2.status, resend2.text).toBe(200);
       expect(dispatched.filter((d) => d.key === "scripting.execute").length).toBe(3);
 
-      // Future-dated unacknowledged resend (>5m ahead) MUST be refused `journal.future-send` with 0 dispatches!
       const futureRes = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
         headers: {
@@ -1088,7 +1041,6 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       }
       expect(dispatched.filter((d) => d.key === "scripting.execute").length).toBe(3);
 
-      // --- Sub-case D: cross-caller recovery by ID MUST be refused ---
       localCtx = mintContext({ kind: "human", via: "local" });
       const foreignRes = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
@@ -1272,7 +1224,6 @@ process.exit(1);
     });
     const cliCtx = mintContext({ kind: "human", via: "cli" });
     try {
-      // 1. Documentless call to a document-needing op refuses target.missing (never auto-picks active doc).
       const missingTargetRes = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
         headers: {
@@ -1290,7 +1241,6 @@ process.exit(1);
       if (missingOutcome.kind === "refused") expect(missingOutcome.code).toBe("target.missing");
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
 
-      // 2. SDK session selector resolves cleanly through Host Do.
       const sdkRes = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
         headers: {
@@ -1306,10 +1256,6 @@ process.exit(1);
       expect(sdkRes.status, sdkRes.text).toBe(200);
       expect((JSON.parse(sdkRes.text) as CapabilityActOutcome).kind).toBe("executed");
 
-      // 3. Real production instances.save (central synchronize + self overwrite) and
-      //    instances.close (dirty discard) via POST /pe/mcp pe_do -> POST /pe/do ->
-      //    command-registry -> instances-actions -> ActionJournal refuse `action.held`
-      //    before SQLite command/op_attempt row allocation and with 0 SDK/native dispatches!
       const dbRead = new DatabaseSync(host.dbPath, { readOnly: true });
       const countRows = () => ({
         cmds: (dbRead.prepare("SELECT COUNT(*) AS n FROM command").get() as { n: number }).n,
@@ -1432,7 +1378,6 @@ process.exit(1);
       const outboxDir = join(stateTree(host.stateDir).state, host.serviceName, "do-outbox");
       const listOutboxFiles = () => (existsSync(outboxDir) ? readdirSync(outboxDir) : []);
 
-      // --- Path A: pea host call with named script:@... in FULL mode -> lost ack -> journal discard + doc reopen -> 2nd & 3rd retry ---
       const namedId = randomUUID();
       await expect(
         new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 350 })
@@ -1451,7 +1396,6 @@ process.exit(1);
           } as never),
       ).rejects.toThrow();
 
-      // Verify full typed Do record (preserving mode: "full") persisted in do-outbox!
       const namedFiles = listOutboxFiles();
       expect(namedFiles.length).toBeGreaterThanOrEqual(1);
       const savedNamed = namedFiles
@@ -1469,7 +1413,6 @@ process.exit(1);
       await host.reopenDocument("open-b1-01-reopened", 2);
       dropDoRequests = false;
 
-      // 2nd AND 3rd retries across simulated restarts MUST BOTH refuse journal.discarded & retain outbox!
       for (const attempt of [2, 3]) {
         const before = seenHeaders.length;
         console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
@@ -1498,7 +1441,6 @@ process.exit(1);
       expect(countCommands()).toBe(0);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
 
-      // --- Path B: pea script execute with LEGACY NON-UUID --action-id -> lost ack -> journal discard -> 2nd & 3rd retry ---
       dropDoRequests = true;
       const legacyScriptId = "legacy-script-01";
       await expect(
@@ -1628,9 +1570,6 @@ process.exit(1);
     const logs: string[] = [];
     const origLog = console.log;
     try {
-      // 1. SDK-selected session mutation completes once, then we REPLACE the Revit session with a
-      //    different bridge session / SDK ID -> identical retry STILL replays original receipt
-      //    (0 extra dispatches, NOT action.id-reused!), while conflicting selector refuses action.id-reused!
       const sdkActionId = randomUUID();
       const sdkReqBody = JSON.stringify({
         id: sdkActionId,
@@ -1649,7 +1588,6 @@ process.exit(1);
         dispatched.filter((d) => d.key === "revit.apply.parameters-service-cache.refresh"),
       ).toHaveLength(1);
 
-      // Disconnect/replace Revit session so live roster resolution for SDK_SESSION_ID would fail!
       await host.setSessions([
         {
           ...makeSessionRef(),
@@ -1678,7 +1616,6 @@ process.exit(1);
         dispatched.filter((d) => d.key === "revit.apply.parameters-service-cache.refresh"),
       ).toHaveLength(1);
 
-      // Conflicting SDK selector on the same actionId -> immediate action.id-reused!
       const conflictSel = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
         headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
@@ -1694,19 +1631,9 @@ process.exit(1);
       expect(conflictOutcome.kind).toBe("refused");
       if (conflictOutcome.kind === "refused") expect(conflictOutcome.code).toBe("action.id-reused");
 
-      // Restore original session and re-emit open document snapshot for step 2.
       await host.setSessions([makeSessionRef()]);
       await host.reopenDocument("open-b1-02-restored", 2);
 
-      // 2. Invisible foreign caller: Pea Thread A runs a named script:@... action; then we CLOSE
-      //    the document AND DELETE the Pod script file on disk:
-      //    (i) Pea Thread B (invisible to Thread A) retries -> MUST refuse `action.id-reused`
-      //        (no receipt leak, no `context.foreign-caller` oracle, no target/script lookup!).
-      //    (ii) Local/CLI human (who CAN view via GET /actions?id=) reusing Pea's actionId via
-      //         BOTH `POST /pe/do` AND `pea host call --action-id` -> MUST refuse `context.foreign-caller`
-      //         (NEVER returning Pea's receipt as a Do replay!).
-      //    (iii) Same caller (Pea Thread A) retrying after Pod source deleted on disk -> STILL replays
-      //          settled receipt via `doIntentSha` BEFORE `ports.script`!
       const foreignActionId = randomUUID();
       const mcpA = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearerA}` });
       const runA = await mcpA.callTool("pe_do", {
@@ -1717,11 +1644,9 @@ process.exit(1);
       });
       expect(runA.isError, runA.text).toBe(false);
 
-      // Close ALL open documents and DELETE the Pod script file on disk!
       await host.closeDocuments();
       rmSync(scriptPath);
 
-      // (i) Invisible foreign caller -> action.id-reused (no existence leak!)
       const mcpB = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearerB}` });
       const retryB = await mcpB.callTool("pe_do", {
         actionId: foreignActionId,
@@ -1733,7 +1658,6 @@ process.exit(1);
       const refusalB = (retryB.parsed as { refusal?: { code?: string } }).refusal;
       expect(refusalB?.code, retryB.text).toBe("action.id-reused");
 
-      // (ii) Visible CLI human via BOTH raw POST /pe/do and `pea host call` -> context.foreign-caller!
       const humanDirect = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
         headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
@@ -1769,7 +1693,6 @@ process.exit(1);
       if (humanCliOutcome.kind === "refused")
         expect(humanCliOutcome.code).toBe("context.foreign-caller");
 
-      // (iii) Same caller (Pea Thread A) replays settled Pod script even after doc closed & Pod deleted!
       const retryA = await mcpA.callTool("pe_do", {
         actionId: foreignActionId,
         key: "script:@b1-02-foreign-pod/src/Run.cs",
@@ -1798,7 +1721,6 @@ process.exit(1);
       },
     });
     try {
-      // 1. Scratch Page named `ui` MUST NOT bypass runtime-owner or cookie admission!
       const uiState = await rawHttp(`${host.baseUrl}/pages/ui/state`, {
         method: "GET",
         headers: { "sec-fetch-site": "same-origin" },
@@ -1812,7 +1734,6 @@ process.exit(1);
       });
       expect(uiAct.status, uiAct.text).toBe(403);
 
-      // 2. POST /pages/pe.js MUST NOT get the static-read exemption!
       const postPeJs = await rawHttp(`${host.baseUrl}/pages/pe.js`, {
         method: "POST",
         headers: {
@@ -1823,8 +1744,6 @@ process.exit(1);
       });
       expect(postPeJs.status, postPeJs.text).toBe(403);
 
-      // 3. Opaque-origin GET of exact shared Page libraries (/pages/pe.js & /pages/ui/pe-ui.js)
-      //    still succeeds with 200!
       const getPeJs = await rawHttp(`${host.baseUrl}/pages/pe.js`, {
         method: "GET",
         headers: { "sec-fetch-site": "cross-site" },
@@ -1898,7 +1817,6 @@ process.exit(1);
       });
       expect(pubRes.status, pubRes.text).toBe(201);
 
-      // 1. Document-bound Page `op:pod.list` WITHOUT expectedDocument inherits document/projectHome scope!
       const docLoad = reveal(mintPageLoad(`page:@pages/${slug}`, DOC_KEY, Date.now(), null, false));
       const docPageHeaders = {
         origin: "null",
@@ -1924,8 +1842,6 @@ process.exit(1);
         ).toBe(true);
       }
 
-      // 2. Direct `pe.do` document query (`op:revit.context.summary`) on document-bound Page
-      //    succeeds 200 WITHOUT a write fence, while a mutation with missing OR stale fence refuses 409!
       const docQueryRes = await rawHttp(
         `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
         {
@@ -1973,8 +1889,6 @@ process.exit(1);
       expect(staleFenceMut.text).toContain("stale-fence");
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
 
-      // 3. Documentless Page invoking native session read (`op:ducts.tables`) preserves sole-session
-      //    selection (hits FakeRevitTransport on SESSION_ID, NOT `{ kind: "host" }`)!
       const doclessLoad = reveal(
         mintPageLoad(`page:@pages/${slug}`, null, Date.now(), null, false),
       );
@@ -1994,9 +1908,6 @@ process.exit(1);
         true,
       );
 
-      // 4. With 2 Revit sessions connected, a documentless Revit-strip Page with load.view.session
-      //    routes directly to that session (never failing session-ambiguous!), and a read-only
-      //    Page load can still run read queries while mutations refuse auth.read-only (P-107).
       const sessionB = "revit-b1-session-b";
       await host.setSessions([
         makeSessionRef(),
@@ -2026,7 +1937,6 @@ process.exit(1);
         true,
       );
 
-      // Read-only Page load trying a session mutation refuses auth.read-only!
       const stripMutRes = await rawHttp(`${host.baseUrl}/pages/${slug}/act`, {
         method: "POST",
         headers: {
@@ -2055,7 +1965,6 @@ process.exit(1);
         return reply;
       },
       onRequest: (req, res) => {
-        // Intercept HTTP response write AFTER the host executes & commits the row in pe.db!
         if (dropNextDoResponse && req.method === "POST" && req.url?.startsWith("/pe/do")) {
           const origEnd = res.end.bind(res);
           res.end = ((..._args: unknown[]) => {
@@ -2084,8 +1993,6 @@ process.exit(1);
               .actionId === id,
         );
 
-      // 1. Legacy non-UUID `pea script execute --file <tmp>` where host commits row in pe.db
-      //    then drops the HTTP response (lost ack!). Outbox remains pending.
       const legacyScriptId = "legacy-script-act-1";
       const tmpScriptFile = join(host.isolatedRoot, "Ephemeral.cs");
       writeFileSync(tmpScriptFile, 'WriteLine("legacy-script-ok");');
@@ -2113,7 +2020,6 @@ process.exit(1);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
       expect(hasOutboxFor(legacyScriptId)).toBe(true);
 
-      // While outbox is active: modifying <tmpScriptFile> MUST refuse BEFORE sending HTTP & keep outbox!
       const beforeModifiedHttp = dispatched.length;
       writeFileSync(tmpScriptFile, 'WriteLine("TAMPERED");');
       await expect(
@@ -2136,9 +2042,6 @@ process.exit(1);
       expect(dispatched.length).toBe(beforeModifiedHttp);
       expect(hasOutboxFor(legacyScriptId)).toBe(true);
 
-      // Delete <tmpScriptFile> AND reopen document under new fence F2!
-      // Retry with missing --file (and no --stdin) MUST recover settled receipt via active outbox
-      // with 0 extra dispatches AND clean up outbox on terminal settlement!
       rmSync(tmpScriptFile);
       const oldFence = host.currentFence();
       await host.reopenDocument("open-b1-05-reopened", 2);
@@ -2173,7 +2076,6 @@ process.exit(1);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
       expect(hasOutboxFor(legacyScriptId)).toBe(false);
 
-      // 2. Legacy non-UUID `pea host call` via x-pe-action-id + conflicting body.id/header 400!
       const legacyCallId = "legacy-call-act-1";
       console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
       await new PeaCliCommands({ hostBaseUrl: host.baseUrl }).hostCommand().subCommands.call.run({
@@ -2199,7 +2101,6 @@ process.exit(1);
       }
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
 
-      // Conflicting body.id + x-pe-action-id MUST refuse HTTP 400!
       const conflictHeader = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
         headers: {
@@ -2215,7 +2116,6 @@ process.exit(1);
       });
       expect(conflictHeader.status, conflictHeader.text).toBe(400);
 
-      // 3. Fresh dispatch with stale pinned fence (oldFence) MUST refuse without dispatching!
       const staleFresh = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
         headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
@@ -2289,8 +2189,6 @@ process.exit(1);
       return undefined;
     };
     try {
-      // 1. Concurrent race on an empty slot with same actionId + different inputs:
-      //    only winner reaches transport; loser throws conflict without overwriting file!
       const raceId = randomUUID();
       const [first, second] = await Promise.allSettled([
         cliDo({
@@ -2316,7 +2214,6 @@ process.exit(1);
       expect(second.status).toBe("rejected");
       if (second.status === "rejected")
         expect(String(second.reason)).toContain("unacknowledged immutable request");
-      // Only the winner reached transport (no loser-B body ever left the client!).
       expect(seenBodies.length).toBeGreaterThanOrEqual(1);
       expect(
         seenBodies.every(
@@ -2333,7 +2230,6 @@ process.exit(1);
       const winnerFirstSentAt = savedWinner?.firstSentAt;
       expect(typeof winnerFirstSentAt).toBe("string");
 
-      // 2. Ambiguous refusal WITHOUT x-pe-not-dispatched keeps outbox intact!
       mode = "ambiguous-refusal";
       const ambigId = randomUUID();
       const ambigOut = await cliDo({
@@ -2345,7 +2241,6 @@ process.exit(1);
       expect(ambigOut.kind).toBe("refused");
       expect(findOutbox(ambigId)).toBeTruthy();
 
-      // 3. Explicit first-send refusal WITH x-pe-not-dispatched clears outbox!
       mode = "clean-refusal";
       const cleanId = randomUUID();
       const cleanOut = await cliDo({
@@ -2395,7 +2290,6 @@ process.exit(1);
         agent: { toolCallId: actionId },
         mcp: { extra: { requestId: actionId } },
       };
-      // 1. First standalone HTTP pe_do loses TCP ack -> persists outbox!
       const firstRes = (await peDo.execute(
         {
           actionId,
@@ -2416,7 +2310,6 @@ process.exit(1);
         .find((r) => r.actionId === actionId);
       expect(saved).toBeTruthy();
 
-      // 2. Discard journal, restore transport, retry standalone HTTP pe_do with same actionId:
       await new Promise((r) => setTimeout(r, 20));
       const db = new DatabaseSync(host.dbPath);
       try {
@@ -2501,7 +2394,6 @@ process.exit(1);
 
     try {
       const fence = host.currentFence();
-      // 1. Legacy row where binding added `session` to a document target (old intent_sha omitted session).
       const addedSessId = randomUUID();
       const addedSessInput = {
         scriptContent: 'WriteLine("legacy-added-sess");',
@@ -2529,7 +2421,6 @@ process.exit(1);
       });
       expect(sessReplay.kind).toBe("executed");
 
-      // 2. Legacy row where old execute() hashed omitted target (`{ key, input }` only).
       const omittedTargetId = randomUUID();
       const omittedInput = { workspaceKey: "default" };
       insertLegacy(
@@ -2549,7 +2440,6 @@ process.exit(1);
       });
       expect(omittedReplay.kind).toBe("executed");
 
-      // 3. Legacy named-script row with sealed sourceBundle + input:{foo:1} + WriteTransaction:
       const namedFullId = randomUUID();
       const sealedBundle = {
         files: [
@@ -2590,7 +2480,6 @@ process.exit(1);
         ),
         { status: "Succeeded", executionId: "leg-named", revitVersion: "2026", output: "ok-named" },
       );
-      // Matching mode:"full" + input:{foo:1} recovers!
       const okNamed = await postDo({
         id: namedFullId,
         key: "script:@leg-pod/src/Run.cs",
@@ -2599,7 +2488,6 @@ process.exit(1);
         input: { input: { foo: 1 } },
       });
       expect(okNamed.kind).toBe("executed");
-      // Changed input:{foo:2} MUST refuse action.id-reused!
       const badInput = await postDo({
         id: namedFullId,
         key: "script:@leg-pod/src/Run.cs",
@@ -2609,7 +2497,6 @@ process.exit(1);
       });
       expect(badInput.kind).toBe("refused");
       if (badInput.kind === "refused") expect(badInput.code).toBe("action.id-reused");
-      // Omitted input MUST refuse action.id-reused!
       const missingInput = await postDo({
         id: namedFullId,
         key: "script:@leg-pod/src/Run.cs",
@@ -2619,7 +2506,6 @@ process.exit(1);
       });
       expect(missingInput.kind).toBe("refused");
       if (missingInput.kind === "refused") expect(missingInput.code).toBe("action.id-reused");
-      // Mismatched mode:"safe" against stored WriteTransaction MUST refuse action.id-reused!
       const badModeSafe = await postDo({
         id: namedFullId,
         key: "script:@leg-pod/src/Run.cs",
@@ -2629,7 +2515,6 @@ process.exit(1);
       });
       expect(badModeSafe.kind).toBe("refused");
       if (badModeSafe.kind === "refused") expect(badModeSafe.code).toBe("action.id-reused");
-      // Mismatched mode:"full" against stored ReadOnly MUST also refuse action.id-reused!
       const namedSafeId = randomUUID();
       const safeStoredInput = {
         sourcePath: "src/Run.cs",
@@ -2667,7 +2552,6 @@ process.exit(1);
   });
 
   test("B1-09: invalid typed reply throws on attempt 1 without retry loop while retaining outbox, and reading a running action writes zero ownerless outbox files", async () => {
-    // Part A: Malformed typed reply throws immediately after 1 HTTP request & retains outbox.
     const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-b1-09-"));
     const prevRuntimeRoot = process.env.PE_HOST_RUNTIME_ROOT;
     const prevHostCtx = process.env[HOST_CONTEXT_VARIABLE];
@@ -2696,7 +2580,6 @@ process.exit(1);
       ).rejects.toThrow();
       expect(Date.now() - started).toBeLessThan(1_500);
       expect(hits).toBe(1);
-      // Outbox retained on disk!
       const stateRoot = stateTree(isolatedRoot).state;
       const outboxFiles = readdirSync(stateRoot).flatMap((svc) => {
         const d = join(stateRoot, svc, "do-outbox");
@@ -2710,8 +2593,6 @@ process.exit(1);
       rmSync(isolatedRoot, { recursive: true, force: true });
     }
 
-    // Part B: Reading a running action via CLI `pea host call --key op:action.read` and standalone
-    // HTTP `pe_do` writes ZERO ownerless files to `do-outbox`!
     let releaseRunning!: () => void;
     const runningGate = new Promise<void>((r) => {
       releaseRunning = r;

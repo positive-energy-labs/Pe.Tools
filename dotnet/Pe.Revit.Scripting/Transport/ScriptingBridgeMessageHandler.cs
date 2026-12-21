@@ -98,8 +98,6 @@ public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisp
         ModelWrite scope,
         CancellationToken cancellationToken
     ) {
-        // The bridge has just validated this opening on this turn. Carry that exact row across
-        // ExternalEvent instead of carrying the wrapper, whose key can change in place.
         var act = target.Value.CaptureQueuedAct(ScriptTargetRefused);
         return this.EnqueueAsync(
             "execute script",
@@ -115,11 +113,6 @@ public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisp
         return BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", code, message, null)]);
     }
 
-    /// <summary>
-    ///     Runs one script now on the calling Revit API thread, for a caller that already holds it
-    ///     (the SDK op queue). <paramref name="cancellationToken" /> is the cancel path: it links into
-    ///     the script's <c>ct</c>, so a script that checks it yields.
-    /// </summary>
     public ExecuteRevitScriptData ExecuteOnApiThread(
         ExecuteRevitScriptRequest request,
         RevitDocument target,
@@ -137,7 +130,6 @@ public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisp
             linkedSource.Token,
             () => timeoutSource.IsCancellationRequested,
             timeoutSeconds,
-            // Arm the timeout clock when container execution actually begins (not during reference load / Roslyn compile).
             onExecutionStart: () => timeoutSource.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds))
         );
         lock (this._sync)
@@ -234,7 +226,6 @@ public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisp
     private static int NormalizeTimeoutSeconds(int timeoutSeconds) =>
         timeoutSeconds <= 0 ? DefaultTimeoutSeconds : Math.Min(timeoutSeconds, MaxTimeoutSeconds);
 
-    /// <summary>Busy-message diagnostics only; cancellation lives in the bridge pump's in-flight table.</summary>
     private sealed record RunningExecution(
         string ExecutionId,
         DateTimeOffset StartedUtc
@@ -252,7 +243,6 @@ public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisp
             Func<T> action,
             TaskCompletionSource<T> completion
         ) {
-            // Revit raises the ExternalEvent without this caller's context, so the op's home declaration rides along.
             var run = Pe.Shared.Product.HomeDoor.Carry(() => {
                 try {
                     _ = completion.TrySetResult(action());

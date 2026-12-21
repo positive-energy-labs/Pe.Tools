@@ -4,7 +4,6 @@ import { useDestination } from "#/navigation/state";
 import { chipText, runtimeIdentity, settingsDestination } from "./model";
 import { useMachine } from "./use-machine";
 
-/** Help enters the same Settings address as search and the tray's Settings door. */
 export function SettingsHelpTrigger({ onOpen }: { onOpen?: () => void }) {
   const { reading, fixture } = useMachine();
   const go = useDestination();
@@ -21,7 +20,6 @@ export function SettingsHelpTrigger({ onOpen }: { onOpen?: () => void }) {
       }}
     >
       Settings
-      {/* The line sheds the chip first: the reason above carries the same identity. */}
       {chip ? <span data-shed="1"> · {chip}</span> : null}
     </Button>
   );

@@ -27,13 +27,11 @@ import type { SkillSnapshot } from "./skill-snapshot.ts";
 
 export type PackageProjection = z.infer<typeof packageProjectionSchema>;
 
-/** What a caller must supply before this route's Work opens: an open document, or nothing. */
 const routeNeeds = (spec: Pick<RouteStateSpec<z.ZodType>, "scopeKind">): "document" | "nothing" =>
   spec.scopeKind === "file" ? "nothing" : "document";
 
 const routeOpenKey = (tool: string) => `route:${tool}.open` as const;
 
-/** Every leasing route once: builtin agent addresses, then registered opt-in admissions. */
 const viewRoutes = (admitted: readonly AdmittedListing[]): ViewRoute[] => [
   ...routeViewRoutes.map(
     (key) => viewRoute(key, admitted.find((each) => each.key === key) ?? null)!,
@@ -47,14 +45,12 @@ export type OpsCatalogEntry = HostOperationDefinition & {
   principal?: readonly import("@pe/host-contracts/agent").Principal[];
 };
 
-/** The runtime provider for packages, skills, Pages, route Work docs and leased views. */
 export function dynamicCapabilityProvider(
   sources: CapabilitySources,
   scriptRevision: ScriptRevision,
 ): Capability[] {
   const admitted = sources.admittedRoutes?.() ?? [];
   return [
-    // V3: every admitted route's Work is a Pea door, builtin or Pod; a builtin registration already listed is not repeated.
     ...[
       ...sources.routes,
       ...admitted.flatMap((view) =>
@@ -126,7 +122,6 @@ export function dynamicCapabilityProvider(
   ];
 }
 
-/** DefaultVisible outranks EscalationVisible outranks ExpertOnly. A rank, never a filter. */
 const visibilityRank: Record<string, number> = {
   DefaultVisible: 2,
   EscalationVisible: 1,
@@ -141,7 +136,6 @@ export function opRow(op: OpsCatalogEntry): Capability {
     icon: defaultCapabilityIcon("op"),
     title: op.displayName ?? op.key,
     description: [op.description ?? "", ...(op.callGuidance ?? [])].filter(Boolean).join(" "),
-    // [Op(Finds = ...)] is the op's search vocabulary; without it "point at" or "highlight" never reach the op.
     ...(op.searchTerms?.length ? { finds: [...op.searchTerms] } : {}),
     needs: op.needs === "nothing" && !isTsOnlyOperationKey(op.key) ? "session" : op.needs,
     effect: mutates ? "command" : "query",
@@ -154,11 +148,8 @@ export function opRow(op: OpsCatalogEntry): Capability {
   };
 }
 
-/** A route that leases its view (`viewRoute`) gets one read and one set, both over the person's open page. */
 function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRoute): Capability[] {
   const spec = builtin && routeAddress(builtin).agent;
-  // An admitted route projects its keys from the admitted graph's agent policy; each settable key
-  // is a value its admitted schema checks where the Place is saved (ADR 0030 rule 10).
   const settable = admitted && agentFields(admitted, "set").map(([key]) => key);
   const {
     policy,
@@ -176,7 +167,7 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
         ),
         finds: spec ? spec.finds : [],
       }
-    : spec!; // `viewRoute` gives a route without admitted fields only for a builtin address.
+    : spec!;
   const sets = Object.keys(fields.shape);
   const lower = title.toLowerCase();
   return [
@@ -213,7 +204,6 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
           ...fields.partial().shape,
           ...words?.partial().shape,
         }),
-        // A field's value schema may refine or transform; Pea writes its input side.
         { io: "input", unrepresentable: "any" },
       ) as Record<string, unknown>,
       source: "browser Page",
@@ -296,7 +286,6 @@ function packageRows(
     .map((entry) => {
       const reference = parseContributionKey(entry.key)!;
       const member = pod.members.find((m) => m.path === entry.sourcePath)!;
-      // A script declared ReadOnly is a read: Revit rolls back whatever it changes, so pe_read runs it.
       const writes = reference.kind === "script" && entry.mode !== "ReadOnly";
       return {
         key: entry.key,
@@ -330,7 +319,6 @@ function packageRows(
     });
 }
 
-/** What every door passes to a declared script, and nothing else (pods map, contract C1). */
 const podInputSchema = z.toJSONSchema(
   z.object({
     input: z
@@ -368,5 +356,3 @@ function parseSchema(json: string | undefined): Record<string, unknown> {
     return {};
   }
 }
-
-/* ── live source ─────────────────────────────────────────────────────────── */

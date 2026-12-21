@@ -46,7 +46,6 @@ const historyRecordSchema = z.discriminatedUnion("kind", [
 type HistoryPose = z.infer<typeof historyPoseSchema>;
 type HistoryBinding = z.infer<typeof historyBindingSchema>;
 
-/** Synthetic publication read key used to persist Page poses inside `CheckpointHistory`. */
 const HISTORY_POSE_READ = "__history.pose";
 
 const historyUnavailable = (message: string, status = 409, problem = "history.unavailable") =>
@@ -59,11 +58,9 @@ const mapRefused = (error: Refused) =>
     problem: error.problem,
   });
 
-/** Who keeps local History: Pea, or a person here (`local` or `cli`); never a remote/shared caller. */
 export const keepsLocalHistory = (caller: Caller): boolean =>
   caller.kind === "pea" || (caller.kind === "human" && ["local", "cli"].includes(caller.via));
 
-/** Local History requires a local/cli human caller or Pea; remote/shared callers are refused. */
 export function localHistory(caller: Caller): Effect.Effect<void, InvalidRead> {
   if (keepsLocalHistory(caller)) return Effect.void;
   return Effect.fail(
@@ -75,7 +72,6 @@ export function localHistory(caller: Caller): Effect.Effect<void, InvalidRead> {
   );
 }
 
-/** Off-path pose persistence inside `CheckpointHistory` so sealed checkpoints retain Page poses. */
 export const keepHistoryPose = (
   history: CheckpointHistory["Service"],
   document: DocumentKey,
@@ -116,7 +112,6 @@ const fallbackPoseFor = (read: string): HistoryPose => {
   };
 };
 
-/** Project a `@pe/host-core` `CheckpointHistory.at()` view into the wire `HistoryPoint` schema. */
 function projectHistoryPoint(snapshot: PointView): HistoryPoint {
   const { point, publications, work } = snapshot;
   const poseMap = new Map<string, HistoryPose>();
@@ -172,7 +167,6 @@ function projectHistoryPoint(snapshot: PointView): HistoryPoint {
   });
 }
 
-/** Project stored checkpoint Work entries into the wire `recordedWorkSchema` array for Restore. */
 const projectHistoryWork = (
   work: ReadonlyArray<CapturedWork>,
 ): Array<z.infer<typeof recordedWorkSchema>> =>
@@ -201,11 +195,6 @@ const decodeOrBadRequest = <T>(
   return Effect.succeed(parsed.data);
 };
 
-/**
- * Live `/pe/history` routes wired directly onto `@pe/host-core` `CheckpointHistory`.
- * Supports listing document checkpoints, opening `?at=` read-only snapshots (with Work for Restore),
- * recording Page poses, and sealing captured checkpoints.
- */
 export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
@@ -268,7 +257,6 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
           return HttpServerResponse.jsonUnsafe({
             points,
             unavailable,
-            // A refused seal (byte cap, fenced store) stays visible until the next point seals.
             problem: Option.getOrNull(yield* history.stopped(document)),
             capturing: true,
           });

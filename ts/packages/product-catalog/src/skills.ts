@@ -337,8 +337,6 @@ description: Draft today's or yesterday's time entries from this machine's dated
   ...productGuides.flatMap((guide) => guide.skills),
 ];
 
-// Skill directories this product once bundled and no longer does. Materialization removes exactly
-// these on upgrade; every other directory under the skills root is the user's and is never touched.
 export const retiredPeaSkillNames: readonly string[] = [
   "propose-changes",
   "audit-visible-revit-equipment",

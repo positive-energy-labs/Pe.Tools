@@ -1,18 +1,9 @@
-/**
- * The one failure presentation every surface draws (tray notice card, open-work ledger): a
- * one-line human summary keyed by the refusal code, the one door that fixes it when one exists,
- * and the raw text to fold behind a disclosure. Codes are the SDK's own `CoreDiagnosticCode`
- * (vendored contract beside this file) plus the host's; a code with no line here says its first
- * sentence. A door names a settings destination; the consuming surface builds its address.
- */
 import type { CoreDiagnosticCode } from "./sdk-contract.ts";
 
 interface FailureSummary {
-  /** The refusal code the text opened with, when it opened with one. */
   code: string | null;
   summary: string;
   door: { label: string; section: "revit" | "update"; hash?: "align-addins" } | null;
-  /** The raw text, when the summary does not already say all of it. */
   detail: string | null;
 }
 
@@ -64,7 +55,6 @@ const LINES: Partial<Record<CoreDiagnosticCode, { line: string; door?: FailureSu
   };
 
 const MAX = 120;
-/** The first sentence, capitalised, without its closing period, at most one line long. */
 function firstSentence(message: string) {
   const sentence = (/^(.+?[.;!?])(?:\s|$)/s.exec(message.trim())?.[1] ?? message.trim()).replace(
     /[.;]$/,

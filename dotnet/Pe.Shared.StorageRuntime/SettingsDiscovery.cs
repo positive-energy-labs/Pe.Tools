@@ -1,8 +1,5 @@
 namespace Pe.Shared.StorageRuntime;
 
-/// <summary>
-///     Settings file classification used by discovery results.
-/// </summary>
 public enum SettingsFileKind {
     Profile,
     Fragment,
@@ -10,9 +7,6 @@ public enum SettingsFileKind {
     Other
 }
 
-/// <summary>
-///     Discovery options for settings files.
-/// </summary>
 public record SettingsDiscoveryOptions(
     string? SubDirectory = null,
     bool Recursive = false,
@@ -20,9 +14,6 @@ public record SettingsDiscoveryOptions(
     bool IncludeSchemas = true
 );
 
-/// <summary>
-///     Flat file entry emitted by settings discovery.
-/// </summary>
 public record SettingsFileEntry(
     string Path,
     string RelativePath,
@@ -36,9 +27,6 @@ public record SettingsFileEntry(
     bool IsSchema
 );
 
-/// <summary>
-///     File node used in settings directory tree projections.
-/// </summary>
 public record SettingsFileNode(
     string Name,
     string RelativePath,
@@ -50,9 +38,6 @@ public record SettingsFileNode(
     bool IsSchema
 );
 
-/// <summary>
-///     Directory node used in settings directory tree projections.
-/// </summary>
 public record SettingsDirectoryNode(
     string Name,
     string RelativePath,
@@ -60,9 +45,6 @@ public record SettingsDirectoryNode(
     List<SettingsFileNode> Files
 );
 
-/// <summary>
-///     Canonical discovery result containing flat files and a tree.
-/// </summary>
 public record SettingsDiscoveryResult(
     List<SettingsFileEntry> Files,
     SettingsDirectoryNode Root

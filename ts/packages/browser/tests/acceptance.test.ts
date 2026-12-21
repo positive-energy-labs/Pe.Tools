@@ -358,7 +358,6 @@ afterAll(async () => {
       if (receipt?.status !== "closed")
         await session.close().catch((error) => cleanup.push(String(error)));
     }
-    // Recover published worker receipts even if the public list operation itself is broken.
     for (const id of await readdir(home)) {
       if (!/^[a-f0-9-]{36}$/i.test(id)) continue;
       try {
@@ -377,7 +376,6 @@ afterAll(async () => {
       "final owned process census",
       5000,
     ).catch(() => undefined);
-    // Windows can reuse an exited keeper PID while later cases are still running.
     const survivorIdentities = await ownedSurvivors();
     const survivors = survivorIdentities.map((identity) => identity.pid);
     receipts.unexpectedSurvivorsBeforeRescue = survivors;
@@ -591,7 +589,6 @@ test("independent observation filters, failed setup, reconnect and terminal reco
     expect(firstRecords[0]).toEqual({ kind: "ready", targetId });
     expect(secondRecords[0]).toEqual({ kind: "ready", targetId });
     await expect(watchClient.page({ targetId })).rejects.toMatchObject({ code: "PageBusy" });
-    // Exercise the keeper's command check directly with the observer's control socket.
     await expect(
       Reflect.get(watchClient, "call").call(watchClient, "page.send", {
         targetId,
@@ -1007,7 +1004,6 @@ test("A5 retained authenticated HttpOnly cookie survives reopen; concurrent prof
       .slice(authStart)
       .some((request) => request.path === "/account" && request.authenticated),
   ).toBe(true);
-  // The account cookie is HttpOnly: rendered authenticated UI and the server witness own this proof.
   expect(await evaluate<string>(page, "document.cookie")).not.toContain("pe_fixture_auth");
   await browser.close();
   expect(await exists(profile)).toBe(true);
@@ -1432,8 +1428,6 @@ test("A7 native full-page journey: trusted input, frames, dialogs, files, networ
 });
 
 test("A8 route adapter uses the frozen API; live route replay remains an independent gate", async () => {
-  // tests/e2e type-checks this helper. A non-literal path keeps it out of this package's declaration
-  // check, where TypeScript 7 refuses to write out the 250-line inferred return type of `connect`.
   const helperPath = new URL("../../../tests/e2e/cdp.ts", import.meta.url).href;
   const helper: { connect(port: number, targetId?: string): Promise<any> } = await import(
     helperPath
@@ -1482,7 +1476,6 @@ test("A9 public callback evaluation preserves JSON, failures and transport owner
   expect(target?.webSocketDebuggerUrl).toBeTruthy();
   const direct = await connectCdp(target!.webSocketDebuggerUrl!);
   const title = await page.evaluate(() => document.title);
-  // Exercise the guardian adapter against the real target; its control pipe cannot evaluate.
   const forwardedDirect = guardianClient({
     ...direct,
     evaluate: () => Promise.reject(new Error("Evaluation reached the guardian control pipe")),
@@ -1577,7 +1570,6 @@ test("A9 public callback evaluation preserves JSON, failures and transport owner
         message: expect.stringContaining("ReferenceError: nodeCapture is not defined"),
       });
       expect(await client.evaluate((capture) => capture, nodeCapture)).toBe(nodeCapture);
-      // JavaScript callers can evade the static boundary; runtime checks still apply.
       const unsafe = client.evaluate.bind(client) as (
         callback: (...args: never[]) => unknown,
         ...args: unknown[]
@@ -1731,7 +1723,6 @@ test("A10 installed app exposes the overlay, resizes and uninstalls on stop", as
     "--viewport",
     `${viewport.width}x${viewport.height}`,
     "--",
-    // Chrome for Testing's branding infobar suppresses the window controls overlay.
     "--disable-infobars",
   );
   const browser = await connectBrowser(info.id, { home });
@@ -1783,7 +1774,6 @@ test("A10 installed app exposes the overlay, resizes and uninstalls on stop", as
   await browser.disconnect();
   const afterDisconnect = await connectBrowser(info.id, { home });
   try {
-    // Reacquire the lease after the previous socket has been retired, then check the same page.
     const samePage = await until(
       () =>
         afterDisconnect.page({ targetId: page.targetId }).catch((error) => {
@@ -1810,7 +1800,6 @@ test("A10 installed app exposes the overlay, resizes and uninstalls on stop", as
   if (process.platform === "win32")
     expect(await windowsAppRegistrations(profile)).toEqual({ uninstall: [], shortcuts: [] });
 
-  // Chrome exposes PWA registry queries over the debugging pipe.
   const reopened = await launch({ mode: "visible", profile, privateControl: true });
   try {
     await expect(reopened.sendRaw("PWA.getOsAppState", { manifestId })).rejects.toMatchObject({
@@ -1833,8 +1822,6 @@ test.skipIf(process.platform !== "win32")(
       const entries = await windowsAppRegistrations(profile);
       return entries.uninstall.length && entries.shortcuts.length ? entries : null;
     }, "Chrome registered the fixture app in Windows");
-    // An earlier session can have used this PID. Validate this session's current
-    // processes against its receipt before choosing the keeper to terminate.
     const owned = await remember(browser.info);
     const keeper = owned.find(({ pid }) => pid === browser.info.keeperPid);
     if (!keeper) throw new Error("Missing owned keeper process identity");

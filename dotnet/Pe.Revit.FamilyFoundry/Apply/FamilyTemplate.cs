@@ -3,7 +3,6 @@ using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Apply;
 
-/// <summary>Template resolution and header configuration for a fresh family document. Harvested from FamilyModelBuilder.</summary>
 public static class FamilyTemplate {
     private static readonly string[] TemplateSubdirectories = [
         string.Empty, "English-Imperial", "English_I", "English",
@@ -12,11 +11,8 @@ public static class FamilyTemplate {
         Path.Combine("Family Templates", "English")
     ];
 
-    /// <summary>Resolves a portable installed-template NAME to the machine path Revit will open.</summary>
     public static string ResolveTemplatePath(Application application, string template) {
         var templateName = template.Trim();
-        // ponytail: refused here, not in FamilyModelValidator: capture writes "Unknown" for a family whose template it cannot
-        // infer, and reconciling such a model onto an open family needs no template. Only a fresh build does.
         if (templateName.Length == 0 || string.Equals(templateName, "Unknown", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("family.template is 'Unknown', which is what capture writes when it cannot infer a template. A fresh build needs an installed template name, such as 'Generic Model' or 'Mechanical Equipment'.");
         if (Path.IsPathRooted(templateName) ||
@@ -34,7 +30,6 @@ public static class FamilyTemplate {
                ?? throw new FileNotFoundException($"Installed family template '{templateName}' was not found. Tried: {string.Join("; ", candidates)}");
     }
 
-    /// <summary>New family document from the header's template; category and name set; placement cross-checked.</summary>
     public static Document NewDocument(Application application, FamilyModelHeader header) {
         var path = ResolveTemplatePath(application, header.Template);
         var document = application.NewFamilyDocument(path)
@@ -51,7 +46,6 @@ public static class FamilyTemplate {
         }
     }
 
-    /// <summary>Sets category and name inside its own transaction; the document must not be modifiable.</summary>
     public static void ConfigureFamily(Document document, FamilyModelHeader header) {
         var builtIn = ResolveCategory(header.Category);
         var category = Category.GetCategory(document, builtIn)
@@ -64,7 +58,6 @@ public static class FamilyTemplate {
             throw new InvalidOperationException($"Family header '{header.Name}' did not commit.");
     }
 
-    /// <summary>Portable token to stable native category identity; never depends on localized labels.</summary>
     public static BuiltInCategory ResolveCategory(FamilyCategory category) => category switch {
         FamilyCategory.GenericModels => BuiltInCategory.OST_GenericModel,
         FamilyCategory.AirTerminals => BuiltInCategory.OST_DuctTerminal,

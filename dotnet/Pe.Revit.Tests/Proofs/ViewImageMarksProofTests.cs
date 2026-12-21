@@ -5,7 +5,6 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Documents the crop-frame pixel projection on real plan and orthographic 3D exports.</summary>
 [TestFixture]
 public sealed class ViewImageMarksProofTests {
     private UIApplication _ui = null!;
@@ -43,7 +42,6 @@ public sealed class ViewImageMarksProofTests {
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
 
-            // Independent camera-basis projection. Keep every height corner: the tall solid hurts a mid-Z implementation.
             var bounds = elements.Select(e => e.get_BoundingBox(view)).ToList();
             var focus = new BoundingBoxXYZ {
                 Min = new XYZ(bounds.Min(b => b.Min.X), bounds.Min(b => b.Min.Y), bounds.Min(b => b.Min.Z)),
@@ -76,7 +74,6 @@ public sealed class ViewImageMarksProofTests {
                 AssertContains(mark, x, y);
                 Console.WriteLine($"[PE_VIEW_IMAGE_MARK] threeD={threeD} id={mark.ElementId} centre={x:F2},{y:F2} mark={mark}");
 
-                // Named mutant: return a box displaced to the right of its element. The same guard must go red.
                 var mutant = mark with { Left = (int)Math.Ceiling(x) + 10 };
                 var red = Assert.Throws<AssertionException>(() => AssertContains(mutant, x, y));
                 Console.WriteLine($"[PE_VIEW_IMAGE_MARK_MUTANT_RED] displaced-element-box: {red!.Message}");

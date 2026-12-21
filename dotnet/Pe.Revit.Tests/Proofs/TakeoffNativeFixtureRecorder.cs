@@ -12,11 +12,9 @@ using Pe.Shared.RevitData.Takeoffs;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Retain actual operation DTOs on an owned project copy for TS admission replay.</summary>
 public sealed class TakeoffNativeFixtureRecorder {
     [Test]
     public void Record_takeoff_native_DTOs_on_an_owned_project_copy(UIApplication ui) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var output = Environment.GetEnvironmentVariable("PE_NATIVE_FIXTURE_OUTPUT")
             ?? Path.Combine(Path.GetTempPath(), "pe-takeoff-native-fixture");
@@ -90,8 +88,6 @@ public sealed class TakeoffNativeFixtureRecorder {
                     new TakeoffRhvacLink(101, "native-fixture.r10#recorded", DateTime.UtcNow.ToString("O"), 100))]));
             Assert.That(linked, Is.Not.Null, "Link native path must answer; see retained error");
 
-            // Merge requires materialized members of one zone; Draw records a person's region
-            // without a zone. Seed that real model precondition through the native materializer.
             var zoneUniqueId = adopted!.Adopted.Single().UniqueId;
             using (var tx = new Transaction(doc, "Seed native merge members in the adopted zone")) {
                 _ = tx.Start();
@@ -134,7 +130,6 @@ public sealed class TakeoffNativeFixtureRecorder {
     [Test]
     public void Rooms_trace_survives_Save_As_and_deletion_of_its_first_zone(UIApplication ui)
     {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         var root = Directory.CreateTempSubdirectory("pe-rooms-save-as-traces-");
@@ -211,7 +206,6 @@ public sealed class TakeoffNativeFixtureRecorder {
     [Test]
     public void Rooms_over_cap_Draw_Merge_and_Partition_leave_the_model_and_record_untouched(UIApplication ui)
     {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         var traces = Directory.CreateTempSubdirectory("pe-rooms-cap-");
@@ -297,7 +291,6 @@ public sealed class TakeoffNativeFixtureRecorder {
                 var oversized = new string('x', OwnerBlob.MaxBytes);
                 RefusesWithoutMutation(() => Rooms.Draw(doc, new(viewId, [Square(90, 0, 10)], oversized)));
                 RefusesWithoutMutation(() => Rooms.Merge(doc, new(viewId, [a.UniqueId, b.UniqueId], oversized)));
-                // A late check would try to start the partition's native transaction inside this one.
                 Assert.That(() => {
                     using var nested = Pe.Revit.Tasks.DocumentSandbox.BeginCommit(doc, "Transaction boundary control");
                 }, Throws.Exception);
@@ -317,7 +310,6 @@ public sealed class TakeoffNativeFixtureRecorder {
     [Test]
     public void Rooms_record_commits_cells_and_rolls_back_a_refused_batch(UIApplication ui)
     {
-        // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         var traces = Directory.CreateTempSubdirectory("pe-rooms-record-proof-");

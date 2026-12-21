@@ -13,17 +13,7 @@ using System.Text;
 
 namespace Pe.Revit.Tests.Rehearsal;
 
-/// <summary>
-///     J1 rehearsal probe (crusade living-project-20261217, wave1-rehearse-prep.md §6.2). One <see cref="Probe" /> per
-///     arm records what Revit reported as structured JSON: every native read goes through <see cref="Probe.Read{T}" />,
-///     which keeps a thrown exception as data (type + message) and counts it. Nothing here swallows: the DuctSnapshots
-///     reader (<c>RevitSystem</c>) wraps every read in <c>Try(...)</c> and turns a throw into null/0, which is the exact
-///     ambiguity this probe exists to remove. The artifact layout is judged by <c>tools/rehearse_probe.py check</c>,
-///     never by the NUnit or process exit code.
-/// </summary>
 internal sealed class Probe {
-    /// <summary>Output folder: this env var, else the path in the pointer file the orchestrator writes
-    /// (<c>tools/rehearse_probe.py nunit</c>) in case <c>pe-revit test</c> does not pass the env to Revit.</summary>
     internal const string OutVariable = "PE_REHEARSE_PROBE_OUT";
     internal static string Pointer => Path.Combine(Path.GetTempPath(), "pe-rehearse-probe.out");
 
@@ -42,7 +32,6 @@ internal sealed class Probe {
         _peakPrivate = _memoryBefore.Private;
     }
 
-    /// <summary>Runs one arm: on any throw (assertion included) the artifact is still written, with status error.</summary>
     internal static void Run(string arm, Action<Probe> body) {
         var probe = new Probe(arm);
         try {
@@ -54,7 +43,6 @@ internal sealed class Probe {
         }
     }
 
-    /// <summary>A native read whose failure is evidence: the value, or {"exception": "Type: message"}.</summary>
     internal JToken Read<T>(string field, Func<T> read) {
         try {
             var value = read();
@@ -63,7 +51,6 @@ internal sealed class Probe {
             var text = $"{ex.GetType().FullName}: {ex.Message}";
             var key = $"{field} | {ex.GetType().FullName}";
             _exceptionCounts[key] = (_exceptionCounts.TryGetValue(key, out var n) ? n : 0) + 1;
-            // Every throw is counted by field and type; the first ones are kept whole (a full-model digest can throw thousands).
             if (_exceptions.Count < 200)
                 _exceptions.Add(new JObject { ["field"] = field, ["type"] = ex.GetType().FullName, ["message"] = ex.Message });
             return new JObject { ["exception"] = text };
@@ -86,7 +73,6 @@ internal sealed class Probe {
 
     internal double Ms(string name) => _phases.TryGetValue(name, out var ms) ? ms : 0;
 
-    /// <summary>Private bytes (refreshed) and the managed heap after a full collection.</summary>
     internal static (long Private, long Managed) Memory() {
         using var process = Process.GetCurrentProcess();
         process.Refresh();
@@ -100,12 +86,10 @@ internal sealed class Probe {
         Body["error"] = error;
         Body["exceptions_captured"] = _exceptions;
         Body["exception_counts"] = JObject.FromObject(_exceptionCounts);
-        // By construction: every read is kept as data. The checker still refuses a nonzero count or a detected swallow.
         Body["swallowed_exceptions"] = 0;
         Body["try_swallow_detected"] = false;
         using var self = Process.GetCurrentProcess();
         var timings = new JObject {
-            // dispatch_ms and startup_ms belong to the launcher; tools/rehearse_probe.py nunit fills them from these stamps.
             ["dispatch_ms"] = null,
             ["startup_ms"] = null,
             ["revit_process_start_utc"] = self.StartTime.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture),
@@ -142,11 +126,9 @@ internal sealed class Probe {
     }
 }
 
-/// <summary>Native readbacks shared by the arms. Each returns JSON; failed reads are exception objects.</summary>
 internal static class Rehearse {
     internal const double OriginTolFt = 1e-4;
 
-    // ── Mechanical system: un-swallowed (contrast DuctSnapshots.RevitSystem) ─────────────────────────────────────
 
     internal static JObject System(Probe p, MechanicalSystem m) {
         var count = p.Read("sections_count", () => m.SectionsCount);
@@ -185,7 +167,6 @@ internal static class Rehearse {
         };
     }
 
-    /// <summary>The DuctSystemHarm input built from a probe dump: an exception becomes null here, and the dump says so.</summary>
     internal static DuctSystem ToDuctSystem(JObject dump) {
         T? Get<T>(JToken? t) where T : struct => t is null || t.Type == JTokenType.Null || Probe.IsException(t) ? null : t.Value<T>();
         var sections = (dump["sections"] as JArray ?? [])
@@ -200,7 +181,6 @@ internal static class Rehearse {
             dump["critical_path"] is JArray path ? path.Select(x => x.Value<int>()).ToList() : [], sections);
     }
 
-    /// <summary>DuctSystemHarm.Of at one stage, with whether its inputs were whole (no exception in a harm field).</summary>
     internal static JObject Harm(JObject before, JObject after) {
         bool Whole(JObject d) => !Probe.IsException(d["is_well_connected"]) && !Probe.IsException(d["sections_count"])
                                  && (d["sections"] as JArray ?? []).All(s => !Probe.IsException(s["flow_cfm"]) && !Probe.IsException(s["section"]));
@@ -208,7 +188,6 @@ internal static class Rehearse {
         return new JObject { ["fired"] = reason is not null, ["reason"] = reason, ["inputs_complete"] = Whole(before) && Whole(after) };
     }
 
-    // ── Connector topology, keyed by geometry so copies compare without relying on id allocation ────────────────
 
     internal static IEnumerable<Connector> Hvac(Element e) {
         var manager = e switch {
@@ -233,10 +212,6 @@ internal static class Rehearse {
             var isPlaceholder = e is Duct { IsPlaceholder: true };
             foreach (var c in Hvac(e)) {
                 var connector = c;
-                // Revit 2025's native Connector.getFlowAPI(Connector*) raises an uncatchable SEH
-                // AccessViolationException on placeholder duct connectors and under network-based
-                // calculations (see DuctPorts.cs:14, DuctSnapshots.cs:72). Withhold explicitly
-                // rather than crashing the host process; real ducts under legacy calculations read Flow.
                 JToken flow = isPlaceholder
                     ? "withheld: placeholder duct connector"
                     : networkBased
@@ -272,7 +247,6 @@ internal static class Rehearse {
             BuiltInCategory.OST_DuctTerminal, BuiltInCategory.OST_MechanicalEquipment, BuiltInCategory.OST_DuctAccessory
         }));
 
-    /// <summary>Counts, types and bounds of every duct-domain element (the "elements/ducts/fittings/connectors" counters).</summary>
     internal static JObject Inventory(Probe p, Document doc) {
         var elements = Mep(doc).ToList();
         string Cat(Element e) => e.Category?.Name ?? "?";
@@ -294,7 +268,6 @@ internal static class Rehearse {
         };
     }
 
-    // ── Schedule body ──────────────────────────────────────────────────────────────────────────────────────────
 
     internal static JToken Schedule(Probe p, ViewSchedule schedule) => p.Read("schedule.body", () => {
         var body = schedule.GetTableData().GetSectionData(SectionType.Body);
@@ -302,7 +275,6 @@ internal static class Rehearse {
             .Select(c => schedule.GetCellText(SectionType.Body, r, c)).ToArray()).ToArray();
     });
 
-    /// <summary>A duct schedule with the fields a stage can change: family and type, size, length, flow, system.</summary>
     internal static ViewSchedule DuctSchedule(Document doc, string name) {
         var schedule = ViewSchedule.CreateSchedule(doc, Category.GetCategory(doc, BuiltInCategory.OST_DuctCurves).Id);
         schedule.Name = name;
@@ -314,10 +286,7 @@ internal static class Rehearse {
         return schedule;
     }
 
-    // ── Independent element digest (Arm 3) ─────────────────────────────────────────────────────────────────────
 
-    /// <summary>Bounding box plus a SHA-256 over every solid face triangulation, mesh and curve tessellation vertex
-    /// (rounded to 1e-6 ft) of the element's fine geometry, instances expanded. Null geometry hashes as "none".</summary>
     internal static string Geometry(Element e) {
         var text = new StringBuilder();
         if (e.get_BoundingBox(null) is { } box) text.Append("box ").Append(At(box.Min)).Append(' ').Append(At(box.Max)).Append('\n');
@@ -350,7 +319,6 @@ internal static class Rehearse {
         static string Six(XYZ v) => string.Format(CultureInfo.InvariantCulture, "{0:0.000000},{1:0.000000},{2:0.000000}", v.X, v.Y, v.Z);
     }
 
-    /// <summary>Every read-only (calculated or reported) parameter value, keyed by parameter id.</summary>
     internal static SortedDictionary<long, string> Calculated(Element e) {
         var values = new SortedDictionary<long, string>();
         foreach (Parameter parameter in e.Parameters) {
@@ -366,8 +334,6 @@ internal static class Rehearse {
         return values;
     }
 
-    /// <summary>One fingerprint per element (instances and types): geometry digest + calculated parameter values.
-    /// A failed read is recorded in the fingerprint as its exception, so a throw reads as a change, never as equal.</summary>
     internal static Dictionary<long, string> Fingerprints(Probe p, Document doc) {
         var all = new FilteredElementCollector(doc).WhereElementIsNotElementType().Cast<Element>()
             .Concat(new FilteredElementCollector(doc).WhereElementIsElementType().Cast<Element>());
@@ -381,7 +347,6 @@ internal static class Rehearse {
         return result;
     }
 
-    // ── Ownership census (Arm 2) ───────────────────────────────────────────────────────────────────────────────
 
     internal static (JObject Json, HashSet<long> Owned, HashSet<int> Worksets) Census(Document doc) {
         var watch = Stopwatch.StartNew();
@@ -407,10 +372,7 @@ internal static class Rehearse {
         return (json, owned, worksets);
     }
 
-    // ── Parity: A and B judged against C, field by field ───────────────────────────────────────────────────────
 
-    /// <summary>Flattens each stage's evidence to leaf paths and calls every path match, mismatch or exception
-    /// against stage C (the real build). Every non-match is listed; nothing is averaged away.</summary>
     internal static JObject Parity(JToken a, JToken b, JToken c) {
         var fa = Flatten(a);
         var fb = Flatten(b);
@@ -451,12 +413,10 @@ internal static class Rehearse {
             switch (t) {
                 case JObject o when Probe.IsException(o): leaves[path] = o; break;
                 case JObject o:
-                    // Ids are per-copy bookkeeping; rows compare by their geometric key instead.
                     foreach (var prop in o.Properties().Where(x => x.Name is not ("owner_id" or "connector_id"))) Visit(prop.Value, path.Length == 0 ? prop.Name : path + "." + prop.Name);
                     break;
                 case JArray arr:
                     for (var i = 0; i < arr.Count; i++) {
-                        // Rows carrying a geometric key compare by that key, never by position or element id.
                         var key = arr[i] is JObject row && row["key"]?.Type == JTokenType.String ? row["key"]!.Value<string>() : i.ToString(CultureInfo.InvariantCulture);
                         Visit(arr[i], $"{path}[{key}]");
                     }
@@ -469,14 +429,7 @@ internal static class Rehearse {
         return leaves;
     }
 
-    // ── The three stages ───────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>
-    ///     Runs <paramref name="mutate" /> at one stage and returns <paramref name="read" /> taken inside it:
-    ///     A = open Transaction + SubTransaction, <c>doc.Regenerate()</c>, read, roll both back;
-    ///     B = TransactionGroup, inner Transaction committed, read, group rolled back;
-    ///     C = a real committed Transaction, read. Phase times land as a_*/b_*/c_* on the probe; statuses in the result.
-    /// </summary>
     internal static JObject Stage(Probe p, Document doc, string stage, Action mutate, Func<JObject> read) {
         var tag = stage.ToLowerInvariant();
         JObject after;
@@ -527,11 +480,8 @@ internal static class Rehearse {
         return after;
     }
 
-    /// <summary>Exact equality of two snapshots of one document taken outside any stage (same ids, same exception
-    /// text: a read that throws identically before and after is unchanged; one that starts or stops throwing is not).</summary>
     internal static bool Same(JToken before, JToken after) => JToken.DeepEquals(before, after);
 
-    // ── Files, copies, timing summaries ────────────────────────────────────────────────────────────────────────
 
     internal static string Sha256(string path) {
         using var sha = SHA256.Create();
@@ -539,7 +489,6 @@ internal static class Rehearse {
         return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
     }
 
-    /// <summary>Byte-identical copies of <paramref name="seed" />, each with its own hash (the checker compares them).</summary>
     internal static Dictionary<string, (string Path, string Sha)> Copies(string seed, params string[] names) =>
         names.ToDictionary(n => n, n => {
             var path = Path.Combine(Path.GetDirectoryName(seed)!, n + ".rvt");
@@ -555,8 +504,6 @@ internal static class Rehearse {
 
     internal static double Round(double value, int digits) => Math.Round(value, digits);
 
-    /// <summary>Runs every teardown step even when one fails, prints each failure, then throws them all together:
-    /// a failed close or delete is never hidden (it may mask a body failure; both are printed first).</summary>
     internal static void Cleanup(params (string Name, Action Step)[] steps) {
         var errors = new List<Exception>();
         foreach (var (name, step) in steps)
@@ -577,13 +524,10 @@ internal static class Rehearse {
         if (doc is { IsValidObject: true } && !doc.Close(false)) throw new InvalidOperationException($"{doc.PathName} refused to close");
     });
 
-    // ── Fixture pieces ─────────────────────────────────────────────────────────────────────────────────────────
 
     internal static T First<T>(Document doc, Func<T, bool>? where = null) where T : Element =>
         new FilteredElementCollector(doc).OfClass(typeof(T)).Cast<T>().First(where ?? (_ => true));
 
-    /// <summary>A one-port family (mechanical equipment or air terminal) whose round connector sits on the top face of a
-    /// 1 ft box, with a preset flow. Returns the placed instance at <paramref name="at" /> (connector origin).</summary>
     internal static FamilyInstance FlowPort(UIApplication ui, Document doc, BuiltInCategory category, string name,
         DuctSystemType system, FlowDirectionType direction, double cfm, XYZ at, double diameterIn = 8) {
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, category, name);
@@ -624,8 +568,6 @@ internal static class Rehearse {
         return instance;
     }
 
-    /// <summary>A cap on an open end, the way DuctHealer caps (its Caps routing rule, faced and sized by hand; there is
-    /// no cap API). Test-side copy: DuctHealer.Cap is private and owns its own SubTransaction, so a stage cannot wrap it.</summary>
     internal static FamilyInstance Cap(Document doc, Connector end) {
         var type = end.Owner is Duct d ? (DuctType)doc.GetElement(d.GetTypeId()) : throw new InvalidOperationException("the end is not on a duct");
         var symbol = (FamilySymbol)doc.GetElement(type.RoutingPreferenceManager.GetRule(RoutingPreferenceRuleGroupType.Caps, 0).MEPPartId);

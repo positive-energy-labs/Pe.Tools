@@ -3,13 +3,6 @@ using Pe.Shared.RevitData.Schedules;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Proofs for the synthetic data-table primitive. These pin the Revit behaviors the engine
-///     depends on: key-schedule body InsertRow creates collectable key elements, the key-name
-///     parameter is writable and acts as the stable row key, pool shared parameters bind and
-///     write per kind, and upsert preserves the element identity of surviving rows (the property
-///     parameter-links and external UIs address rows by).
-/// </summary>
 [TestFixture]
 public sealed class DataTableEngineProofTests {
     private const string TableName = "_PE_Proof Design Conditions";
@@ -45,8 +38,6 @@ public sealed class DataTableEngineProofTests {
                 Assert.That(first.Warnings, Is.Empty);
             });
 
-            // Every cell parameter behind the table must be user-writable (IsReadOnly false) —
-            // that is the whole point of the primitive.
             foreach (var row in first.Table.Rows) {
                 var element = projectDocument.GetElement(row.ElementId.ToElementId());
                 foreach (var column in first.Table.Columns) {
@@ -56,8 +47,6 @@ public sealed class DataTableEngineProofTests {
                 }
             }
 
-            // Upsert: change one value, add a row, prune the other. The surviving row keeps its
-            // element identity — the stability contract parameter-links depends on.
             var survivorId = first.Table.Rows.Single(row => row.Key == "cooling-db").ElementId;
             var second = ApplyInTransaction(projectDocument, spec with {
                 Rows = [
@@ -77,11 +66,9 @@ public sealed class DataTableEngineProofTests {
                     Does.Contain("95"));
             });
 
-            // Detail read sees exactly this one table.
             var detail = DataTableEngine.CollectAll(projectDocument, new DataTableDetailRequest());
             Assert.That(detail.Tables.Select(table => table.Name), Is.EqualTo(new[] { TableName }));
 
-            // Placement on a sheet is idempotent.
             using (var transaction = new Transaction(projectDocument, "Place data table")) {
                 _ = transaction.Start();
                 var sheet = ViewSheet.Create(projectDocument, ElementId.InvalidElementId);

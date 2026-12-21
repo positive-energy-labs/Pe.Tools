@@ -11,7 +11,6 @@ public sealed class DecodeResult {
 }
 
 public static class ValueCodec {
-    // Explicit CP1252 decoding also works on netstandard without a process-wide encoding provider.
     private const string Cp1252Controls = "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
     public static string DecodeText(byte[] bytes, int offset, int length) {
         var chars = new char[length];

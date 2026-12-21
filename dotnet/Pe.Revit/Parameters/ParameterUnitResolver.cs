@@ -1,15 +1,5 @@
 namespace Pe.Revit.Parameters;
 
-/// <summary>
-///     Resolves a caller-supplied unit string to a unit ForgeTypeId WITHIN a parameter's spec —
-///     the closed-world validation that makes unit-aware value conversion exact: the only units
-///     considered are <see cref="UnitUtils.GetValidUnits(ForgeTypeId)" /> for the spec, and the
-///     conversion itself is Revit's own <see cref="UnitUtils.ConvertToInternalUnits" />. Accepted
-///     spellings per unit: the ForgeTypeId typeId (with or without version suffix), the UnitTypeId
-///     static member name ("CubicFeetPerMinute"), the localized unit label ("Cubic feet per
-///     minute"), or any valid symbol label ("CFM"). No match and ambiguous matches both fail with
-///     the full valid-unit vocabulary so callers can self-correct.
-/// </summary>
 public static class ParameterUnitResolver {
 
     public static ForgeTypeId Resolve(string unit, ForgeTypeId specTypeId) {
@@ -24,9 +14,6 @@ public static class ParameterUnitResolver {
         if (matches.Count == 1)
             return matches[0];
 
-        // Symbol collisions like "in" (Inches vs Fractional inches) are formatting variants that
-        // convert identically — immaterial for conversion, so they collapse to one unit. Only
-        // matches with genuinely DIFFERENT conversion factors are ambiguous.
         if (matches.Count > 1) {
             var factors = matches
                 .Select(unitTypeId => UnitUtils.ConvertToInternalUnits(1.0, unitTypeId))
@@ -47,8 +34,6 @@ public static class ParameterUnitResolver {
         if (string.Equals(requested, typeId, StringComparison.OrdinalIgnoreCase))
             return true;
 
-        // "autodesk.unit.unit:cubicFeetPerMinute-1.0.1" without the version suffix, and the bare
-        // schema-less name after the colon.
         var versionless = typeId.Split('-')[0];
         if (string.Equals(requested, versionless, StringComparison.OrdinalIgnoreCase))
             return true;

@@ -14,9 +14,6 @@ using File = ModularPipelines.FileSystem.File;
 
 namespace Build.Modules;
 
-/// <summary>
-///     Publish the add-in to GitHub.
-/// </summary>
 [SkipIfNoGitHubToken]
 [DependsOn<ResolveVersioningModule>]
 [DependsOn<ResolveBuildLayoutModule>]

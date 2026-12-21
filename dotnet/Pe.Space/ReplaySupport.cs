@@ -3,8 +3,6 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Space;
 
-/// <summary>Single owner of outcome severity, coverage-gap mapping, acquisition deduplication, and Handle construction
-/// shared by <c>Pe.Space</c> replay/scene projection and <c>Pe.Revit.Space</c> live acquisition.</summary>
 internal static class SpatialEvidenceRules {
     internal static int OutcomeSeverity(AcquisitionOutcome outcome) => outcome switch {
         AcquisitionOutcome.Failed => 0,
@@ -79,14 +77,12 @@ public static partial class SpaceReplay {
         internal SpaceObservationSnapshot Snapshot { get; } = snapshot;
         internal SpaceReplayProvenance Provenance { get; } = provenance;
         internal EvidenceBasis Basis => this.Snapshot.Basis;
-        /// <summary>The snapshot's searches resolved once per replay, each box with the omissions that bear on it.</summary>
         internal IReadOnlyList<SearchedBox> SearchedBoxes { get; } = snapshot.SearchedBoxes();
         internal List<ReplayedSource> Sources { get; } = sources;
         internal List<Acquisition> Acquisitions { get; } = acquisitions;
         internal Stopwatch Clock { get; } = clock;
         internal CancellationToken Cancellation { get; } = cancellation;
 
-        /// <summary>The asked filter narrowed by the question's proposal exclusions, applied once per filtered question.</summary>
         internal Filter Scoped(Filter filter) =>
             proposalExclusions is null ? filter : filter with { ProposalExclusions = proposalExclusions };
 
@@ -211,9 +207,7 @@ public static partial class SpaceReplay {
                     ReplayMs: this.Clock.Elapsed.TotalMilliseconds);
             }
 
-            // Refuse any snapshot-level coverage gap that isn't explicitly proven located strictly outside askedReach.
             if (this.Snapshot.Coverage is { Count: > 0 } coverageGaps) {
-                // Boxes of one search share omission instances: look each subject up once, not once per overlapping box.
                 var omissionsBySubject = this.SearchedBoxes.SelectMany(b => b.Omissions).Distinct()
                     .ToLookup(o => (o.Placement, o.SubjectUniqueId));
                 var placedBoxes = new Dictionary<(Placement Placement, string SubjectUniqueId), Aabb?>();
@@ -224,7 +218,6 @@ public static partial class SpaceReplay {
                 foreach (var cg in coverageGaps) {
                     var boundedOutside = false;
                     if (cg is { SubjectUniqueId: null, Reason: CoverageReason.Deferred }) {
-                        // A placement's deferrals, counted: only their own union extent can place every one outside the ask.
                         boundedOutside = cg.Box is { } extent && !extent.Overlaps(askedReach);
                     } else if (cg.SubjectUniqueId is not null
                         && cg.Reason is not (CoverageReason.PartialGeometry or CoverageReason.SourceUnread or CoverageReason.Nested)) {
@@ -244,7 +237,6 @@ public static partial class SpaceReplay {
                 }
             }
 
-            // Refuse any non-acquired/non-empty placed element whose extent is unknown or overlaps askedReach.
             foreach (var src in this.Sources) {
                 foreach (var el in src.Elements) {
                     if (el.Ref.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty && el.Ref.Reason == AcquisitionReason.None)
@@ -285,8 +277,6 @@ public static partial class SpaceReplay {
                         if (!row.Box.Contains(point)) continue;
                         var classification = ClosedSolid.Classify(faces, point, row.Kind, coverageComplete: true);
                         if (classification == Containment.Inside) {
-                            // ClosedSolid.Classify guarantees PointTriangle(point, tri) > 1e-9 for every face,
-                            // so the nearest-boundary burial depth is strictly positive.
                             var depth = double.MaxValue;
                             var arr = faces.Array!;
                             var end = faces.Offset + faces.Count;

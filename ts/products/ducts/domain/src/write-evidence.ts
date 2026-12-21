@@ -6,8 +6,6 @@ const pick = <T, K extends keyof T>(value: T, ...keys: K[]): Pick<T, K> =>
 const set = <T>(values: readonly T[]): T[] =>
   [...values].sort((a, b) => canonicalRouteInput(a).localeCompare(canonicalRouteInput(b)));
 
-// Positive projection of model facts. Vectors, curves, phase chronology and inline port pairs stay ordered.
-// New transport diagnostics cannot silently become write dependencies.
 const DuctDocument = (v: DuctsSnapshotWalk.Res.DuctDocument) => ({
   ...pick(v, "title", "networkBasedCalculations"),
 });
@@ -232,9 +230,6 @@ const DuctAirflowCandidate = (v: DuctsSnapshotWalk.Res.DuctAirflowCandidate) => 
   groups: set(v.groups.map(DuctGroupCoverage)),
 });
 const DuctWalk = (v: DuctsSnapshotWalk.Res.DuctWalk) => ({
-  // OpenEnd excludes elements already reached *at that instant*. Its candidate IDs and traversal
-  // counters vary with Revit connector enumeration. Final elements/ports and measured near geometry
-  // below are the model evidence; only scope and completeness belong to the walk's write boundary.
   ...pick(v, "startId", "truncated"),
 });
 const DuctHealthTolerances = (v: DuctsSnapshotWalk.Res.DuctHealthTolerances) => ({
@@ -248,8 +243,6 @@ const Response = (v: DuctsSnapshotWalk.Res.Response) => ({
   nodes: set(v.nodes.map(DuctNode)),
   segments: set(v.segments.map(DuctSegment)),
   flows: set(v.flows.map(DuctFlow)),
-  // A loop's reported closing element is traversal-dependent too. Preserve the complete physical
-  // adjacency in nodes/segments: changing an actual cycle still invalidates this projection.
   issues: set(v.issues.filter((i) => i.kind !== "loop").map(DuctIssue)),
   layers: set(v.layers.map(DuctLayer)),
   systems: set(v.systems.map(DuctSystem)),

@@ -1,11 +1,5 @@
 import { capabilityNeedsSchema, type CapabilityNeeds } from "./capability-needs.ts";
 import { discoveryMachine, discoveryMachineSchema } from "./discovery-machine.ts";
-/**
- * Capability — the ONE row type every pea door reads. Ops, route documents, route commands,
- * pod buttons, and skills project into this shape; `pe_find` ranks it, `pe_read` runs the
- * non-mutating rows, and Do has five actionable kinds. Ranking and the
- * `needs` filter replace hiding.
- */
 import { z } from "zod";
 import type { HostOperationActor } from "../contracts/index.ts";
 import {
@@ -21,11 +15,9 @@ import {
 import { machineSchema } from "./machine.ts";
 import { principalSchema, type Principal } from "./principal.ts";
 
-/** Project C# source metadata once; Work and semantic commands use actual principals. */
 export const nativePrincipals = (actor: HostOperationActor | undefined): Principal[] | undefined =>
   actor === "human" ? ["human"] : undefined;
 
-/** Native/Work metadata projects to actual callers; service contexts never operate the product. */
 export function capabilityPrincipals(
   mutates: boolean,
   principal?: readonly Principal[],
@@ -52,11 +44,9 @@ export const capabilityKindSchema = z.enum([
 ]);
 type CapabilityKind = z.infer<typeof capabilityKindSchema>;
 
-/** The Ops console is person-only. Pea invokes catalog operations directly. */
 export const isDoToolRoute = (route: { key: string; directory: boolean }) =>
   route.directory && route.key !== "ops";
 
-/** Ribbon command IDs are opaque and case-sensitive. Only the prefix belongs to the key codec. */
 export function doCapabilityKindOf(key: string): DoCapabilityKind | null {
   const reference = parseContributionKey(key);
   if (reference?.kind === "page" || reference?.kind === "script") return reference.kind;
@@ -101,37 +91,28 @@ export { capabilityNeedsSchema, type CapabilityNeeds } from "./capability-needs.
 
 export const capabilitySchema = z
   .object({
-    /** Compiled keys retain their grammar; packaged keys use the contribution codec. */
     key: z.string().min(1),
     kind: capabilityKindSchema,
     icon: capabilityIconSchema,
     title: z.string(),
-    /** Search words, ranked like capability keys. */
     finds: z.array(z.string()).optional(),
-    /** Routing text — the only place capability prose lives. */
     description: z.string(),
     needs: capabilityNeedsSchema,
     effect: z.enum(["query", "command"]),
-    /** Search projection; effect is the execution classification. */
     mutates: z.boolean(),
     principal: z.array(principalSchema).min(1),
-    /** JSON Schema of the row's input. */
     input: z.record(z.string(), z.unknown()),
     output: z.record(z.string(), z.unknown()).optional(),
-    /** Compiled vocabulary survives an unavailable or unknown live session. */
     availability: z
       .object({
         state: z.enum(["available", "unavailable", "unknown"]),
         reason: z.string().optional(),
       })
       .optional(),
-    /** Who generated this row: catalog, route registry, pod.json, skills. */
     source: z.string(),
     package: contributionSourceSchema.optional(),
     projection: capabilityProjectionSchema.optional(),
-    /** A packaged script's declared mode: every door's default, and `ReadOnly` makes the row a read. */
     mode: scriptModeSchema.optional(),
-    /** Ranking nudge: the op catalog's DefaultVisible tier ranks first; nothing is hidden. */
     rank: z.number().default(0),
   })
   .strict()
@@ -165,25 +146,19 @@ export const capabilitySchema = z
   });
 export type Capability = z.infer<typeof capabilitySchema>;
 
-/** One entry of Revit's per-year recent documents, as `pe-revit doc list --recent` reads it. */
 export const capabilityRecentSchema = z.object({
   title: z.string(),
-  /** A local path, or the `cld://<region>/{project}<name>/{model}<name>.rvt` a cloud model opens by. */
   path: z.string(),
   isCloud: z.boolean(),
   region: z.string().nullable(),
   projectGuid: z.string().nullable(),
   modelGuid: z.string().nullable(),
-  /** The Revit year whose recent list holds it. */
   year: z.number(),
-  /** The year the file was saved in; null for a cloud model or an unreadable file. */
   savedYear: z.number().nullable(),
-  /** 1 is that year's most recent. */
   rank: z.number(),
 });
 export type CapabilityRecent = z.infer<typeof capabilityRecentSchema>;
 
-/** What `GET /pe/capabilities` serves: rows plus the orientation `pe_find` folds in. */
 export const capabilitySourceStatusSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("ready"), reason: z.string().optional() }),
   z.strictObject({ state: z.literal("unknown"), reason: z.string() }),
@@ -191,16 +166,12 @@ export const capabilitySourceStatusSchema = z.discriminatedUnion("state", [
 
 export const capabilityCatalogSchema = z.object({
   at: z.string(),
-  /** The bridge session the op rows were read from, when one answered. */
   bridgeSessionId: z.string().optional(),
   machine: z
     .lazy(() => z.union([discoveryMachineSchema, machineSchema]))
     .transform(discoveryMachine),
-  /** Revit's recent documents (no Revit needed); absent when the catalog was built without them. */
   recents: z.array(capabilityRecentSchema).optional(),
-  /** Per-source outcome; a source that could not answer says why instead of hiding rows. */
   sources: z.record(z.string(), capabilitySourceStatusSchema),
-  /** Warnings about scratch Page folders; a noncanonical one still works when its name is safe. */
   diagnostics: z.array(
     z.discriminatedUnion("code", [
       z.strictObject({
@@ -209,7 +180,6 @@ export const capabilityCatalogSchema = z.object({
         canonicalSlug: z.string().refine(isCanonicalSlug, "Expected a canonical scratch Page slug"),
         message: z.string().min(1),
       }),
-      /** Folders that differ only by case: none of them is a Page until one is renamed. */
       z.strictObject({
         code: z.literal("page.folder-collision"),
         folders: z.array(z.string().min(1)).min(2),
@@ -230,7 +200,6 @@ export type PageCatalog = {
   }[];
 };
 
-/** The Pages in a capability catalogue, keyed by published slug. */
 export const pagesOf = (catalog: PageCatalog | undefined) =>
   (catalog?.capabilities ?? []).flatMap((row) => {
     const slug = row.kind === "page" ? pageSlugOf(row.key) : null;
@@ -247,7 +216,6 @@ export const capabilitySearchSchema = capabilityCatalogSchema.pick({
 });
 export type CapabilitySearch = z.infer<typeof capabilitySearchSchema>;
 
-/** `route:families.edit` → `{ route: "families", member: "edit" }`; `route:families` → member undefined. */
 export function parseRouteKey(key: string): { route: string; member?: string } | null {
   if (!key.startsWith("route:")) return null;
   const rest = key.slice("route:".length);
@@ -265,7 +233,6 @@ interface CapabilityQuery {
   limit?: number;
 }
 
-/** Serialized query parameters on GET /pe/capabilities. */
 export const capabilityFindQuerySchema = z.object({
   key: z.string().min(1).optional(),
   query: z.string().optional(),
@@ -285,7 +252,6 @@ export const capabilityFindQuerySchema = z.object({
   sdk: z.string().optional(),
 });
 
-/** Rank action matches by relevance and readiness, with deterministic row ordering. */
 export function findCapabilities(
   rows: readonly Capability[],
   query: CapabilityQuery,
@@ -335,7 +301,6 @@ function scoreCapability(row: Capability, terms: readonly string[]) {
     const titleMatch = title.includes(term) ? 3 : 0;
     const descriptionMatch = description.includes(term) ? 1 : 0;
     score += keyMatch + aliasMatch + titleMatch + descriptionMatch;
-    // Repeating a term across fields refines ordering within one readiness group.
     quality += Math.max(keyMatch, aliasMatch, titleMatch, descriptionMatch);
   }
   return { score, quality };

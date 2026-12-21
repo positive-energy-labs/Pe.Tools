@@ -1,6 +1,5 @@
 namespace Pe.Shared.StorageRuntime.Capabilities;
 
-/// <summary>The options metadata shared by native providers and schema generation.</summary>
 public static class SettingsValueDomainDescriptors {
     private static readonly IReadOnlyDictionary<string, SettingsValueDomainDescriptor> Domains =
         new SettingsValueDomainDescriptor[] {

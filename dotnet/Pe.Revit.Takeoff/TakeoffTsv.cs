@@ -3,7 +3,6 @@ using NetTopologySuite.Operation.Valid;
 
 namespace Pe.Revit.Takeoff;
 
-/// <summary>One parsed room from a takeoff TSV: identity, scalars, and polygon (model feet).</summary>
 public sealed record TakeoffRoomShape(
     string Id,
     double RawSqft,
@@ -17,8 +16,6 @@ public sealed record TakeoffRoomShape(
     public double[] Label { get; init; } = Array.Empty<double>();
     public string? SplitFrom { get; set; }
     public string? MergedFrom { get; set; }
-    /// <summary>Persisted disposition ("accepted"); null on 7-column ROOM lines — packages that
-    /// predate the column or raw detector TSVs. Null means UNKNOWN, never accepted.</summary>
     public string? Disposition { get; init; }
 }
 
@@ -32,7 +29,6 @@ public sealed record TakeoffResidueShape(
     List<List<double[]>> Holes
 );
 
-/// <summary>One parsed takeoff TSV: a level and its rooms.</summary>
 public sealed record LevelTakeoff(string LevelName, double Elevation, List<TakeoffRoomShape> Rooms)
 {
     public TakeoffSource Source { get; init; } = TakeoffSource.Detector;
@@ -41,7 +37,6 @@ public sealed record LevelTakeoff(string LevelName, double Elevation, List<Takeo
 
 public static class TakeoffTsv
 {
-    /// <summary>Parses one ToTsv payload (META/ROOM/POLY lines) without changing its geometry.</summary>
     public static LevelTakeoff ParseTsv(string tsvText)
     {
         var ic = CultureInfo.InvariantCulture;
@@ -81,11 +76,8 @@ public static class TakeoffTsv
                         ApplyProvenance(parts[2], byId, (room, value) => room.SplitFrom = value);
                     else if (parts[1] == "mergedFrom")
                         ApplyProvenance(parts[2], byId, (room, value) => room.MergedFrom = value);
-                    // totalSqft and other META fields are display metadata; ignored.
                     break;
                 case "ROOM" when parts.Length is 7 or 8:
-                    // Column 8 (optional) is the persisted disposition (SHIMS.md #3). Its absence
-                    // means unknown — a reader that assumes accepted is inventing information.
                     string? disposition = parts.Length == 8 ? parts[7] : null;
                     if (disposition is not (null or "accepted" or "held"))
                         throw Malformed(lineIndex, $"unknown room disposition '{disposition}'");
@@ -148,7 +140,6 @@ public static class TakeoffTsv
         };
     }
 
-    /// <summary>Parses every rooms_*.tsv in a takeoff directory, level-name ordered.</summary>
     public static List<LevelTakeoff> ParseTsvDirectory(string tsvDirectory) =>
         Directory.GetFiles(Path.GetFullPath(tsvDirectory), "rooms_*.tsv")
             .Where(path => !path.EndsWith(".native.tsv", StringComparison.OrdinalIgnoreCase))

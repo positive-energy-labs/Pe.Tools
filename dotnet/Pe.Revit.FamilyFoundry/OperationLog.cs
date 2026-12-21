@@ -71,9 +71,6 @@ public sealed record ParameterLogEvent(
     IReadOnlyDictionary<string, string>? Details = null
 );
 
-/// <summary>
-///     Log result from an operation execution
-/// </summary>
 public class OperationLog(string operationName, List<LogEntry> entries) {
     public string OperationName { get; init; } = operationName;
     public List<LogEntry> Entries { get; init; } = entries;
@@ -84,9 +81,6 @@ public class OperationLog(string operationName, List<LogEntry> entries) {
     public int PendingCount => this.Entries.Count(e => e.HasPendingWork);
 }
 
-/// <summary>
-///     Individual log entry for an operation with semantic state tracking.
-/// </summary>
 public class LogEntry(string name) {
     public string Name { get; } = name;
     public string FamilyTypeName { get; private set; } = string.Empty;
@@ -111,7 +105,6 @@ public class LogEntry(string name) {
     internal LogEntry? SnapshotOwner { get; set; }
     public bool HasPendingWork => this.Status == LogStatus.Pending && (this.SnapshotOwner?.Status ?? this.Status) == LogStatus.Pending;
 
-    /// <summary>Complete this type's attempt without suppressing work for later types.</summary>
     public LogEntry SuccessForType(string message) { this._typeOutcome = LogStatus.Success; return this.Defer(message); }
     public LogEntry SkipForType(string message) { this._typeOutcome = LogStatus.Skipped; return this.Defer(message); }
 
@@ -182,17 +175,12 @@ public class LogEntry(string name) {
         return this;
     }
 
-    // Non-terminal (stays Pending) 
     public LogEntry Defer(string action) {
         this.EnsurePending();
         this.MessageList.Add(action);
         return this;
     }
 
-    /// <summary>
-    ///     Creates a deep clone of this LogEntry, preserving all state except Exception.
-    ///     Used to snapshot logs at operation completion to prevent Context pollution.
-    /// </summary>
     public LogEntry Clone() {
         var clone = new LogEntry(this.Name) {
             FamilyTypeName = this.FamilyTypeName,
@@ -206,10 +194,6 @@ public class LogEntry(string name) {
         return clone;
     }
 
-    /// <summary>
-    ///     Clears accumulated per-snapshot details from this entry.
-    ///     Used after TakeSnapshot() to prevent detail accumulation across type iterations.
-    /// </summary>
     internal void ClearMessages() {
         this._typeOutcome = null;
         this.MessageList.Clear();

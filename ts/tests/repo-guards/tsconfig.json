@@ -8,10 +8,12 @@
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "strict": true,
+    "allowJs": true,
     "noEmit": true
   },
   "include": [
     "src/action-authority.guard.test.ts",
+    "src/comments.guard.test.ts",
     "src/contracts-two-sides.guard.test.ts",
     "src/schema-names.guard.test.ts",
     "src/route-closure*.ts",

@@ -15,7 +15,6 @@ import { criteriaLayer, criteriaMeta } from "../duct-inputs.ts";
 import type { Author } from "@pe/host-contracts/agent/draft";
 import type { FansDocument } from "../fans/fans.ts";
 
-/** A deadhead has no encounter closer, so neither button nor staging can accept it. */
 export function encounterPatches(
   issue: FanIssue,
   choice: "connect" | "ignore",
@@ -30,21 +29,13 @@ export function encounterPatches(
   });
 }
 
-/** What pricing reads: both Works' cells side by side (FANSPLIT Q4); ducts owns `writeIntent`. */
 export type DuctsDesign = DuctsRouteDocument & FansDocument;
 export const ductsDesign = (ducts: DuctsRouteDocument | null, fans: FansDocument): DuctsDesign => ({
   ...fans,
   ...(ducts ?? ductsDocumentSchema.parse({})),
 });
 
-/**
- * One staged cell as the resolver reads it (wave 2 amendment 2): the value, the caller the host
- * stamped (`by`), and the evidence the caller cited, else the cell's own location, which says where
- * the evidence lives and claims nothing more. A cell with no human or Pea stamp is not handed over
- * at all: the runtime sets such stored Work aside before it is read, and no author is ever invented.
- */
 export type StagedCell<V> = { value: V; by: "human" | "pea"; ref: string } | InvalidStagedCell;
-/** A stored cell the host could not read (`{ invalid: reason }`), at its Work location: handed on so the resolver blocks fallback (P-040). */
 export type InvalidStagedCell = { invalid: string; ref: string };
 type Work = "fans" | "duct-systems";
 type Stored<V = unknown> = {
@@ -73,8 +64,6 @@ export const stagedOf = <V>(work: Work, segment: string, cells: Segment<V>) =>
           ];
     }),
   );
-// Every staged value, stamped or not: the model's stored rulings are laid under Work as cells no
-// caller wrote (`withStoredRulings`), and `stagedValues` prices them without naming anyone.
 const bareOf = <V>(_work: Work, _segment: string, cells: Segment<V>) =>
   Object.fromEntries(
     Object.entries(cells).flatMap(([key, cell]): [string, V][] =>
@@ -82,7 +71,6 @@ const bareOf = <V>(_work: Work, _segment: string, cells: Segment<V>) =>
     ),
   );
 
-/** One entry per declared cell family of a Work, so a cell added to the declaration is staged with no list here. */
 export function families<D, K extends keyof D & string>(
   read: typeof stagedOf,
   work: Work,
@@ -104,11 +92,9 @@ export function families(
   return Object.fromEntries(names.map((name) => [name, read(work, name, doc?.[name] ?? {})]));
 }
 
-/** Staged edits only, per segment, each as a `StagedCell`. */
 export function stagedDucts(doc: DuctsRouteDocument | null, fans: FansDocument) {
   return {
     criteria: criteriaLayer(doc ?? {}),
-    /** Who staged each criterion and its ref; without it a staged criterion has no author and cannot resolve. */
     criteriaMeta: criteriaMeta(doc ?? {}),
     ...families(stagedOf, "duct-systems", doc, ductSystemNameCells),
     ...families(stagedOf, "fans", fans, fanSubjectCells),
@@ -117,12 +103,6 @@ export function stagedDucts(doc: DuctsRouteDocument | null, fans: FansDocument) 
   };
 }
 
-/**
- * The staged values alone, per segment, for a reader that prices and never attributes: group
- * pricing and the survey, which phase 3 retires with the group write path. Departs from "every
- * consumer reads the cell" (wave 2 amendment 2) because those readers resolve no provenance; the
- * resolver, and anything that names an author, reads `stagedDucts`.
- */
 export function stagedValues(doc: DuctsRouteDocument | null, fans: FansDocument) {
   return {
     ...stagedDucts(doc, fans),
@@ -131,21 +111,9 @@ export function stagedValues(doc: DuctsRouteDocument | null, fans: FansDocument)
   };
 }
 
-/**
- * The phase the route reads the network in: the staged edit, whoever wrote it; an edited null
- * reads every element.
- */
 export const workingPhaseOf = (doc: DuctsRouteDocument | null) =>
   doc?.workingPhase?.edit?.value ?? null;
 
-/**
- * What `sheet.plan` and `sheet.apply` send; the host calls the native
- * `ducts.apply.plan` (Read) or `ducts.apply` (ModelWrite). Mirrors the generated `DuctsApply.Req.Request` field for field
- * (`tests/product.typecheck.ts` pins the two key sets to each other). Built by the web from the edited cells and Pe's own
- * lookup: one fitting row per instance of an edited rule under the rule's chosen table; the
- * equipment rows carry the complete claim, through the `requiredEsp` slot, and the flow rows the resolved
- * terminal flows (`terminalFlow` slot) and edited `equipmentFlows` (`fanFlow` slot).
- */
 const optionalText = z.string().nullable().optional();
 const elementKey = z
   .string()
@@ -174,25 +142,18 @@ const writeFlow = z.strictObject({
 });
 const slotsSchema = z
   .strictObject({
-    /** R3: absent/null inherits; empty string is explicit none; otherwise the parameter name. */
     requiredEsp: z.string().trim().nullable().optional(),
     ratedEsp: z.string().trim().min(1).nullable().optional(),
     fanFlow: z.string().min(1).nullable().optional(),
     componentDrop: z.string().min(1).nullable().optional(),
     terminalDrop: optionalText,
-    /** The fitting family's own coefficient parameter the Pe loss server reads (default Pe_C). */
     fittingCoefficient: z.string().min(1).nullable().optional(),
-    /**
-     * The terminal's design CFM parameter the snapshot reads and apply writes (default
-     * PE_M_Grd_AirFlow); the built-in `Flow` is the connector's own flow.
-     */
     terminalFlow: z.string().min(1).nullable().optional(),
   })
   .refine(
     (s) => !s.requiredEsp || s.requiredEsp.toLowerCase() !== s.ratedEsp?.toLowerCase(),
     "requiredEsp and ratedEsp name the same parameter",
   );
-/** Pe server consumes host-priced leg results; Specific Coefficient freezes one export coefficient. */
 export const DUCT_FITTING_METHODS = ["pe-server", "specific-coefficient"] as const;
 export type DuctFittingMethod = (typeof DUCT_FITTING_METHODS)[number];
 export const ownerBlobReplacementSchema =
@@ -237,17 +198,9 @@ export const ductsApplyInputSchema = z.strictObject({
   equipment: z.array(
     z.strictObject({ id: z.number().int(), externalStaticInWg: z.number().nonnegative() }),
   ),
-  /** Resolved design flow per terminal in a priced group, written to the TerminalFlow slot (instance). */
   terminalFlows: z.array(writeFlow),
-  /** Staged unit design flow, written to the FanFlow slot (instance first, then type). */
   equipmentFlows: z.array(writeFlow),
-  /**
-   * This apply's store entries (`DuctLossStore` v3). The native op overlays them per key on the
-   * model's store (K3): a key omitted here keeps its stored entry; provenance records only writes
-   * that land. `workRevision` is the model store's revision as read; an older one refuses as stale.
-   */
   store: z.looseObject({
-    /** Stored envelope version. Its five element maps use Revit UniqueId keys. */
     version: z.number().int().optional(),
     rules: z.record(z.string(), z.strictObject({ table: optionalText })).optional(),
     instances: z
@@ -273,11 +226,9 @@ export const ductsApplyInputSchema = z.strictObject({
       .optional(),
     terminalFlows: flowReceipts,
     equipmentFlows: flowReceipts,
-    /** The rulings after this apply: `ignore` verdicts by issue or finding id (`rulings.ts`). */
     verdicts: z
       .record(z.string(), z.strictObject({ verdict: z.string().min(1), ruledAt: z.string() }))
       .optional(),
-    /** Unit roles (`fan` or `passive`) a person ruled, by Revit UniqueId. */
     roles: z
       .record(elementKey, z.strictObject({ role: z.string().min(1), ruledAt: z.string() }))
       .optional(),
@@ -285,7 +236,6 @@ export const ductsApplyInputSchema = z.strictObject({
     workRevision: z.number().int().nonnegative().optional(),
     appliedAt: optionalText,
   }),
-  /** Stored keys this apply removes; omission never deletes (native `DuctStoreDeletes`). */
   storeDeletes: z
     .strictObject({
       rules: z.array(z.string()).optional(),
@@ -300,13 +250,6 @@ export const ductsApplyInputSchema = z.strictObject({
 });
 export type DuctsApplyInput = z.infer<typeof ductsApplyInputSchema>;
 
-/**
- * What `ducts.plan-heal` seals and `ducts.apply-heal` sends; `ducts.rehearse-heal` calls the native
- * `ducts.heal.preview`, apply `ducts.heal` (`DuctsHeal.Req.Request`); the plan calls neither. Each group is one transaction on apply. A group's
- * items are the route's Heal row (ducts-domain `heal.ts`), keys `elementId:connectorIndex`; a group
- * sent without items is planned by the host from a fresh snapshot with the same classifier, so an
- * agent names the group and reads the plan back.
- */
 const connectorKey = z.string().regex(/^\d+:\d+$/);
 export const ductsHealInputSchema = z.strictObject({
   groups: z
@@ -328,11 +271,6 @@ export const ductsHealInputSchema = z.strictObject({
     .min(1),
 });
 
-/**
- * What `ducts.plan-assign-fan` seals and `ducts.apply-assign-fan` sends; `ducts.rehearse-assign-fan` calls the native
- * `ducts.assign-fan.preview`, apply `ducts.assign-fan` (`DuctsAssignFan.Req.Request`): make the unit the base equipment
- * of the Revit system (`ducts.snapshot` systems[].id and an equipment node id).
- */
 export const ductsAssignFanInputSchema = z.strictObject({
   systemId: z.number().int().positive(),
   unitId: z.number().int().positive(),

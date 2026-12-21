@@ -5,16 +5,11 @@ import { captureGestures, createWheelReader, wheelPlane } from "./gestures.ts";
 import { fitView } from "./plane.ts";
 
 export const PLAN_CLICK_PX = 5;
-/** A picture's field (the `field` container overlay's floaters fold by) and what docks over it: its
- * floaters, each wrapped in a `data-docked` box, and the readout. A fit or a framing stays clear. */
 export const FIELD = "[data-picture-field]";
 export const DOCKED = "[data-docked] > *, [data-picture-readout]";
 
-/** What docked surfaces take: a band at the top and the bottom (the readout, the key legend), and
- * the right edge of a top-left one (the readout), which a fit may clear sideways instead. */
 type Inset = { top: number; bottom: number; left: number };
 
-/** What surfaces docked over the field cover, as a top and a bottom band: a fit stays clear of them. */
 function measureInset(host: HTMLElement): Inset {
   const h = host.getBoundingClientRect();
   let top = 0,
@@ -31,11 +26,6 @@ function measureInset(host: HTMLElement): Inset {
   return { top, bottom, left };
 }
 
-/**
- * Page owns the pose. A null pose fits at render; the first gesture starts from that fit. Every fit
- * (the rest pose and `frame`) lands clear of the surfaces docked over the field, so the readout
- * and the legend never cover the plan they describe (SURFACE-PHILOSOPHY L2; `clearPose` in 3D).
- */
 export function usePlaneViewport(
   viewport: PlaneViewport | null,
   fit: Bounds2 | null,
@@ -101,7 +91,6 @@ export function usePlaneViewport(
       inset();
     });
     observer.observe(host);
-    // The docked surfaces resize on their own (a selection fills the readout): re-measure the bands.
     const docks = new ResizeObserver(inset);
     const field = host.closest(FIELD) ?? host;
     const observeDocks = () => {
@@ -113,7 +102,6 @@ export function usePlaneViewport(
     children.observe(field, { childList: true, subtree: true });
     const reader = createWheelReader();
     const wheel = (event: WheelEvent) => {
-      // A surface over the picture (the readout) claims its own wheel: it scrolls, the picture stays.
       if (event.defaultPrevented) return;
       event.preventDefault();
       const rect = host.getBoundingClientRect();
@@ -141,7 +129,6 @@ export function usePlaneViewport(
     size,
     view,
     move,
-    /** The pose that shows `box` (content px) clear of the docked surfaces; null before a size. */
     frame: (box: Bounds2, pad = 0) => (size ? clearFit(box, size, pad) : null),
     dragging,
     dragDistance,

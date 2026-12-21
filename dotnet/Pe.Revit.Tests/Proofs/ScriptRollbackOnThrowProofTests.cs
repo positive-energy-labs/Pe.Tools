@@ -4,11 +4,6 @@ using Pe.Shared.HostContracts.Scripting;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     The 2026-11-18 ruling on fresh Revit: a NoTransaction run that ends by an exception, a timeout or a cancel
-///     is rolled back whole, and its report says so; a run Revit cannot roll back keeps its commits and says
-///     that. Counts are read from the document, never from the report.
-/// </summary>
 public sealed partial class ScriptRunProofTests {
     private const string LoadFamily = """
         using (var t = new Transaction(doc, "Proof 2 load family")) {
@@ -49,7 +44,6 @@ public sealed partial class ScriptRunProofTests {
         }
         """;
 
-    // The throw is inside a `using`, so the unwind disposes the open transaction before the run's group closes.
     private const string OpenInUsing = """
         using (var t = new Transaction(doc, "Proof 2 open in using")) {
             _ = t.Start();
@@ -59,7 +53,6 @@ public sealed partial class ScriptRunProofTests {
         """;
 
     private const string Throw = "throw new System.InvalidOperationException(\"PROOF-THROW: after the commits\");";
-    // A script checks `ct` to yield; the run's one-second timeout has passed by then.
     private const string TimeOut = "System.Threading.Thread.Sleep(2500); ct.ThrowIfCancellationRequested();";
 
     private static string Script(string arm) => arm switch {
@@ -83,24 +76,18 @@ public sealed partial class ScriptRunProofTests {
             Assert.Multiple(() => {
                 Assert.That(result.Status, Is.EqualTo(arm == "timeout" ? ScriptExecutionStatus.TimedOut : ScriptExecutionStatus.RuntimeFailed));
                 Assert.That(result.Output, Does.Contain("commit 1: Committed"), "the script did commit before it ended");
-                // The document, read back: nothing the run committed is in it.
                 Assert.That(after.Facts, Is.EqualTo(before.Facts));
                 Assert.That(after.Versions.Keys, Is.EquivalentTo(before.Versions.Keys));
-                // The report, against that reading.
                 if (arm == "family-round-trip")
-                    // The family document is one the script opened itself, outside the run's group: its own commit
-                    // is still stated, and the project's commits ('Proof 1 add wall', 'Load Family') are not.
                     Assert.That((ran.Touched as Touched.Wrote)?.Transactions, Is.EqualTo(new[] { "Proof touch family" }));
                 else
                     Assert.That(ran.Touched, Is.InstanceOf<Touched.RolledBack>());
-                // The script's own exception is what the result carries, never one from the rollback.
                 if (arm != "timeout")
                     Assert.That(Said(result, "runtime", ScriptDiagnosticSeverity.Error).Single(), Does.Contain("PROOF-THROW"));
                 Assert.That(result.Changes!.Kept, Is.False);
                 Assert.That(result.Changes.Undo, Is.Null);
                 Assert.That(result.Changes.Ungrouped, Is.Null);
                 Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Contain($"nothing changed in '{document.Title}'"));
-                // The summary speaks for the target alone: the family document's commit is named as not rolled back.
                 if (arm == "family-round-trip")
                     Assert.That(result.Changes.Summary, Does.Contain("The run also committed 1 transaction in").And.Contain("That was not rolled back"));
                 else
@@ -113,10 +100,6 @@ public sealed partial class ScriptRunProofTests {
         }
     }
 
-    /// <summary>
-    ///     A WriteTransaction script that throws never commits the host's one transaction: the document reads as
-    ///     before and the result says nothing was kept.
-    /// </summary>
     [Test]
     public void B_host_owned_write_that_throws_changes_nothing_and_keeps_nothing() {
         var (document, seedDelete, seedKeep) = Seeded();
@@ -136,10 +119,6 @@ public sealed partial class ScriptRunProofTests {
         }
     }
 
-    /// <summary>
-    ///     A script that leaks a transaction and throws: the script's own exception is the first Error, so it is
-    ///     what the action's error text carries, and the leak's words follow it.
-    /// </summary>
     [Test]
     public void B_leak_and_throw_puts_the_scripts_own_exception_first() {
         var (document, _, _) = Seeded();
@@ -160,7 +139,6 @@ public sealed partial class ScriptRunProofTests {
         }
     }
 
-    /// <summary>A script whose own source calls Save runs ungrouped, so Revit cannot roll it back: its commits stay and one sentence says so.</summary>
     [Test]
     public void B_ungrouped_run_that_throws_keeps_its_commits_and_says_so() {
         var (document, seedDelete, seedKeep) = Seeded();
@@ -184,7 +162,6 @@ public sealed partial class ScriptRunProofTests {
         }
     }
 
-    /// <summary>A run with a leaked transaction cannot be rolled back either: the first commit stays and the result joins the failure with it.</summary>
     [Test]
     public void B_leaked_transaction_keeps_the_commits_and_says_so() {
         var (document, _, _) = Seeded();
@@ -206,12 +183,6 @@ public sealed partial class ScriptRunProofTests {
         }
     }
 
-    /// <summary>
-    ///     A workshared local of the test's own central: the script borrows elements, adds one, loads a family and
-    ///     throws. After the rollback the local reads as before, and a synchronize sends nothing of the run: a
-    ///     second local made from the central afterwards reads as the first did before the run. The elements the
-    ///     run borrowed stay borrowed until that synchronize.
-    /// </summary>
     [Test]
     public void B_workshared_run_that_throws_is_rolled_back_and_synchronize_sends_nothing() {
         var dir = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("ws");
@@ -225,7 +196,6 @@ public sealed partial class ScriptRunProofTests {
         WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(central), ModelPathUtils.ConvertUserVisiblePathToModelPath(local));
         var document = _ui.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(local), new OpenOptions());
         try {
-            // The central keeps its creator's worksets editable; give everything back so the local starts owning nothing.
             WorksharingUtils.RelinquishOwnership(document, new RelinquishOptions(true), new TransactWithCentralOptions());
             var level = new FilteredElementCollector(document).OfClass(typeof(Level)).FirstElementId();
             var info = document.ProjectInformation.Id;
@@ -266,8 +236,6 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(fromCentral.Model, Is.EqualTo(before.Model), "the synchronize sent none of the run's changes to the central");
                 Assert.That(ran.Touched, Is.InstanceOf<Touched.RolledBack>());
                 Assert.That(result.Changes!.Kept, Is.False);
-                // Measured 2026-11-18: the rollback does not give back what the run borrowed. The two elements it
-                // modified stay borrowed, the family workset it made is gone, and a synchronize relinquishes both.
                 Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "OwnedByCurrentUser")));
                 Assert.That(after.OwnedElements, Is.EqualTo(2));
                 Assert.That(after.OwnedWorksets, Is.Empty);
@@ -279,7 +247,6 @@ public sealed partial class ScriptRunProofTests {
         }
     }
 
-    /// <summary>A workshared document read back: <see cref="Model" /> is what the model holds, the rest is what the user owns.</summary>
     private sealed record Workshared(string Model, string InfoCheckout, string LevelCheckout, int OwnedElements, List<string> OwnedWorksets, bool IsModified) {
         public static Workshared Of(Document document, ElementId level, ElementId info) {
             var ids = new FilteredElementCollector(document).WhereElementIsNotElementType().ToElementIds()

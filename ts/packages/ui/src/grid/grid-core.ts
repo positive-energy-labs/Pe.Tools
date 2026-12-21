@@ -1,9 +1,3 @@
-/**
- * Clean-room 2D spreadsheet grid core: pure state machine and TSV codec.
- * Owns only ephemeral navigation, rectangular range selection, and active edit draft.
- * Commits, async Host refusals, drift, provenance, and undo/redo belong to the caller.
- */
-
 export interface GridCellCoord {
   readonly row: number;
   readonly col: number;
@@ -24,23 +18,17 @@ export interface GridSize {
 
 export interface GridDraft {
   readonly cell: GridCellCoord;
-  /** Row and column identity own where the draft commits; `cell` is only its current position. */
   readonly rowId: string;
   readonly columnKey: string;
   readonly originalValue?: string;
   readonly text: string;
-  /** Set when the Host refused this draft; displayed beside the inline editor. */
   readonly refused?: string;
 }
 
 export interface GridState {
-  /** Focused cell, or null before the grid is entered. */
   readonly active: GridCellCoord | null;
-  /** Start corner of a multi-cell range selection, or null when only the active cell is selected. */
   readonly anchor: GridCellCoord | null;
-  /** Far corner of a multi-cell range selection, or null when only the active cell is selected. */
   readonly extent: GridCellCoord | null;
-  /** Active inline cell edit draft, or null when navigating. */
   readonly draft: GridDraft | null;
 }
 
@@ -65,7 +53,6 @@ export function clampCell(cell: GridCellCoord, size: GridSize): GridCellCoord {
   };
 }
 
-/** Selected rectangle: the multi-cell range, else the active cell alone, else null. */
 export function boundsOf(state: GridState): GridBounds | null {
   const start = state.anchor ?? state.active;
   const end = state.extent ?? state.active;
@@ -88,7 +75,6 @@ export function inBounds(bounds: GridBounds | null, cell: GridCellCoord): boolea
   );
 }
 
-/** Space-separated list of range perimeter edges (`top`, `bottom`, `left`, `right`) for a cell. */
 export function edgesOf(bounds: GridBounds, cell: GridCellCoord): string | undefined {
   const edges: string[] = [];
   if (cell.row === bounds.top) edges.push("top");
@@ -98,7 +84,6 @@ export function edgesOf(bounds: GridBounds, cell: GridCellCoord): string | undef
   return edges.length > 0 ? edges.join(" ") : undefined;
 }
 
-/** Target coordinate for a navigation key from `from`, or null when the key does not navigate. */
 function movedCell(
   key: string,
   mods: { readonly ctrl: boolean; readonly shift: boolean },
@@ -161,7 +146,6 @@ export type GridAction =
       readonly draft: GridDraft | null;
     };
 
-/** Pure reducer for every focus, selection, and inline-draft transition. */
 export function reduceGrid(state: GridState, action: GridAction): GridState {
   switch (action.type) {
     case "focus": {
@@ -302,7 +286,6 @@ export function reduceGrid(state: GridState, action: GridAction): GridState {
         };
       }
 
-      // Tab / Shift+Tab navigate horizontally without extending a range.
       if (key === "Tab") {
         const to = movedCell(key, { ctrl, shift }, state.active, size);
         if (!to) return state;
@@ -328,7 +311,6 @@ export function reduceGrid(state: GridState, action: GridAction): GridState {
   }
 }
 
-/** Destination cell after committing a draft: Enter walks a column, Tab walks a row, Shift reverses. */
 export function afterCommit(
   cell: GridCellCoord,
   key: "Enter" | "Tab",
@@ -352,13 +334,10 @@ export function isPrintableKey(e: {
   return e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
 }
 
-/* ---------------------------------------------------------------- TSV codec */
-
 function quoteTsvField(value: string): string {
   return /[\t\r\n"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
-/** Serialize a rectangular range of cells into tab-separated clipboard text. */
 export function toTsv(bounds: GridBounds, read: (cell: GridCellCoord) => string): string {
   const rowCount = bounds.bottom - bounds.top + 1;
   const colCount = bounds.right - bounds.left + 1;
@@ -369,7 +348,6 @@ export function toTsv(bounds: GridBounds, read: (cell: GridCellCoord) => string)
   ).join("\n");
 }
 
-/** Parse tab-separated spreadsheet clipboard text back into a 2D string matrix. */
 export function fromTsv(text: string): string[][] {
   if (text.length === 0) return [];
   const rows: string[][] = [];

@@ -1,4 +1,3 @@
-// Compiled by this package's `check`, never run: every `@ts-expect-error` is a declaration `tsc` must refuse.
 import { defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -58,7 +57,6 @@ implement(withSheet, {
 // @ts-expect-error selecting a product sheet requires both platform command bodies
 implement(withSheet, { readings, commands: { ...commands, "sheet.plan": executor } });
 
-// The product that owns a home it reads itself owes the one reader. A product that uses the home owes none.
 declare const reader: HomeReader;
 const owner = product({ id: "owner", homes: { units: productRead(homeFile("Units")) }, ...parts });
 implement(owner, { homes: { units: reader }, readings, commands });

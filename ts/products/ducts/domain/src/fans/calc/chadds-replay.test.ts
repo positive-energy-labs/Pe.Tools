@@ -163,13 +163,6 @@ function portSummary(calc: ReturnType<typeof buildCalc>) {
   };
 }
 
-/**
- * Explicit deterministic control on the real Chadds FC-4 geometry: the 2026-10-27 capture
- * pre-dated DuctPeer and lacks an independent IsConnected flag, so its saved JSON keeps
- * 6034271:3 and 6404729:4 as `unresolved`. Tests that replay FC-4's open-end extension
- * geometry state the vacancy assumption explicitly here and obtain real C# DuctHealth.Assess
- * measurements via `withHealth(...)`.
- */
 const fc4AssumedVacant = () =>
   withHealth(withAssumedVacantUnresolved(nativeResponseSchema("ducts.snapshot.walk").parse(fc4)));
 
@@ -202,7 +195,6 @@ it("F1: 20 seeded permutations (plus connector 32/33 swap and node reversal) pre
     ["manual-d", manualD as unknown as DuctSnapshot],
   ];
 
-  // Explicit review-2 reproducers on MUAS-local: swap connectors 32/33 on segment 13770924, and reverse nodes.
   const emptyDesign = designOf({});
   const muasRaw = muasLocal as unknown as DuctSnapshot;
   const muasBase = toCapture(muasRaw);
@@ -235,7 +227,6 @@ it("F1: 20 seeded permutations (plus connector 32/33 swap and node reversal) pre
     expect(portSummary(reversedNet[i]!)).toEqual(portSummary(baseNet[i]!));
   }
 
-  // 20 seeded permutations across all four real captures.
   for (const [name, raw] of fixtures) {
     const baseCapture = toCapture(raw);
     const baseRoster = suggestRoster(baseCapture);
@@ -260,7 +251,6 @@ it("F1: 20 seeded permutations (plus connector 32/33 swap and node reversal) pre
 }, 60000);
 
 it("F1 (explicit roster rule): caller-supplied roster order stays authoritative for equidistant ties and discloses tied choices", () => {
-  // Supply Fan 300 discharges into a ReturnAir trunk at tee 50, equidistant (2 hops) from Fan 100 and Fan 200.
   const conn = (index: number, to: [number, number] | null, cls = "ReturnAir") => ({
     index,
     kind: "end" as const,
@@ -406,10 +396,8 @@ it("F1 (explicit roster rule): caller-supplied roster order stays authoritative 
     fan: { unitId: 300, portIndex: 0 },
   });
 
-  // Explicit caller roster order chooses the host: [100, 200] picks 100, [200, 100] picks 200.
   expect(ab.encounters[0]?.host).toEqual({ unitId: 100, portIndex: 0 });
   expect(ba.encounters[0]?.host).toEqual({ unitId: 200, portIndex: 0 });
-  // Tied hosts are explicitly disclosed on both encounter, path end, and merge note.
   expect(ab.encounters[0]?.tiedHosts).toEqual([
     { unitId: 100, portIndex: 0 },
     { unitId: 200, portIndex: 0 },
@@ -428,10 +416,6 @@ it("F1 (explicit roster rule): caller-supplied roster order stays authoritative 
 });
 
 it("F2: loops emit CoverageGap{kind:'loop'} + CalcNote{kind:'loop'}, hold requiredEspInWg null even when fully priced, and cutting one leg clears the gap", () => {
-  // Part A: real MUAS-local capture — 13760867:1 (FC-23) actually walks and prices legs inside the
-  // 24-element cycle (13770822..14551781) and holds; ports whose owned paths terminate at a merge
-  // before that cycle (13770618:2, 14577391:2) or never reach it (6104810:2, 12777429:2) do not
-  // falsely inherit another fan's loop.
   const muas = toCapture(muasLocal as unknown as DuctSnapshot);
   const net = networkCalcs(muas, grids, {}, designOf({}), FIRM_SEED, 1);
   const byPort = new Map(net.map((c) => [portKey(c), c]));
@@ -445,7 +429,6 @@ it("F2: loops emit CoverageGap{kind:'loop'} + CalcNote{kind:'loop'}, hold requir
   expect(fc23.claim.kind).toBe("incomplete");
   expect(fc23.totals.requiredEspInWg).toBeNull();
 
-  // Ports whose own paths never traverse the cycle carry zero loop gaps.
   for (const key of ["13770618:2", "14577391:2", "6104810:2", "12777429:2"]) {
     expect(
       byPort.get(key)!.claim.coverage.some((g) => g.kind === "loop"),
@@ -453,8 +436,6 @@ it("F2: loops emit CoverageGap{kind:'loop'} + CalcNote{kind:'loop'}, hold requir
     ).toBe(false);
   }
 
-  // Part B: fully-priced synthetic loop — even when every duct, fitting, and terminal is priced,
-  // the loop keeps claim incomplete and requiredEspInWg null; cutting one loop connection clears it.
   const conn = (index: number, to: [number, number] | null) => ({
     index,
     kind: "end" as const,
@@ -652,8 +633,6 @@ it("F2: loops emit CoverageGap{kind:'loop'} + CalcNote{kind:'loop'}, hold requir
 });
 
 it("F3: capture.digest detects every meaningful model, geometry, omission, box-candidate, and cohort change while ignoring timing only", () => {
-  // Use the explicit assumed-vacant + real C# DuctHealth control so near-port axialIn/partnerVacant
-  // measurements are present alongside all real MUAS-local geometry and walk candidates.
   const baseRaw = structuredClone(
     withHealth(withAssumedVacantUnresolved(muasLocal as unknown as DuctSnapshot)),
   );
@@ -672,7 +651,6 @@ it("F3: capture.digest detects every meaningful model, geometry, omission, box-c
   ];
   const baseDigest = toCapture(baseRaw).digest;
 
-  // Timing-only change MUST NOT alter digest.
   const timingOnly = structuredClone(baseRaw);
   timingOnly.document.readAt = "2026-12-20T00:00:00.000Z";
   timingOnly.document.elapsedMs = 999999;
@@ -686,50 +664,40 @@ it("F3: capture.digest detects every meaningful model, geometry, omission, box-c
     expect(toCapture(next).digest, label).not.toBe(baseDigest);
   };
 
-  // Adjacency (peer)
   mustChange("peer change", (s) => {
     s.segments[0]!.connectors[0]!.peer = { kind: "unresolved" };
   });
-  // Axial offset
   mustChange("axialIn change", (s) => {
     const issue = s.issues.find((i) => i.near && i.near.ports.length > 0)!;
     issue.near!.ports[0]!.axialIn = (issue.near!.ports[0]!.axialIn ?? 0) + 0.25;
   });
-  // Vacancy flag
   mustChange("partnerVacant change", (s) => {
     const issue = s.issues.find((i) => i.near && i.near.ports.length > 0)!;
     issue.near!.ports[0]!.partnerVacant = !issue.near!.ports[0]!.partnerVacant;
   });
-  // Search box width
   mustChange("candidateBoxIn change", (s) => {
     s.tolerances = { candidateBoxIn: 48 };
   });
-  // Candidate count
   mustChange("candidateCount change", (s) => {
     s.walk!.candidates[0]!.candidateCount += 1;
   });
-  // Box-only candidate ID preserved (review-2 S1: 7939081 at 8734004:1 in MUAS-local)
   mustChange("box-only candidateId 7939081 removal", (s) => {
     const cand = s.walk!.candidates.find((c) => c.elementId === 8734004 && c.connector === 1)!;
     expect(cand.candidateIds).toContain(7939081);
     cand.candidateIds = cand.candidateIds.filter((id) => id !== 7939081);
   });
-  // External candidate ID
   mustChange("external candidateId change", (s) => {
     s.walk!.candidates[0]!.candidateIds.push(999999999);
   });
-  // Truncation
   mustChange("walk.truncated change", (s) => {
     s.walk!.truncated = !s.walk!.truncated;
   });
-  // Uncovered peers
   mustChange("walk.uncoveredPeers change", (s) => {
     s.walk!.uncoveredPeers = [
       ...(s.walk!.uncoveredPeers ?? []),
       { ref: { elementId: 14577391, connector: 2 }, reason: "read-failed" },
     ];
   });
-  // Ordered geometry: reversed polyline, reversed point, reversed facing, reversed phases.order
   mustChange("reversed polyline", (s) => {
     const seg = s.segments.find((x) => x.polyline.length >= 2)!;
     seg.polyline.reverse();
@@ -747,7 +715,6 @@ it("F3: capture.digest detects every meaningful model, geometry, omission, box-c
   mustChange("reversed phases.order", (s) => {
     s.phases!.order.reverse();
   });
-  // Cohort owner, members, parameter, completeness
   mustChange("cohort owner", (s) => {
     s.parameterCohorts![0]!.owner = { kind: "type", id: 14577391 };
   });
@@ -774,7 +741,6 @@ it("F4: unresolved and excluded peers never infer joints, never propose heals/te
     const s = structuredClone(baseFc4);
     const seg6811111 = s.segments.find((x) => x.id === 6811111)!;
     const node6811131 = s.nodes.find((x) => x.id === 6811131)!;
-    // Disconnecting 6811111:0 and 6811131:2 separates them into two distinct Revit components.
     node6811131.groupId = "g6811131";
     s.groups = [
       {
@@ -802,7 +768,6 @@ it("F4: unresolved and excluded peers never infer joints, never propose heals/te
     const c2 = node6811131.connectors.find((c) => c.index === 2)!;
     c0.peer = peerOf6811111;
     c2.peer = { kind: "vacant" };
-    // Match real C# DuctHealth.Assess output: only positively vacant ports get open-end issues and partnerVacant=true.
     const vacant = peerOf6811111.kind === "vacant";
     s.issues.push({
       id: "open-end:6811131:2",
@@ -860,7 +825,6 @@ it("F4: unresolved and excluded peers never infer joints, never propose heals/te
     return toCapture(s);
   };
 
-  // Vacant control MUST still infer and propose the join.
   const vacantCap = buildVariant({ kind: "vacant" });
   expect(
     inferJoints(vacantCap).joints.some(
@@ -875,7 +839,6 @@ it("F4: unresolved and excluded peers never infer joints, never propose heals/te
       .some((item) => item.key === "join:6811111:0|6811131:2"),
   ).toBe(true);
 
-  // Unresolved and excluded states MUST NOT infer a joint, propose a repair, propose a fan tee/join, or mark an open end.
   for (const state of [
     { kind: "unresolved" as const },
     { kind: "excluded" as const, target: { elementId: 999999, connector: 0 } },
@@ -914,8 +877,6 @@ it("F4: unresolved and excluded peers never infer joints, never propose heals/te
       branches.get(6811111)?.reasons.some((r) => r.kind === "open" && r.text.includes("6811111")),
       `${state.kind} noRunBranches open`,
     ).toBe(false);
-    // Walk through 6811111 via buildCalc (using a synthetic equipment root at 6811111:1) so 6811111
-    // is walked and must carry a native-peer coverage gap and zero heal proposals.
     const walkedCap = toCapture({
       ...structuredClone(cap),
       walk: {
@@ -1003,7 +964,6 @@ it("F4: unresolved and excluded peers never infer joints, never propose heals/te
     const calcBlocker = calc.blockers.find((b) => b.elementId === 6811111 && b.connector === 0);
     expect(calcBlocker?.detail).toContain(state.kind);
     expect(calcBlocker?.proposal).toBeUndefined();
-    // Direct walk leaving through 6811111:0 also reports the state in its blocker detail and proposes no heal.
     const g = graphOf(cap);
     const { fans, suggestions } = suggestRoster(cap);
     const w = walkFrom(g, g.byId.get(6811111)!, 0, {
@@ -1076,7 +1036,6 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
   );
   expect(at4.basis).not.toBe(at3.basis);
 
-  // Outside-read partner + 40 in search-bound omission in buildChain emit distinct non-colliding blocker IDs.
   const fc4Control = fc4AssumedVacant();
   const fc4Only = toCapture({
     ...fc4Control,
@@ -1108,7 +1067,6 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
     true,
   );
 
-  // Outside-read eligible partner report preserved at both 4 in and 3 in.
   const g = graphOf(fc4Only);
   const unit = g.byId.get(6034271)!;
   const walkAt4 = walkFrom(g, unit, 3, { roster: [], criteria: { autoJoinGapIn: 4 } });
@@ -1119,7 +1077,6 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
   expect([...walkAt3.blockers.values()][0]!.detail).toContain("6404729:4");
   expect([...walkAt3.blockers.values()][0]!.detail).toContain("outside this read");
 
-  // Physical repair limit stays 3 in in both TS and native C# DuctHealer.cs.
   expect(HEAL_JOIN_GAP_IN).toBe(3);
   expect(healPlan(capture).groups).toEqual([]);
   const healerSource = readFileSync(
@@ -1135,16 +1092,12 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
 });
 
 it("F7: PricingInput has no captureDigest override", () => {
-  // Compile-time guard: pricing reads the capture's own digest; no caller can supply another.
   type HasCaptureDigest = "captureDigest" extends keyof PricingInput ? true : false;
   const hasCaptureDigest: HasCaptureDigest = false;
   expect(hasCaptureDigest).toBe(false);
 });
 
 it("review-3 S2: phase filtering preserves occupied peer as excluded and never invents vacancy or an unruled proximity join", () => {
-  // Exact review-3 S2 control: real FC-4 geometry with transition 6811131 on Future and working
-  // phase Existing. 6811111:0's native peer was 6811131:2; filtering out 6811131 must preserve
-  // that occupied peer as `excluded` rather than turning it `vacant` and inferring a proximity join.
   const base = structuredClone(fc4AssumedVacant());
   base.phases = { order: ["Existing", "New Construction", "Future"], views: [] };
   for (const e of [...base.nodes, ...base.segments]) {
@@ -1201,9 +1154,6 @@ it("review-3 L1: the generated wire decoder rejects inconsistent DuctPeer combin
 });
 
 it("review-3 L2: historical pre-DuctPeer captures preserve unresolved peers and absent uncoveredPeers without invented certainty", () => {
-  // Raw FC-4 fixture has no independent IsConnected flag on 6034271:3 or 6404729:4, so both stay
-  // `unresolved` and produce zero auto-joins or heal proposals until an explicit assumption or live
-  // Revit 2025 classification is provided.
   const rawFc4 = toCapture(nativeResponseSchema("ducts.snapshot.walk").parse(fc4));
   const fc4Port3 = rawFc4.nodes
     .find((n) => n.id === 6034271)!
@@ -1226,7 +1176,6 @@ it("review-3 L2: historical pre-DuctPeer captures preserve unresolved peers and 
     expect.objectContaining({ elementId: 6034271, connector: 3, reason: "unresolved" }),
   );
 
-  // Raw MUAS-local and Manual D walks never recorded a peer census, so `uncoveredPeers` stays absent.
   expect("uncoveredPeers" in (muasLocal as { walk: Record<string, unknown> }).walk).toBe(false);
   expect("uncoveredPeers" in (manualD as { walk: Record<string, unknown> }).walk).toBe(false);
 });

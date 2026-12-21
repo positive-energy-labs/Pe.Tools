@@ -1,9 +1,5 @@
 namespace Pe.Revit.Space;
 
-/// <summary>
-///     The world as a picture, for a browser that draws it. Every answer here is a projection of
-///     operation-owned rows and BVH nodes. Status alone does not capture geometry.
-/// </summary>
 public static class SpaceView {
     private static readonly Filter AllKinds = new(Kinds: [PrimKind.Solid, PrimKind.Mesh, PrimKind.Curve2D]);
 
@@ -58,7 +54,6 @@ public static class SpaceView {
         foreach (var p in touched)
             foreach (var row in p.Prims) {
                 candidates++;
-                // Chadds CAD native bounds meet the reach while some emitted rows lie far below it.
                 if (!p.Wants(filter, row) || !row.Box.Overlaps(scope)) {
                     skipped++;
                     continue;

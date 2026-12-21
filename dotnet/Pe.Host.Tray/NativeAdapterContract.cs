@@ -2,7 +2,6 @@ using System.Text.Json;
 
 namespace Pe.Host.Tray;
 
-/** Validates the embedded JSON schema projected from host-contracts/native-adapter.ts. */
 internal static class NativeAdapterContract {
     private static readonly JsonDocument Contract = Load();
 

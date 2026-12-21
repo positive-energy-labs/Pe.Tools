@@ -3,12 +3,10 @@ import { operationWrites } from "@pe/host-contracts/native-homes";
 import type { LocalOperation, ProductDeclaration } from "@pe/host-contracts/agent/product";
 import type { HostLocalCatalogEntry, HostOperationKey } from "@pe/host-contracts/operation-types";
 
-/** The catalog rows of one product's local operations: each declaration is its own row. */
 export function localCatalog<K extends string>(
   local: Readonly<Record<K, LocalOperation>>,
 ): HostLocalCatalogEntry<K>[] {
   const rows: HostLocalCatalogEntry<K>[] = [];
-  // `for in` keeps the key's type, where `Object.entries` widens it to string.
   for (const key in local) {
     const entry = local[key];
     rows.push({
@@ -31,7 +29,6 @@ export function localCatalog<K extends string>(
   return rows;
 }
 
-/** Refuse a duplicate declaration before merging the source records. */
 export function assertUniqueProductKeys(
   kind: string,
   definitions: readonly Readonly<Record<string, unknown>>[],
@@ -45,7 +42,6 @@ export function assertUniqueProductKeys(
   }
 }
 
-/** Refuse a home that two products own: a product uses another's home from that product's `homes`. */
 export function assertOneHomeOwner(products: readonly Pick<ProductDeclaration, "id" | "homes">[]) {
   assertUniqueProductKeys(
     "home",
@@ -57,20 +53,9 @@ export function assertOneHomeOwner(products: readonly Pick<ProductDeclaration, "
   );
 }
 
-/**
- * The static half of the write door (ruling 2). The home kinds C# declares with `[NativeHome]` are
- * checked: a document record, a Revit entity and a machine file. A home file, a family parameter, an
- * external file and Work have no native declaration, so they are outside this check.
- */
 const NATIVE_HOME = /^(owner-blob|entity|machine-file):/;
 type Declared = Pick<ProductDeclaration, "homes" | "commands" | "sheetWrites">;
 
-/**
- * One line per home a command and its native operations disagree on. The command's native homes
- * must equal the union of the homes its `native` operations declare in C# (`[Op(Writes = ...)]`).
- * A sealed preview can inherit its apply's native operation list, but it commits no writes.
- * The sheet pair is one command: its plan and apply operations together.
- */
 function doorRefusals(product: Declared): string[] {
   const sheet = product.sheetWrites;
   const acts = [
@@ -121,7 +106,6 @@ function doorRefusals(product: Declared): string[] {
   });
 }
 
-/** Called by the generated product assembly, so a wrong `writes` stops codegen and every boot. */
 export function assertProductDoor(product: string, declaration: Declared) {
   const refusals = doorRefusals(declaration);
   if (refusals.length)

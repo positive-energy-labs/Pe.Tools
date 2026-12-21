@@ -2,7 +2,6 @@ import { decode, subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent";
 import type { DuctSnapshot } from "./types.ts";
 
 type Elements = Pick<DuctSnapshot, "nodes" | "segments">;
-/** Work identity comes from the captured native UniqueId, never the session-local id. */
 export const elementSubject = (element: { uniqueId: string }, port?: number) =>
   subjectCode({
     keyKind: "UniqueId",
@@ -10,7 +9,6 @@ export const elementSubject = (element: { uniqueId: string }, port?: number) =>
     ...(port === undefined ? {} : { sub: { port } }),
   });
 
-/** Resolve an admitted Work subject against this acquisition before constructing a native write. */
 export function workElementId(snapshot: Elements, code: string): number {
   const ref = decode(code);
   if (!ref.ok || ref.value.keyKind !== "UniqueId" || ref.value.source || ref.value.placement)

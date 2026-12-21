@@ -7,11 +7,6 @@ using static Pe.Revit.Tests.PlacementFixture;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Draft safety (J7 OQ-1): every mutating Placement call owns its unit. A refusal caught inside a Pea script and
-///     one that escapes it are separate witnesses and must leave the identical model: the exact prior draft, its
-///     connector references, the kept run, zero converted ducts or fittings and a free terminal.
-/// </summary>
 public sealed class PlacementDraftProofTests {
     private static string[] DraftReferences(PlacementFixture f) => f.Placeholders.SelectMany(Ports)
         .Select(c => $"{c.Owner.UniqueId}/{c.Id} -> " + string.Join(",", c.AllRefs.Cast<Connector>()
@@ -21,7 +16,6 @@ public sealed class PlacementDraftProofTests {
     [Test] public void Escaped_Commit_failure_restores_the_whole_draft(UIApplication ui) => FailedCommit(ui, false);
     [Test] public void Caught_Commit_failure_restores_the_whole_draft(UIApplication ui) => FailedCommit(ui, true);
 
-    // The branch start is dragged off the trunk: conversion elbows and converts, then the takeoff cannot be made.
     private static void FailedCommit(UIApplication ui, bool caught) {
         using var f = new PlacementFixture(ui);
         var id = f.Terminal();
@@ -53,7 +47,6 @@ public sealed class PlacementDraftProofTests {
     [Test] public void Escaped_Solve_failure_keeps_the_previous_draft(UIApplication ui) => FailedSolve(ui, false);
     [Test] public void Caught_Solve_failure_keeps_the_previous_draft(UIApplication ui) => FailedSolve(ui, true);
 
-    // The failing solve clears the old draft first, then refuses: its trunk start sits inside a keep-out.
     private static void FailedSolve(UIApplication ui, bool caught) {
         using var f = new PlacementFixture(ui);
         f.Solve(f.Intent(name: "previous"));
@@ -74,8 +67,6 @@ public sealed class PlacementDraftProofTests {
         Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."), "the surviving draft still validates");
     }
 
-    // A Return Air connector cannot join a Supply Air run. Revit 2025 makes that joint without throwing, so Commit
-    // refuses the classification mismatch itself; the commit unit rolls back and the draft stays.
     [Test]
     public void Automatic_conversion_refuses_a_terminal_of_another_air_system_and_retains_the_draft(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -118,14 +109,11 @@ public sealed class PlacementDraftProofTests {
         var again = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
         Assert.That(again!.Message, Does.StartWith("Draft already converted"));
         Assert.That(f.Snapshot(), Is.EqualTo(converted));
-        // A successful manual Commit stays replaceable until Keep: the next Solve removes it.
         f.Solve(f.Intent(y: 2));
         Assert.That(f.Real, Is.Empty);
         Assert.That(f.Fittings.Where(e => Tag(e) == DraftTag), Is.Empty);
     }
 
-    // B4: the Comments tag is a label, never ownership. A foreign wall carrying the draft tag is an ordinary obstacle:
-    // no call deletes it, retags it or leaves it out as self, so a route through it still reads BLOCKED.
     [Test]
     public void A_foreign_wall_tagged_as_draft_survives_every_call_and_still_blocks(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -159,14 +147,12 @@ public sealed class PlacementDraftProofTests {
         Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag).Single().UniqueId, Is.EqualTo(kept));
     }
 
-    // B4: a copy of a converted duct carries the draft tag and a copy of the draft record, but it is not a recorded
-    // member. It is an obstacle, the recorded increment is still replaced, and no call deletes or retags the copy.
     [Test]
     public void A_copied_real_duct_survives_every_call_and_still_blocks(UIApplication ui) {
         using var f = new PlacementFixture(ui);
         f.Solve(f.Intent());
         Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
-        var original = f.Real.Single();   // a trunk with no branch converts to one duct, which holds the record
+        var original = f.Real.Single();
         var originalId = original.UniqueId;
         ElementId? copyId = null;
         f.Edit(() => copyId = ElementTransformUtils.CopyElement(f.Doc, original.Id, new XYZ(0, 6, 0)).Single(i => f.Doc.GetElement(i) is Duct));
@@ -200,8 +186,6 @@ public sealed class PlacementDraftProofTests {
         Survives("Cleanup");
     }
 
-    // B4 (mk-cut-b4-final): the Comments tag never selects a placeholder. A duct placeholder tagged by hand carries no
-    // Placement member stamp, so with no draft at all Cleanup and Solve leave it exactly as it was.
     [Test]
     public void A_manually_tagged_placeholder_without_a_draft_survives_Cleanup_and_Solve(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -220,9 +204,6 @@ public sealed class PlacementDraftProofTests {
         Assert.That(f.Placeholders, Has.Length.EqualTo(1), "only the manual placeholder is left");
     }
 
-    // B4: beside an active draft and a genuine Revit copy of one of its placeholders (not the record holder), Commit
-    // refuses the stale draft, and Solve replaces exactly the recorded members and that copy. The manually tagged
-    // placeholder is never a copy, so it survives every call untouched.
     [Test]
     public void A_manually_tagged_placeholder_survives_recovery_from_a_genuine_draft_copy(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -232,7 +213,7 @@ public sealed class PlacementDraftProofTests {
         var drafted = f.Placeholders.Where(d => d.UniqueId != manual).OrderBy(d => d.UniqueId, StringComparer.Ordinal).ToArray();
         Assert.That(drafted, Has.Length.GreaterThan(1));
         var draftedIds = drafted.Select(d => d.UniqueId).ToArray();
-        var source = drafted.Last();   // the record sits on the first sorted member; copy another one
+        var source = drafted.Last();
         ElementId? copyId = null;
         f.Edit(() => copyId = ElementTransformUtils.CopyElement(f.Doc, source.Id, new XYZ(0, 4, 0)).Single());
         var copy = (Duct)f.Doc.GetElement(copyId);
@@ -255,7 +236,6 @@ public sealed class PlacementDraftProofTests {
 
     private static Action<string> Manual(PlacementFixture f) => Manual(f, out _);
 
-    // A hand-drawn, hand-tagged placeholder outside every fixture corridor, and the check that a call left it alone.
     private static Action<string> Manual(PlacementFixture f, out string uid) {
         Duct? made = null;
         f.Edit(() => made = f.ManualPlaceholder(new XYZ(-5, -20, f.Z), new XYZ(5, -20, f.Z)));
@@ -270,7 +250,6 @@ public sealed class PlacementDraftProofTests {
         };
     }
 
-    // Drag changes geometry, not identity; a resize or a System Type change is a different draft (H3).
     [Test]
     public void Resizing_a_placeholder_after_Solve_makes_the_draft_stale(UIApplication ui) =>
         StaleAfterEdit(ui, f => {
@@ -304,7 +283,6 @@ public sealed class PlacementDraftProofTests {
         Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."), "a fresh solve of the edited model commits");
     }
 
-    // Placement never opens its own Transaction (H5): outside a host transaction every write refuses, unchanged.
     [Test]
     public void Placement_writes_outside_a_WriteTransaction_refuse_without_changing_the_model(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -324,7 +302,6 @@ public sealed class PlacementDraftProofTests {
         Assert.That(f.Placeholders, Is.Empty);
     }
 
-    // Keep graduates only a converted increment (N1): a placeholder draft keeps its draft tag.
     [Test]
     public void Keep_refuses_an_unconverted_draft_and_leaves_every_tag(UIApplication ui) {
         using var f = new PlacementFixture(ui);

@@ -1,8 +1,3 @@
-/**
- * proto: encoding — the one encoding a group is drawn, listed and keyed in. The canvas, the tree
- * and the legend all read this object, so a number, its unit and its max element agree in all
- * three. It changes only with the key or the data: picking a key recolours and never refits.
- */
 import { useMemo } from "react";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
@@ -15,16 +10,13 @@ import { flowDirections } from "./flow.ts";
 
 export interface GroupEncoding {
   encoding: Encoding;
-  /** The one name the legend and the tree give an element: its label, else family : type, else its kind. */
   nameOf: (id: number) => string | null;
-  /** Elements per bin over the whole group (the legend's counts): segments, and nodes where the encoding inks them. */
   counts: ReadonlyMap<string, number>;
 }
 
 export function useGroupEncoding(
   snapshot: DuctSnapshot | null,
   priced: Parameters<typeof indexOf>[1],
-  /** The system's groups (stable per snapshot and system, `systemScope`). */
   groups: readonly string[],
   key: string,
 ): GroupEncoding {

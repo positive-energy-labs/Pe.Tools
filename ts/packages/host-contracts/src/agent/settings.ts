@@ -1,7 +1,3 @@
-/** Shared authoring Work for one schema-backed pod member, keyed by JSON Pointer.
- * Either author edits or suggests values. settings.write consumes exact edits against
- * the member hash; settings.observe adopts host-read bytes through a trusted contract.
- */
 import { z } from "zod";
 import { packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
 import { fileAddressSchema, type FileAddress, type RouteStateSpec } from "./route-state.ts";
@@ -9,61 +5,40 @@ import { draftCellSchema } from "./draft.ts";
 import { writeIntentSchema } from "./write-intent.ts";
 import type { Command } from "./command.ts";
 
-/* ── Field trichotomy — the shared cell over any JSON value.
-   A staged `{ value }` assigns JSON; `{ delete: true }` removes the property. ── */
-
-/** One document citation for a proposed value, in markdown coordinates — pea never
- * sees a bbox. `blockId` may reference a parsed block OR a parser-extracted image;
- * the UI resolves geometry (measured/estimated) and refuses to draw what it can't. */
 const settingsProposalSourceSchema = z.object({
   blockId: z.string(),
   rowIdx: z.number().int().nonnegative().optional(),
   colIdx: z.number().int().nonnegative().optional(),
   note: z.string().nullish(),
 });
-/** The one cell over any JSON value. Deletable: `/family` and the pods reviewer stage deletes. */
 const settingsFieldStateSchema = draftCellSchema(z.unknown(), {
   deletable: true,
   extend: {
-    /** Multi-citation: one value may be grounded by several regions (a table
-     * cell AND a figure). Order is presentation order. */
     sources: z.array(settingsProposalSourceSchema).nullish(),
   },
 });
 type SettingsFieldState = z.infer<typeof settingsFieldStateSchema>;
 
-/* ── Ephemeral member read (pod.member.read / pod.member.compose) ─────────── */
-
-/** A pod member, everywhere: manifest `id` plus the member's pod-relative path. */
 export const podMemberSchema = z.strictObject({
   pod: packageIdSchema,
   path: packageMemberPathSchema,
 });
 export type PodMember = z.infer<typeof podMemberSchema>;
-/** The exact member bytes an apply consumed. */
 export const podMemberSourceSchema = podMemberSchema.extend({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type PodMemberSource = z.infer<typeof podMemberSourceSchema>;
-/**
- * An unsaved draft consumed as supplied bytes: nothing is filed. `pod`, when present, is real
- * composition context for `@local`; `path` names the draft in the run evidence.
- */
 export const podDraftSourceSchema = z.object({
   pod: packageIdSchema.optional(),
   path: packageMemberPathSchema,
   content: z.string(),
 });
 export type PodDraftSource = z.infer<typeof podDraftSourceSchema>;
-/** A pod member as a home file: the address its file-scoped Work keys on. */
 export const podMemberFile = (member: PodMember): FileAddress => ({
   home: `pod:${member.pod}`,
   path: member.path,
 });
 
-/* ── The document ──────────────────────────────────────────────────────────── */
-
-/** The saved bytes a file Work's edits stage over, and the file they were read from. */
 const settingsBasisSchema = z.object({
   file: fileAddressSchema,
   rawContent: z.string(),
@@ -76,7 +51,6 @@ const fileWorkDocumentSchema = z.object({
 });
 export type FileWorkDocument = z.infer<typeof fileWorkDocumentSchema>;
 
-/** One pod member's staged edits. */
 export const podsRouteState = {
   route: "pods",
   scopeKind: "file",
@@ -85,10 +59,6 @@ export const podsRouteState = {
   schema: fileWorkDocumentSchema,
 } satisfies RouteStateSpec<typeof fileWorkDocumentSchema>;
 
-/**
- * A tier file may be absent where a pod member never is: its basis then records the absence
- * (`sha256: null`, edits staged over `{}`), and Apply creates the file only while it stays absent.
- */
 const settingsFileWorkDocumentSchema = fileWorkDocumentSchema.extend({
   basis: settingsBasisSchema
     .extend({ sha256: z.string().min(1).nullable() })
@@ -96,7 +66,6 @@ const settingsFileWorkDocumentSchema = fileWorkDocumentSchema.extend({
     .default(null)
     .meta({ title: "file read", internal: true }),
 });
-/** One `Settings/<owner>.json` tier file's staged edits (user, firm or project home). */
 export const settingsRouteState = {
   route: "settings",
   scopeKind: "file",
@@ -105,11 +74,6 @@ export const settingsRouteState = {
   schema: settingsFileWorkDocumentSchema,
 } satisfies RouteStateSpec<typeof settingsFileWorkDocumentSchema>;
 
-/**
- * The Settings route's file Work commands. The Work key names the file (`user|firm|project:<id>`
- * home, `Settings/<owner>.json`), so neither takes an address: adopt records the saved bytes as the
- * basis, apply lands the staged edits on that basis through the tier writer (`home_write` + rename).
- */
 export const settingsFileActions = {
   "settings.adopt": {
     catalogEffect: "SessionWrite",
@@ -118,7 +82,6 @@ export const settingsFileActions = {
     needs: "nothing",
     effect: "command",
     dirties: [],
-    // `sha256` pins the adoption to the bytes the caller was shown; null pins an absent file.
     input: z.object({
       sha256: z.string().nullable().optional(),
       replaceEdits: z.boolean().default(false),
@@ -134,7 +97,6 @@ export const settingsFileActions = {
   },
 } as const satisfies Record<string, Command>;
 
-/** Decode an RFC 6901 JSON Pointer field key into property segments. */
 function settingsFieldSegments(pointer: string): string[] {
   if (pointer === "") return [];
   if (!pointer.startsWith("/"))
@@ -147,7 +109,6 @@ function settingsFieldSegments(pointer: string): string[] {
     .map((segment) => segment.replaceAll("~1", "/").replaceAll("~0", "~"));
 }
 
-/** Locate a raw directive boundary without expanding or choosing a fragment's winning fields. */
 function settingsFieldDirectives(root: unknown, segments: string[]): string[] | null {
   let cursor = root;
   let inherited: string[] | null = null;
@@ -170,14 +131,12 @@ function settingsFieldDirectives(root: unknown, segments: string[]): string[] | 
   return null;
 }
 
-/** Encode property segments as an RFC 6901 JSON Pointer field key. */
 export function settingsFieldPointer(segments: string[]): string {
   return segments
     .map((segment) => `/${segment.replaceAll("~", "~0").replaceAll("/", "~1")}`)
     .join("");
 }
 
-/** Whether every segment names an existing object property or array index. */
 const resolves = (root: unknown, segments: string[]) => {
   let cursor = root;
   for (const key of segments) {
@@ -187,13 +146,11 @@ const resolves = (root: unknown, segments: string[]) => {
   return cursor !== null && typeof cursor === "object";
 };
 
-/** One pure candidate builder for the command, Settings form and Family projection. */
 export function settingsCandidate(
   rawContent: string,
   fields: Record<string, SettingsFieldState>,
 ): string {
   const edits = Object.entries(fields).filter(([, field]) => field.edit);
-  // A root edit is the person's raw text: it replaces the basis, and pointer edits apply on top.
   const raw = edits.find(([pointer]) => pointer === "")?.[1];
   const rootEdit = raw?.edit ?? null;
   if (rootEdit && (rootEdit.delete || typeof rootEdit.value !== "string"))
@@ -213,7 +170,6 @@ export function settingsCandidate(
   }
   for (const [pointer, field] of pointers) {
     const segments = settingsFieldSegments(pointer);
-    // A staged field whose container the person's raw edit removed has nowhere to land.
     const parent = segments.slice(0, -1);
     if (rootEdit && resolves(basisRoot, parent) && !resolves(root, parent))
       throw new Error(`Staged field ${pointer} no longer resolves in the edited draft.`);
@@ -244,5 +200,3 @@ export function settingsCandidate(
   }
   return JSON.stringify(root, null, 2);
 }
-
-/** An authored projection, never a fresh disk observation. Invalid raw content remains visible. */

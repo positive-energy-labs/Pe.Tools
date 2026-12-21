@@ -7,7 +7,6 @@ using System.IO;
 
 namespace Pe.Revit.FamilyFoundry.Verify;
 
-/// <summary>Disposable native verification, with no family-specific acceptance rules.</summary>
 public static class FamilyVerification {
     public static FamilyLookData LookFamily(this Document document, FamilyLookRequest request) {
         var output = OutputDirectory(request.OutDir);
@@ -49,8 +48,6 @@ public static class FamilyVerification {
                         .Select(e => new FamilyLookElement(e.Id.Value(), e.GetType().Name, e.Name,
                             e.get_Parameter(BuiltInParameter.IS_VISIBLE_PARAM)?.AsInteger() != 0, Bounds(e.get_BoundingBox(null)),
                             e is ConnectorElement connector ? Describe(connector) : null)).ToList();
-                    // Family-editor PNGs draw connector glyphs even after HideElements; the census above
-                    // retains them, and this state group's rollback restores them after geometry-only export.
                     using (var transaction = new Transaction(document, "Omit connector glyphs from images")) {
                         transaction.Start();
                         document.Delete(new FilteredElementCollector(document).OfClass(typeof(ConnectorElement)).ToElementIds());
@@ -64,7 +61,6 @@ public static class FamilyVerification {
         } finally { group.RollBack(); }
     }
 
-    /// <summary>Everything this commits lands in a scratch project it opens and closes unsaved, so the scope holds it as disposable.</summary>
     public static FamilyLoadTestData LoadTestFamily(this Document familyDocument, FamilyLoadTestRequest request, Pe.Revit.Operations.TransactRead scope) {
         var output = OutputDirectory(request.OutDir);
         var typeNames = Types(familyDocument, request.Types).Select(t => t.Name).ToList();
@@ -74,7 +70,6 @@ public static class FamilyVerification {
             throw Bad("$.template", "InvalidTemplate", "The project template must be an existing absolute .rte path.");
         var sourceNested = NestedDefinitions(familyDocument);
         var failures = new FailureRecorder();
-        // LoadFamily owns internal transactions, so its failures need the application event too.
         void OnFailures(object? sender, Autodesk.Revit.DB.Events.FailuresProcessingEventArgs args) => args.SetProcessingResult(failures.PreprocessFailures(args.GetFailuresAccessor()));
         app.FailuresProcessing += OnFailures;
         Document? project = null;
@@ -182,8 +177,6 @@ public static class FamilyVerification {
         var marker = ElevationMarker.CreateElevationMarker(project, viewTypes.First(t => t.ViewFamily == ViewFamily.Elevation).Id, new XYZ(0, -20, level.Elevation), 100);
         var elevation = marker.CreateElevation(project, plan.Id, 0);
         project.Regenerate();
-        // Look along Y so an X-spaced row is visible across the whole elevation.
-        // Revit's ViewDirection points toward the viewer, away from the geometry.
         var angle = -Math.PI / 2 - Math.Atan2(elevation.ViewDirection.Y, elevation.ViewDirection.X);
         ElementTransformUtils.RotateElement(project, marker.Id, Line.CreateBound(new XYZ(0, -20, level.Elevation), new XYZ(0, -20, level.Elevation + 1)), angle);
         elevation.get_Parameter(BuiltInParameter.VIEWER_BOUND_FAR_CLIPPING)?.Set(0);
@@ -230,7 +223,6 @@ public static class FamilyVerification {
         return images;
     }
 
-    // Escape instead of dropping characters so different authored names cannot overwrite one another.
     private static string Safe(string name) => string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c == '~' || c == '.' ? "~" + ((int)c).ToString("X4") : c.ToString()));
     private static Dictionary<string, int> NestedDefinitions(Document document) => new FilteredElementCollector(document).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
         .Select(i => i.Symbol.Family).GroupBy(f => f.Id.Value()).Select(g => g.First()).GroupBy(f => f.Name, StringComparer.Ordinal)
@@ -239,8 +231,6 @@ public static class FamilyVerification {
         using var group = new TransactionGroup(project, "Inspect loaded nested definitions (rollback)");
         group.Start();
         try {
-            // EditFamily can return a second wrapper for the already-open source document. A distinct
-            // scratch name forces a separate loaded copy; rollback restores the actual loaded name.
             using (var transaction = new Transaction(project, "Separate scratch family identity")) {
                 transaction.Start();
                 transaction.SetFailureHandlingOptions(transaction.GetFailureHandlingOptions().SetFailuresPreprocessor(failures).SetClearAfterRollback(true));
@@ -249,7 +239,6 @@ public static class FamilyVerification {
             }
             var before = project.Application.Documents.Cast<Document>().ToList();
             var copy = project.EditFamily(loaded);
-            // Native Equals recognizes document identity across wrappers; ReferenceEquals does not.
             if (before.Any(document => document.Equals(copy))) throw Bad("$", "LoadedReadAliased", "Revit returned a pre-existing family document instead of a scratch copy.");
             try { return NestedDefinitions(copy); }
             finally { copy.Close(false); }
@@ -286,7 +275,6 @@ public static class FamilyVerification {
         c.Shape is ConnectorProfileType.Rectangular or ConnectorProfileType.Oval ? c.Width * 12 : null,
         c.Shape is ConnectorProfileType.Rectangular or ConnectorProfileType.Oval ? c.Height * 12 : null,
         c.Domain is Domain.DomainHvac or Domain.DomainPiping ? c.Direction.ToString() : null, null);
-    // Path.IsPathFullyQualified is absent on net48 (Revit 2023/2024): drive-rooted or UNC only, never `C:foo` or `\foo`.
     private static bool IsFullyQualified(string path) =>
         path.StartsWith(@"\\", StringComparison.Ordinal)
         || (path.Length >= 3 && char.IsLetter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'));

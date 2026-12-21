@@ -4,11 +4,6 @@ import {
   ductDetailLimitMessage,
   ductsPricingData,
 } from "@pe/ducts-contract/duct-systems/ducts-read";
-/**
- * Portable Duct Systems readings (ADR 0072, Gate 2).
- * Built purely on `@pe/host-core` (`ReadR`, `RevitRead`, `WorkRead`, `HomeRead`) + pure domain
- * modules, with zero `node:*` imports.
- */
 import * as contracts from "@pe/ducts-contract/duct-systems/contract";
 import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
 import { designCalcSlot } from "@pe/ducts-contract/duct-systems/slots";
@@ -24,8 +19,6 @@ import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
 import { acquireDuctWalk, snapshotProvenance } from "../walk-owner.ts";
 
-// Keep the host's reuse evidence alongside the original sourceVersion. It describes
-// the native snapshot, never the derived prices or the current Work and settings.
 const rosterHandle = { ...contracts.roster, data: contracts.roster.data.and(snapshotProvenance) };
 const networkHandle = {
   ...contracts.network,
@@ -223,7 +216,6 @@ export const ductSystemsCoreReads = {
         ductSystemsWork: layers.ducts,
         fansWork: layers.fans,
         catalogFindings: catalog.findings,
-        // The criteria as pricing resolved them (MAP invariant 5): the Work layer and revision `networkCalcs` prices on, over the home that serves each. The model store states none (ADR 0053).
         criteria: resolveCriteria(
           workLayer(design),
           firmLayer(layers.firm, layers.settings),

@@ -1,9 +1,5 @@
-// Hand-authored vocabulary for the runtime op catalog (/ops entries): intent, cost
-// tier, visibility, error kinds, request examples. Keep aligned with the C# records
-// in Pe.Shared.HostContracts.Operations.
 import { Schema } from "effect";
 
-/** Native scope effects are the authority for read admission, including rolled-back reads. */
 export const isReadEffect = (effect: string): boolean =>
   effect === "Read" || effect === "TransactRead";
 
@@ -24,7 +20,6 @@ const hostOperationNeedsSchema = Schema.Literals([
   "family-document",
 ]);
 
-/** Source vocabulary of C# OpActor; product eligibility projects to actual principals. */
 const hostOperationActorSchema = Schema.Literals(["any", "human"]);
 export type HostOperationActor = Schema.Schema.Type<typeof hostOperationActorSchema>;
 

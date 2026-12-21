@@ -11,13 +11,10 @@ const settingsValue: z.ZodType<{
   cells: z.output<typeof stateCellSchema>[];
 }> = z.object({
   machine: discoveryMachineSchema,
-  /** Each owner's `Settings/<owner>.json` in every home tier, as the host read it: the /settings sheet's cells. */
   settings: z.record(z.string(), settingTiersSchema),
-  /** Host-computed 7-axis StateCells for `/settings` (Seam 4): Pea and Web share one answer. */
   cells: z.array(stateCellSchema).default([]),
 });
 
-/** The one declaration of each read this route serves: the pane and the host body both take it from here. */
 export const machine: ReadContract<"settings.machine", typeof input, typeof settingsValue> =
   contract("settings.machine", {
     input,

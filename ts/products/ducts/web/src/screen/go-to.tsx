@@ -1,11 +1,3 @@
-/**
- * Go to a subject: list's searching `Menu` over every system and the named elements of the read
- * snapshot. Type a name, a family, a size, a system or an element id; picking an element flies the
- * picture there, picking a system adds it beside what is open (kaitpw 2026-11-03: it never
- * replaces). `/` in the picture opens it. Listed: what is open here, every system, and elsewhere
- * only the parts people name by tag (grilles, units); any other element answers its typed id.
- * Listing all eleven thousand elements of a large model cost a 200 ms open (Chadds, 2026-10-23).
- */
 import { useId, useMemo, useRef, useState } from "react";
 import { EMPTY, Menu, useCollection, type Node, type Query } from "@pe/ui/list";
 import { Button, useKeys } from "@pe/ui/write";
@@ -30,7 +22,6 @@ const SYSTEMS = "Systems";
 const BY_ID = "By id";
 const GROUPS = [HERE, SYSTEMS, ELSEWHERE, BY_ID] as const;
 
-/** Its own system, else the first of the network it sits in. */
 const systemOf = (snapshot: DuctSnapshot, e: Element) =>
   e.systemName || snapshot.groups.find((g) => g.id === e.groupId)?.systemNames[0] || NO_SYSTEM;
 
@@ -89,9 +80,7 @@ export function GoToSubject({
   onGo,
 }: {
   snapshot: DuctSnapshot;
-  /** The elements open here: listed first. */
   here: ReadonlySet<number>;
-  /** Whether picking this system opens anything; a system that opens nothing is not listed. */
   opens: (system: string) => boolean;
   nameOf: (id: number) => string;
   onGo: (target: GoTarget) => void;
@@ -100,7 +89,6 @@ export function GoToSubject({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState<Query>(EMPTY);
   const pane = useRef<HTMLElement>(null);
-  // `/` in the picture's pane opens it (kit's pane until the duct-systems route ports).
   useKeys(
     [
       {
@@ -119,7 +107,6 @@ export function GoToSubject({
     () => (open ? itemsOf(snapshot, here, opens, nameOf) : []),
     [open, snapshot, here, opens, nameOf],
   );
-  // Any other element answers its typed id.
   const typed = Number(query.keywords.trim());
   const e = Number.isSafeInteger(typed)
     ? [...snapshot.nodes, ...snapshot.segments].find((x) => x.id === typed)

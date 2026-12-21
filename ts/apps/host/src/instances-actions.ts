@@ -102,21 +102,13 @@ import { resolveHomeRecent } from "./revit-home.ts";
 import { documentCensus } from "./sdk-document-identity.ts";
 import { resolveStartProject } from "./session-route.ts";
 
-/**
- * The SDK's `--unsynced` answer for one open: a cloud source open has no default and must say,
- * and the launch keeps this machine's unsynced work; the SDK refuses the flag on any other open
- * ("unsynced belongs to a cloud open"). A `recent:` title the SDK resolves to a cloud model
- * refuses `doc.unsynced-required`; name its `cld://` identity instead.
- */
 const launchUnsynced = (
   launch: Pick<InstancesLaunch, "source" | "template" | "reload">,
 ): "keep" | undefined =>
   !launch.template && !launch.reload && isCloudSource(launch.source) ? "keep" : undefined;
 
 export type InstancesActionDependencies = {
-  /** Immutable desktop host configuration (replaces deleted `host-ownership.ts` globals). */
   config?: DesktopHostConfigValue;
-  /** Where Pea's copies go; the product's pea-work folder by default. */
   peaWork?: string;
   downloadVersion?: CloudVersionDownloader;
 };
@@ -178,7 +170,6 @@ type AllocatedDocument = {
   } | null;
 };
 
-/** Dispatch one `pe-revit-cli` step through `ActionJournal` (persisted request-ID recovery & cancel). */
 const runSdkStep = <T = unknown>(
   step: StepRunner,
   key: string,
@@ -213,8 +204,6 @@ const recoverControlStep = (
       ),
     );
     if (finalStep === null) {
-      // Main control step was never dispatched because `${key}.adopt` went unknown;
-      // settle the persisted adopt step so the action never stays parked forever.
       const adopt = yield* recovery.contributedOpState("pe-revit-cli", p.adoptStepId!);
       yield* stepResult({ ...adopt, stepId: p.adoptStepId! });
       return yield* productRefusal(
@@ -259,7 +248,6 @@ async function hashFile(path: string) {
   return { sha256: hash.digest("hex"), bytes };
 }
 
-/** One recorded file step: saved bytes to a reserved path, never over a file, then its hash. */
 async function copyReserved({
   from,
   to,
@@ -278,7 +266,6 @@ async function copyReserved({
   return copied;
 }
 
-/** Remove one recorded temporary file of an acquisition inside its exclusive root. */
 async function removeReserved(root: string, path: string) {
   const inside = relative(resolve(root), resolve(path));
   if (!inside || inside.startsWith("..") || isAbsolute(inside))
@@ -297,7 +284,6 @@ async function removeReserved(root: string, path: string) {
   return { removed: true };
 }
 
-/** Only empty directories may go: unrecorded files and links stay visible in the receipt. */
 async function removeEmptyAcquisitionRoot(peaWork: string, root: string): Promise<string[]> {
   const inside = relative(resolve(peaWork), resolve(root));
   if (!inside || inside.startsWith("..") || isAbsolute(inside)) return [root];
@@ -331,7 +317,6 @@ async function removeEmptyAcquisitionRoot(peaWork: string, root: string): Promis
   return kept;
 }
 
-/** Create the one folder a handover saves into, inside its exclusive acquisition root. */
 async function reserveFolder(root: string, folder: string) {
   const inside = relative(resolve(root), resolve(folder));
   if (!inside || inside.startsWith("..") || isAbsolute(inside))
@@ -397,7 +382,6 @@ const readTarget = Effect.fn("Instances.readTarget")(function* (
   };
 });
 
-/** The SDK documents of exactly one process incarnation; any other answer refuses. */
 const listDocuments = Effect.fn("Instances.listDocuments")(function* (
   config: SdkCliLaunchConfig,
   selection: SdkSessionSelection,
@@ -450,7 +434,6 @@ function processGone(
 const actsOn = (act: DocumentActTarget) => (doc: Parameters<typeof sameDocumentAct>[1]) =>
   sameDocumentAct(act, doc);
 
-/** Resolve an act fleet-wide, then assert the selected process and the admitted fence. */
 function assertLifecycleAct(
   roster: readonly AttachmentRead[],
   process: Pick<Target["process"], "pid" | "processStartUtc">,
@@ -474,7 +457,6 @@ function assertLifecycleAct(
     );
 }
 
-/** Desktop `verifyDocumentFence` wired into `makeRevitLaunchStep` adjacent to `pe-revit` spawn. */
 export const verifyDesktopDocumentFence = (
   proc: { readonly pid: number; readonly processStartUtc: string },
   document: DocumentActTarget,
@@ -484,7 +466,6 @@ export const verifyDesktopDocumentFence = (
     catch: (error) => ({ message: error instanceof Error ? error.message : String(error) }),
   });
 
-/** One complete census provides both resource aliases. */
 const observeLifecycle = Effect.fn("Instances.observeLifecycle")(function* (
   config: SdkCliLaunchConfig,
   ctx: BindContext,
@@ -586,10 +567,6 @@ const heldBound = <P>(target: BindContext["target"], err: HeldActionError): Boun
   held: { kind: err.heldKind, message: err.message },
 });
 
-/**
- * `guard` sees the documents the verb closes or saves, before anything is admitted or dispatched:
- * a held act returns `Bound.held` at once (ADR 0038 / ADR 0052).
- */
 const bindControl = <I>(
   config: SdkCliLaunchConfig,
   ctx: BindContext,
@@ -614,7 +591,6 @@ const bindControl = <I>(
           Effect.orElseSucceed((): GuardedDocument[] => [{}]),
         ));
       const matched = rawDocs.filter((doc) => !document || doc.openId === document.fence.openId);
-      // Fail closed: if a named document is absent from the census, treat its state as unknown.
       const docs: GuardedDocument[] = document && matched.length === 0 ? [{}] : matched;
       try {
         guard(docs);
@@ -640,7 +616,6 @@ const bindControl = <I>(
     };
   });
 
-/** Adoption is the SDK's operation. Its exact response must keep the originally observed process. */
 const controlledRequest = Effect.fn("Instances.controlledRequest")(function* (
   step: StepRunner,
   key: string,

@@ -1,10 +1,3 @@
-/**
- * Join candidates for one open connector, read from the snapshot's model health (ducts LEDGER
- * 2026-10-29: C# owns raw physical measurement; TypeScript owns every engineering threshold).
- * The C# producer (`DuctHealth.cs`) measures each open end's neighbourhood within `candidateBoxIn`
- * once, emitting signed axial/lateral offsets and partner vacancy; this module derives geometric
- * predicates (`isOpposed`, `isAligned`, `autoJoinRule`) and applies a person's rulings and air class.
- */
 import { DUCTS_DEFAULT_CRITERIA, type DuctsCriteriaLayer } from "@pe/ducts-contract/duct-inputs";
 import type { DuctSnapshot } from "../types.ts";
 
@@ -13,20 +6,15 @@ type Segment = DuctSnapshot["segments"][number];
 export type Element = Node | Segment;
 export type Near = NonNullable<DuctSnapshot["issues"][number]["near"]>;
 
-/** Two outward axes with a cosine at or below minus this are opposed. */
 export const OPPOSED_COS = 0.9;
-/** The most an aligned partner may sit off the open end's axis, in. */
 export const ALIGNED_LATERAL_IN = 0.5;
-/** Small negative axial tolerance for aligned ports, in (mirrors former C# axialFt >= -1e-6 ft). */
 export const ALIGNED_AXIAL_EPS_IN = 12e-6;
 
 export type Peer = DuctSnapshot["nodes"][number]["connectors"][number]["peer"];
 export type PeerRef = NonNullable<Peer["target"]>;
 
-/** Single typed vacancy test: true ONLY when Revit positively confirmed IsConnected == false. */
 export const isVacant = (c: { peer: Peer }): boolean => c.peer.kind === "vacant";
 
-/** Resolved walkable element peer ref, or null for vacant / unresolved / excluded connectors. */
 export const peerTarget = (c: { peer: Peer }): PeerRef | null =>
   c.peer.kind === "element" ? (c.peer.target ?? null) : null;
 
@@ -44,7 +32,6 @@ export const isAligned = (port: {
   port.lateralIn != null &&
   port.lateralIn <= ALIGNED_LATERAL_IN;
 
-/** The walk, its explanations and the inbox all evaluate the same measured ports. */
 export function autoJoinRule(criteria: DuctsCriteriaLayer = {}, searchedIn?: number | null) {
   const { autoJoinGapIn: gap = DUCTS_DEFAULT_CRITERIA.autoJoinGapIn } = criteria;
   const ref = `auto-join gap ${gap} in exceeds capture search box ${searchedIn} in`;
@@ -67,17 +54,14 @@ export function autoJoinRule(criteria: DuctsCriteriaLayer = {}, searchedIn?: num
 }
 
 export const connectorKey = (id: number, index: number) => `${id}:${index}`;
-/** An air classification as connectors spell it (`SupplyAir`); null when none or undefined. */
 export const classOf = (v: string | null | undefined) => {
   const c = v?.replace(/\s+/g, "");
   return c && !c.startsWith("Undefined") ? c : null;
 };
-/** A duct's air class: its first classified connector, else its own. */
 export const segmentClass = (s: Segment) =>
   s.connectors.map((c) => classOf(c.classification)).find((c) => c != null) ??
   classOf(s.classification);
 
-/** Each open end's neighbourhood by connector key, from the snapshot's `open-end` health records. */
 export function nearOf(issues: DuctSnapshot["issues"] | undefined): Map<string, Near> {
   const out = new Map<string, Near>();
   for (const i of issues ?? [])
@@ -86,35 +70,21 @@ export function nearOf(issues: DuctSnapshot["issues"] | undefined): Map<string, 
   return out;
 }
 
-/**
- * One way an open connector could join. `end-to-end`: another open connector within the
- * candidate box. `collar`: landing on another open connector's mouth. `tap`: landing on a duct's
- * side or an end a cap closes, at `atFt` along it. `pair` is the stable identity a ruling keys on:
- * both connector keys for end-to-end and collar, the connector key and the duct id for a tap.
- */
 export interface JoinCandidate {
   from: string;
   toElement: number;
-  /** The connector landed on; null for a tap into a duct body. */
   toConnector: number | null;
   kind: "end-to-end" | "collar" | "tap";
   pair: [string, string];
   gapIn: number;
-  /** cos between the two outward axes (end-to-end, collar) or the axis and a capped end's normal (tap); null without an axis. */
   facingDot: number | null;
-  /** Signed axial offset along self's outward axis, in (positive ahead, negative behind/overlapping); null without an axis or on faces. */
   axialIn: number | null;
-  /** Nonnegative perpendicular offset off self's outward axis, in; null without an axis or on faces. */
   lateralIn: number | null;
-  /** Physical Revit connector state of the partner port (true when unconnected). */
   partnerVacant: boolean;
-  /** Whether the two sides state different air classifications; such a join needs an accept ruling. */
   crossing: boolean;
-  /** Derived in TS from `facingDot <= -OPPOSED_COS`. */
   opposed: boolean;
   atFt?: number;
   point?: number[];
-  /** Set by `applyConnectorPairRulings`: a person accepted it. */
   ruled?: boolean;
 }
 
@@ -123,11 +93,6 @@ const differ = (a: string | null, b: string | null) => a != null && b != null &&
 const port = (g: ReadonlyMap<number, Element>, id: number, index: number | null | undefined) =>
   index == null ? undefined : g.get(id)?.connectors.find((c) => c.index === index);
 
-/**
- * Join candidates for the open end `from` (air class `cls`) among the measured neighbourhood, in
- * elements the graph holds (a read cannot walk into what it did not read): open connectors in the
- * box, then landings on faces; nearest first. Nothing is joined.
- */
 export function candidatesOf(
   from: { k: string; id: number; index: number; cls: string | null },
   near: Near | undefined,
@@ -203,17 +168,11 @@ export function candidatesOf(
   );
 }
 
-/** A person's ruling on a connector pair (end-to-end, collar) or a connector-and-duct pair (tap). */
 export interface ConnectorPairRuling {
   pair: readonly [string, string];
   verdict: "accept" | "reject";
 }
 
-/**
- * Rulings over candidates: a rejected pair is dropped; an accepted pair is `ruled` and moves to
- * the front (an accept also joins across classifications); an unruled crossing candidate is
- * dropped, since ends of different classifications never join silently.
- */
 export function applyConnectorPairRulings(
   cands: readonly JoinCandidate[],
   rulings: readonly ConnectorPairRuling[],

@@ -59,16 +59,13 @@ type RuntimeTraceInput =
       readonly bases: ShellBasis;
       readonly outcome: ShellActRefusal | { readonly kind: "dispatched" };
     }
-  /** shell-state.ts applyingLineage: a Save As store move began, then committed or aborted. */
   | { readonly kind: "shell-lineage"; readonly applying: true }
   | {
       readonly kind: "shell-lineage";
       readonly applying: false;
       readonly outcome: ShellLineageOutcome;
     }
-  /** One Save As transaction moved these routes' Work together (WorkCommit.tla). */
   | { readonly kind: "work-move"; readonly phase: "commit"; readonly routes: readonly string[] }
-  /** A command's declared retirement ran, from its own attempt or from recovery's stored data. */
   | {
       readonly kind: "work-retire";
       readonly via: "attempt" | "recovery";
@@ -110,7 +107,6 @@ let sink: { readonly observe: RuntimeTraceSink } | undefined;
 const ids = new WeakMap<object, number>();
 let nextId = 0;
 
-/** Install a synchronous observation sink. Restore nested captures in reverse order. */
 export function setRuntimeTraceSink(next: RuntimeTraceSink): () => void {
   const previous = sink;
   const binding = { observe: next };
@@ -129,7 +125,6 @@ function traceId(identity: object): number {
   return id;
 }
 
-/** Capture only structural evidence. Payloads and error messages stay with the caller. */
 export function emitRuntimeTrace(
   source: object,
   event: (id: (identity: object) => number) => RuntimeTraceInput,
@@ -137,7 +132,5 @@ export function emitRuntimeTrace(
   if (!sink) return;
   try {
     sink.observe({ ...event(traceId), source: traceId(source) });
-  } catch {
-    // A diagnostic sink has no authority over settlement or delivery.
-  }
+  } catch {}
 }

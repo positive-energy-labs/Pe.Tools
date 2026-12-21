@@ -191,7 +191,6 @@ test.skipIf(process.platform !== "win32")(
     await browserGuardianPlugin(root).closeBundle();
     runtime.directory = root;
     const launch = await config(root);
-    // A process with Chrome's name tests native profile matching without borrowing a user browser.
     launch.executable = join(root, "chrome.exe");
     await copyFile(nodeExecutable, launch.executable);
     launch.args = [

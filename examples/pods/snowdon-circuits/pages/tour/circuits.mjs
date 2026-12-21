@@ -8,7 +8,6 @@ const knownSize = value => {
   const raw = text(value).trim();
   if (sizes.some(row => row.size === raw)) return raw;
   if (/sets?|parallel|kcmil|\d\s*\/\s*\d/i.test(raw.replace(/\b1\/0\b/g, ""))) return null;
-  // Every conductor token must be supported. A ground wire must never stand in for an unsupported hot wire.
   const tokens = [...raw.matchAll(/#\s*(\d+(?:\/0)?)/g)].map(match => match[1]);
   if (!tokens.length || tokens.some(token => !sizes.some(row => row.size === token))) return null;
   const match = raw.match(/#\s*(14|12|10|8|6|4|3|2|1\/0|1)\b/);
@@ -61,7 +60,6 @@ export function circuitReduce(state, event) {
       return { ...state, reading: event.reading, selectedId: sameDocument && event.reading.rows.some(row => row.id === state.selectedId) ? state.selectedId : null, overrides: sameDocument ? state.overrides : {}, proposal: null, receipt: null };
     }
     case "select": return { ...state, selectedId: event.id, proposal: null, receipt: null };
-    // A durable override names its circuit: `selectedId` is per-copy local state, absent on replay and in another tab.
     case "override": return { ...state, overrides: { ...state.overrides, [event.id]: { ...state.overrides[event.id], [event.key]: event.value } }, proposal: null };
     case "set": return ["target", "tab", "theme"].includes(event.key) ? { ...state, [event.key]: event.value, proposal: event.key === "target" ? null : state.proposal } : state;
     case "input": return Object.hasOwn(state.inputs, event.key) ? { ...state, inputs: { ...state.inputs, [event.key]: event.value } } : state;

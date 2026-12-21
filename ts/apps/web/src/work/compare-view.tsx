@@ -1,10 +1,3 @@
-/**
- * Compare (MAP J10): two sides of one document, each ONE explicit selection the address names
- * (`?left=` / `?right=`), resolved by ONE `decision.compare` call, the owner Pea calls too. The view
- * draws that answer's actual Work values and measurements; it overrides nothing per widget and never
- * reads live state for a point or an alternative. `?sweep=<pin>` asks the pinned crossing's own sweep
- * offline on both sides, through the same call.
- */
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { z } from "zod";
@@ -39,7 +32,6 @@ type Choices = { points: Option[]; alternatives: Option[]; error: string | null 
 const alternativeName = (name: string) =>
   /^alternative\b/i.test(name) ? name : `Alternative ${name}`;
 
-/** Every side this document can show: today, each History point, each alternative revision. */
 function useChoices(document: DocumentKey | null): Choices | null {
   const [choices, setChoices] = useState<{ document: string; value: Choices } | null>(null);
   useEffect(() => {
@@ -89,7 +81,6 @@ function useChoices(document: DocumentKey | null): Choices | null {
 
 type Loaded = { key: string; request?: CompareRequest; result?: CompareResult; error?: string };
 
-/** The one answer for these two sides (and the pinned sweep, when one is asked). */
 function useComparison(
   document: DocumentKey,
   leftSide: string,
@@ -124,7 +115,6 @@ function useComparison(
   return loaded?.key === key ? loaded : null;
 }
 
-/** A menu of every side the document can show; choosing one rewrites that side of the address. */
 function SidePicker(p: {
   place: "left" | "right";
   value: string;
@@ -132,8 +122,6 @@ function SidePicker(p: {
   onPick: (value: string) => void;
 }) {
   const all = [
-    // The side's heading names what it reads: Live while Revit holds the model open, else its
-    // last capture; the picker never promises live.
     { value: "live", label: "Today" },
     ...(p.choices?.points ?? []),
     ...(p.choices?.alternatives ?? []),
@@ -173,7 +161,6 @@ export function CompareView(p: {
   left: unknown;
   right: unknown;
   sweep: string | null;
-  /** The Work route and Place the person came from (`liveReturn`): where Return to live lands. */
   from: string | null;
 }) {
   const router = useRouter();
@@ -312,7 +299,6 @@ function Comparison(p: {
   );
 }
 
-/** The search a Compare address takes; a value that is not one is dropped, never guessed. */
 export const compareSearch = (search: Record<string, unknown>) => {
   const text = z.string().min(1);
   return {

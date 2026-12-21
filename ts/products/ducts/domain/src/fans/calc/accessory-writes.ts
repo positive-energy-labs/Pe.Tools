@@ -2,7 +2,6 @@ import type { DuctsApplyInput } from "@pe/ducts-contract/duct-systems/ducts";
 import type { CalcSnapshot } from "./build.ts";
 import type { Calc } from "./types.ts";
 
-/** A fan commit includes the accessory losses it calculated, not only manually typed drops. */
 export function accessoryWrites(
   snapshot: CalcSnapshot,
   sheet: Calc,

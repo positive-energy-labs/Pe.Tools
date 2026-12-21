@@ -13,7 +13,6 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 
-// Git Bash puts GNU tar first on PATH, which reads `C:` as a remote host; prefer the Windows system tar.
 function tarBinary(): string {
   if (process.platform !== "win32") return "tar";
   const system = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
@@ -64,7 +63,6 @@ function publish(source: string, destination: string, ready: string) {
   try {
     renameSync(source, destination);
   } catch (error) {
-    // Another invocation can finish publishing the same verified asset first.
     if (!existsSync(ready)) throw error;
   }
 }

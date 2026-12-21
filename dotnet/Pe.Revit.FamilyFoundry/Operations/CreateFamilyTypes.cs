@@ -2,7 +2,6 @@ using Pe.Revit.Extensions.FamDocument;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
-/// <summary>Create the named family types that do not exist yet. `EnsureDefaultType` first (gotcha 11).</summary>
 public sealed class CreateFamilyTypes(string[] names) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
     public override string Description => $"Create family types: {string.Join(", ", names)}";
 

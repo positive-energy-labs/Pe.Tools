@@ -14,12 +14,10 @@ export type Many<T> =
   | { readonly kind: "ids"; readonly ids: readonly T[]; readonly active?: T }
   | { readonly kind: "all" };
 
-/** A route attention place (a rule, a cell, a thread): route-owned text, never a SubjectRef. */
 export const focusSelectionSchema = z
   .array(z.strictObject({ kind: z.literal("focus"), id: z.string().min(1) }))
   .default([]);
 
-/** A subject field holds SubjectRef codes; every id decodes through the one codec. */
 export const subjectSchema = (max: number) =>
   z.discriminatedUnion("kind", [
     z.strictObject({

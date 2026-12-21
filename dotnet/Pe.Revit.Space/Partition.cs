@@ -3,7 +3,6 @@ using Pe.Revit.Loader.Documents;
 using Pe.Space.Ifc;
 namespace Pe.Revit.Space;
 
-/// <summary>One operation's source triangles, tags, and query tree.</summary>
 internal sealed class Partition {
     private Tri[] _tris = [];
     private PrimRow[] _prims = [];
@@ -14,7 +13,6 @@ internal sealed class Partition {
     private bool _ifcResolved;
     private IfcDocument? _ifcDoc;
 
-    /// <param name="hostRevision">The host revision this operation observed; session memory is scoped to exactly it.</param>
     public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, long? hostRevision = null, string? linkInstanceUniqueId = null) {
         this.Source = source;
         this.Doc = doc;
@@ -36,8 +34,6 @@ internal sealed class Partition {
     public Transform Transform { get; }
     public string DocumentKey { get; }
     internal Placement Placement { get; set; } = null!;
-    // Only the managed evidence follows an acquisition across API holds. Rebind the native
-    // partition from the newly attested world on every continuation.
     internal sealed class SceneData {
         internal readonly List<Acquisition> Outcomes = [];
         internal readonly Dictionary<string, Aabb> KnownBounds = new(StringComparer.Ordinal);
@@ -47,8 +43,6 @@ internal sealed class Partition {
     internal List<Acquisition> Outcomes => this.Data.Outcomes;
     internal Dictionary<string, Aabb> KnownBounds => this.Data.KnownBounds;
     internal List<SpaceAcquisitionStore.RegionEntry> SessionEntries { get; } = [];
-    /// <summary>Every element this operation read, with its whole source-local capture when it has one: what a staged
-    ///     <see cref="SpaceSnapshot" /> exports, taken during the acquisition, never from evictable session memory later.</summary>
     internal List<CapturedElement> Captured => this.Data.Captured;
     internal int SessionHits { get; private set; }
     internal bool IfcResolved => this._ifcResolved;
@@ -78,19 +72,13 @@ internal sealed class Partition {
     public Tri[] Tris => this._tris;
     public PrimRow[] Prims => this._prims;
 
-    /// <summary>Prefix offsets into <see cref="Tris" />: row i owns [Starts[i], Starts[i + 1]).
-    /// Exposed so a verb can reject a whole element by its Box before touching a triangle.</summary>
     public int[] Starts => this._start;
 
-    /// <summary>The distinct categories this partition holds, derived once per Adopt so that
-    /// resolving an unfiltered answer costs nothing per call.</summary>
     public IReadOnlyList<string> Categories => this._categories;
     private List<string> _categories = [];
     public Bvh Bvh { get; private set; }
     public int Skipped { get; private set; }
 
-    /// <summary>The verb ingest: every given element whole, curves included, then the query tree. Without
-    ///     <paramref name="elements" /> it walks the whole document, which only status, rows and tree ask for.</summary>
     public void Build(long epoch, IEnumerable<Element>? elements = null, bool includeCurves = true) {
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
@@ -100,14 +88,11 @@ internal sealed class Partition {
         this.KnownBounds.Clear();
         this.SessionEntries.Clear();
         this.Captured.Clear();
-        // One family-shape cache for the whole read, as the picture read shares one (Scene.cs).
         var symbols = new Ingest.SymbolMeshes();
         foreach (var element in elements ?? new FilteredElementCollector(this.Doc).WhereElementIsNotElementType()) {
             if (!Ingest.Allowed(element)) { this.Skipped++; continue; }
             if (this.ReadElement(element, sink, rows, includeCurves, symbols) == 0) this.Skipped++;
         }
-        // ponytail: List doubling means the sink peaks near 1.5x the final array before ToArray
-        // trims it. That is transient garbage, not resident. A chunked writer would remove it.
         this.Adopt(sink.ToArray(), rows.ToArray());
     }
 
@@ -129,8 +114,6 @@ internal sealed class Partition {
             var key = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves);
             if (SpaceAcquisitionStore.TryGet(scope, key, out var local)) this.SessionHits++;
             else {
-                // Shared mesh keys must round symbol vertices at the same stage as CaptureScene.
-                // A direct transform before Float32 packing can produce a different PESG digest.
                 local = this.CaptureLocal(element, includeCurves, null, symbols);
                 SpaceAcquisitionStore.Record(scope, key, local);
             }
@@ -151,9 +134,6 @@ internal sealed class Partition {
         return count;
     }
 
-    /// <summary>One whole element in its own document's frame: what session memory and staged snapshots hold, so one
-    ///     capture serves every placement. A link's Medium or Fine choice is made on source-frame boxes (main-agent ruling,
-    ///     2026-11-28: a content-addressed capture must not depend on placement). A budget only throws.</summary>
     private SpaceAcquisitionStore.LocalGeometry CaptureLocal(
         Element element, bool includeCurves, SceneBudget? budget, Ingest.SymbolMeshes symbols,
         IfcDocument? ifcDoc = null, IfcProductInfo? ifcProduct = null
@@ -161,8 +141,6 @@ internal sealed class Partition {
         if (ifcDoc is not null && ifcProduct is not null) {
             budget?.Check();
             try {
-                // Verify each IFC tessellation against the element's own Revit box (0.003 ft/face) before accepting it;
-                // a miss falls through to native Ingest.Element (counted in SceneWork.Sources[].NativeCalls).
                 if (element.ElementBounds(Transform.Identity) is { } expectedBox) {
                     var tess = ifcDoc.Tessellate(ifcProduct);
                     if (tess.Omission == IfcOmissionReason.None && tess.Triangles.Length > 0
@@ -230,9 +208,6 @@ internal sealed class Partition {
         this.KnownBounds[uniqueId] = this.KnownBounds.TryGetValue(uniqueId, out var existing) ? existing.Union(box) : box;
     }
 
-    /// <summary>One scene element capture, whole and source-local: uses <see cref="SpaceAcquisitionStore" /> when outside a
-    ///     transaction, or reads directly in source-local coordinates inside one. A completed sessioned capture's key joins
-    ///     <paramref name="prefix" /> whether or not the store kept it; an unsessioned capture marks the prefix unsessioned.</summary>
     internal SpaceAcquisitionStore.CapturedGeometry CaptureScene(
         Element element,
         SceneBudget budget,
@@ -281,16 +256,6 @@ internal sealed class Partition {
         return placed;
     }
 
-    /// <summary>
-    ///     The one context query of this source instance, split in two so planning precedes acquisition:
-    ///     <see cref="Plan" /> finds the ids whose bounds meet any reach box and counts them without loading anything,
-    ///     then queries the exclusion classes over those ids alone (id-seeded collectors, no reach term);
-    ///     <see cref="Load" /> iterates what survives, and iterating loads (≈14 KB per element in the Chadds IFC link).
-    ///     The reach query is the time cost: it scales with outlines × elements tested (501 outlines over Chadds' host took
-    ///     19.5 s), so outlines merge and their extent filters first. One reach query per source.
-    /// </summary>
-    /// <param name="reach">Host-frame boxes, each as its 8 corners; mapped into this instance's frame here.</param>
-    /// <param name="bound">Host-frame box every reach box is clamped to, as 8 corners: nothing within reach lies outside it.</param>
     internal ReachPlan Plan(IReadOnlyList<XYZ[]> reach, XYZ[] bound) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         if (reach.Count == 0) return ReachPlan.Empty(this);
@@ -300,7 +265,6 @@ internal sealed class Partition {
             .Where(box => box.Min.X <= box.Max.X && box.Min.Y <= box.Max.Y && box.Min.Z <= box.Max.Z).ToList());
         if (local.Count == 0) return ReachPlan.Empty(this);
         var boxes = local.Select(box => (ElementFilter)Intersecting(box)).ToList();
-        // The extent of every reach box goes first, so the OR tests only elements already inside it.
         using var extent = Intersecting(local.Aggregate(Union));
         var near = boxes.Count == 1 ? boxes[0] : new LogicalOrFilter(boxes);
         HashSet<ElementId> inside;
@@ -311,8 +275,6 @@ internal sealed class Partition {
         foreach (var box in boxes) box.Dispose();
         var excluded = new Dictionary<string, int>(StringComparer.Ordinal);
         var keep = new HashSet<ElementId>(inside);
-        // Exclusions are queried over the reach ids only (id-seeded collectors), never the whole document: one pass
-        // with every class, then each class counted over just what that pass excluded (3 of 32,715 in Chadds' IFC link).
         if (inside.Count > 0) {
             ICollection<ElementId> any;
             using (var collector = new FilteredElementCollector(this.Doc, inside).WherePasses(AnyTriangleless))
@@ -354,11 +316,9 @@ internal sealed class Partition {
         var kept = new List<Element>();
         var rejected = 0;
         if (keep.Count > 0) {
-            // Revit refuses to iterate an id-seeded collector with no filter; the ids are non-type already.
-            // Document order: the loads walk storage the way a filtered collector does, not in hash order.
+            // FOOTGUN: Revit refuses to iterate an ID-seeded collector without an applied filter.
             using var collector = new FilteredElementCollector(this.Doc, keep.OrderBy(id => id.Value()).ToList())
                 .WhereElementIsNotElementType();
-            // The managed gate stays as a witness: what it rejects here was loaded for nothing and is disclosed.
             foreach (var element in collector) {
                 if (Ingest.Allowed(element)) kept.Add(element); else rejected++;
             }
@@ -368,13 +328,6 @@ internal sealed class Partition {
             plan.QueryMilliseconds, plan.ExcludeMilliseconds, iterate);
     }
 
-    /// <summary>
-    ///     The one pre-iteration exclusion set shared by <c>Scene.Capture</c>, <c>SpaceWorld.Prepare</c>,
-    ///     and <see cref="IsObstacleCandidate" />:
-    ///     only classes that yield zero triangles (lines, datums, views, rooms, non-import view-specific elements).
-    ///     Real obstacle classes (3D CAD imports, mass, topography/toposolid, planting, beam systems) are kept so
-    ///     captured obstacles and unrestricted <see cref="SearchedBox" /> rules always agree.
-    /// </summary>
     private static readonly (string Name, ElementFilter Match)[] Triangleless = [
         OfCategories("centre-line", Enum.GetValues(typeof(BuiltInCategory)).Cast<BuiltInCategory>()
             .Where(c => c.ToString().EndsWith("CenterLine", StringComparison.Ordinal)).ToArray()),
@@ -384,7 +337,6 @@ internal sealed class Partition {
             BuiltInCategory.OST_CurtainGridsRoof, BuiltInCategory.OST_CurtainGridsSystem, BuiltInCategory.OST_CurtainGridsCurtaSystem),
         OfCategories("separation", BuiltInCategory.OST_RoomSeparationLines, BuiltInCategory.OST_MEPSpaceSeparationLines),
         OfClasses("origin", typeof(BasePoint), typeof(InternalOrigin)),
-        // Ingest.Allowed refuses these after loading; refusing them here first spends no load (326 in one SA 19 link read).
         OfCategories("non-geometry", BuiltInCategory.OST_Cameras, BuiltInCategory.OST_Levels, BuiltInCategory.OST_Grids,
             BuiltInCategory.OST_CLines, BuiltInCategory.OST_ReferenceLines, BuiltInCategory.OST_VolumeOfInterest,
             BuiltInCategory.OST_SectionBox, BuiltInCategory.OST_Matchline, BuiltInCategory.OST_Rooms, BuiltInCategory.OST_MEPSpaces,
@@ -427,13 +379,6 @@ internal sealed class Partition {
 
     private static double Volume((XYZ Min, XYZ Max) b) => (b.Max.X - b.Min.X) * (b.Max.Y - b.Min.Y) * (b.Max.Z - b.Min.Z);
 
-    /// <summary>
-    ///     Fewer outlines for the one reach query: two boxes merge when their union covers no more volume than the two
-    ///     together. A merge only ever grows coverage, so nothing reach admitted is lost; the query's cost follows the
-    ///     outline count (501 outlines over Chadds' host took 19.5 s). Neighbouring members' reach boxes overlap, so a
-    ///     system collapses to a few boxes per straight stretch.
-    ///     ponytail: O(n²) passes until stable; n is one system's members.
-    /// </summary>
     internal static List<(XYZ Min, XYZ Max)> Merge(List<(XYZ Min, XYZ Max)> boxes) {
         for (var merged = true; merged;) {
             merged = false;
@@ -449,15 +394,12 @@ internal sealed class Partition {
 
     private static BoundingBoxIntersectsFilter Intersecting((XYZ Min, XYZ Max) box) {
         using var outline = new Outline(box.Min, box.Max);
-        // One float ulp covers ingest rounding at the boundary; it only broadens the candidate gate.
         var magnitude = new[] { box.Min.X, box.Min.Y, box.Min.Z, box.Max.X, box.Max.Y, box.Max.Z }.Max(Math.Abs);
         return new BoundingBoxIntersectsFilter(outline, Math.Max(1, magnitude) * Math.Pow(2, -23));
     }
 
     internal Aabb? SceneBounds(Element element) => element.ElementBounds(this.Transform);
 
-    /// <summary>Takes ownership of one triangle array and its rows, then derives the range map,
-    /// the id index, and the tree. The only place any of the four is assigned.</summary>
     private void Adopt(Tri[] tris, PrimRow[] prims, bool buildIndex = true) {
         var start = new int[prims.Length + 1];
         for (var i = 0; i < prims.Length; i++) start[i + 1] = start[i] + prims[i].Triangles;
@@ -474,16 +416,9 @@ internal sealed class Partition {
         SpatialEvidenceRules.BuildHandle(this.DocumentKey, this.Placement, this.LinkInstanceId, row);
 }
 
-/// <param name="Counted">Ids inside reach before any exclusion; counting loads nothing.</param>
-/// <param name="Excluded">Ids inside reach per exclusion class; classes can overlap, so they need not sum.</param>
-/// <param name="RejectedAfterLoad">Kept by every quick filter, then refused by <see cref="Ingest.Allowed" />: loaded for nothing.</param>
-/// <param name="QueryMilliseconds">The one reach query; ExcludeMilliseconds the class queries; IterateMilliseconds the loads.</param>
 internal sealed record SceneReach(int Counted, IReadOnlyList<Element> Kept, IReadOnlyDictionary<string, int> Excluded,
     int RejectedAfterLoad, double Milliseconds, double QueryMilliseconds, double ExcludeMilliseconds, double IterateMilliseconds);
 
-/// <summary>What one source's reach query found, before anything is loaded: the ids a read would walk.</summary>
-/// <param name="Counted">Ids inside reach before any exclusion.</param>
-/// <param name="Keep">Ids that survive every exclusion class: the elements a read would load.</param>
 internal sealed record ReachPlan(Partition Source, int Counted, IReadOnlyCollection<ElementId> Keep, IReadOnlyDictionary<string, int> Excluded,
     double QueryMilliseconds, double ExcludeMilliseconds) {
     public static ReachPlan Empty(Partition source) => new(source, 0, [], new Dictionary<string, int>(), 0, 0);

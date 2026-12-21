@@ -1,12 +1,6 @@
 namespace Pe.Space;
 
-/// <summary>
-///     Exact 3D axis-aligned box-set coverage (coordinate-compressed slab decomposition).
-///     Evaluates exact unions of searched regions — never bounding-box hulls — uniformly across 3D boxes,
-///     2D slices, 1D probe columns, and 0D points.
-/// </summary>
 public static class BoxCoverage {
-    /// <summary>Canonical 8-corner flat coordinate array matching <see cref="Resolved.Reach" />.</summary>
     public static double[] BoxCorners(Aabb box) => [
         box.MinX, box.MinY, box.MinZ,
         box.MinX, box.MinY, box.MaxZ,
@@ -18,14 +12,12 @@ public static class BoxCoverage {
         box.MaxX, box.MaxY, box.MaxZ
     ];
 
-    /// <summary>True when <paramref name="box" /> is finite and ordered (allows degenerate 0-thickness planes/lines/points).</summary>
     public static bool IsValid(Aabb box) =>
         box != Aabb.Empty
         && IsFinite(box.MinX) && IsFinite(box.MinY) && IsFinite(box.MinZ)
         && IsFinite(box.MaxX) && IsFinite(box.MaxY) && IsFinite(box.MaxZ)
         && box.MinX <= box.MaxX && box.MinY <= box.MaxY && box.MinZ <= box.MaxZ;
 
-    /// <summary>True when the exact union of <paramref name="regions" /> completely covers <paramref name="target" />.</summary>
     public static bool IsCovered(IReadOnlyList<Aabb> regions, Aabb target) {
         if (!IsValid(target) || regions is null || regions.Count == 0) return false;
 
@@ -63,10 +55,6 @@ public static class BoxCoverage {
         return relevant;
     }
 
-    /// <summary>
-    ///     True when <paramref name="candidate" /> covers positive measure of <paramref name="target" /> on every
-    ///     non-degenerate axis of <paramref name="target" /> and contains every degenerate axis coordinate.
-    /// </summary>
     private static bool OverlapsWithMeasure(Aabb target, Aabb candidate) {
         if (!target.Overlaps(candidate)) return false;
         if (target.MinX < target.MaxX && Math.Max(target.MinX, candidate.MinX) >= Math.Min(target.MaxX, candidate.MaxX)) return false;

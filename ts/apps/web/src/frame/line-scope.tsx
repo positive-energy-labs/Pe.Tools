@@ -35,7 +35,6 @@ type ToolRow = {
   readonly needs: "nothing" | "project" | "document" | "family";
 };
 
-/** Static tool list from `@pe/host-contracts/agent/route-manifest` (never Route-Kernel declarations). */
 const manifestTools: readonly ToolRow[] = routeManifest.flatMap((entry): ToolRow[] => {
   const route = routeOf(entry.key);
   return route &&
@@ -75,7 +74,6 @@ function useLineValue(compact: boolean) {
   const needs = manifest?.needs;
   const shown = nav?.active ?? null;
   const subject = route ? subjectPicker(route) : null;
-  // The subject's label reads the shown Place's stored fields, as a link would spell them.
   const label =
     route && shown ? subjectState(route, Object.fromEntries(placeSearch(shown))).label : "";
   const key = nav?.document.key;
@@ -185,14 +183,10 @@ function useLineValue(compact: boolean) {
   const hasSubject = sentence.parts.some(
     (part) => part.kind === "slot" && part.slot.name === "subject",
   );
-  /** One owner for the line's chords, whoever sends them: a key here, or the embedded conversation
-   *  forwarding one it caught (frame/t3-embed.tsx). */
   const runChord = (chord: Exclude<LineChord, "desk">) => {
     if (chord === "link") {
-      // A sendable link from the shown Place's stored fields; a page that is no Place is its address.
       const link = shown && linkOf(shown);
       const url = link ? new URL(link, browserAddress().origin) : browserAddress();
-      // A fixture window's link opens the same fixture, never the host.
       const fixture = currentFixture();
       if (link && fixture !== null) url.searchParams.set("fixture", fixture);
       const href = url.href;
@@ -211,12 +205,9 @@ function useLineValue(compact: boolean) {
       event.stopPropagation();
       runChord(chord);
     };
-    // Escape is the find dialog's own close request (frame/find.tsx), so the frame binds none.
     window.addEventListener("keydown", onChord, true);
     return () => window.removeEventListener("keydown", onChord, true);
   });
-  /** Open a Place as one move. It plays in the shell commit that draws the verb's landing, and the
-   *  line's own reset (the find closes) is flushed before that commit paints. */
   const arrive = (verb: () => Promise<Landing> | undefined) =>
     void move("open", async () => {
       const landing = (await verb()) ?? { kind: "stayed" as const, reason: "refused" as const };
@@ -277,10 +268,8 @@ function useLineValue(compact: boolean) {
       return arrive(() => nav?.select(visit, tab));
     },
     closePlace: (tab: Place) => nav?.close(tab),
-    /** Move a Place onto another open document; the fields that document owned reset. */
     duplicate: () => void nav?.duplicate(captureVisit(historyOf(router))),
     canDuplicate: nav?.canDuplicate,
-    /** Open a tool, on a document when it names one; a Page names its slug as the subject. */
     openTool: (
       route: NonNullable<ReturnType<typeof routeOf>>,
       target?: DocumentKey,

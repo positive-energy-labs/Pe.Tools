@@ -14,13 +14,6 @@ import {
 import { suggestRoster } from "../../roster.ts";
 import { friction, roundSection } from "../../loss-physics.ts";
 import { lookupGrid, toGrids } from "../../loss-grid.ts";
-// u2-w2, controlled snapshot, 2026-11-02 12:06–12:09 UTC; Project A --unsynced keep.
-// Read-only walks from MUAS-1, FC-23 and intake plenum 14106988; no model changes/sync.
-// Q4 (kaitpw 2026-11-16): MUAS-1's family reads c2 out, c1 in, against its network. Before Q4 the ends chose
-// the roles and this capture priced as recorded; now the family does, so the roles the numbers below were
-// certified under are stated on the capture. Likewise, the 2026-11-02 capture pre-dated DuctPeer and
-// uncoveredPeers, so vacancy and peer-read completion are stated explicitly as deterministic replay
-// controls here rather than baked into the saved JSON fixture.
 const acquired = raw as unknown as CalcSnapshot;
 const snapshot = toCapture(
   withHealth(withPeersRead(withAssumedVacantUnresolved(withFamilyFlipped(acquired, 14577391)))),
@@ -49,7 +42,6 @@ function replayInput(id: number, typed = false) {
 }
 const replay = (id: number) => buildCalc(replayInput(id));
 it("Manual D real r52 leaves out-of-range legs unpriced", () => {
-  // Red loop on the captured geometry: raw-C interpolation reproduces both live refusals.
   expect(
     lookupGrid(grids["SD5-9"]!.Cb!, 35 / 900, (6 / 10) ** 2).value *
       friction(roundSection(6), 35, 0).pv,
@@ -58,7 +50,6 @@ it("Manual D real r52 leaves out-of-range legs unpriced", () => {
     lookupGrid(grids["SD5-18"]!.Cb1!, 50 / 865, 1).value * friction(roundSection(10), 50, 0).pv,
   ).toBeCloseTo(2.49, 4);
   const s = replay(14577391);
-  // Q4: was network-chosen with no stated family; the family (as stated above) now sets discharge c1.
   expect(s.fan).toMatchObject({ dischargePortIndex: 1, inletPortIndex: 2 });
   expect(
     Object.values(s.legs)
@@ -68,7 +59,6 @@ it("Manual D real r52 leaves out-of-range legs unpriced", () => {
     { id: "13926753:2>1", elementId: 13926753 },
     { id: "heal:14122436:1|14106988:1:fitting>14106988", elementId: 14122436 },
   ]);
-  // Was [] and worst paths 2.057835/0.600244, ESP 2.658079; ruling (c), P-102.
   expect(s.blockers.map(({ fitting, detail }) => ({ fitting, detail }))).toEqual([
     { fitting: "13926753", detail: "Ab/Ac 0.11470197078869993 outside table range 0.25..1" },
     {
@@ -89,8 +79,7 @@ it("Manual D real r52 leaves out-of-range legs unpriced", () => {
   expect(tap.lossSource.ref).toContain("fixed velocity pressure");
   expect(bull.lossSource.ref).toContain("SD5-18 Cb1");
 });
-// TODO: resolve the physical supply ends 8734004:1 and 13771256:0 with model intent;
-// neither end establishes 258 cfm of missing demand. Do not auto-join occupied neighbours.
+// TODO: 2026-12-21 Resolve supply intent at 8734004:1 and 13771256:0 before assigning the missing 258 cfm.
 it("FC-23 names the model/terminal disagreement and preserves unresolved physical ends", () => {
   const s = replay(13760867);
   expect(s.notes.find((n) => n.kind === "flow-conflict")).toMatchObject({
@@ -113,7 +102,6 @@ it("Manual D r52 human Work drops close both unpriced legs and permit minting", 
   const input = replayInput(14577391, true);
   const unit = input.snapshot.nodes.find((n) => n.id === 14577391)!;
   const parameter = input.snapshot.slots!.requiredEsp!;
-  // The old capture lacks cohort evidence: state an instance cohort for this deterministic replay.
   input.snapshot = toCapture({
     ...input.snapshot,
     parameterCohorts: [

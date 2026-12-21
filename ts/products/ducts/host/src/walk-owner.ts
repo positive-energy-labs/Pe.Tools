@@ -56,7 +56,6 @@ export type WalkReading = Omit<NativeValue<"ducts.snapshot.walk">, "body"> &
 const CHECK_OP = "revit.context.document-changes";
 const DEFAULT_CANDIDATE_BOX_IN = DUCTS_DEFAULT_CRITERIA.healBoxIn;
 
-/** Health issues describe the model. Incomplete acquisition describes the reading itself. */
 function isCompleteReading(body: DuctSnapshot, selector: Selector): boolean {
   const { reach, walk } = body;
   if (
@@ -122,11 +121,6 @@ function normalizeSelector(selector: Selector): Record<string, unknown> {
   }
 }
 
-/**
- * Canonical walk identity shared across Fans, Duct Systems, and core Ducts reads.
- * Normalizes default search bounds, empty/null slots, and sorted id sets so equivalent walks
- * across engineering criteria and product surfaces resolve to one cache slot.
- */
 export function walkOwnerKey(request: WalkRequest): string {
   const op = request.selector.kind === "roster" ? "ducts.snapshot.roster" : "ducts.snapshot.walk";
   return canonicalRouteInput({
@@ -146,11 +140,6 @@ const retainedWalkEntrySchema = <Op extends "ducts.snapshot.roster" | "ducts.sna
     reading: nativeReadValue(op),
   });
 
-/**
- * Live uncached acquisition strictly for write preparation (P-065 / ADR 0075: a dated or cached
- * observation never authorizes a model write). Keeps native `ducts.snapshot.*` dispatch inside
- * this single module with zero duplicate call sites across the product.
- */
 export const acquireFreshDuctWalk = Effect.fn("Ducts.acquireFreshWalk")(function* (
   target: ExecutionTarget,
   request: WalkRequest,
@@ -167,16 +156,6 @@ export const acquireFreshDuctWalk = Effect.fn("Ducts.acquireFreshWalk")(function
   return { ...fresh, body: toCapture(fresh.body) };
 });
 
-/**
- * Single shared walk-acquisition owner for Fans and Duct Systems (J7).
- *
- * - Keys reusable cache slots by `(connection, walkOwnerKey)` and stores the exact SDK `basis`
- *   at which the reading was extracted, so unrelated edits can validate and reuse without re-extraction.
- * - Counts validation calls (`role: "validate"`, `revit.context.document-changes` with `domain: "Ducts"`)
- *   strictly separately from extraction calls (`role: "acquire" | "join" | "beyond"`).
- * - Forces a fresh extraction on any relevant edit (`Affected`), missing/opaque interval (`Unknown`),
- *   refusal, incomplete reading, or opening/lineage change.
- */
 export const acquireDuctWalk = Effect.fn("Ducts.acquireWalk")(function* (
   key: DocumentKey,
   request: WalkRequest,
@@ -280,8 +259,6 @@ export const acquireDuctWalk = Effect.fn("Ducts.acquireWalk")(function* (
     }
   }
 
-  // The dispatch version is stamped *before* execution. Settle after extraction too,
-  // so a relevant or opaque edit overtaking the walk cannot publish its bytes under the earlier basis.
   const fresh = yield* extract();
   const decoded = nativeReadValue(op).safeParse(fresh);
   if (

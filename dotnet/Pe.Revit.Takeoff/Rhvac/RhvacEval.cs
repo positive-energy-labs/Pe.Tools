@@ -3,17 +3,9 @@ using Newtonsoft.Json.Serialization;
 
 namespace Pe.Revit.Takeoff.Rhvac;
 
-// Offline eval scorer for RHVAC takeoffs: compares candidate RhvacRooms against the oracle extract
-// of an engineer's calculated .r10 file (extract-rhvac.ps1 output). Pure math, no Revit API.
-// Newtonsoft (not System.Text.Json) because SDK analyzer PE1011 forbids STJ in Revit-hosted
-// projects; Json.NET binds the camelCase extract onto these records case-insensitively by default.
-// This is the INNER eval loop (input-space vs oracle inputs); the OUTER loop — true load recalc —
-// requires opening the exported file in RHVAC itself (no headless calculation exists).
 
-/// <summary>Root of an extract-rhvac.ps1 oracle file. Building/system loads are ignored here.</summary>
 public sealed record OracleExtract(string SourceFile, List<OracleRoom> Rooms);
 
-/// <summary>One oracle room: engineer-entered inputs plus RHVAC's stored per-room loads.</summary>
 public sealed record OracleRoom(
     int Number,
     string Name,
@@ -27,7 +19,6 @@ public sealed record OracleRoom(
     List<OracleDoor> Doors
 );
 
-/// <summary>Stored RHVAC calculation results used for load-weighting violations.</summary>
 public sealed record OracleLoads(double CfmSupplyCooling);
 
 public sealed record OracleFloor(
@@ -66,21 +57,12 @@ public sealed record OracleDoor(
     int WallReference
 );
 
-/// <summary>
-/// Curated room correspondence. Matches pin an oracle room number to a candidate (by Name, or by
-/// "R"+Number); skips remove oracle rooms from the pool and the coverage denominator entirely.
-/// </summary>
 public sealed record RoomMap(List<RoomMapMatch> Matches, List<RoomMapSkip> Skip);
 
 public sealed record RoomMapMatch(int OracleNumber, string Candidate);
 
 public sealed record RoomMapSkip(int OracleNumber, string Reason);
 
-/// <summary>
-/// One named tolerance profile. *Pct thresholds compare |candidate-oracle|/oracle*100;
-/// CeilingHeightFt is an absolute feet threshold. Gates lists the metrics whose breaches are
-/// pass/fail violations; every other breached metric becomes a warning.
-/// </summary>
 public sealed record ToleranceProfile(
     double AutoMatchAreaPct,
     double RoomAreaPct,
@@ -97,13 +79,6 @@ public sealed record ToleranceProfile(
     List<string> Gates
 );
 
-/// <summary>
-/// One breached metric, path-addressed like RhvacRoomValidator (e.g. "rooms[46].areaSquareFeet",
-/// indexed by ORACLE room number). Metric is the gate key ("roomArea", "ceilingHeight", ...) or
-/// "categoryMissing" for per-category rollups. Severity is "violation" (gated) or "warning".
-/// Delta and Pct are signed candidate-minus-oracle; WeightCfm is the oracle room's stored cooling
-/// supply CFM (summed over affected rooms for rollups).
-/// </summary>
 public sealed record RhvacEvalIssue(
     string Path,
     string Metric,
@@ -116,14 +91,8 @@ public sealed record RhvacEvalIssue(
     double WeightCfm
 );
 
-/// <summary>An oracle room no candidate covered, or a candidate no oracle room claimed.</summary>
 public sealed record UnmatchedRoom(int Number, string Name, double AreaSquareFeet);
 
-/// <summary>
-/// Full scoring result. Pass means zero gated violations (coverage gate included). Only CURATED
-/// (explicit-map) matches can gate: provisional area-auto-matches carry no identity evidence, so
-/// everything they produce — including their coverage — is diagnostic (warnings), never pass/fail.
-/// </summary>
 public sealed class Scorecard
 {
     public required bool Pass { get; init; }
@@ -148,7 +117,6 @@ public sealed class Scorecard
 
     public string ToJson() => JsonConvert.SerializeObject(this, Formatting.Indented, WriteSettings);
 
-    /// <summary>Compact human/agent report, capped at ~60 lines, violations first by CFM weight.</summary>
     public string ToText()
     {
         const int maxLines = 60;
@@ -177,15 +145,13 @@ public sealed class Scorecard
 
         lines.Add(Inv($"violations: {this.Violations.Count}, warnings: {this.Warnings.Count}"));
 
-        // Per-metric summary: breach count + median signed delta, so systematic bias reads at a
-        // glance. Category-missing rollups summarize themselves and are excluded here.
         var byMetric = this.Violations.Concat(this.Warnings)
             .Where(issue => issue.Metric != "categoryMissing")
             .GroupBy(issue => issue.Metric)
             .OrderByDescending(group => group.Count());
         foreach (var group in byMetric)
         {
-            var feet = group.Key == "ceilingHeight"; // abs-thresholded metric reports ft, not pct
+            var feet = group.Key == "ceilingHeight";
             var values = group.Select(issue => feet ? issue.Delta : issue.Pct).OrderBy(value => value).ToList();
             var median = values.Count % 2 == 1
                 ? values[values.Count / 2]
@@ -199,7 +165,7 @@ public sealed class Scorecard
         }
 
         var budget = maxLines - lines.Count;
-        var issues = this.Violations.Concat(this.Warnings).ToList(); // each list already CFM-desc
+        var issues = this.Violations.Concat(this.Warnings).ToList();
         foreach (var issue in issues.Take(budget))
             lines.Add(this.FormatIssue(issue));
 
@@ -228,7 +194,6 @@ public sealed class Scorecard
     private static string Inv(FormattableString text) => FormattableString.Invariant(text);
 }
 
-/// <summary>Loads eval fixtures and scores candidate rooms against an oracle extract.</summary>
 public static class RhvacEval
 {
     private static readonly HashSet<string> KnownGates = new() {
@@ -265,14 +230,6 @@ public static class RhvacEval
         return profile;
     }
 
-    /// <summary>
-    /// Scores candidates against the oracle: explicit map matches first, skips removed, remaining
-    /// rooms greedy auto-matched by best area agreement on the same known architectural floor
-    /// (provisional, accepted only within AutoMatchAreaPct). Only curated pairs can gate — their
-    /// breaches are violations per the profile; provisional pairs always warn (matching by area
-    /// and then scoring area is circular, and a wrong identity poisons every per-room metric).
-    /// The gated coverage likewise counts curated matches only. All issues CFM-weighted.
-    /// </summary>
     public static Scorecard Score(
         IReadOnlyList<RhvacRoom> candidates,
         OracleExtract oracle,
@@ -283,7 +240,6 @@ public static class RhvacEval
         var skips = map.Skip.Select(skip => skip.OracleNumber).ToHashSet();
         var oracleRooms = oracle.Rooms.Where(room => !skips.Contains(room.Number)).ToList();
 
-        // 1) Explicit map matches — trusted verbatim, never provisional.
         var pairs = new List<(OracleRoom Oracle, RhvacRoom Candidate, bool Provisional)>();
         var usedCandidates = new HashSet<RhvacRoom>();
         var matchedOracle = new HashSet<int>();
@@ -300,9 +256,6 @@ public static class RhvacEval
             pairs.Add((oracleRoom, candidate, false));
         }
 
-        // 2) Greedy auto-match by best area agreement. Exact pairs sort first, so a room's own
-        // reconstruction always beats a near-area rival; number tie-breaks keep it deterministic.
-        // ponytail: O(n^2) pair scan, fine at 150 rooms; blossom matching if projects get huge.
         var candidatePool = candidates.Where(candidate => !usedCandidates.Contains(candidate));
         var proposals =
             from oracleRoom in oracleRooms
@@ -324,12 +277,9 @@ public static class RhvacEval
 
         pairs.Sort((left, right) => left.Oracle.Number.CompareTo(right.Oracle.Number));
 
-        // 3) Per-pair metric comparisons.
         var violations = new List<RhvacEvalIssue>();
         var warnings = new List<RhvacEvalIssue>();
 
-        // Provisional (area-auto-matched) pairs have no identity evidence: a breach against a
-        // possibly-wrong room must never gate, so their issues are always warnings.
         var provisionalScope = false;
         void Add(string path, string gate, double cand, double orac, double delta, double pct, double threshold, double cfm)
         {
@@ -338,10 +288,6 @@ public static class RhvacEval
             target.Add(new RhvacEvalIssue(path, gate, severity, cand, orac, delta, pct, threshold, cfm));
         }
 
-        // Categories entirely absent from a candidate room roll up into ONE issue per category
-        // instead of per-room per-bucket noise (a takeoff that produced no walls at all would
-        // otherwise drown the report in -100% diffs). The category's configured gate still wins,
-        // but rolled-up curated and provisional pairs stay separate so only curated rollups gate.
         var missingByCategory = new Dictionary<(string Category, bool Provisional), (int Rooms, double OracleTotal, double Cfm)>();
         void Missing(string category, double oracleTotal, double cfm)
         {
@@ -350,8 +296,6 @@ public static class RhvacEval
             missingByCategory[key] = (current.Rooms + 1, current.OracleTotal + oracleTotal, current.Cfm + cfm);
         }
 
-        // ponytail: 1-unit dead-band on all pct metrics kills float noise on near-zero buckets;
-        // roomArea overrides it with the profile's RoomAreaMinSqft.
         void Pct(string path, string gate, double cand, double orac, double thresholdPct, double cfm, double minAbs = 1.0)
         {
             var delta = cand - orac;
@@ -476,9 +420,6 @@ public static class RhvacEval
 
         provisionalScope = false;
 
-        // 4) Coverage and rollups. The gated coverage counts CURATED matches only: provisional
-        // area-collisions are not evidence a room was found (matching by area then crediting area
-        // is circular), so their contribution is reported separately and never gates.
         var totalOracleArea = oracleRooms.Sum(room => room.AreaSquareFeet);
         var totalOracleCfm = oracleRooms.Sum(room => room.Loads?.CfmSupplyCooling ?? 0);
         var curated = pairs.Where(pair => !pair.Provisional).ToList();
@@ -551,7 +492,7 @@ public static class RhvacEval
 
     private static T Deserialize<T>(string path)
     {
-        var json = File.ReadAllText(path); // throws if missing — fail fast
+        var json = File.ReadAllText(path);
         return JsonConvert.DeserializeObject<T>(json)
             ?? throw new InvalidDataException($"{path}: deserialized to null.");
     }

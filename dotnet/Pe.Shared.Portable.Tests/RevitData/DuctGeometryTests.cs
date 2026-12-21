@@ -3,7 +3,6 @@ using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Shared.Tests.RevitData;
 
-/// <summary>The fitting geometry facts ducts.snapshot derives for a table lookup, over a hand-built graph.</summary>
 [TestFixture]
 public sealed class DuctGeometryTests {
     private static DuctConnector Round(int index, double d, long? to = null, int toPort = 0, string kind = "end") =>
@@ -24,8 +23,6 @@ public sealed class DuctGeometryTests {
 
     private static double? F(DuctNetwork.Analysis a, long id, string key) => DuctNetwork.Fact(a.Nodes.Single(n => n.Id == id), key);
 
-    // Unit 1 -> transition 20 (16x12 rect in, 12 round out) -> trunk 10 (12 in) -> elbow 21 (r 12 in) -> duct 11
-    //   -> grille 30; trunk 10 carries a takeoff 22 on its curve connector 3 -> 6 in duct 12 -> grille 31.
     private static DuctNetwork.Analysis Build() {
         var nodes = new List<DuctNode> {
             Node(1, DuctNodeKind.Equipment, null, [Rect(1, 16, 12, 20, 1)]),
@@ -70,7 +67,6 @@ public sealed class DuctGeometryTests {
 
     [Test]
     public void Retained_return_transition_geometry_uses_physical_inlet_even_at_the_root() {
-        // Project A 12398836 / equipment 10205336: exact retained sizes, port indices and directions.
         var fitting = Node(12398836, DuctNodeKind.Fitting, "Transition", [
             Rect(0, 12, 12, 11599307, 1) with { Direction = "in" },
             Round(1, 10, 10205336, 2) with { Direction = "out" }

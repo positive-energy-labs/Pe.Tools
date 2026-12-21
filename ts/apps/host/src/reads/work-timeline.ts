@@ -39,10 +39,6 @@ import { readPromise } from "./read-promise.ts";
 
 type WorkStepRequest = z.infer<typeof workStepRequestSchema>;
 
-/**
- * A second source of Timeline rows and steps beside the Work journals (contract K-A5). It answers
- * for the Works of one Place: its rows oldest first, and the caller's next step each way.
- */
 export interface TimelineSource {
   read(
     works: readonly WorkKey[],
@@ -50,38 +46,28 @@ export interface TimelineSource {
     documents: readonly DocumentRow[],
     settingsOwners: readonly string[],
   ): Promise<TimelinePart> | TimelinePart;
-  /** Takes the step the Timeline chose from this source; the result is the door's response. */
   step(direction: "undo" | "redo", expected: StepRef, caller: Caller): Promise<unknown>;
 }
 const sources = new Set<TimelineSource>();
-/** The one registration point for a source that is not a Work journal. Returns its release. */
 export function registerTimelineSource(source: TimelineSource): () => void {
   sources.add(source);
   return () => void sources.delete(source);
 }
 
-/**
- * K-A4: the document's findings Work is a member of every Place bound to a document. The host adds
- * it; a client never sends it.
- */
 const timelineMembers = (works: readonly WorkKey[]): WorkKey[] => {
   const bound = works.find((key) => key.binding === "document");
   const members = works.filter((key) => key.route !== FINDINGS_OWNER);
   return bound ? [...members, siblingWork(bound, FINDINGS_OWNER)] : members;
 };
-/** Every document Work route this host registers: the Works a document head's Timeline reads. */
 const documentRoutes = new Set<string>();
 const headMembers = (document: WorkKey, routes: Iterable<string>): WorkKey[] =>
   [...routes].flatMap((route) => (isFileWorkRoute(route) ? [] : [siblingWork(document, route)]));
 
-// ponytail: one scan of every action receipt per Timeline read or step; an index by consumed Work
-// (the action journal's phase 5 C) replaces it when the journal is large enough to feel.
 export const timelineReceipts = (
   journal: Pick<ActionJournal["Service"], "read">,
 ): Effect.Effect<ActionStatus[], never, RequestIdentity> =>
   Effect.map(journal.read({}), (rows) => rows.map((row) => actionStatusSchema.parse(row)));
 
-/** The host Timeline (ADR 0042): one read and one step door over the Work journals and every registered source. */
 export function hostTimeline(
   workspace: RouteWorkspace,
   source: TimelineReceipts,
@@ -120,7 +106,6 @@ export function hostTimeline(
       const members = membersOf(works, document);
       return mergeTimeline(await parts(members, by, await receiptsNow())).timeline;
     },
-    /** The same door for a person and Pea: the caller sends back the step it was shown. */
     async step(
       request: WorkStepRequest,
       caller: Caller,
@@ -149,11 +134,6 @@ export function hostTimeline(
 }
 
 const timelineInput = workTimelineArgsSchema.extend({ by: authorSchema });
-/**
- * What a Timeline read consumes (Seam 2): its Works, or every Work at its document head with that
- * document's receipts; each file Work's file; every declared setting owner's tier files, which the
- * home-write source reads (`tiered-settings.ts` `undoRefusal`); and `shell` (every action receipt).
- */
 const workTimelineDeps = (
   { works, document }: Pick<z.output<typeof timelineInput>, "works" | "document">,
   routes: Iterable<string> = documentRoutes,

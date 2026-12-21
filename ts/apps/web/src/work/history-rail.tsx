@@ -17,7 +17,6 @@ import {
 } from "./history.ts";
 import { SidePanel } from "./side-panel";
 
-/** Minimal address port needed by HistoryBoundary / RecordedPoints (no shell dependency). */
 export interface HistoryAddressPort {
   read(): URLSearchParams;
   view(search: URLSearchParams, visit: Visit): void;
@@ -33,7 +32,6 @@ type HistoryReading = { document: DocumentKey } & Extract<
 const lastHistoryList = (reading: HistoryReading | null) =>
   reading?.state === "ready" ? reading.observation : reading?.previous;
 
-/** Both shells resolve the recorded point before acquiring any live resources. */
 export function HistoryBoundary({
   address,
   children,
@@ -75,7 +73,6 @@ export function HistoryBoundary({
   return children(at ? loaded!.snapshot : undefined);
 }
 
-/** The recorded points of this route's document, drawn inside the Timeline popover. */
 export function RecordedPoints({
   document,
   route,
@@ -87,7 +84,6 @@ export function RecordedPoints({
   route: string;
   address: HistoryAddressPort;
   snapshot?: HistorySnapshot;
-  /** Optional raw restore handler over `work.apply` `kind: "restore"` for migrated routes. */
   onRestore?: (snapshot: HistorySnapshot) => Promise<void>;
 }) {
   const visitAtPress = useAddressVisit();
@@ -183,7 +179,6 @@ export function RecordedPoints({
       }),
     [points, route],
   );
-  // Choosing a point opens it in place; the point on screen is the selected row.
   const open = (href: string) => {
     const visit = visitAtPress();
     address.view(new URLSearchParams(href.split("?")[1]), visit);

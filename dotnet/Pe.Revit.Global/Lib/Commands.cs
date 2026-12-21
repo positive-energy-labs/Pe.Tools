@@ -1,8 +1,5 @@
 namespace Pe.Revit.Global.Lib;
 
-/// <summary>
-///     Immutable reference to either an internal PostableCommand or an external command id.
-/// </summary>
 public readonly record struct CommandRef {
     private readonly string? _external;
     private readonly PostableCommand? _internal;
@@ -30,7 +27,6 @@ public readonly record struct CommandRef {
             : id;
     }
 
-    /// <summary>Resolves the command only when Revit currently accepts it for posting.</summary>
     public Result<RevitCommandId> GetPostableCommandId(UIApplication uiApp) {
         var (id, idErr) = this.GetCommandId();
         if (idErr is not null)
@@ -42,9 +38,7 @@ public readonly record struct CommandRef {
     }
 }
 
-/// <summary> Service for executing PostableCommand items in Revit </summary>
 public class Commands {
-    // Only Autodesk's postable IDs enter the host catalog. This also excludes Pe and other add-ins.
     private static readonly Lazy<Dictionary<string, bool>> BuiltInIds = new(() =>
         ((PostableCommand[])Enum.GetValues(typeof(PostableCommand)))
             .Select(command => (Command: command, Id: RevitCommandId.LookupPostableCommandId(command)?.Name))
@@ -53,7 +47,6 @@ public class Commands {
             .ToDictionary(group => group.Key, group => group.Any(item => IsHeldRibbonCommand(item.Command)),
                 StringComparer.Ordinal));
 
-    // File replacement, discard, and worksharing commands stay in the person's Revit UI (ADRs 0038 and 0052).
     private static bool IsHeldRibbonCommand(PostableCommand command) => command is
         PostableCommand.SynchronizeNow or PostableCommand.SynchronizeAndModifySettings or
         PostableCommand.Close or PostableCommand.ExitRevit or
@@ -78,7 +71,6 @@ public class Commands {
         }
     }
 
-    /// <summary> Executes the specified command. </summary>
     public static Result<bool> Execute(UIApplication uiApp, CommandRef command) {
         var (validId, validIdErr) = command.GetPostableCommandId(uiApp);
         if (validIdErr is not null) return validIdErr;
@@ -96,7 +88,6 @@ public class Commands {
         }
     }
 
-    /// <summary> Checks if a command is available for execution. </summary>
     public static bool IsAvailable(UIApplication uiApp, CommandRef command) {
         var (id, error) = command.GetCommandId();
         return error is null && id is not null && CanPost(uiApp, id);

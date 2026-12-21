@@ -70,11 +70,8 @@ function factRow({ event, at: time, seq }: HostFactEntry): Row | undefined {
         };
     }
   }
-  // Invalidation, MCP traffic and sync publications are not additional observations.
 }
 
-/** Sweep clipped spans once. An overlapping exclusion wins, a reused PID is a
- * different process, and even a matching focus point contributes no duration. */
 function partition(rows: Row[], { fromMs, toMs }: Args) {
   const edges: { at: number; delta: number; event: Tray["event"] }[] = [];
   for (const row of rows) {
@@ -131,8 +128,6 @@ function project(
   { fromMs, toMs, after }: Args,
   now: number,
 ) {
-  // Only Tray spans can extend behind the read during a pause. Keep later points
-  // visible and let the attention partition fill the unsettled tail with unknown.
   const asOfMs = after?.asOfMs ?? Math.min(now, toMs);
   const trayCutoffMs = after?.trayCutoffMs ?? Math.min(asOfMs, recorder?.trayCutoff(now) ?? now);
   const until = Math.min(toMs, asOfMs + 1);
@@ -140,8 +135,6 @@ function project(
   for (const record of readActivity(db, fromMs, until)) {
     if (record.source === "revit") rows.push(record);
     else {
-      // Unlike focus points, a Tray end or a backdated idle start at the cutoff
-      // can be learned on the next sample. Only show transitions strictly before it.
       if (record.at >= trayCutoffMs) continue;
       const through = Math.min(trayCutoffMs, record.through);
       if (through < record.at || (through <= fromMs && record.at < fromMs)) continue;
@@ -175,7 +168,6 @@ function project(
     });
   }
   const totals = partition(rows, { fromMs, toMs: Math.max(fromMs, asOfMs) });
-  // Stable ties retain the owner's insertion order (activity key, fact seq, sync UUID).
   rows.sort((a, b) => a.at - b.at);
   const coverage: Page["coverage"] = {
     trayCutoffMs,
@@ -196,25 +188,20 @@ const changed = () =>
     message: "Restart the activity read without after.",
   });
 
-// Hash only what is visible at the frozen horizon. A correction inside it requires
-// a restart. Further samples outside it need no stored snapshot to keep pages stable.
 function page(
   { rows, coverage, asOfMs }: ReturnType<typeof project>,
   { fromMs, toMs, after }: Args,
 ): Page | Refused {
   const start = after?.offset ?? 0;
   const hash = createHash("sha256").update(JSON.stringify([fromMs, toMs, asOfMs, coverage]));
-  // MCP embeds the result as JSON text. Count each fragment after that second
-  // escaping, excluding its two string delimiters. Reserve 4k of the 20k limit
-  // for the cursor, read metadata and tool envelope. MCP still checks the final bytes.
   const escapedBytes = (json: string) => Buffer.byteLength(JSON.stringify(json)) - 2;
-  let remaining = 16_000 - escapedBytes(JSON.stringify(coverage)) - 2; // rows array brackets
+  let remaining = 16_000 - escapedBytes(JSON.stringify(coverage)) - 2;
   let offset = start;
   for (const [index, row] of rows.entries()) {
     const json = JSON.stringify(row);
     hash.update(json);
     if (index !== offset || offset - start >= 100) continue;
-    remaining -= escapedBytes(json) + (index === start ? 0 : 1); // comma between rows
+    remaining -= escapedBytes(json) + (index === start ? 0 : 1);
     if (remaining >= 0) offset++;
   }
   const version = hash.digest("hex");
@@ -250,7 +237,6 @@ export const activityReader = (
         try {
           return page(project(db, facts, recorder, args, now), args);
         } catch {
-          // No statement, parser error or private payload belongs in diagnostics.
           return unavailable();
         }
       })

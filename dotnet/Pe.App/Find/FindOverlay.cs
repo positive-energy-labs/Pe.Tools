@@ -42,7 +42,6 @@ internal sealed class FindOverlay(ToolbarWebViews owner) : IDisposable {
             using var request = new HttpRequestMessage(HttpMethod.Get, route);
             request.Headers.Accept.ParseAdd("text/html");
             using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            // The verified Host names the frontend origin for source-linked development.
             if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 route = new Uri(route, location);
             if (!route.IsLoopback || route.Scheme is not ("http" or "https") || route.AbsolutePath != "/find")

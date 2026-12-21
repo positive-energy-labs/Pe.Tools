@@ -37,14 +37,11 @@ internal sealed record SdkOperationReply(
                 when touched is null || (touched is Touched.None && IsRefusal(code)) => BridgeWire.Verdicts.Refused,
             _ => BridgeWire.Verdicts.Failed
         };
-        // A rehearsal step's failure redacted as a type no constructor could rebuild keeps its own type's name.
         var typeName = error is RehearsalRedactedException redacted ? redacted.OriginalType : error.GetType().Name;
         return new(verdict, code ?? (verdict == BridgeWire.Verdicts.Refused ? "OperationRefused" : typeName),
             error.Message, null, JsonConvert.SerializeObject(touched ?? new Touched.None(), SdkOperations.Json), evidence);
     }
 
-    // PeDocumentIdentity.ResolveActTarget and SdkOperationTarget emit unprefixed refusal codes
-    // ("stale-fence", "document-closed", ...), while BridgeWire.Codes prefixes them with "doc.".
     private static bool IsRefusal(string? code) => code is not null && (
         code is BridgeWire.Codes.NoMatch or BridgeWire.Codes.BadBody or BridgeWire.Codes.AttemptConflict
             or "AttemptConflict" or "not-found" ||
@@ -58,9 +55,6 @@ internal sealed record SdkOperationReply(
             return FromError(error);
 
         var (verdict, code, touched) = queue.Outcome switch {
-            // RevitTaskOutcome.TimedOut can also mean "yielded during execution", so this mapping is
-            // pre-dispatch only because ProductOpDispatcher sets no RevitRunOptions.Timeout and
-            // ExecuteAsync catches every exception inside the API turn.
             RevitTaskOutcome.TimedOut => (BridgeWire.Verdicts.TimedOut, BridgeWire.Codes.TimedOutBeforeDispatch, (Touched)new Touched.None()),
             RevitTaskOutcome.AbandonedStillRunning => (BridgeWire.Verdicts.Abandoned, nameof(RevitTaskOutcome.AbandonedStillRunning),
                 new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect)),

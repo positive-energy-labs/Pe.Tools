@@ -1,44 +1,23 @@
 namespace Pe.Shared.RevitData.Ducts;
 
-/// <summary>
-///     The Revit-free half of `ducts.snapshot`: groups the collected elements by connector topology with equipment
-///     cut out, finds each group's roots and loop count, and sums terminal flow up single-root trees (pass 1).
-///     Model health is <see cref="DuctHealth" />'s, keyed by element; no pressure solve happens here.
-/// </summary>
 public static class DuctNetwork {
-    /// <summary>Terminal design flow, CFM. The collector writes it; pass 1 reads it.</summary>
     public const string TerminalFlow = "flow";
-    /// <summary>Equipment external static pressure, in-wg.</summary>
     public const string ExternalStatic = "externalStatic";
-    /// <summary>Accessory pressure drop, in-wg.</summary>
     public const string PressureDrop = "pressureDrop";
-    /// <summary>The advisory line for Revit-reported velocity, fpm.</summary>
     public const double HighVelocityFpm = 2000;
 
-    // Fitting geometry. The collector writes CenterRadius; Analyze derives the rest (provenance geometry, Inlet derived).
-    /// <summary>Elbow centerline radius, in: the instance parameter "Center Radius" of Revit's elbow families.</summary>
     public const string CenterRadius = "centerRadius";
-    /// <summary>Round elbow: CenterRadius over the connector diameter (ASHRAE CD3-x).</summary>
     public const string ROverD = "rOverD";
-    /// <summary>Transition: physical inlet of an explicit In/Out pair. Other parts retain a root-facing connector, not physical airflow.</summary>
     public const string Inlet = "inlet";
-    /// <summary>Transition: outlet area over inlet area in the flow direction (ASHRAE SD4/SR4 Ao/A1).</summary>
     public const string AoOverA1 = "aoOverA1";
-    /// <summary>1 when the fitting sits on a duct's curve connector: a takeoff (tap) on the side of a main.</summary>
     public const string Takeoff = "takeoff";
-    /// <summary>Takeoff: the main duct's element id.</summary>
     public const string MainSegment = "mainSegment";
-    /// <summary>Takeoff: the main's diameter, in (round mains only).</summary>
     public const string MainDiameter = "mainDiameter";
-    /// <summary>Takeoff: the main's cross-section area, ft2.</summary>
     public const string MainArea = "mainArea";
-    /// <summary>Takeoff: branch area over main area (ASHRAE SD5-x Ab/Ac).</summary>
     public const string AbOverAc = "abOverAc";
 
-    /// <summary>The family's own loss coefficient, read through the FittingCoefficient slot (what the Pe loss server charges).</summary>
     public const string FamilyCoefficient = "familyCoefficient";
 
-    /// <summary>Part types with more than one downstream leg: Revit caches a slot per leg (pressure-drop ledger, 2026-10-08).</summary>
     public static readonly HashSet<string> JunctionPartTypes = new(StringComparer.Ordinal) {
         "Tee", "TapAdjustable", "TapPerpendicular", "Wye", "Cross", "LateralTee", "LateralCross", "Pants", "MultiPort"
     };
@@ -58,7 +37,6 @@ public static class DuctNetwork {
         var nodeById = nodes.ToDictionary(n => n.Id);
         var segById = segments.ToDictionary(s => s.Id);
 
-        // Undirected edges between non-equipment parts; equipment ports become root attachments.
         var adj = parts.Values.Where(p => !p.Equipment).ToDictionary(p => p.Id, _ => new HashSet<long>());
         var attach = new HashSet<(long element, long equipment, int port)>();
         foreach (var part in parts.Values)
@@ -142,7 +120,6 @@ public static class DuctNetwork {
             flows);
     }
 
-    /// <summary>Ratios a coefficient table is looked up by. Transitions use explicit physical direction, never the root walk.</summary>
     private static IEnumerable<DuctFact> Geometry(DuctNode n, long? parent, Dictionary<long, DuctSegment> segments) {
         DuctFact F(string key, double value, string unit, DuctProvenance p = DuctProvenance.Geometry) =>
             new(key, Math.Round(value, 4), null, unit, p);
@@ -174,7 +151,6 @@ public static class DuctNetwork {
         }
     }
 
-    // Traversal toward a root does not establish physical airflow (return paths run the other way).
     internal static (T In, T Out)? TwoPortFlow<T>(IReadOnlyList<T> ports, Func<T, string> direction) where T : class {
         if (ports.Count != 2) return null;
         if (direction(ports[0]) == "in" && direction(ports[1]) == "out") return (ports[0], ports[1]);
@@ -182,7 +158,6 @@ public static class DuctNetwork {
         return null;
     }
 
-    /// <summary>Cross-section area, ft2; flat oval is a rectangle with two half-round ends (W major, H minor).</summary>
     public static double? Area(DuctShape shape, double? diameterIn, double? widthIn, double? heightIn) => shape switch {
         DuctShape.Round when diameterIn is { } d => Math.PI / 4 * d * d / 144,
         DuctShape.Rectangular when widthIn is { } w && heightIn is { } h => w * h / 144,
@@ -193,7 +168,6 @@ public static class DuctNetwork {
 
     private static double? Area(DuctConnector c) => c.AreaFt2 ?? Area(c.Shape, c.DiameterIn, c.WidthIn, c.HeightIn);
 
-    /// <summary>Sum terminal design flow up a tree rooted at the element attached to the one equipment port.</summary>
     private static (IEnumerable<DuctFlow> Flows, Dictionary<long, long> Parent) PassOne(
         long root,
         Dictionary<long, HashSet<long>> adj,

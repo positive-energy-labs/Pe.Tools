@@ -24,7 +24,6 @@ public sealed class DeletionExperiment : PeScriptContainer
                 for (var trial = 0; trial < ProfilerSettings.Trials; trial++) {
                     var before = Profiler.Measure(doc, ProfilerSettings.SurvivorUniqueIds, budget);
                     ProfilerArm sham, treatment;
-                    // Alternate order to expose order effects; record order with every checkpoint.
                     if (trial % 2 == 0) {
                         sham = Interventions.Arm(doc, null, closure, "sham", budget);
                         treatment = Interventions.Arm(doc, roots, closure, "delete", budget);

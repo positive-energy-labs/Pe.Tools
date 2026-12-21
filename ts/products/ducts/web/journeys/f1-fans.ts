@@ -1,21 +1,14 @@
-// F1 · Find and explain a fan, /fans, reads only. Prose: drive/JOURNEYS.md F1.
-//   node products/ducts/web/journeys/f1-fans.ts [--seed N] [--walk 30] [--steps open,selectFan,...]
-// Env: CDP_PORT, CDP_TARGET (own browser), E2E_WEB, E2E_SESSION (the run's controlled session id;
-// the document picker offers only options in it).
 import { BOUND, DOCUMENT_CHOOSER, WEB, type Page } from "../../../../tests/e2e/cdp.ts";
 import { fanPortsAgree, part } from "./fan-ports.ts";
 import { fanRosterLabel } from "./fan-roster.ts";
 import { LAYER, marks, settled, type Marks } from "../../../../tests/e2e/marks.ts";
 import { run, type Action, type Rule } from "../../../../tests/e2e/walk.ts";
 
-/** A region by its accessible name: the scope a press may use. */
 const R = (name: string) => `[aria-label="${name}"]`;
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The kernel marks, and what the shown /fans Place draws. Hidden Places keep DOM; only shown nodes count. */
 type View = Marks & {
   url: string;
-  /** The route asks for a document: settled, with nothing to read yet. */
   unbound: boolean;
   rows: { label: string; selected: boolean }[];
   heading: string | null;
@@ -26,7 +19,6 @@ type View = Marks & {
   alerts: string[];
   places: number;
 };
-// The marks are read first, so the drawing read after them is never older than the settledness it is paired with.
 const view = async (page: Page): Promise<View> => ({
   ...(await marks(page)),
   ...(await drawn(page)),
@@ -52,7 +44,6 @@ const drawn = (page: Page) =>
     } catch {
       fanIds = ["unparsable"];
     }
-    // Worksheet rows: run to · cfm · TEL · loss · resid. · fpm. A run whose cfm is missing has no loss.
     const zeros = [...document.querySelectorAll('[aria-label$="worksheet"] [role="row"]')]
       .filter(shown)
       .map((r) => [...r.children].map((c) => text(c)))
@@ -63,7 +54,6 @@ const drawn = (page: Page) =>
           cells.some((c) => /^0(\.0+)?$/.test(c)),
       )
       .map((cells) => cells.join(" | "));
-    // Every value cell (named "<label> <unit>") draws its unit beside the input and its source last.
     const cells = [...(first('[aria-label="Sheet inputs"]')?.querySelectorAll("input") ?? [])]
       .filter(shown)
       .map((i) => {
@@ -88,7 +78,6 @@ const drawn = (page: Page) =>
     );
     return {
       url: location.href,
-      // The unbound picker is drawn outside the Situation and tools bands.
       unbound: !!first(chooser),
       rows,
       heading: esp ? text(esp.querySelector("h3")) : null,
@@ -108,7 +97,6 @@ const idle = async (page: Page) => {
   const v = await view(page);
   return settled(v) || (v.unbound && !v.busy && !v.picker) ? v : null;
 };
-/** Rules read a settled page: wait for one, with a deadline, never pass a page mid-read. */
 const quiet = (page: Page) => page.until(() => idle(page), "a settled page for the rules", 120_000);
 const settledOn = (page: Page, label: string | null) => async () => {
   const v = await idle(page);
@@ -132,7 +120,6 @@ async function press(page: Page, target: Parameters<Page["gestures"]["click"]>[0
 }
 async function history(page: Page, delta: number) {
   const h = await page.send("Page.getNavigationHistory");
-  // Browser Back/Forward: the page draws no control for it, so the browser's own history entry is the gesture.
   await page.send("Page.navigateToHistoryEntry", { entryId: h.entries[h.currentIndex + delta].id });
 }
 
@@ -144,7 +131,7 @@ const actions: Action[] = [
       await page.open(`${WEB}/fans`);
       return async () => !!(await idle(page));
     },
-    ms: 300_000, // a cold roster read: 60 s idle, longer while the host serves another tab
+    ms: 300_000,
   },
   {
     name: "pickDocument",
@@ -160,7 +147,6 @@ const actions: Action[] = [
       const { page } = c;
       await press(page, { role: "button", name: "Choose a document" });
       const session = process.env.E2E_SESSION ?? "";
-      // Only documents in this run's own session: the disposable copy, never the owner's.
       const docs = await page.until(async () => {
         const all = await page.evaluate(
           (layer: string) =>
@@ -186,7 +172,6 @@ const actions: Action[] = [
     name: "selectFan",
     can: async ({ page }) => !!(await idle(page))?.rows.length,
     async act(c) {
-      // A Place restores its last fans; start from none, through the roster's own Clear.
       if (picked(await view(c.page)).length) {
         await press(c.page, { role: "button", name: "Clear fans", within: R("fans") });
         await c.page.until(settledOn(c.page, null), "the roster to clear", 60_000);
@@ -213,7 +198,6 @@ const actions: Action[] = [
     async act(c) {
       const v = await view(c.page);
       const current = picked(v)[0]!.label;
-      // Pressing the open row closes it; then open another.
       await press(c.page, option(current));
       await c.page.until(settledOn(c.page, null), "the open fan to close", 60_000);
       const others = v.rows.filter((r) => part(r.label).mark !== part(current).mark);
@@ -241,7 +225,6 @@ const actions: Action[] = [
       return !!v && picked(v).length === 1 && (await page.count(R("Inputs"))) > 0;
     },
     async act(c) {
-      // A read: what the Inputs pane names for this fan, journaled through the draw record.
       const counts = await c.page.evaluate(() => {
         const s = [...document.querySelectorAll('[aria-label="Inputs"]')].find(
           (e) => e.getClientRects().length,
@@ -302,9 +285,6 @@ const actions: Action[] = [
   },
   {
     name: "back",
-    // Back must stay inside the product. A fresh tab's first entry is a blank page, and opening the same
-    // URL twice adds no entry, so "an earlier entry exists" let two walks step out of the app and wait out
-    // the whole limit on a page that never settles.
     can: async ({ page }) => {
       const h = await page.send("Page.getNavigationHistory");
       const earlier = h.entries[h.currentIndex - 1]?.url;
@@ -353,7 +333,6 @@ const actions: Action[] = [
         within: R("tools"),
       });
       await page.until(async () => (await view(page)).places === 2, "a second Place");
-      // The close control shows on hover only; close the older Place (the one not pressed).
       const older = { role: "button", name: tab, within: R("Places") };
       const hovered = await page.gestures.hover(older);
       if (hovered.outcome !== "done")
@@ -479,16 +458,16 @@ const rules: Rule[] = [
 
 const F1 = [
   "open",
-  "pickDocument", // select only the disposable copy through the Situation
-  "selectFan", // find a fan by its visible name; choose an actual port
-  "readInputs", // Inputs: units, flow sources
-  "readLedger", // Goal/loss ledger, unresolved assumptions
-  "explainFitting", // a fitting/source explanation
-  "switchFan", // switch to another fan
-  "back", // and return
+  "pickDocument",
+  "selectFan",
+  "readInputs",
+  "readLedger",
+  "explainFitting",
+  "switchFan",
+  "back",
   "forward",
   "back",
-  "reopenPlace", // reopen a pane
+  "reopenPlace",
 ];
 
 const host = new URL(WEB).host;

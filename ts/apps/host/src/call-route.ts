@@ -133,17 +133,9 @@ import { dispatchPlacementBuild } from "./local/build-dispatch.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 import { settingsGatewayLocal } from "./tiered-settings.ts";
 
-/*
- * The browser/CLI wire over `@pe/host-core` (ADR 0072): `POST /call { key, request? }`, the
- * `/actions` journal doors, product HTTP/local bodies, Families/Family/Schedule reading doors,
- * and blob staging. Every request runs under the door's `RequestIdentity`; every write mints a
- * `Writer` first, so a read-only identity is refused `auth.read-only` before anything runs.
- */
-
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 
-/** A failure's own words: a plain class's `String()` says [object Object]. */
 const said = (error: unknown): string =>
   error !== null && typeof error === "object" && "message" in error
     ? String((error as { message: unknown }).message)
@@ -152,7 +144,6 @@ const said = (error: unknown): string =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
-/** Any failure as the `/call` problem body; a `Refused` keeps its own status and code. */
 const problemResponse = (error: unknown) => {
   if (error instanceof Refused) return Response.jsonUnsafe(...refusalJson("call", error));
   const status =
@@ -169,14 +160,6 @@ const problemResponse = (error: unknown) => {
   );
 };
 
-/* ── Targets ─────────────────────────────────────────────────────────────────────────────── */
-
-/**
- * The target a native read runs on. A named target is taken as named (core resolves it against the
- * roster and refuses a closed or ambiguous one); an unnamed one is the sole connected session, or
- * nothing at all for a document read: there is no active-document fallback. Each refusal is a typed
- * failure the `/call` problem mapping answers with its own status; thrown, it would be a defect (500).
- */
 const nativeTarget = (
   needs: string,
   named: ExecutionTarget | undefined,
@@ -204,7 +187,6 @@ const nativeTarget = (
   return Effect.succeed({ kind: "session", session: only.sessionId });
 };
 
-/** What the call ran against, as headers: a tool card shows what was touched, not what was typed. */
 export function resolvedTargetHeaders(target: ExecutionTarget): Record<string, string> {
   if (target.kind === "document")
     return {
@@ -217,8 +199,6 @@ export function resolvedTargetHeaders(target: ExecutionTarget): Record<string, s
   if (target.kind === "session") return { "x-pe-resolved-session": target.session };
   return {};
 }
-
-/* ── Host-local operations ───────────────────────────────────────────────────────────────── */
 
 class InvalidHostRequest extends Schema.TaggedError<InvalidHostRequest>()("InvalidHostRequest", {
   key: Schema.String,
@@ -239,7 +219,6 @@ const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>
   ).pipe(Effect.mapError((error) => invalid(key, error.message)))) as TsOnlyRequest<K>;
 });
 
-/** Local operations whose request body selects History points or alternatives. */
 const LOCAL_HISTORY_BODY_KEYS: ReadonlySet<string> = new Set([
   "decision.compare",
   "document.sync.impact",
@@ -247,9 +226,7 @@ const LOCAL_HISTORY_BODY_KEYS: ReadonlySet<string> = new Set([
 
 type LocalCall = {
   readonly request: unknown;
-  /** The History point this side views (the request's own header); absent reads live. */
   readonly point?: string | undefined;
-  /** A History point is held on this request, even when Compare makes this side read live. */
   readonly held?: boolean;
   readonly scope: HostSessionScope;
   readonly identity: RequestIdentityValue;
@@ -257,10 +234,6 @@ type LocalCall = {
   readonly pointers: ThreadPointers;
 };
 
-/**
- * The homes a host-local call reads, resolving a targeted document's project home from `@pe/host-core`
- * `RevitFleet`'s roster (`FleetDocument.projectHome`).
- */
 const homesOf = ({ scope }: LocalCall) =>
   Effect.gen(function* () {
     return yield* targetHomes(yield* RevitFleet, scope);
@@ -286,7 +259,6 @@ type LocalReadKey = {
       : never
     : K;
 }[TsOnlyOperationKey];
-/** A local read whose row needs a document runs on a native target, resolved as a native read's. */
 type TargetedLocalReadKey = {
   [K in LocalReadKey]: TsOnlyOperationSchemas[K] extends { needs: infer N }
     ? N extends "nothing"
@@ -296,13 +268,7 @@ type TargetedLocalReadKey = {
 }[LocalReadKey];
 type ReadOnlyLocalOperationKey = Exclude<LocalReadKey, TargetedLocalReadKey>;
 
-/**
- * Reads a viewed History point admits: each resolves its inputs against that point through the one
- * selection resolver. Every other read and every write stays closed at a point.
- */
 const pointReadEntries = {
-  // The one Space dispatch. A dated ask (or any ask at a point) replays retained evidence only; a
-  // live ask may acquire missing evidence from the open document, never while a point is held.
   "space.query": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("space.query", call.request), (input) =>
       input.alternative && call.held
@@ -312,7 +278,6 @@ const pointReadEntries = {
         : answerSpace(
             input,
             call.point ?? null,
-            // A Page asks retained evidence only (r-host-space-query-axes): its door binds no opening.
             !call.held && call.identity.caller.kind !== "page",
             call.scope,
           ).pipe(Effect.provideService(RequestIdentity, call.identity)),
@@ -329,7 +294,6 @@ const localReadEntries = {
   "host.status": () => rosterStatus,
   "host.topology": () =>
     Effect.gen(function* () {
-      // The operator's map: host identity + all sessions in one snapshot (ADR 0003).
       return {
         observedAtUtc: new Date().toISOString(),
         host: yield* rosterStatus,
@@ -356,7 +320,6 @@ const localReadEntries = {
     }),
   "logs.tail": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("logs.tail", call.request), tailLogs),
-  // J5: two sync occurrences from host storage; no roster, no native read.
   "document.sync.compare": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("document.sync.compare", call.request), ({ before, after }) =>
       Effect.map(compareSyncOccurrences(before, after), (result) =>
@@ -379,10 +342,8 @@ const localReadEntries = {
             },
       ),
     ),
-  // J10: which alternatives a sync reaches and why, from host storage and offline Pe.Space only.
   "document.sync.impact": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("document.sync.impact", call.request), syncImpact),
-  // J10: one selection owner resolves both sides, for the web Compare view and Pea alike.
   "decision.compare": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("decision.compare", call.request), (input) =>
       compareDecisions(input, call.scope),
@@ -435,10 +396,6 @@ const localReadEntries = {
 const hasLocalReadEntry = (key: string): key is keyof typeof localReadEntries =>
   Object.hasOwn(localReadEntries, key);
 
-/**
- * The host answers these native operations itself, on the native target a native read resolves:
- * `rehearsal.run` is bound, routed, kept and re-spelled by its one dispatch, never passed raw.
- */
 const targetedReadEntries = {
   "rehearsal.run": dispatchRehearsal,
 } satisfies Record<
@@ -447,8 +404,6 @@ const targetedReadEntries = {
 >;
 const targetedRead = (key: string): TargetedLocalReadKey | undefined =>
   Object.hasOwn(targetedReadEntries, key) ? (key as TargetedLocalReadKey) : undefined;
-
-/* ── /call ───────────────────────────────────────────────────────────────────────────────── */
 
 const unknownBodyKeyMessage = (key: string) => {
   const base = `unknown top-level body key '${key}'; the /call envelope is exactly { key, request? }`;
@@ -469,7 +424,6 @@ const callBody = (req: HttpServerRequest.HttpServerRequest) =>
     return { key: body.key, request: body.request };
   });
 
-/** A native read through `RevitRead` (the core's only Revit read door), under this identity. */
 const nativeRead = (
   key: string,
   needs: string,
@@ -479,19 +433,12 @@ const nativeRead = (
   Effect.gen(function* () {
     const roster = yield* (yield* RevitFleet).roster;
     const target = yield* nativeTarget(needs, named, roster);
-    // `/call` names no derived command: `via: null`, so Revit refuses an internal key here (D-015).
     const answer = yield* (yield* RevitRead)
       .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
       .pipe(Effect.provide(FeedDepsNoopLayer));
-    // A Space answer's private staging receipt becomes a stored observation before it is returned.
     return { value: yield* ingestSpaceStaging(answer.body as unknown), target };
   });
 
-/**
- * A consented read-only script (`scripting.execute` in ReadOnly mode): Revit rolls its changes back,
- * so it reads, but it is not a declared native Read. It goes through the journal like every other
- * dispatch, as this caller's own action, and the answer is its receipt's result.
- */
 const readOnlyScript = (
   identity: RequestIdentityValue,
   key: string,
@@ -563,9 +510,7 @@ const originClass = (caller: Caller) =>
 type ReadCallInput = {
   readonly key: string;
   readonly request: unknown;
-  /** The History point this side views; only a declared point read reaches here with one. */
   readonly point?: string | undefined;
-  /** A History point is held on this request (Compare included). */
   readonly held?: boolean;
   readonly scope: HostSessionScope;
   readonly named: ExecutionTarget | undefined;
@@ -700,14 +645,10 @@ const runReadOperation = (
     return { value: result.value ?? null, target: result.target };
   });
 
-/* ── /actions ────────────────────────────────────────────────────────────────────────────── */
-
 const actionsAdmit = (runtime: CommandRuntime) =>
   Effect.fn("Actions.admit")(function* (req: HttpServerRequest.HttpServerRequest) {
     yield* requireLive(req.headers);
     const identity = yield* RequestIdentity;
-    // A read-only identity never reaches the journal; mint Writer BEFORE body decoding so read-only
-    // callers receive `403 auth.read-only` even on an empty body.
     const by = yield* writer(identity);
     const body = yield* req.json;
     const admission = yield* Effect.try({
@@ -729,7 +670,6 @@ const WAIT_MAX_MS = 30_000;
 const actionsRead = Effect.fn("Actions.read")(function* (req: HttpServerRequest.HttpServerRequest) {
   const journal = yield* ActionJournal;
   const query = new URL(req.url, "http://host").searchParams;
-  // Receipts are matched by document key, so they still answer after a reopen (ADR 0060).
   const named = readExecutionTarget(req.headers, "native-key");
   const document = named?.kind === "document" ? named.key : undefined;
   const id = query.get("id") ?? undefined;
@@ -756,12 +696,10 @@ const actionCancel = Effect.fn("Actions.cancel")(function* (
   if (!isRecord(body) || typeof body.id !== "string")
     return yield* invalid("action.cancel", "An original action ID is required");
   const journal = yield* ActionJournal;
-  // Only a receipt this caller may see can be stopped by it.
   const [visible] = yield* journal.read({ id: body.id });
   if (!visible)
     return yield* refuse("action.unknown", 404, `Action '${body.id}' has no admitted receipt`);
   const { receipt, signalled } = yield* journal.cancel(body.id, yield* writer(identity));
-  // 202: a cancel reached a running native request; 200: settled, nothing was signalled to Revit.
   return Response.jsonUnsafe(receipt, { status: signalled ? 202 : 200 });
 });
 
@@ -770,7 +708,6 @@ const blobUpload = Effect.fn("Blobs.put")(function* (req: HttpServerRequest.Http
   const identity = yield* RequestIdentity;
   if (identity.caller.kind !== "human" && identity.caller.kind !== "pea")
     return yield* refuse("upload.caller", 403, "Upload requires a human or Pea caller");
-  // A read-only session, or a stopped or ended Pea turn, stages nothing (ADR 0038).
   yield* writer(identity);
   const body = yield* req.json;
   const input = yield* Effect.try({
@@ -782,7 +719,6 @@ const blobUpload = Effect.fn("Blobs.put")(function* (req: HttpServerRequest.Http
   );
 });
 
-/** Every door here answers a failure as its problem body; a `Refused` keeps its code. */
 const answered =
   <E, R>(
     handle: (
@@ -805,7 +741,6 @@ const route = <E, R>(
 
 export const blobUploadRoute = route("blobs.put", "File", blobUpload);
 
-/** The `/call`, `/actions` and blob doors over `@pe/host-core` + the host's single Work/Pointers graph. */
 export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: {
   readonly origin: () => string;
   readonly readRuntime: DesktopReadRuntime;
@@ -1160,15 +1095,10 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       originClass: originClass(identity.caller),
     });
     const { key, request } = yield* callBody(req);
-    // Named before any header is read: a host-owned native has no public door at all.
     if (isHostOwnedNative(key))
       return yield* refuse("native.host-owned", 404, hostOwnedNativeMessage(key));
-    // A viewed point admits only its declared point reads; live native reads and every write stay
-    // closed. The point travels on, never stripped.
     if (held.point !== null && !Object.hasOwn(pointReadEntries, key))
       return yield* historyReadOnly();
-    // History's caller rule (`/pe/history`, `/pe/alternatives`) for every door onto design
-    // history: a held point, or points and alternatives named in the body.
     if (held.point !== null || LOCAL_HISTORY_BODY_KEYS.has(key))
       yield* localHistory(identity.caller).pipe(
         Effect.mapError((e) => refuse(e.problem, e.status, e.message)),

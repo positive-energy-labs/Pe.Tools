@@ -23,11 +23,9 @@ export const workHandleSchema = z.strictObject({
   revision: z.number().int().nonnegative(),
 });
 export type WorkHandle = z.infer<typeof workHandleSchema>;
-/** A command's primary Work owner is part of its wire contract, for every binding. */
 export function workHandleForRoute(route: string) {
   const [document, file] = workKeySchema.options;
   const error = `Expected the route:${route} Work handle`;
-  // A route's Work is a document's or a file's, never either: the other arm refuses here.
   return workHandleSchema
     .extend({
       key: isFileWorkRoute(route)
@@ -36,7 +34,6 @@ export function workHandleForRoute(route: string) {
     })
     .describe(`The route:${route} Work handle { key, revision }.`);
 }
-/** The stored Work identity and revision, without fields from its carrier request. */
 export function workHandle(scope: WorkKey, revision: number): WorkHandle {
   const key =
     scope.binding === "document" ? bindWork(scope.route, scope.target) : bindFile(scope.file);
@@ -62,15 +59,12 @@ export const sdkInstallationSchema = z.strictObject({
   directory: z.string(),
   image: z.strictObject({ assembly: z.string(), sha256: sha, version: z.string() }),
 });
-/** A typed serializable locator plus the value observed there. No second resource identity. */
 export const consumedSchema = z.discriminatedUnion("kind", [
   observed(
     "work",
     { handle: workHandleSchema, paths: pathsSchema, edits: pathsSchema.optional() },
     jsonValue,
   ),
-  // A member fact carries its sha alone: the gate compares `expected`, and no reader needs the bytes
-  // (K2). A file keeps the `blob` its admission retained (cdb265c9).
   observed("member", { pod: z.string(), path: z.string() }, sha.nullable()),
   observed("file", { path: z.string() }, sha.nullable()).extend({ blob: blobRefSchema.optional() }),
   z.strictObject({
@@ -122,36 +116,27 @@ export const commandRefusalSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("run"), code: z.string(), message: z.string() }),
   z.strictObject({ kind: z.literal("trust"), code: z.string(), message: z.string() }),
   z.strictObject({ kind: z.literal("domain"), code: z.string(), message: z.string() }),
-  // A guarded act (ADR 0038): not done, waiting on the person. Never a person's refusal.
   heldSchema,
 ]);
 type ActionNeed = import("./capability.ts").CapabilityNeeds;
 
-/** A portable operation contract. Execution belongs to the host journal. */
 export interface Command<I = unknown, R = unknown> {
   says: string;
   dirties: readonly ActionReadingKey[];
   needs: ActionNeed;
   principal?: readonly import("./principal.ts").Principal[];
-  /** Execution category; catalogEffect is the mutation scope. */
   effect: "query" | "command";
-  /** Local scope; absent only when native leaves own the effect. */
   catalogEffect?: Exclude<import("./catalog.ts").CatalogAxes["effect"], "Unset">;
   via?: { readonly route: PeRouteId };
   input: z.ZodType<I>;
   result?: z.ZodType<R>;
-  /** Executable hooks, shared with the host write boundary; never unresolved symbol names. */
   derivation?: {
     derive(work: unknown, evidence?: unknown): unknown;
-    /** Only a sealed Work write previews; a SessionWrite capture has none. */
     preview?(request: unknown): unknown;
   };
-  /** Explicit callable write-boundary phase & preview link metadata (replaces suffix classification). */
   writeBoundary?: import("./write-intent.ts").WriteBoundaryBinding;
   announce?: true;
-  /** Trusted semantic eligibility for once-per-Work automatic baseline adoption. */
   autoAdopt?: true;
-  /** Native implementation keys hidden when the semantic command owns the callable path. */
   native?: readonly string[];
   target?(input: I): ExecutionTarget;
   work?: {
@@ -161,14 +146,12 @@ export interface Command<I = unknown, R = unknown> {
   };
 }
 
-/** Explicit association, shared by the browser binder and host discovery. */
 export function workCommand<S extends z.ZodRawShape, const C extends Command>(
   route: string,
   command: C & { input: z.ZodObject<S> },
   options?: { optional: true },
 ) {
   const work = { work: workHandleSchema.optional() };
-  // Leaf contracts reserve `work` for this binder; safeExtend also retains their refinements.
   const input = command.input.safeExtend(
     work as z.SafeExtendShape<S, typeof work> & Partial<Record<keyof S, z.core.SomeType>>,
   );
@@ -186,7 +169,6 @@ export function workCommand<S extends z.ZodRawShape, const C extends Command>(
   };
 }
 
-/** Work remains mutable revisioned state; commands retain immutable intent separately. */
 export interface Tool<C extends Record<string, Command> = Record<string, Command>> {
   name: string;
   says: string;

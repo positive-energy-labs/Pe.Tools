@@ -5,7 +5,6 @@ using System.IO;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Linked tessellation ids leave the ledger when the link's key closes: with its last host, or on unload.</summary>
 public sealed class SpaceGeometryLedgerLinksProofTests {
     [Test]
     public void UnloadReleasesLinkedIdsAndReloadCountsThemAgain(UIApplication uiApplication) {
@@ -37,7 +36,6 @@ public sealed class SpaceGeometryLedgerLinksProofTests {
             Assert.That(Read(host).NewlyTessellatedCount, Is.EqualTo(first),
                 "A reloaded link is fresh native geometry; stale ids would undercount it.");
 
-            // Reload while loaded: the host still loads this key when the old native document closes.
             closed.Clear();
             linkType.Reload();
             Assert.That(closed, Does.Contain(linkKey), "beta.227 closes a link's old lifetime when it reloads.");
@@ -74,17 +72,14 @@ public sealed class SpaceGeometryLedgerLinksProofTests {
             var retained = GeometryLedger.Snapshot([linkKey]);
             Assert.That(retained, Is.Not.Empty, "The detailed read must actually tessellate linked elements.");
             Assert.That(Read(host).NewlyTessellatedCount, Is.Zero);
-            // First save changes the host key after acquisition; close must still release its sources.
             host.SaveAs(hostPath);
             if (shared) {
                 other = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
                 Assert.That(PeDocumentIdentity.KeyOf(Link(other, sourcePath).GetLinkDocument()!).Value, Is.EqualTo(linkKey));
-                // No Space read: this host still keeps the shared native source loaded.
             }
             closed.Clear();
             Assert.That(host.Close(false), Is.True);
             host = null;
-            // beta.227 admits a loaded link; it closes with its last host and not before.
             Assert.That(closed.Contains(linkKey), Is.EqualTo(!shared), "A link closes with its last host only.");
             if (shared) {
                 Assert.That(GeometryLedger.Snapshot([linkKey]), Is.EquivalentTo(retained),

@@ -71,7 +71,6 @@ function restrictDocument() {
   }
 }
 
-/** Install before the first navigation and keep child target setup independent of tab leases. */
 export async function restrictContentTargets(cdp: CdpClient, onFailure: () => void) {
   const attach = {
     autoAttach: true,

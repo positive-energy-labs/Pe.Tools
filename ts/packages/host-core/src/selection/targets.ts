@@ -1,10 +1,3 @@
-/**
- * Canonical targets (ADR 0075 "Edit once"): every view cell that shows a parameter value resolves
- * to the one owner a write would change — an element's own parameter, or its type's. Pure over
- * retained schedule readings, which are evidence of where a value was seen and never editable Work.
- * A cell that cannot name exactly one owner (a grouped `<varies>` row, a missing or calculated
- * parameter) is refused by name, never dropped or fanned out silently.
- */
 import {
   canonicalTargetKey,
   canonicalTargetSchema,
@@ -21,14 +14,9 @@ type ScheduleCellBinding = ScheduleGridSnapshot["rows"][number]["bindings"][numb
 export type TargetOccurrence = Extract<TargetResolution, { kind: "target" }>["occurrences"][number];
 type TargetRefusalCode = Extract<TargetResolution, { kind: "refused" }>["code"];
 
-/** What one staged value may be: exactly what `/pe/targets/stage` accepts. */
 const parameterValueSchema = targetsStageRequestSchema.shape.value.unwrap();
 export type ParameterValue = z.infer<typeof parameterValueSchema>;
 
-/**
- * `parameter-values` Work, the one owner of staged values: an entry per canonical target, keyed by
- * `canonicalTargetKey`. `name` is what the staging view showed; display only, never identity.
- */
 export const parameterValuesDocSchema = z
   .strictObject({
     targets: z.record(
@@ -51,7 +39,6 @@ export const parameterValuesDocSchema = z
   });
 export type ParameterValuesDoc = z.infer<typeof parameterValuesDocSchema>;
 
-/** One retained schedule reading, as a view: its id is the reading's content id. */
 export interface ScheduleView {
   readonly reading: string;
   readonly snapshot: ScheduleGridSnapshot;
@@ -75,7 +62,6 @@ const refused = (code: TargetRefusalCode, message: string): Owned => ({
   message,
 });
 
-/** The one owner a binding writes, or why it writes none. */
 export function ownerOf(binding: ScheduleCellBinding): Owned {
   const blocked = blockers[binding.blocker];
   if (blocked) return refused(...blocked);
@@ -111,7 +97,6 @@ const cellAt = (view: ScheduleView, row: number, column: number) => {
   return found && binding ? { row: found, binding } : null;
 };
 
-/** Every cell, across the views, that writes exactly this target. */
 export function occurrencesOf(
   target: CanonicalTarget,
   views: ReadonlyArray<ScheduleView>,
@@ -138,14 +123,9 @@ export function occurrencesOf(
   );
 }
 
-/** The elements a target's value stands for, across its occurrences. */
 export const affectedBy = (occurrences: ReadonlyArray<TargetOccurrence>): number[] =>
   [...new Set(occurrences.flatMap((o) => o.elementIds))].sort((a, b) => a - b);
 
-/**
- * Resolves one cell of `views` (its own reading among them) to its canonical target, with every
- * other cell and element that target reaches.
- */
 export function resolveCell(cell: ViewCell, views: ReadonlyArray<ScheduleView>): TargetResolution {
   const view = views.find((v) => v.reading === cell.reading);
   const refusal = (code: TargetRefusalCode, message: string): TargetResolution => ({
@@ -175,7 +155,6 @@ export function resolveCell(cell: ViewCell, views: ReadonlyArray<ScheduleView>):
   };
 }
 
-/** The value staged for whatever target this cell writes, or null when none is staged. */
 export function stagedAt(
   view: ScheduleView,
   row: number,

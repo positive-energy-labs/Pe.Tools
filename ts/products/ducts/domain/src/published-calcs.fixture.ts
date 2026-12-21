@@ -21,7 +21,6 @@ function captured(kind: string, args: unknown[]) {
   if (!Object.hasOwn(cases, key)) throw Error(`No published ${kind} input fixture for ${key}`);
   return structuredClone(cases[key]);
 }
-/** Fixed peer inputs, decoded through the published contract; these tests never run the peer engine. */
 export const publishedCalc = (...args: unknown[]) => calc.parse(captured("buildCalc", args));
 export const publishedCalcs = (...args: unknown[]) =>
   z.array(calc).parse(captured("networkCalcs", args));

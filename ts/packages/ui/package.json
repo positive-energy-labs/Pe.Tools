@@ -5,7 +5,7 @@
   "type": "module",
   "exports": {
     "./revit.css": "./src/revit/revit.css",
-    "./revit": "./src/revit/revit.js",
+    "./revit": "./src/revit/revit.ts",
     "./ground.css": "./src/ground/ground.css",
     "./ground": "./src/ground/index.ts",
     "./overlay": "./src/overlay/index.tsx",

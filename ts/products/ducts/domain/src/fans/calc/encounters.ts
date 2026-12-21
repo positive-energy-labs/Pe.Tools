@@ -1,7 +1,3 @@
-/**
- * Where one fan's air meets another's (MAP invariant 5, rulings Q3 and H5), and the claim that
- * follows from it (invariant 1). Pure over a priced sheet: no walk, no pricing, no solver.
- */
 import type { CoverageGap, Encounter, FanClaim } from "@pe/ducts-contract/fans/fans-inputs";
 import type { SourcedValue } from "@pe/host-contracts/agent";
 import {
@@ -13,7 +9,6 @@ import {
 import type { FanPortRef, Leg, CalcPath, Side } from "./types.ts";
 
 const COMPLETE = Symbol("complete claim");
-/** Only complete(), after WholeCoverage, constructs this capability; its hidden symbol never enters the wire claim. */
 export type CompleteClaim = Extract<FanClaim, { kind: "complete" }> & { readonly [COMPLETE]: true };
 export type DomainClaim = CompleteClaim | Exclude<FanClaim, { kind: "complete" }>;
 export const isCompleteClaim = (c: unknown): c is CompleteClaim =>
@@ -21,28 +16,16 @@ export const isCompleteClaim = (c: unknown): c is CompleteClaim =>
 
 type Reached = NonNullable<CalcPath["end"]["reached"]> | "unknown";
 interface Policy {
-  /** The verdict with no ruling from a person. */
   verdict: Encounter["verdict"];
-  /** Whether the host's static at the tie-in is added to this fan's required ESP. */
   static: "none" | "host-calc";
-  /** Q3: an error on the calc and the picture whatever the verdict. */
   backflow: boolean;
 }
 
-/**
- * ENCOUNTERS: this fan's side, by the port of the other fan its air arrives at. `verdict` and
- * `static` are separate columns: a ruling changes the verdict, never what static the row carries.
- */
 export const ENCOUNTERS: Readonly<Record<`${Side}>${Reached}`, Policy>> = {
-  // Feeding another fan's inlet or dumping into its return: boundary static 0, no credit (Hap SB-2).
   "supply>inlet": { verdict: "accepted", static: "none", backflow: false },
-  // Discharging into another fan's positive-pressure duct: backflow (Q3); its static is added (H5).
   "supply>discharge": { verdict: "unruled", static: "host-calc", backflow: true },
-  // A shared intake trunk (R-SIB): total flow on the shared legs, no pressure of the other fan's.
   "return>inlet": { verdict: "accepted", static: "none", backflow: false },
-  // Drawing from another fan's discharge (A-INFLOW): a source, and its pressure is no credit.
   "return>discharge": { verdict: "accepted", static: "none", backflow: false },
-  // The port reached is neither its discharge nor its inlet: nobody has said what this meeting is.
   "supply>unknown": { verdict: "unruled", static: "none", backflow: false },
   "return>unknown": { verdict: "unruled", static: "none", backflow: false },
 };
@@ -55,11 +38,9 @@ export const backflowId = (e: Pick<Encounter, "elementId" | "connector">) =>
 export interface Met {
   encounter: Encounter;
   policy: Policy;
-  /** Index into the paths given. */
   path: number;
 }
 
-/** One encounter per path that ends at another fan, placed at the path's last leg (the junction). */
 export function encountersOf(
   fan: FanPortRef,
   paths: readonly CalcPath[],
@@ -103,7 +84,6 @@ export function encountersOf(
   });
 }
 
-/** What a host fan's calc says, as a tie-in reads it. */
 export interface HostCalc {
   claim: FanClaim;
   esp?: { rated: SourcedValue<number> };
@@ -112,10 +92,6 @@ export interface HostCalc {
   legs: Readonly<Record<string, Leg>>;
 }
 
-/**
- * H5 (owner 2026-11-17, supersedes MAP L1-5): pressure remaining at N, never pressure spent.
- * The tie-in leg itself is not apportioned; sum only the host legs before it.
- */
 export function hostStatic(
   host: HostCalc | "absent" | "cycle",
   e: Encounter,
@@ -163,12 +139,10 @@ export function hostStatic(
   return gap("host-calc", "calc does not reach the tie-in");
 }
 
-/** The one "priced with flow and no blockers" predicate: the totals, the claim and the worksheet all read it. */
 const priced = (l: Leg | undefined) => l?.lossInWg != null && l.flowCfm != null;
 export const whole = (p: CalcPath, legs: Readonly<Record<string, Leg>>) =>
   p.blockerIds.length === 0 && p.legIds.every((id) => priced(legs[id]));
 
-/** R-SHARE: a priced terminal run through this same branch already pays for N onward. */
 export function pricesBeyond(
   m: Met,
   paths: readonly CalcPath[],
@@ -192,23 +166,14 @@ export interface ClaimFacts {
   basis: string;
   paths: readonly CalcPath[];
   legs: Readonly<Record<string, Leg>>;
-  /** Blockers other than backflow, by id. */
   blockingIds: readonly string[];
-  /** The fan's native coverage, whole or not: `coverageOf` is its one source. */
   coverage: Coverage;
-  /** Gaps found beyond the native read: a host calc that did not answer. */
   gaps: readonly CoverageGap[];
   met: readonly Met[];
   allowanceInWg: Record<Side, number>;
 }
 const SIDES: readonly Side[] = ["supply", "return"];
 
-/**
- * The claim laws: `complete` needs no blocking issue, no lost coverage, every accepted tie-in's host
- * calc resolved to a number, and a finite nonnegative pressure. An unruled encounter on an otherwise
- * whole calc is `to-boundary`; anything missing unexpectedly is `incomplete`.
- */
-/** The only writer of a `complete` claim. Its coverage parameter is the type no `lost` entry fits. */
 const complete = (_read: WholeCoverage, basis: string, requiredEspInWg: number): CompleteClaim => {
   const claim: CompleteClaim = {
     [COMPLETE]: true,
@@ -229,7 +194,6 @@ export function claimOf(f: ClaimFacts): DomainClaim {
     const e = m.encounter;
     if (e.verdict === "refused" || (m.policy.backflow && e.verdict === "unruled"))
       blocking.add(m.policy.backflow ? backflowId(e) : ENCOUNTER_KEY(e));
-    // Added once, on the path that ends there; a return tie-in carries no static row at all.
     if (e.static.kind === "host-calc")
       tieIn.set(m.path, pricesBeyond(m, f.paths, f.legs) ? 0 : e.static.inWg);
     else if (
@@ -252,7 +216,6 @@ export function claimOf(f: ClaimFacts): DomainClaim {
             ref: `leg ${id}`,
           });
   });
-  // Paths arrive ranked: a side's first is its critical run, unless a tie-in's static makes another worse.
   const worst = (side: Side) => {
     const first = f.paths.findIndex((p) => p.side === side);
     return Math.max(

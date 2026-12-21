@@ -1,24 +1,3 @@
-/**
- * /ducts Work, every segment a family of cells with one staged edit each. The
- * fan-side cells live in the /fans Work (`fans.ts`, FANSPLIT); pricing reads both (`ductsDesign`).
- * - `assumptions`, keyed by what the assumption is about: an issue id from the snapshot
- *   (`open-end:g123:456:1`) holds a verdict; `flex-roughness:<flex type>`,
- *   `fan-static:<equipment id>`, `component-drop:<family>` hold overrides. An `ignore` verdict is a
- *   ruling the model keeps (`_PE_DuctLosses` v2 `verdicts`, ducts-domain `rulings.ts`): Work holds
- *   only the pending delta over the stored one, and a delete edit takes it back.
- * - `rules`: loss-rule key (the web's `LOSS_RULES`) -> the ASHRAE table every instance of the rule
- *   is re-looked-up under. Either author edits a type's table, never a raw coefficient.
- * - The scene (pressure-drop ledger, 2026-10-19): `subject`, keyed by group id, each cell an ORDERED
- *   element-id list; `labelParameter`, one cell naming the instance parameter whose value names
- *   equipment for people (`ducts.snapshot` reads it into `DuctNode.label`). Either author stages
- *   both. A claim with a verdict is a finding (ADR 0035 rule 9), not ducts Work.
- * - `workingPhase` (kaitpw 2026-10-19), one cell naming the phase the firm's views show (a name in
- *   the snapshot's `phases.order`); either author stages it from the snapshot's view
- *   census, and the route leaves out every element that does not exist in it (`phases.ts`).
- * `ducts.apply` runs from two doors (D9). /fans writes the fitting coefficients of the rules named in `writeIntent.cells`,
- * the fans Work's drops, flows, complete-claim ESP and slots to Revit, and roles to the store. /duct-systems stores its
- * staged rule tables and verdicts and writes no element.
- */
 import { decode, subjectOf, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
 import { isRecord } from "@pe/host-contracts/agent";
 import { cell, workSchema, type Cell } from "@pe/host-contracts/agent/product";
@@ -36,11 +15,6 @@ import { criterionLayerLabel } from "./criterion-words.neutral.ts";
 export const DUCT_SYSTEMS_ROUTE = "duct-systems";
 
 export const ductAssumptionSchema = z.discriminatedUnion("kind", [
-  /**
-   * capped: the open end carries no flow; connect: it must be connected in the model; ignore: leave
-   * it out. On a proximity finding id: ignore breaks the inference; connect confirms it (and joins a
-   * near miss across classifications anyway). Only a staged verdict rules.
-   */
   z.strictObject({ kind: z.literal("verdict"), verdict: z.enum(["capped", "connect", "ignore"]) }),
   z.strictObject({ kind: z.literal("flex-roughness"), ft: z.number().positive() }),
   z.strictObject({ kind: z.literal("fan-static"), inWg: z.number().nonnegative() }),
@@ -82,7 +56,6 @@ export const ductSystemCells = {
   ...criteria,
   writeIntent: value(
     z.strictObject({
-      /** Network groups as SubjectRef `group:<id>` codes (ADR 0035 rule 2), decoded at this door. */
       groups: z
         .array(
           subjectRefCodeSchema.refine(
@@ -146,12 +119,10 @@ function nameCells(cells: typeof ductSystemCells): NameCell[];
 function nameCells(cells: Readonly<Record<string, { per: string }>>) {
   return Object.keys(cells).filter((name) => cells[name]?.per === "name");
 }
-/** The keyed cell families, from the declaration: what pricing reads as staged /duct-systems Work. */
 export const ductSystemNameCells = nameCells(ductSystemCells);
 export const ductsDocumentSchema = workSchema(ductSystemCells);
 export type DuctsRouteDocument = z.infer<typeof ductsDocumentSchema>;
 
-/** Host requests project only served names; native fallbacks belong to the default tier. */
 export const ductParameterSlots = (settings?: readonly SettingTierRead[]) =>
   Object.fromEntries(
     DUCT_PARAMETER_KEYS.map((key) => {

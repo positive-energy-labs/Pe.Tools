@@ -8,12 +8,6 @@ using Pe.Shared.HostContracts.Operations;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>
-///     Effect is the scope (ADR 0042, routes map slice 3), on real Revit. Three falsifiers:
-///     a handler with no scope that commits fails with <c>touched: unauthorized</c>; each synchronous TransactRead op
-///     run once leaves no change the runner calls unauthorized; and when "PE restore crop" fails the answer names the
-///     view left cropped. Every call goes through <see cref="OpRunner" />, the one the bridge uses.
-/// </summary>
 [TestFixture]
 public sealed class OpScopeProofTests {
     private UIApplication _ui = null!;
@@ -37,11 +31,9 @@ public sealed class OpScopeProofTests {
         return new Committed(level.Id.Value());
     }
 
-    // The mutant: no scope in the signature, so the catalog calls it a Read, and it commits anyway.
     [Op("test.scope.mutant-read", OpSubject.None, OpTouches.Metadata, Does = "Commit a level with no scope.", IsPublic = false, Thread = OpThread.Revit)]
     private static Committed MutantRead(NoRequest _, ProjectDocument document) => CommitLevel(document.Value);
 
-    // The control: the same commit under a ModelWrite scope.
     [Op("test.scope.control-write", OpSubject.None, OpTouches.Metadata, Does = "Commit a level under a ModelWrite scope.", Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
     private static Committed ControlWrite(NoRequest _, ProjectDocument document, ModelWrite scope) => CommitLevel(document.Value);
 
@@ -75,11 +67,6 @@ public sealed class OpScopeProofTests {
         } finally { doc.Close(false); }
     }
 
-    /// <summary>
-    ///     The synchronous TransactRead ops. <c>family.plan</c> and <c>families.plan</c> hop through an
-    ///     external event and cannot be awaited from this thread; they are driver rows through the bridge.
-    ///     A refusal is a fine outcome here: the claim is only that nothing the runner calls unauthorized was committed.
-    /// </summary>
     [Test, Timeout(600000)]
     public void Each_synchronous_transact_read_op_leaves_nothing_unauthorized() {
         var app = this._ui.Application;
@@ -103,12 +90,9 @@ public sealed class OpScopeProofTests {
             Assert.Multiple(() => {
                 foreach (var (key, ran) in runs)
                     Assert.That(ran.Touched, Is.Not.InstanceOf<Touched.Unauthorized>(), key);
-                // The two that are known to commit inside what they discard must say so, not `none`.
                 Assert.That(runs[0].Ran.Touched, Is.InstanceOf<Touched.RolledBack>(), "family.look commits inside its rollback group");
                 Assert.That(runs[0].Ran.Error, Is.Null, "family.look still answers under the scope's outer group");
                 Assert.That(runs[1].Ran.Touched, Is.InstanceOf<Touched.RolledBack>(), "family.loadTest commits only in its scratch project");
-                // family.loadTest refuses here: its image export rejects this empty seeded family (fresh run
-                // 20261113T064455338). Its commits still read as rolled back, which is the claim.
             });
         } finally {
             family.Close(false);
@@ -116,12 +100,6 @@ public sealed class OpScopeProofTests {
         }
     }
 
-    /// <summary>
-    ///     The capture's undo is forced to roll back by a FailuresProcessing handler that acts only on the transaction
-    ///     named "PE restore crop". The image must still come back, and both the answer and <c>touched</c> must name
-    ///     the view and the crop it was left with. Mutant: restore the throw in SessionWrite.Temporarily and this fails
-    ///     with an exception instead of an image.
-    /// </summary>
     [Test]
     public void When_the_crop_restore_fails_the_answer_names_the_view_left_cropped() {
         var app = this._ui.Application;
@@ -176,33 +154,25 @@ public sealed class OpScopeProofTests {
         } finally { doc.Close(false); }
     }
 
-    /// <summary>
-    ///     Overlap is another call's window, never a call's own. Needs no document, only Revit's types loaded:
-    ///     the windows bind RevitAPI, so the deterministic rung cannot load this.
-    /// </summary>
     [Test]
     public void A_window_inside_its_own_ops_window_is_no_overlap_and_another_ops_window_is() {
         var op = new ModelWrite(null);
         using (var outer = OperationMonitor.Watch(op))
         using (var inner = OperationMonitor.Watch(within: op)) {
-            // A script run's window opens inside the window of the scripting.execute call that runs it: one call.
             Assert.That((outer.Overlapped, inner.Overlapped), Is.EqualTo((false, false)));
             using var other = OperationMonitor.Watch();
             Assert.That((outer.Overlapped, inner.Overlapped, other.Overlapped), Is.EqualTo((true, true, true)));
         }
 
-        // An op that was already overlapped hands that down: its commits may be the other call's, so may the run's.
         using (var first = OperationMonitor.Watch())
         using (var outer = OperationMonitor.Watch(op))
         using (var inner = OperationMonitor.Watch(within: op))
             Assert.That((first.Overlapped, outer.Overlapped, inner.Overlapped), Is.EqualTo((true, true, true)));
 
-        // Naming an op that has no window open claims nothing: two separate calls still overlap.
         using (var one = OperationMonitor.Watch())
         using (var two = OperationMonitor.Watch(within: op))
             Assert.That((one.Overlapped, two.Overlapped), Is.EqualTo((true, true)));
 
-        // A window that has closed overlaps nothing.
         using (var later = OperationMonitor.Watch())
             Assert.That(later.Overlapped, Is.False);
     }

@@ -1,11 +1,3 @@
-/**
- * Staging (`manifestOfSnapshot`) and publication (`spaceObservationManifestSchema`) admit exactly the
- * snapshots Pe.Space's `SnapshotDefect` admits. Every supplied extent (searched box, omission,
- * deferral gap, placed element, focus reading) needs six finite, ordered coordinates; an absent one
- * stays unknown. Every coverage gap counts at least one element and at most Int32's maximum, the
- * deferrals together fit one count, and a capture that searched omits each placement it defers. Rules, entries, enums and the top-level coverage, sources and frame must be present.
- * A focus-only capture records `searches: []`; a search never records `boxes: []`.
- */
 import { describe, expect, it } from "vite-plus/test";
 import { OBSERVED } from "../src/selection/schema.ts";
 import { manifestOfSnapshot, spaceObservationManifestSchema } from "../src/space/index.ts";
@@ -14,7 +6,6 @@ import { BASIS, KEY, PLACED, snapshotAt } from "./space-pin-fixtures.ts";
 type Snapshot = Record<string, any>;
 const DUCT = { minX: 4, minY: 4, minZ: 4, maxX: 6, maxY: 6, maxZ: 6 };
 
-/** A deferred duct inside a searched box: an omission, the placement's counted deferral gap and a placed element, each bounded. */
 const deferredDuct = (): Snapshot => {
   const snapshot: Snapshot = structuredClone(snapshotAt(BASIS, "2026-12-17T08:00:00Z"));
   snapshot.searches[0].boxes = [{ minX: 0, minY: 0, minZ: 0, maxX: 20, maxY: 20, maxZ: 20 }];
@@ -39,7 +30,6 @@ const deferredDuct = (): Snapshot => {
   return snapshot;
 };
 
-/** Both doors: staging parses the producer snapshot; publication parses the manifest's `replay`. */
 const admitted = (mutate: (s: Snapshot) => void) => {
   const snapshot = deferredDuct();
   mutate(snapshot);
@@ -104,14 +94,12 @@ describe("a Space snapshot on the host's two doors", () => {
       staged: true,
       published: true,
     });
-    // A focus-only capture's deferral has no search to omit it from.
     expect(
       admitted((s) => {
         s.searches = [];
         s.coverage[0].box = null;
       }),
     ).toEqual({ staged: true, published: true });
-    // IFC direct-picture meshes never enter persisted observation evidence: both host doors refuse "ifc-mesh".
     const ifcChunk = {
       sha256: "a".repeat(64),
       byteLength: 128,
@@ -148,7 +136,6 @@ describe("a Space snapshot on the host's two doors", () => {
     ).toBe(false);
   });
 
-  // Pe.Space reads `int Count`: a JSON integer in positive Int32 range, never coerced.
   for (const [name, count] of [
     ["2147483648 (past Int32)", 2_147_483_648],
     ["1.5", 1.5],
@@ -162,8 +149,6 @@ describe("a Space snapshot on the host's two doors", () => {
       });
     });
 
-  // The integrity hold's probe: a deferral gap with no deferral omission claims its search covered
-  // what it deferred, and a disjoint clean capture once composed it to full-clear.
   const unpaired: ReadonlyArray<[string, (s: Snapshot) => void]> = [
     ["with empty omissions", (s) => (s.searches[0].omissions = [])],
     [

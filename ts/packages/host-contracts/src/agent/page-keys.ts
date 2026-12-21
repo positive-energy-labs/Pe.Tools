@@ -1,27 +1,16 @@
 import { z } from "zod";
 
-/**
- * Page keys a route's fields carry, each a zod schema with a default (ledger
- * `docs/features/design-system/LEDGER.md`: viewport, mode, layers and subject). The value is typed;
- * a key that is not a plain string brings the codec that writes it as one string, the form a link
- * and Pea's lease carry (`route-address.ts` `field`).
- */
-
-/** A codec's answer for text it cannot read: never a value, so `null` stays a legitimate value. */
 export const INVALID: unique symbol = Symbol("invalid");
 
-/** A value as one string: the link and lease form. */
 export interface Codec<T> {
   encode(value: T): string;
   decode(text: string): T | typeof INVALID;
 }
 
-/** Viewport: one of three kinds. `viewportCodec` writes the link and lease form. */
 type ScrollViewport = { kind: "scroll"; top: number; left: number };
 export type PlaneViewport = { kind: "plane"; scale: number; tx: number; ty: number };
 export type OrbitViewport = {
   kind: "orbit";
-  /** Omitted means perspective; encoded addresses always name the projection. */
   projection?: "perspective" | "parallel";
   yaw: number;
   elev: number;
@@ -30,7 +19,6 @@ export type OrbitViewport = {
 };
 type Viewport = ScrollViewport | PlaneViewport | OrbitViewport;
 
-/** Three decimals: enough for feet and scale, short enough to read in an address. */
 const num = (n: number) => String(Number(n.toFixed(3)) || 0);
 const NUMBER = /^-?\d+(\.\d+)?$/;
 const nums = (text: string, count: number): number[] | null => {
@@ -40,14 +28,12 @@ const nums = (text: string, count: number): number[] | null => {
     : null;
 };
 
-/** Orbit addresses name their projection before yaw,elev,zoom@pivot. */
 export const viewportCodec = {
   encode(v: Viewport): string {
     if (v.kind === "scroll") return `scroll:${[v.top, v.left].map(num).join(",")}`;
     if (v.kind === "plane") return `plane:${[v.scale, v.tx, v.ty].map(num).join(",")}`;
     return `orbit:${v.projection ?? "perspective"}:${[v.yaw, v.elev, v.zoom].map(num).join(",")}@${v.pivot.map(num).join(",")}`;
   },
-  /** Null on any malformed input, so the url reader falls to the key's default. */
   decode(s: string): Viewport | null {
     const colon = s.indexOf(":");
     if (colon < 0) return null;
@@ -99,19 +85,9 @@ export const viewportSchema = z.discriminatedUnion("kind", [
   orbitViewportSchema,
 ]);
 
-/**
- * A viewport key: one kind (or any), or null = fit, the default. A fit has no pose of its own; the
- * drawing computes it from what it shows, so nothing here invents a pivot or a scale for it.
- */
 export const viewportKey = <V extends z.ZodType<Viewport>>(kind: V) =>
   kind.nullable().default(null);
 
-/**
- * The directions a person names for an orbit picture, in the scene's frame (`scene/orbit.ts`):
- * yaw 0 = seen from east (+X), 90 = from north (+Y); elev 90 = plan. A look keeps a pose's pivot
- * and zoom, so it turns the effective pose the drawing shows, never a fit. Plan and iso tilt only,
- * keeping the shown yaw; a cardinal names its yaw.
- */
 const ISO_ELEV = Number(((Math.atan(Math.SQRT1_2) * 180) / Math.PI).toFixed(3));
 export const orbitLooks = {
   plan: { elev: 90 },
@@ -126,7 +102,6 @@ export const orbitLooks = {
 >;
 export type OrbitLook = keyof typeof orbitLooks;
 
-/** `on` with one layer flipped, in `layers` order. */
 export const toggleLayer = <L extends readonly string[]>(
   layers: L,
   on: readonly L[number][],

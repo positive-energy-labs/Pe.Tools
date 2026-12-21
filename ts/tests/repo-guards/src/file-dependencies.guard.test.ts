@@ -17,7 +17,6 @@ function localDependency(manifest: string, targetPath: string) {
     return false;
   const target = resolve(dirname(manifest), path);
   if (!insideRepo(target)) return false;
-  // Check existing ancestors as well, so junctions and symlinks cannot hide an external target.
   for (let current = target; current !== root; current = dirname(current)) {
     if (existsSync(current)) return insideRepo(realpathSync(current));
   }

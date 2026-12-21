@@ -37,19 +37,11 @@ import { fleetCurrentDocumentEffect } from "../fleet-helpers.ts";
 
 type Stamp = z.output<typeof stampSchema>;
 
-/*
- * The host side of findings (ADR 0035 rule 9, ADR 0042 rule 5): four catalog doors over one Work per
- * document under owner key `findings`. `say` mints the id and stamps `said`; `rule` reaches only
- * `verdict`; `retract` removes the record; `list` is a Read. None is a ModelWrite. Clock and IDs
- * come from `FindingsRuntime` in the Host Layer (zero module globals).
- */
-
 export interface FindingsRuntimeValue {
   readonly clock: { readonly now: () => string };
   readonly ids: { readonly mint: () => string };
 }
 
-/** Injectable clock and ID generator provided by the Host Layer for `findings.*` commands. */
 export class FindingsRuntime extends Context.Reference<FindingsRuntimeValue>("pe/FindingsRuntime", {
   defaultValue: () => ({
     clock: { now: () => new Date().toISOString() },
@@ -57,7 +49,6 @@ export class FindingsRuntime extends Context.Reference<FindingsRuntimeValue>("pe
   }),
 }) {}
 
-/** Only a person or Pea writes a finding. Exhaustive: a new caller kind must be ruled on here. */
 function author(caller: Caller): Stamp["by"] {
   switch (caller.kind) {
     case "pea":

@@ -84,7 +84,6 @@ public sealed class ParameterCollectionArtifactCollectorTests {
                 filter
             );
 
-            // The loaded family takes its saved FILE name, not the family-doc title.
             var collectedFamily = artifact.LoadedFamiliesMatrix.Families
                 .SingleOrDefault(entry => string.Equals(entry.FamilyName, loadedFamily!.Name, StringComparison.Ordinal));
             var collectedBinding = artifact.ProjectParameterBindings.Entries

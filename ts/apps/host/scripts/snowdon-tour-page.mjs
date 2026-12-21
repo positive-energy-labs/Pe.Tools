@@ -12,8 +12,6 @@ const [template, calc, circuits, styles, instruments, app] = await Promise.all([
   read("instruments.mjs"),
   read("page.js"),
 ]);
-// The snowdon-circuits tour's hosted index.html, projected from its authored modules (gate: --check).
-// This authored graph contains only local, single-line imports. React and the UI belong to each shell.
 const body = (source) => source.replace(/^import[^\n]*\n/gm, "").replace(/^export /gm, "");
 const shared = [calc, circuits, styles, instruments].map(body).join("\n");
 const sources = { calc, circuits, styles, instruments, app };

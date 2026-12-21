@@ -1,7 +1,6 @@
 import { peRoutes } from "@pe/product-catalog/catalog";
 import type { createContributionContent } from "./content-catalog.ts";
 
-/** Served behind `servePeRoute`: the route matched and its input parsed before this runs. */
 export function createPluginsHandler(
   content: ReturnType<typeof createContributionContent>,
   publishCatalog = async () => {},
@@ -22,7 +21,6 @@ export function createPluginsHandler(
     const id = matched.params.id;
     if (!content.lifecycle.inventory().some((p) => p.id === id))
       return json({ error: "Unknown plugin" }, 404);
-    // A Pod's folder is the user's; only its activation is host state, and PUT is its one door.
     const { enabled } = peRoutes["plugin.update"].body.parse(await request.json());
     await content.lifecycle.setEnabled(id, enabled);
     await content.settled();

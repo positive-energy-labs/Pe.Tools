@@ -1,6 +1,3 @@
-// Shared helpers for the three entrypoints. Not an entrypoint: it declares no script container.
-// Limits mirror settings/checks.json defaults; a script cannot read the Page copy of that member.
-
 public static class Probe
 {
     public const int MaxSystems = 25;
@@ -30,6 +27,21 @@ public static class Probe
     public static string NameOf(Element e) =>
         e is FamilyInstance fi ? $"{fi.Symbol?.FamilyName} : {fi.Name}" : e.Name;
 
-    // Element ids are valid only for this open lifetime; callers must revalidate before acting.
     public static long IdOf(Element e) => e.Id.Value;
+
+    public static bool UsesNetworkBasedDuctCalcs(Document d)
+    {
+#if REVIT2023
+        return false;
+#else
+        return DuctSettings.GetDuctSettings(d).NetworkBasedCalculations;
+#endif
+    }
+
+    // FOOTGUN: Connector.Flow can throw uncatchable AccessViolationException under Revit 2024+ network-based duct calcs; withhold the read instead of catching.
+    public static double? SafeFlow(Connector c, bool networkBasedCalcs)
+    {
+        if (networkBasedCalcs) return null;
+        try { return c.Flow; } catch { return null; }
+    }
 }

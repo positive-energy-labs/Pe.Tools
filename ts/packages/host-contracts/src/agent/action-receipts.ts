@@ -22,7 +22,6 @@ export {
 } from "./receipt-evidence.ts";
 export { sameReceiptWork } from "./receipt-work.ts";
 
-/** Observation only: an original whose public execution identity cannot be established. */
 export const unavailableOriginalTargetSchema = z.strictObject({
   kind: z.literal("unavailable-original"),
   original: retainedOriginalTargetSchema,
@@ -31,7 +30,6 @@ export const receiptTargetSchema = z.union([
   executionTargetSchema,
   unavailableOriginalTargetSchema,
 ]);
-/** One public outcome vocabulary across host receipts, Pea and the shell Timeline. */
 const invocationOutcomeSchema = z.strictObject({
   id: z.string(),
   state: z.enum([
@@ -98,9 +96,6 @@ function stepStates<T extends z.ZodRawShape>(transport: T) {
       })
       .strict(),
     intent.extend({ state: z.literal("unknown"), ...executionFailure }).strict(),
-    // Cancelled is its own settled state: the op reached Revit, stopped at a checkpoint, and needs
-    // no recovery read. Unknown means nobody knows; failed means the operation answered, and
-    // notDispatched proves it never ran when present.
     intent
       .extend({
         state: z.literal("cancelled"),
@@ -111,7 +106,6 @@ function stepStates<T extends z.ZodRawShape>(transport: T) {
       .strict(),
   ]);
 }
-/** A bridge reply or a decoded C# op receipt carries model-change evidence; dispatch transport stays immutable. */
 const actionStepSchema = z.union([
   stepStates({
     transport: z.literal("bridge"),
@@ -127,7 +121,6 @@ const actionStepSchema = z.union([
   }),
   stepStates({ transport: z.literal("sdk").optional() }),
 ]);
-/** Host-filed receipt checkpoint. TODO: docs/features/routes/LEDGER.md#s7-b8dae54505 resolve these references in the owed ?at= viewer. */
 const timelineSnapshotSchema = z.strictObject({
   id: z.string(),
   address: workKeySchema,
@@ -135,7 +128,6 @@ const timelineSnapshotSchema = z.strictObject({
   readingHashes: z.record(z.string(), z.string()),
 });
 
-/** A capture an action produced, by the store that holds it: a picture, by its bytes. */
 const captureRefSchema = z.strictObject({
   store: z.literal("picture"),
   sha: z.string().regex(/^[0-9a-f]{64}$/),
@@ -147,7 +139,6 @@ const retirement = z.strictObject({
   paths: z.array(workPathSchema),
 });
 const actionRetirementsSchema = z.array(retirement);
-// "unrecorded" is live too: a first declaration failure commits it with its failure step (PU-51a).
 const retirementState = z.union([
   actionRetirementsSchema,
   z.literal(["none", "undecided", "unrecorded"]),
@@ -180,21 +171,18 @@ const boundRetirementOf = <W extends z.ZodType>(work: W) =>
 const actionAttempt = z.object({
   retirements: retirementState,
   snapshots: z.array(timelineSnapshotSchema).optional(),
-  /** Optional and never defaulted: a receipt written before this field decodes without it. */
   emitted: z.array(captureRefSchema).optional(),
   previewRef: z.string().min(1).optional(),
   boundRetirement: boundRetirementOf(workKeySchema).optional(),
   id: z.string().min(1),
   key: z.string(),
   outcome: invocationOutcomeSchema.optional(),
-  /** Host-minted; never read from the admission body. */
   caller: callerSchema,
   effects: footprintSchema.default([]),
   consumes: z.array(consumedSchema).default([]),
   claims: z.array(claimSchema).default([]),
   refusal: commandRefusalSchema.optional(),
   cancellationRequested: z.boolean().optional(),
-  /** Why the crossing was admitted; null for a host leaf that crosses into no Revit document. */
   basis: basisSchema.nullable(),
   target: executionTargetSchema,
   input: z.record(z.string(), z.unknown()),
@@ -239,7 +227,6 @@ export function receiptStates<T extends z.ZodRawShape>(actionAttempt: z.ZodObjec
   ]);
 }
 export const retainedAttempt = actionAttempt.extend({
-  // A missing record preserves the evidence and carries no retirement authority.
   retirements: z
     .union([
       z.array(retirement.extend({ work: retainedWorkKeySchema })),
@@ -299,7 +286,6 @@ export const nativeReceiptSchema = z.object({
 });
 export type NativeReceipt = z.infer<typeof nativeReceiptSchema>;
 
-/** A view is named with its document: an op can touch more than one. */
 const viewRefSchema = z.strictObject({
   documentKey: z.string(),
   uniqueId: z.string(),
@@ -311,10 +297,6 @@ const changed = {
   modified: z.number().int().nonnegative(),
   deleted: z.number().int().nonnegative(),
 };
-/** What one native call did to the document. Filled by the scope and the change monitor, never by
- * an op. Omitted from what Pea reads when "none". `restoreFailed`, `unauthorized` and `unknown`
- * raise one notice at the terminal write. The C# twin is `Touched` in Pe.Shared.HostContracts
- * `Bridge/Touched.cs`; both assert `tests/fixtures/receipt-response.fixture.json`. */
 export const touchedSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("none") }),
   z.strictObject({ kind: z.literal("rolledBack") }),
@@ -346,16 +328,12 @@ export const touchedSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type Touched = z.infer<typeof touchedSchema>;
-/** The least every evidence record states (C# `IObserved`). A null or absent revision is no
- * source-revision proof: the observed basis is unavailable, never 0 or "current". The domain's own
- * members (Space's sources and manifest) ride beside these two and are kept. */
 export const observedSchema = z.looseObject({
   documentKey: z.string(),
   revision: z.number().int().nullish(),
 });
 export type Observed = z.infer<typeof observedSchema>;
 
-/** A projection of the durable receipt, never a second writable outcome. */
 export function invocationOutcome(row: ActionReceipt | ActionStatus): InvocationOutcome {
   const reason = "error" in row ? row.error : undefined;
   const state: InvocationOutcome["state"] =

@@ -15,13 +15,6 @@ export const rulingFor = (
   rulings: readonly ConnectorPairRuling[],
 ) => rulings.findLast((r) => r.pair.every((p) => pair.includes(p)))?.verdict;
 
-/**
- * Heals for one open end, ranked: join, then replacing an end cap with a transition (C3: the
- * target connector is capped, so the fix is remove cap and fit a transition sized from the two
- * connectors, never a tee), then body tap, then occupied junction; never an
- * unaccepted air-type crossing. The neighbourhood is C#'s measurement (`near`, model health); the
- * proposal, its risk and its ranking are the sheet's.
- */
 export function proposeHeals(
   from: Element,
   port: Port,
@@ -80,8 +73,6 @@ export function proposeHeals(
     const other =
       classOf(c.classification) ??
       ("classification" in target ? classOf(target.classification) : null);
-    // Ends of different air classes never join silently; an accept ruling on the pair joins them
-    // (as `applyConnectorPairRulings` does), e.g. a SupplyAir grille 0.01 in from a ReturnAir plenum.
     if (
       !sameAir(other) &&
       rulingFor([connectorKey(from.id, port.index), connectorKey(target.id, c.index)], rulings) !==
@@ -99,8 +90,6 @@ export function proposeHeals(
         break;
       }
       case "element": {
-        // An occupied mouth with a resolved walkable peer is offered only with an explicit fitting
-        // change, never as a join. A cap there is removed for a transition; another occupant needs a tee.
         if (p.cappedBy != null)
           add("transition", target, c.index, c.point, p.gapIn, true, p.cappedBy);
         else if ("polyline" in target || target.connectors.length >= 3)
@@ -109,7 +98,6 @@ export function proposeHeals(
       }
       case "unresolved":
       case "excluded":
-        // Never offer a join, transition, or tee against an unresolved or excluded peer (review-2 L4).
         break;
     }
   }

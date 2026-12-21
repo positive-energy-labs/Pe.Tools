@@ -15,9 +15,6 @@ public enum ParamAssignmentKind {
     Formula
 }
 
-/// <summary>
-///     Uniform assignment applied to all family types.
-/// </summary>
 public sealed record GlobalParamAssignment {
     [Description("The parameter name receiving the global assignment.")]
     [Required]
@@ -33,9 +30,6 @@ public sealed record GlobalParamAssignment {
     public string Value { get; init; } = string.Empty;
 }
 
-/// <summary>
-///     Per-type table row with a strongly-typed parameter name and dynamic type columns.
-/// </summary>
 public sealed record PerTypeAssignmentRow {
     [Description("The parameter name for this per-type assignment row.")]
     [Required]
@@ -93,7 +87,6 @@ public sealed class SetKnownParamsSettings : IOperationSettings {
         return assignments;
     }
 
-    /// <summary>A value is a JSON string, or a measured `{ value, unit }` object carried as is.</summary>
     public Dictionary<string, Dictionary<string, JToken>> GetPerTypeAssignmentsByParameter() {
         var valuesByParameter = new Dictionary<string, Dictionary<string, JToken>>(StringComparer.Ordinal);
         if (this.PerTypeAssignmentsTable.Count == 0) return valuesByParameter;
@@ -112,10 +105,8 @@ public sealed class SetKnownParamsSettings : IOperationSettings {
             }
 
             foreach (var kvp in row.ValuesByType) {
-                // A type can be named " " (Old_Template prioAir fans); trim for matching, never skip it.
                 var typeName = kvp.Key?.Trim();
                 var value = kvp.Value is null or { Type: JTokenType.Null } ? null : kvp.Value as JObject ?? (JToken)kvp.Value.ToString();
-                // "" is a value (clear to empty, ruling 1530-1), not an absent cell; only null means "no value for this type".
                 if (typeName is null || value is null)
                     continue;
                 if (valuesPerType.ContainsKey(typeName)) {

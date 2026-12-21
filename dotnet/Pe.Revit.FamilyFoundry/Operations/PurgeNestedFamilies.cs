@@ -33,7 +33,7 @@ public class PurgeNestedFamilies(DefaultOperationSettings settings) : DocOperati
             var familyName = family.Name?.Trim() ?? "";
             try {
                 var dependentCount = family.GetDependentElements(null).Count;
-                if (dependentCount > 100) continue; // skip anomalies
+                if (dependentCount > 100) continue;
 
                 _ = doc.Document.Delete(family.Id);
                 logs.Add(new LogEntry(familyName).Success("Deleted"));

@@ -34,10 +34,6 @@ const pathOf = (rings: readonly (readonly XY[])[]) =>
     .map((ring) => `M${ring.map(([x, y]) => `${x},${y}`).join("L")}Z`)
     .join("");
 
-/**
- * Plain plan `<Picture>` wrapper over `scene/` (ADR 0067, Contract 3).
- * Preserves camera/viewport pose in TanStack Router search params via `pose` / `onPose`.
- */
 export function PlanPictureView({
   plan,
   name,
@@ -159,11 +155,6 @@ function capturedOf(
   });
 }
 
-/**
- * Plain 3D model `<Picture>` wrapper over `scene/picture/picture` (ADR 0067, Contract 3).
- * Preserves full camera pose (`sceneView`, `viewport`, `layers`, `context`, `encoding`, `section`,
- * `selected`, `issue`) in TanStack Router search params so 3D deep links survive reload and sharing.
- */
 export function ModelPictureView({
   doc,
   name,
@@ -293,7 +284,6 @@ export function ModelPictureView({
   );
 }
 
-/** The picture's frame: pane's `Pane` wearing the head the picture declares; its help is its manual region's. */
 const renderPane: PicturePane = (body, head) => (
   <Pane
     id="picture"

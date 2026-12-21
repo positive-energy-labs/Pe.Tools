@@ -22,8 +22,6 @@ const SLOTS: Partial<Record<Slot["name"], (props: { slot: Slot }) => ReactNode>>
 export function SentenceLine() {
   const line = useLine();
   const sentence = line?.sentence;
-  // A join's key is its words and how many times they were said before it, so a part inserted
-  // ahead of it does not remount it.
   const joins = new Map<string, number>();
   const keyOf = (part: Part) => {
     if (part.kind === "slot") return `slot:${part.slot.name}`;

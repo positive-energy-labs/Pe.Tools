@@ -14,9 +14,7 @@ public sealed class SpaceReplayTests {
     private static readonly DateTime FixedObservedAt = new(2026, 12, 16, 10, 30, 0, DateTimeKind.Utc);
     private static readonly double[] IdentityMatrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
-    // 90-degree rotation around Z (+X -> +Y, +Y -> -X, +Z -> +Z) translated to (24, 14, 0), det = +1.
     private static readonly double[] RotatedLinkMatrix = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 24, 14, 0, 1];
-    // Mirror across X (-X, +Y, +Z) translated to (16, 0, 0), det = -1 (reflected placement!).
     private static readonly double[] ReflectedLinkMatrix = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 16, 0, 0, 1];
 
     private static readonly Aabb DefaultReach = new(0, 0, 0.5, 32, 20, 11.5);
@@ -126,14 +124,11 @@ public sealed class SpaceReplayTests {
         Assert.That(reflected.Reflected, Is.True);
         Assert.That(reflected.Determinant, Is.EqualTo(-1.0).Within(1e-12));
 
-        // Red witness: transforming vertices with a negative-determinant matrix WITHOUT swapping (B, C)
-        // turns every outward face normal inward (negative dot with (A - center)).
         var naivePlaced = localTris.Select(t => new Triangle3(reflected.Point(t.A), reflected.Point(t.B), reflected.Point(t.C), t.Prim)).ToArray();
-        var center = new Vec3(15, 10, 6); // X in [14, 16], Y in [9, 11], Z in [5, 7]
+        var center = new Vec3(15, 10, 6);
         Assert.That(naivePlaced.All(t => (t.B - t.A).Cross(t.C - t.A).Dot(t.A - center) < 0), Is.True,
             "Naive placement without reflected-winding repair inverts every outward normal.");
 
-        // Green proof: canonical Frame3.PlaceRows repairs winding on negative-determinant placements.
         var placedDouble = reflected.PlaceRows([localRow], localTris, sourceIndex: 1, PlacementPrecision.Double);
         Assert.That(placedDouble.Rows, Has.Length.EqualTo(1));
         Assert.That(placedDouble.Rows[0].Source, Is.EqualTo(1));
@@ -145,7 +140,6 @@ public sealed class SpaceReplayTests {
         Assert.That(placedPacked.Triangles.All(t => t.Packed), Is.True);
         Assert.That(placedPacked.Triangles.All(t => (t.B - t.A).Cross(t.C - t.A).Dot(t.A - center) > 0), Is.True);
 
-        // Non-rigid (sheared/scaled) matrices must be rejected.
         double[] sheared = [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
         Assert.That(Frame3.TryFromMatrix(sheared, out var nonRigid), Is.True);
         Assert.That(nonRigid.IsRigid, Is.False);
@@ -153,7 +147,6 @@ public sealed class SpaceReplayTests {
 
     [Test]
     public void CoveredOfflineReplayMatchesInProcessRouterAcrossEmptyOccupiedAndRepeatedRotatedReflectedLinks() {
-        // 1. Empty corridor certifies straight run and preserves observation provenance.
         var (emptySnap, emptyChunks) = BuildSnapshot();
         var emptyResp = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, emptySnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
@@ -164,11 +157,6 @@ public sealed class SpaceReplayTests {
         Assert.That(emptyResp.Route.Evidence.ObservationId, Is.EqualTo("obs-20261216-001"));
         Assert.That(emptyResp.Route.Evidence.ObservedAt, Is.EqualTo(FixedObservedAt));
 
-        // 2. Repeated rotated AND reflected link placements share ONE source-local chunk decoded once.
-        // Local beam box [0..1, -5..5, 5.5..12]:
-        //   - Under RotatedLinkMatrix (rot +90° Z, translate (20, 10, 0)): host X in [15, 25], Y in [10, 11], Z in [5.5, 12]
-        //   - Under ReflectedLinkMatrix (mirror X, translate (16, 0, 0)): host X in [15, 16], Y in [-5, 5], Z in [5.5, 12]
-        // Place beam in local [0..1, 0..20, 5.5..12] so reflected instance blocks Y in [0..20] at X in [15..16]!
         var sharedBeam = EncodeSolidBox("link-doc", 501, "beam-shared", new Aabb(0, 0, 5.5, 1, 20, 12));
         var linkA = LinkObs("inst-rotated", RotatedLinkMatrix);
         var linkB = LinkObs("inst-reflected", ReflectedLinkMatrix);
@@ -183,18 +171,15 @@ public sealed class SpaceReplayTests {
             ])
         };
 
-        // Larger capture box [0..40, -5..25, 0..14] covering DefaultRoute's corridor [0..32, 0..20, 0.5..11.5].
         var (occupiedSnap, occupiedChunks) = BuildSnapshot(
             reach: new Aabb(0, -5, 0, 40, 25, 14),
             sources: sources,
             placedSources: placedSources,
             encodedChunks: [sharedBeam]);
 
-        // Only ONE chunk in snapshot & map, shared by two distinct placements!
         Assert.That(occupiedSnap.Chunks, Has.Count.EqualTo(1));
         Assert.That(occupiedChunks, Has.Count.EqualTo(1));
 
-        // Straight polyline at Y=10 is blocked by the reflected link placement at X in [15, 16], Y in [0, 20], Z in [5.5, 12].
         var straightResp = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, occupiedSnap,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute with { CheckPolyline = StraightLine })),
@@ -205,7 +190,6 @@ public sealed class SpaceReplayTests {
         Assert.That(straightResp.Route.Advisory.Single().Obstacle,
             Is.EqualTo(new SubjectExclusion("link-doc", linkB.Placement, "beam-shared")));
 
-        // An offset polyline at Y=14.5, Z=6.5 penetrates the rotated link placement (X in [4, 24], Y in [14, 15], Z in [5.5, 12])!
         var rotatedHit = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, occupiedSnap,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Clearance,
@@ -215,7 +199,6 @@ public sealed class SpaceReplayTests {
         Assert.That(rotatedHit.Clearance!.Segments.Single().Verdict, Is.EqualTo("HIT"));
         Assert.That(rotatedHit.Clearance.Segments.Single().Nearest!.LinkInstanceUniqueId, Is.EqualTo("inst-rotated"));
 
-        // Full route search ducks under the reflected beam and certifies a detour!
         var detourResp = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, occupiedSnap,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
@@ -226,7 +209,6 @@ public sealed class SpaceReplayTests {
         Assert.That(detour.Verdict, Is.EqualTo(RouteVerdict.Clear));
         Assert.That(detour.LengthFt, Is.GreaterThan(28.0));
 
-        // Exact parity check against direct in-process CorridorRouter.Solve over the same placed sources.
         Assert.That(Frame3.TryFromMatrix(RotatedLinkMatrix, out var fA), Is.True);
         Assert.That(Frame3.TryFromMatrix(ReflectedLinkMatrix, out var fB), Is.True);
         Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(sharedBeam.Bytes, sharedBeam.Ref, out var decoded, out _), Is.True);
@@ -244,7 +226,6 @@ public sealed class SpaceReplayTests {
         Assert.That(directAnswer.Certified.Single().Polyline, Is.EqualTo(detour.Polyline));
         Assert.That(directAnswer.Certified.Single().LengthFt, Is.EqualTo(detour.LengthFt));
 
-        // Verify full JSON round-trip with canonical camelCase + EnumMember settings.
         var jsonSettings = SpaceReplayProtocol.CreateJsonSettings();
         var serialized = JsonConvert.SerializeObject(detourResp, jsonSettings);
         var roundTripped = JsonConvert.DeserializeObject<SpaceReplayResponse>(serialized, jsonSettings);
@@ -256,7 +237,6 @@ public sealed class SpaceReplayTests {
     public void CrossingBoundaryOrCroppedSceneReturnsOutsideReachGapNeverClear() {
         var (snap, chunks) = BuildSnapshot(reach: DefaultReach);
 
-        // Route extending 0.5 ft beyond MaxX=32 -> OutsideReach.
         var outsideRoute = DefaultRoute with { Corridor = [0, 0, 0.5, 32.5, 20, 11.5] };
         var routeGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: outsideRoute)),
@@ -266,7 +246,6 @@ public sealed class SpaceReplayTests {
         Assert.That(routeGap.Gap.RegionGap, Is.EqualTo(RegionGap.OutsideReach));
         Assert.That(routeGap.Route, Is.Null);
 
-        // Sweep whose centerline is inside DefaultReach (Y=19.5), but width(1.0)/2 + clearance(0.5) crosses Y=20 -> OutsideReach!
         var sweepOverflow = new SweepClearanceRequest([[2, 19.5, 6], [10, 19.5, 6]], 1.0, 1.0, 0.5);
         var sweepGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Clearance, Clearance: sweepOverflow)),
@@ -274,7 +253,6 @@ public sealed class SpaceReplayTests {
         Assert.That(sweepGap.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(sweepGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
 
-        // Disjoint multi-box scene (two focus boxes, not one complete covering box) cannot certify the gap between them!
         var disjointSnap = snap with {
             Searches = [
                 snap.Searches.Single() with { Boxes = [new Aabb(0, 0, 0.5, 10, 20, 11.5), new Aabb(22, 0, 0.5, 32, 20, 11.5)] }
@@ -289,7 +267,6 @@ public sealed class SpaceReplayTests {
 
     [Test]
     public void InsideClosedSolidOrOpenShellNeverCertifiesClear() {
-        // Giant closed solid [0..30, 0..20, 1..11] completely encloses sweep [10,10,6] -> [14,10,6] with NO surface intersection!
         var giantSolid = EncodeSolidBox("host-doc", 701, "solid-enclosing", new Aabb(0, 0, 1, 30, 20, 11));
         var (snap, chunks) = BuildSnapshot(
             reach: new Aabb(-2, -2, 0, 32, 22, 12),
@@ -310,7 +287,6 @@ public sealed class SpaceReplayTests {
         Assert.That(sweepResp.Clearance.MinClearanceFt, Is.EqualTo(-5.0).Within(1e-6));
         Assert.That(sweepResp.Clearance.Obstructions!.Single().DistanceFt, Is.EqualTo(-5.0).Within(1e-6));
 
-        // Point containment inside vs outside closed solid.
         var insideResp = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snap,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Containment, Containment: new PointContainmentRequest([12, 10, 6]))),
@@ -326,7 +302,6 @@ public sealed class SpaceReplayTests {
         Assert.That(outsideResp.Status, Is.EqualTo(SpaceReplayStatus.Answered));
         Assert.That(outsideResp.Containment!.Verdict, Is.EqualTo(PointContainmentVerdict.Outside));
 
-        // Open shell (one triangle removed) enclosing point MUST yield UNKNOWN, never CLEAR/OUTSIDE!
         var fullTris = Box(new(0, 0, 1), new(30, 20, 11), 0);
         var openTris = fullTris[..^1];
         var openRow = new PrimRow(0, 702, "open-shell", "Generic Models", PrimKind.Solid, new Aabb(0, 0, 1, 30, 20, 11), openTris.Length);
@@ -355,7 +330,6 @@ public sealed class SpaceReplayTests {
 
     [Test]
     public void OmissionsUnloadedLinksIncompatibleRevisionsAndOverviewBoxesRefuseCertification() {
-        // 1. Unlocated omission -> Omitted gap.
         var (unlocatedSnap, chunks) = BuildSnapshot(omissions: [new Omission(HostPlacement, "missing-wall", CoverageReason.FailedGeometry, null)]);
         var unlocatedGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, unlocatedSnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
@@ -363,7 +337,6 @@ public sealed class SpaceReplayTests {
         Assert.That(unlocatedGap.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(unlocatedGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted));
 
-        // 2. PartialGeometry omission even outside asked sub-box -> Omitted gap (per SearchedRegion.CoverageGap).
         var (partialSnap, _) = BuildSnapshot(
             reach: new Aabb(0, 0, 0, 50, 30, 15),
             omissions: [new Omission(HostPlacement, "partial-elem", CoverageReason.PartialGeometry, new Aabb(45, 25, 0, 48, 28, 3))]);
@@ -373,7 +346,6 @@ public sealed class SpaceReplayTests {
         Assert.That(partialGap.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(partialGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted));
 
-        // 3. Unloaded link -> UnloadedSource gap.
         var unloadedLink = LinkObs("link-unloaded", IdentityMatrix, state: SceneSourceState.Unloaded);
         var (unloadedSnap, _) = BuildSnapshot(
             sources: [HostObs(), unloadedLink],
@@ -388,7 +360,6 @@ public sealed class SpaceReplayTests {
         Assert.That(unloadedGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.UnloadedSource));
         Assert.That(unloadedGap.Gap.Placement, Is.EqualTo(unloadedLink.Placement));
 
-        // 4. Incompatible revision / opening / document / worksets -> explicit gaps.
         var (goodSnap, _) = BuildSnapshot();
         var revGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, goodSnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute), ExpectedRevision: 10),
@@ -413,7 +384,6 @@ public sealed class SpaceReplayTests {
             chunks);
         Assert.That(wsGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.IncompatibleRevision));
 
-        // 5. Outline/overview detail cannot certify mesh clearance -> BroaderRules gap.
         var (overviewSnap, _) = BuildSnapshot(detail: SpaceDetail.Outline);
         var overviewGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, overviewSnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
@@ -433,31 +403,26 @@ public sealed class SpaceReplayTests {
         var req = new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snap,
             new SpaceReplayQuestion(SpaceReplayQuestionKind.Corridor, Corridor: new CorridorQueryRequest([0, 0, 0.5, 32, 20, 11.5])));
 
-        // Baseline valid corridor query succeeds and names wall-1.
         var ok = SpaceReplay.Execute(req, chunks);
         Assert.That(ok.Status, Is.EqualTo(SpaceReplayStatus.Answered));
         Assert.That(ok.Corridor!.Obstacles.Single().Handle.UniqueId, Is.EqualTo("wall-1"));
 
-        // 1. Missing chunk -> MissingChunk gap.
         var missing = SpaceReplay.Execute(req, new Dictionary<string, byte[]>());
         Assert.That(missing.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(missing.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.MissingChunk));
         Assert.That(missing.Gap.ChunkSha256, Is.EqualTo(solid.Ref.Sha256));
 
-        // 2. Same-length 1-bit flip -> CorruptChunk gap.
         var flipped = solid.Bytes.ToArray();
         flipped[^1] ^= 0x01;
         var corruptBit = SpaceReplay.Execute(req, new Dictionary<string, byte[]> { [solid.Ref.Sha256] = flipped });
         Assert.That(corruptBit.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(corruptBit.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.CorruptChunk));
 
-        // 3. Truncated chunk -> CorruptChunk gap.
         var truncated = solid.Bytes[..^4];
         var corruptLen = SpaceReplay.Execute(req, new Dictionary<string, byte[]> { [solid.Ref.Sha256] = truncated });
         Assert.That(corruptLen.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(corruptLen.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.CorruptChunk));
 
-        // 4. Trailing byte even if SHA-256 and ByteLength match -> binary decoder rejects trailing garbage!
         var withTrailing = solid.Bytes.Concat([(byte)0xFF]).ToArray();
         var trailingSha = SpaceGeometryChunkCodec.ComputeSha256Hex(withTrailing);
         var tamperedSnap = snap with {
@@ -477,7 +442,6 @@ public sealed class SpaceReplayTests {
         Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(packedChunk.Bytes, packedChunk.Ref, out var decodedPacked, out _), Is.True);
         Assert.That(decodedPacked!.Triangles.All(t => t.Packed), Is.True);
 
-        // Curve2D ribbon with layer + extrusion preserves HasCurves and Extrusion metadata across binary codec.
         var ribbonTris = new Triangle3[] {
             new(new(5, 5, 0), new(8, 5, 0), new(8, 5, 10), 0),
             new(new(5, 5, 0), new(8, 5, 10), new(5, 5, 10), 0)
@@ -501,7 +465,6 @@ public sealed class SpaceReplayTests {
             ])],
             encodedChunks: [packedChunk, ribbonChunk]);
 
-        // Route replay ignores Curve2D ribbons and blocks on the packed solid.
         var routeResp = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snap,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute with { CheckPolyline = StraightLine })),

@@ -3,7 +3,6 @@ import { dirname } from "node:path";
 import type { BrowserPage, CdpClient, CdpEvent } from "../../src/index.ts";
 import { evaluator } from "../../src/evaluate.ts";
 
-/** A durable test witness around the public API; no CDP messages are synthesized here. */
 export async function actionTrace(path: string) {
   await mkdir(dirname(path), { recursive: true });
   let phase = "acquire";

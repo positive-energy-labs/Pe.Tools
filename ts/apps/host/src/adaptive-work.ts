@@ -1,7 +1,5 @@
-/** Auxiliary executors beside the primary; three Revit instances in all. */
 const MAX_AUXILIARY = 2;
 
-/** Predict a pull queue's tail, including work each existing executor still holds. */
 function workerBenefit(
   costs: readonly number[],
   availableIn: readonly number[],
@@ -28,7 +26,6 @@ export interface WorkExecutor<T, R> {
   dispose(): Promise<void>;
 }
 
-/** One indivisible item per idle executor; acquisition and disposal belong to the caller's runtime. */
 export async function adaptiveWork<T, R>(options: {
   items: readonly T[];
   primary: WorkExecutor<T, R>;
@@ -98,7 +95,6 @@ export async function adaptiveWork<T, R>(options: {
           }
           if (worker) {
             available.set(worker, Date.now());
-            // Readiness is an admission point too: the primary can still hold a long family.
             admit();
             await run(worker, true);
           }
@@ -115,7 +111,6 @@ export async function adaptiveWork<T, R>(options: {
       }),
     );
   }
-  // Retained timings can justify an immediate start; cold estimates wait for the caller's samples.
   admit();
   try {
     await run(options.primary, false);

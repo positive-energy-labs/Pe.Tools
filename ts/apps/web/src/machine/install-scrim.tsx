@@ -88,7 +88,6 @@ function InstallGate({
       live = false;
       clearTimeout(timer);
     };
-    // probe and reload are call-site constants; a new identity must not restart the wait.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gone, version, processId]);
   if (gone && dismissed && expired)
@@ -155,7 +154,6 @@ function InstallGate({
   );
 }
 
-/** Over every page and under nothing: the top layer, pressed through, bottom centre. */
 const Banners = ({ children }: { children: ReactNode }) => (
   <aside
     popover="manual"
@@ -197,7 +195,6 @@ function ResultBanner({ result, abandoned }: { result: UpdateResult; abandoned: 
   );
 }
 
-/** Mounted once at the app root, over every page including the tray. */
 export function InstallScrim() {
   const { reading, fixture } = useMachine();
   return <InstallGate reading={reading} fixture={fixture} />;

@@ -24,14 +24,12 @@ import { podModelSchema, wrongPodModel } from "./pod-model.ts";
 const scriptRefused = (message: string, problem = "script.refused", status = 409) =>
   new Refused({ problem, message, status });
 
-/** Resolve one declared Do script and freeze its admitted source and mode together. */
 export async function resolvePodActScript(key: string, page?: string, pointer?: string | null) {
   const ref = parseContributionKey(key);
   if (ref?.kind !== "script") return undefined;
   const podsRoots = productPodsRoots(pointer);
   const listing = await listPackages({ podsRoots, packageId: ref.packageId });
   const [pod, ...duplicates] = listing.packages.filter((entry) => entry.id === ref.packageId);
-  // A slow home never refuses a found Pod; only a miss needs every home's identity.
   if (!pod) requireKnownPackageIdentity(listing);
   if (duplicates.length || pod?.diagnostics.some((issue) => issue.severity === "error"))
     return undefined;
@@ -61,7 +59,6 @@ const sourceBundleSchema = z.object({
   files: z.array(z.object({ path: z.string(), bytesBase64: z.string() })),
 });
 
-/** One sentence for both doors that refuse a script with no exact document: this one and `/call`'s admission. */
 export const scriptNeedsDocument =
   "A script run needs one exact open document target; choose a document before running it.";
 
@@ -72,10 +69,8 @@ const readJsonBase64 = (base64: string) =>
       .replace(/^\uFEFF/, ""),
   );
 
-/** Every Pod script door reaches this sealed bundle and exact target immediately before execution. */
 export function runPodScript(
   step: StepRunner,
-  /** The run's exact act: its key says where, its fence says which open lifetime. */
   target: { readonly act: DocumentActTarget; readonly sessionId: string },
   input: Record<string, unknown>,
   requestId?: string,
@@ -144,8 +139,6 @@ export function runPodScript(
 export function requireScriptSuccess(value: unknown): void {
   const status = value && typeof value === "object" && "status" in value ? value.status : undefined;
   if (status === "Succeeded") return;
-  // The first Error diagnostic's first line is what failed (a runtime one is the exception's type and
-  // message; its stack starts on the next line). Nothing else of the result goes into the error text.
   const diagnostics: unknown[] =
     value && typeof value === "object" && "diagnostics" in value && Array.isArray(value.diagnostics)
       ? value.diagnostics
@@ -167,13 +160,6 @@ export function requireScriptSuccess(value: unknown): void {
   });
 }
 
-/**
- * The frozen files one run reads: the manifest and project, its entrypoint, and every `.cs` beside it.
- * Native compiles a `.csx` only as the entrypoint being run (`ScriptPodSourceNormalizer.Normalize`,
- * contract C1), so another entrypoint's `.csx` is no input of this run and an edit to it stales
- * nothing here. The bundle still carries every script: native preparation refuses a Pod whose
- * declared entrypoint has no file. The entrypoint matches as native matches it.
- */
 const scriptRunInputs = <F extends { path: string }>(
   files: readonly F[],
   sourcePath: unknown,
@@ -184,7 +170,6 @@ const scriptRunInputs = <F extends { path: string }>(
   );
 };
 
-/** The member facts one script run of `pod` consumes: what the journal's gate re-reads. */
 export const scriptMemberFacts = (
   pod: string,
   files: readonly { path: string; bytesBase64: string }[],
@@ -198,8 +183,6 @@ export const scriptMemberFacts = (
 
 type FrozenScript = { sourceBundle: ScriptingExecute.Req.ScriptPodSourceBundle };
 
-// Capture is the only mutable-filesystem read for one admitted execution. Native preparation owns
-// manifest rules, composition, integrity, and identity over these captured bytes.
 export async function freezeScript(
   input: Record<string, unknown>,
 ): Promise<FrozenScript | undefined> {
@@ -229,9 +212,7 @@ export async function freezeScript(
     let id: unknown;
     try {
       id = readJsonBase64(manifest.bytesBase64).id;
-    } catch {
-      /* Native preparation owns malformed manifest refusal. */
-    }
+    } catch {}
     if (typeof id === "string") await requirePackageEnabled(id);
   }
   const B = scriptPodMemberBounds,

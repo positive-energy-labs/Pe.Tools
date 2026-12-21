@@ -13,15 +13,7 @@ const isStored = (value: string) => storedSchemaPath.test(value);
 const isLibrary = (value: string) => settingsSchemaPath(value.replace(/\\+/g, "/")) !== null;
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
-// A `$schema` key and its string value, plain or inside an escaped JSON string (`\"$schema\": \"…\"`).
-// The value keeps its escape pairs, so a `C:\\…` or `\\\\srv\\…` origin is read whole, not cut at its first backslash.
 const schemaValue = /\\?"\$schema\\?"\s*:\s*\\?"((?:[^"\\]|\\[^"])*)/g;
-/**
- * Homes freeze shape 6: a stored library `$schema` is `/schemas/settings/<module>/<root>.json`, no
- * scheme and no host. A value that names no settings library (a JSON Schema meta-schema) is not counted.
- * Mutants: put `http://127.0.0.1:5180` back in front of one fixture's value, or make it a `C:\\…` path.
- * Tracked files only: an untracked scratch file in a worktree is not a stored name.
- */
 test("every checked-in JSON file stores a library $schema as its path", () => {
   const census = execFileSync("git", ["ls-files", "--cached", "*.json"], {
     cwd: root,
@@ -38,7 +30,6 @@ test("every checked-in JSON file stores a library $schema as its path", () => {
         .map((value) => ({ file, value })),
     );
   expect(census.filter(({ value }) => !isStored(value))).toEqual([]);
-  // A known fixture, so an empty or narrowed scan fails.
   expect(census.map(({ file }) => file)).toContain(
     "dotnet/Pe.Revit.Tests/Fixtures/FamilyModel/a-box.json",
   );

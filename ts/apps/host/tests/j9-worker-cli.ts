@@ -1,8 +1,3 @@
-/**
- * The rehearsal worker's `pe-revit` CLI with only its process spawn replaced: scripted stdout per
- * verb in the exact envelope frames J1 arm 5 recorded on `kp-pc` (`fixtures/j1-worker/*.json`, SDK
- * beta.247), decoded by the real SDK envelope decoder. Shared by the worker and host door proofs.
- */
 import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { Effect, Layer } from "effect";
 import { readFileSync } from "node:fs";
@@ -13,16 +8,12 @@ const fixture = (name: string) =>
   JSON.parse(
     readFileSync(join(import.meta.dirname, "fixtures", "j1-worker", `${name}.json`), "utf8"),
   );
-/** `op run` refused while the API thread is blocked (J1 `lp-j1-worker2/012.log`). */
 const QUEUE_UNRESPONSIVE = fixture("op-run-queue-unresponsive");
-/** `op cancel` / `op wait` on the uncooperative script (J1 `lp-j1-worker2/010.log`, `011.log`). */
 const ABANDONED = fixture("op-cancel-abandoned");
 export const LAUNCH = { cmd: "pe-revit", args: [] };
-/** Each call's verb, as `pe-revit` spells it (`session start`, `op run`). */
 export const verbs = (calls: ReadonlyArray<string>) =>
   calls.map((c) => c.split(" ").slice(0, 2).join(" "));
 
-/** A reply in the recorded envelope's exact frame, with this verb's result, echoing its request id. */
 const reply =
   (
     frame: Record<string, unknown>,
@@ -50,17 +41,14 @@ export const opRunOk = (outcome: unknown) =>
   });
 export const queueUnresponsive = (requestId: string) =>
   JSON.stringify({ ...QUEUE_UNRESPONSIVE, result: { ...QUEUE_UNRESPONSIVE.result, requestId } });
-/** The recorded abandoned reply verbatim: its `AbandonedStillRunning` code is undeclared in beta.248. */
 export const abandonedAsRecorded = (requestId: string) =>
   JSON.stringify({ ...ABANDONED, result: { ...ABANDONED.result, requestId } });
-/** The same abandoned op state under the declared `op.still-running` code. */
 export const abandonedDeclared = (requestId: string) =>
   JSON.stringify({
     ...ABANDONED,
     result: { ...ABANDONED.result, requestId },
     diagnostics: [{ ...ABANDONED.diagnostics[0], code: "op.still-running" }],
   });
-/** The op's Revit died under it: abandoned, `op.process-dead` (the diagnostic `classifySdkOpState` reads). */
 export const abandonedProcessDead = (requestId: string) =>
   JSON.stringify({
     ...ABANDONED,
@@ -78,7 +66,6 @@ export const abandonedProcessDead = (requestId: string) =>
       },
     ],
   });
-/** `op result` for an op that settled ok: its receipt and its response, whose `result` is the outcome. */
 export const opResultOk = (outcome: unknown) => (requestId: string) =>
   JSON.stringify({
     ...QUEUE_UNRESPONSIVE,
@@ -119,10 +106,8 @@ export const stopRefused = reply(QUEUE_UNRESPONSIVE, {
   exitCode: 3,
 });
 
-/** A scripted stdout, or a verb that never returns (a process still running when interrupted). */
 type Reply = ((requestId: string) => string) | "hangs";
 
-/** The CLI with its spawn replaced: scripted stdout per verb, decoded by the real SDK decoder. */
 export const scriptedCli = () => {
   const calls: string[] = [];
   const queue = new Map<string, Reply[]>();

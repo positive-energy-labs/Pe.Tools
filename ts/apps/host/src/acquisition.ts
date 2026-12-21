@@ -15,12 +15,8 @@ import { sdkDocumentActSchema } from "./sdk-document-identity.ts";
 
 export type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
 
-/** A Revit cloud identity. Every other source is a local path or a `recent:` title. */
 export const isCloudSource = (source: string) => /^(cld:\/\/|cloud:)/i.test(source);
 
-/** Intent is frozen before allocation; the journal fold is the sole acquisition authority (ADR 0017 D6). */
-
-// Parsed, not strict: an SDK incarnation also names its executable; only pid/start bind.
 const processSchema = z.object({ pid: z.number().int(), processStartUtc: z.string() });
 type AcquiredProcess = z.infer<typeof processSchema>;
 
@@ -45,11 +41,9 @@ const originSchema = z.discriminatedUnion("kind", [
 
 const acquisitionIntentSchema = z.strictObject({
   id: z.string().min(1),
-  /** The exclusive root under pea-work; every path this acquisition may create lives in it. */
   root: z.string(),
   process: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("create"), year: z.string() }),
-    /** A process another acquisition created; this one owns only its document. */
     z.strictObject({
       kind: z.literal("existing"),
       process: processSchema,
@@ -71,11 +65,9 @@ const handedSchema = z.object({
 const acquisitionSchema = z.strictObject({
   id: z.string(),
   intent: acquisitionIntentSchema,
-  /** Reconciling includes unknown handover/cleanup steps; held is not a liveness claim. */
   state: z.enum(["planned", "reconciling", "held", "released"]),
   process: processSchema.nullable(),
   document: z.strictObject({ process: processSchema, act: documentActTargetSchema }).nullable(),
-  /** Cleanup touches only the paths recorded by file steps. */
   files: z.array(z.string()).readonly(),
   baseline: artifactSchema.nullable(),
   handover: handedSchema.nullable(),
@@ -83,14 +75,11 @@ const acquisitionSchema = z.strictObject({
 });
 export type Acquisition = Readonly<z.infer<typeof acquisitionSchema>>;
 
-/** Action ids are caller text: never a path segment or an SDK name, only this digest of them. */
 const acquisitionKey = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 32);
 
-/** A deterministic exclusive root. */
 export const acquisitionRoot = (peaWork: string, id: string) =>
   productPath(peaWork).join(peaWork, acquisitionKey(id));
 
-/** The SDK session a created process runs as: its own, never the checkout's default name. */
 export const acquisitionSessionId = (id: string) => `pea-${acquisitionKey(id)}`;
 
 const resultName = (source: string) => {
@@ -100,7 +89,6 @@ const resultName = (source: string) => {
   return `${stem}${ext === ".rfa" || ext === ".rft" ? ".rfa" : ".rvt"}`;
 };
 
-/** Reserve every output before effects; an unknown worksharing hint must refuse upstream. */
 export function planAcquisition(
   id: string,
   peaWork: string,
@@ -184,8 +172,6 @@ const saveResultProvenanceSchema = z.object({
 });
 const startedSchema = z.object({ session: z.object({ process: processSchema }) });
 const openedDoc = z.object({ path: z.string().nullable() }).and(sdkDocumentActSchema);
-// A live open records the CLI's DocOpResult; recovery records the op response, whose `result` is
-// the bridge's document itself (`{requestId,key,verdict,result:{openId,path,…}}`, acceptance R4d).
 const openedSchema = z.union([
   z.object({ document: openedDoc }).transform((r) => r.document),
   z.object({ result: openedDoc }).transform((r) => r.result),
@@ -199,11 +185,9 @@ const samePath = (a: string, b: string) =>
   windowsPath.normalize(a).toLowerCase() === windowsPath.normalize(b).toLowerCase();
 const sameProcess = (a: AcquiredProcess, b: AcquiredProcess) =>
   a.pid === b.pid && a.processStartUtc === b.processStartUtc;
-/** Steps decide, not the attempt's state: a recovered step is proven even before a resume. */
 const uncertain = (row: ActionReceipt) =>
   row.steps.some((step) => step.state === "running" || step.state === "unknown");
 
-/** Malformed persisted intent mints nothing; actions with no effects leave no acquisition. */
 export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisition[] {
   const linked = (key: string, id: string) =>
     receipts.filter(
@@ -237,7 +221,6 @@ export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisitio
       openStep?.state === "succeeded" ? openedSchema.safeParse(openStep.result).data : undefined;
     const origin = intent.document?.origin;
     const docProcess = intent.process.kind === "existing" ? intent.process.process : created;
-    // A bound lifetime names the work copy it opened; another path is not this acquisition's.
     const document =
       opened &&
       docProcess &&
@@ -263,7 +246,6 @@ export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisitio
     const handed = handovers.find((each) => each.state === "succeeded");
     const handover =
       handed?.state === "succeeded" ? (handedSchema.safeParse(handed.result).data ?? null) : null;
-    // Only a dispatched Save As with an attested successor fence can move this authority.
     let act = document?.act;
     const saves = receipts.flatMap((entry) => {
       const handover = handovers.includes(entry);
@@ -351,13 +333,11 @@ export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisitio
   });
 }
 
-/** The held acquisition that created this exact Revit; reconciling and released ones never do. */
 export const heldProcess = (acquisitions: readonly Acquisition[], process: AcquiredProcess) =>
   acquisitions.find(
     (each) => each.state === "held" && each.process && sameProcess(each.process, process),
   ) ?? null;
 
-/** The provenance label: Pea started this Revit and no cleanup released it. Never authority. */
 export const processWhose = (acquisitions: readonly Acquisition[], process: AcquiredProcess) =>
   acquisitions.some(
     (each) => each.state !== "released" && each.process && sameProcess(each.process, process),
@@ -368,13 +348,8 @@ export const processWhose = (acquisitions: readonly Acquisition[], process: Acqu
 type NativeFacts = Pick<SessionDocument, "isWorkshared" | "isDetached"> &
   Partial<Pick<SessionDocument, "isCloud">>;
 
-/**
- * Why one SDK document is not natively certified independent, or null when it is: not workshared,
- * or detached. An unread fact is never independence. Central and cloud acquisition are owed.
- */
 export function unindependent(doc: NativeFacts): string | null {
   if (doc.isWorkshared === false || doc.isDetached === true) return null;
-  // Absent is a payload that never read the fact (beta.202's wire); null a native read that failed.
   if (typeof doc.isWorkshared !== "boolean") return "the SDK has no native isWorkshared for it";
   if (typeof doc.isDetached !== "boolean")
     return "it is workshared and the SDK has no native isDetached for it";
@@ -386,7 +361,6 @@ export const sameDocumentAct = (
   row: { key?: string | null; fence?: DocumentActTarget["fence"] | null },
 ) => row.key === act.key && !!row.fence && sameOpenFence(act.fence, row.fence);
 
-/** Writes require a held lifetime, native independence, and exactly one executor-attested product join. */
 export function acquiredDocuments(
   acquisitions: readonly Acquisition[],
   process: AcquiredProcess,

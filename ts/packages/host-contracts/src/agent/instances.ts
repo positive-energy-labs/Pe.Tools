@@ -8,11 +8,6 @@ import {
 } from "./reading.ts";
 import { sdkSessionSelectionSchema, type SdkSessionSelection } from "./sdk-session.ts";
 
-/**
- * A new Revit. `owner: "pea"` starts it in the background (no window brought forward) as an
- * acquisition: Pea may stop it while every document in it is its own. `addins: "on"` opts into all
- * add-ins. The SDK defaults to private add-ins on Revit 2026 and reports when a year cannot use them.
- */
 export const instancesStartSchema = z.strictObject({
   year: z.string().regex(/^20\d{2}$/),
   owner: z.enum(["you", "pea"]),
@@ -20,67 +15,41 @@ export const instancesStartSchema = z.strictObject({
 });
 export type InstancesStart = z.infer<typeof instancesStartSchema>;
 
-/** APS version identity, selected explicitly; a cloud model GUID alone is not a baseline. */
 export const cloudVersionSchema = z.strictObject({
   projectId: z.string().regex(/^b\.[0-9a-f-]{36}$/i),
   itemId: z.string().min(1),
   versionId: z.string().regex(/^urn:adsk\.[^:]+:fs\.file:vf\.[^?]+\?version=\d+$/),
 });
 
-/**
- * One launch: a source opened into a running session or into a new Revit. Every option is the
- * SDK's own `doc open` flag; the press that named it is the consent (ADR 0016), so nothing is
- * staged and nothing waits for a second approval. Whether a launch is an acquisition is derived
- * from `into.start.owner` or the target Revit's acquisition receipts, never passed.
- */
 export const instancesLaunchSchema = z.strictObject({
-  /** A local path, a `cld://` identity or `recent:<title>`. Unused with `reload`. */
   source: z.string().trim().min(1),
-  /** Pea downloads this immutable version; it never opens the connected cloud model. */
   cloudVersion: cloudVersionSchema.optional(),
-  /** `source` is a .rte or .rft template path: a new unsaved document is created from it. */
   template: z.boolean().optional(),
   into: z.union([
     z.strictObject({ session: sdkSessionSelectionSchema }),
     z.strictObject({ start: instancesStartSchema }),
   ]),
-  /** Open detached from central, preserving worksets. Pea's copies of workshared models set it. */
   detach: z.boolean().optional(),
-  /** Open a file saved by an older Revit in this newer one; nothing is saved. */
   upgrade: z.boolean().optional(),
-  /** A missing linked file: allow (open without it, reported) or refuse the open. Default refuse. */
   links: z.enum(["allow", "refuse"]).optional(),
-  /** Reload the latest central changes into this open document lifetime; `source` is its key. */
   reload: documentActTargetSchema.optional(),
 });
 
 const sessionInput = z.strictObject({
   session: z.strictObject({ selection: sdkSessionSelectionSchema, process: nativeProcessSchema }),
 });
-/** Unsaved work has no default: the caller keeps or discards it, every time. */
 const unsaved = z.enum(["keep", "discard"]);
-/** Workshared ownership on the way out: all returns every borrow to central, none keeps them. */
 const release = z.enum(["none", "all"]);
-/** Where a save writes: in place, a Save As to a new file, or a synchronize with central. */
 const saveTo = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("self") }),
   z.strictObject({
-    /**
-     * Revit's Save As: the open document becomes `out` (create-only, never over a file) and stays
-     * the same lifetime; the file it came from keeps its last save.
-     */
     kind: z.literal("save-as"),
     out: z.string().trim().min(1),
-    /** From a workshared model: preserve keeps a detached central, strip an independent copy. */
     worksets: z.enum(["preserve", "strip"]).optional(),
   }),
   z.strictObject({ kind: z.literal("central"), comment: z.string().max(30_000).optional() }),
 ]);
 
-/**
- * `needs` is the effect: `document` touches one exact lifetime, `session` every document the
- * session holds. The host resolves the affected lifetimes and admits each through one crossing.
- */
 export const instancesActions = {
   "instances.start": {
     catalogEffect: "SessionWrite",
@@ -172,10 +141,6 @@ export const instancesActions = {
   },
 } as const;
 
-/**
- * The SDK session an Instances action input addresses: an incarnation's `session.selection`, or a
- * launch's `into.session`. Null for an action that starts a new Revit.
- */
 export function instancesSessionSelection(input: unknown): SdkSessionSelection | null {
   const record = (value: unknown) =>
     typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;

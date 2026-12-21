@@ -1,28 +1,5 @@
-                                                                                      
-
-/** Pure sizing: everything the product decides, with no Revit and no kernel. */
-                    
-                   
-                
-                                                            
-                      
-                                      
-                   
-                 
-                                                                          
-                          
-                                                                  
-                         
-  
-                                                      
-                                                                  
-                                                                   
-                                                                                                 
-
-// ponytail: water at 60 C in commercial steel; add a fluid input when a glycol job needs one.
 const RHO = 983, NU = 4.75e-7, ROUGHNESS = 4.5e-5;
 
-/** Velocity (m/s) and Darcy friction (Pa/m) of `flow` L/s through `inner` mm. */
 export function hydraulics(flow        , inner        ) {
   const d = inner / 1000, v = flow / 1000 / ((Math.PI * d * d) / 4), re = (v * d) / NU;
   const f = re < 2300 ? 64 / re : 0.25 / Math.log10(ROUGHNESS / (3.7 * d) + 5.74 / re ** 0.9) ** 2;
@@ -34,7 +11,6 @@ const fits = (flow        , size      , limits        ) => {
   return h.velocity <= limits.maxVelocity && h.friction <= limits.maxFriction;
 };
 
-/** One row per pipe and the unresolved list; the pump head stays greyed until that list is empty. */
 export function size(pipes                 , catalogs                                           , limits        ,
   chosen                                  , rooted = true) {
   const rows = pipes.map((pipe) => {
@@ -55,8 +31,6 @@ export function size(pipes                 , catalogs                           
   return { rows, unresolved, pumpHead: { pa: greyed ? null : head(rows, catalogs), greyed } };
 }
 
-/** Longest pump-to-leaf friction path, Pa, on the chosen size (else the current one); null when
- * a chosen size is not in the catalog. */
 function head(rows                                               , catalogs                                           ) {
   const loss = new Map                ();
   for (const row of rows) {
@@ -72,16 +46,13 @@ function head(rows                                               , catalogs     
 const mm = (ft        ) => Math.round(ft * 3048) / 10;
 const fact = (f                                              ) => (f.state === "Value" ? f.value : null);
 
-/** Revit's read (internal feet and cfs) into pipes in mm, L/s and m, rooted by a walk across connector
- * peers from the source's base connector: Revit reports Bidirectional there, so direction cannot root it.
- * `rooted` is false when a pipe is not reached from the source; the pump head then stays greyed. */
 export function fromRevit(read                               , segments                              ) {
   const byId = new Map(read.elements.map((m) => [m.uniqueId, m]));
   const system = read.systems.find((s) => s.uniqueId === read.systemUniqueId);
   const source = system?.source.state === "Value" ? system.source.value : null;
   const start = source?.connectors.find((c) => c.connectorId === source.baseConnectorId)?.peers ?? [];
   const upstream = new Map                       ();
-  // ponytail: breadth-first spanning tree; a looped network gets one tree, not every path.
+  // TODO: 2026-12-21 Enumerate alternate paths before using the spanning tree to size looped networks.
   const queue                            = start.map((peer) => [peer.uniqueId, null]);
   for (let item = queue.shift(); item; item = queue.shift()) {
     const [id, up] = item, member = byId.get(id);
@@ -95,7 +66,6 @@ export function fromRevit(read                               , segments         
     const flow = fact(m.flowCubicFeetPerSecond), nominal = fact(m.nominalDiameterFt);
     return {
       uniqueId: m.uniqueId, label: `${m.name} ${m.elementId}`,
-      // A missing nominal reads 0: no catalog size matches it, so the pipe lands in the unresolved list.
       flow: flow === null ? null : flow * 28.316846592, diameter: nominal === null ? 0 : mm(nominal),
       length: (fact(m.lengthFt) ?? 0) * 0.3048, upstream: upstream.get(m.uniqueId) ?? null,
       segment: m.segment.state === "Value" ? m.segment.value.uniqueId : null,

@@ -1,8 +1,5 @@
 namespace Pe.Revit.Parameters;
 
-/// <summary>
-///     Declarative shape of a shared parameter definition, independent of any shared parameter file.
-/// </summary>
 public sealed record SharedDefinitionSpec(
     string Name,
     ForgeTypeId DataType,
@@ -13,25 +10,13 @@ public sealed record SharedDefinitionSpec(
     bool UserModifiable = true
 );
 
-/// <summary>
-///     The one place that creates shared parameter definitions and binds them as project
-///     parameters. All methods assume the caller owns any required transaction. Definition
-///     creation goes through <see cref="TempSharedParamFile" /> so the user's shared parameter
-///     file is never touched.
-/// </summary>
 public static class SharedParameterBinder {
-    /// <summary>
-    ///     Gets or creates an <see cref="ExternalDefinition" /> for the spec inside the given temp
-    ///     shared parameter file. The definition is only guaranteed valid while
-    ///     <paramref name="tempFile" /> is alive.
-    /// </summary>
     public static ExternalDefinition EnsureDefinition(TempSharedParamFile tempFile, SharedDefinitionSpec spec) {
         var group = tempFile.DefinitionFile.Groups.get_Item(spec.GroupName)
                     ?? tempFile.DefinitionFile.Groups.Create(spec.GroupName);
         return EnsureDefinition(group, spec);
     }
 
-    /// <summary>Gets or creates an <see cref="ExternalDefinition" /> in an already-open definition group.</summary>
     public static ExternalDefinition EnsureDefinition(DefinitionGroup group, SharedDefinitionSpec spec) {
         if (string.IsNullOrWhiteSpace(spec.Name))
             throw new ArgumentException("Shared parameter name is required.", nameof(spec));
@@ -53,10 +38,6 @@ public static class SharedParameterBinder {
         return (ExternalDefinition)group.Definitions.Create(options);
     }
 
-    /// <summary>
-    ///     Binds a definition to the given categories as a project parameter, re-inserting when a
-    ///     binding already exists. Returns false when Revit rejects the binding.
-    /// </summary>
     public static bool Bind(
         Document document,
         Definition definition,
@@ -78,12 +59,6 @@ public static class SharedParameterBinder {
             : bindings.Insert(definition, binding, groupTypeId ?? GroupTypeId.Data);
     }
 
-    /// <summary>
-    ///     Ensures a shared project parameter exists and is bound to the given categories:
-    ///     resolves by GUID first, creates the definition in a temp shared parameter file when
-    ///     missing, and binds it. Requires <see cref="SharedDefinitionSpec.Guid" /> (identity) and
-    ///     an open transaction. Idempotent.
-    /// </summary>
     public static SharedParameterElement EnsureProjectBinding(
         Document document,
         SharedDefinitionSpec spec,

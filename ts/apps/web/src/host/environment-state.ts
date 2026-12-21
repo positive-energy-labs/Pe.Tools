@@ -1,8 +1,3 @@
-/**
- * Environment and shell resource readings over `POST /pe/reads/value` (`host.resource`) + `#/work/feed`.
- * All canonical `deps` and `seq` come strictly from the host's `StatelessRead` answer — zero
- * browser-side dep tables. Chrome reads the same mounted seed as its route when `?fixture=` is active.
- */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   readingKey,
@@ -195,7 +190,6 @@ export function createResourceStore(
 
 const resources = createResourceStore();
 
-/** Force an active resource reading (`machine`, `shell`, etc.) to re-read immediately. */
 export const { refresh: refreshResource, readShellCut, subscribeShellCut } = resources;
 
 export function useResourceReading<T = unknown>(request: ReadingRequest | null): Reading<T> {

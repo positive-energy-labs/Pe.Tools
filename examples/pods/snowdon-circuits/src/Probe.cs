@@ -16,7 +16,6 @@ public static class Probe
         try { wireSize = circuit.WireSizeString; } catch (Exception e) { missing.Add("wireSize: " + e.Message); }
         try
         {
-            // Revit 2026 exposes the wire material as an ElementId. Earlier releases return the element.
             material = (object)circuit.WireType?.WireMaterial switch
             {
                 ElementId id when id != ElementId.InvalidElementId => circuit.Document.GetElement(id)?.Name,

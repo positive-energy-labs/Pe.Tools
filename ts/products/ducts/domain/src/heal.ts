@@ -1,4 +1,3 @@
-/** Heal proposals only; the native op re-checks and post-checks. Model feet, limits inches. */
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import type { Capture } from "./capture.ts";
@@ -8,36 +7,22 @@ import { subjectName } from "./words.ts";
 import { withStoredRulings } from "./rulings.ts";
 import type { DuctSnapshot } from "./types.ts";
 
-/**
- * An open end with no same-class open end this close is dangling and can be checked for a cap.
- * Still measured here, not from C#'s 36 in `near`: kaitpw 2026-10-29 dropped porting the 60 in search
- * (the heal box is the `healBoxIn` criterion); ducts LEDGER Owed "Model health, network stage".
- */
 export const HEAL_DANGLING_IN = 60;
-/** Ends this close are coincident: ConnectTo alone. Mirrors DuctHealer.CoincidentIn. */
 export const HEAL_COINCIDENT_IN = 1 / 16;
-/**
- * The widest gap healed by a union or an extend. The spike PROVED a 3 in union and a 2.8 in extend
- * and FALSIFIED a 13.7 in extend; kept at the proven 3 in. Mirrors DuctHealer.JoinGapIn.
- */
 export const HEAL_JOIN_GAP_IN = 3;
-/** The most an end may sit off its partner's axis to be bridged. Mirrors DuctHealer.CheckTolIn. */
 export const HEAL_LATERAL_IN = 1 / 16;
 const OPPOSED_COS = 0.999;
 const SIZE_TOL_IN = 0.01;
 
 export type HealHow = "cap" | "connect" | "union" | "extend";
 export interface HealItem {
-  /** `cap:<end>` or `join:<a>|<b>`; the native op's item key. */
   key: string;
   kind: "cap" | "join";
   how: HealHow;
-  /** Connector keys `elementId:connectorIndex`, as `ducts.snapshot` names them. */
   end: string;
   other?: string;
   gapIn: number;
   ids: number[];
-  /** The finding ids this item answers: the open-end issues it closes and the proximity join it makes real. */
   covers: string[];
 }
 export interface HealGroup {
@@ -46,7 +31,6 @@ export interface HealGroup {
 }
 export interface HealPlan {
   groups: HealGroup[];
-  /** Every finding id a heal item answers; the inbox draws them in the Heal row, not on their own. */
   covered: ReadonlySet<string>;
   hard: ReadonlyMap<string, { ids: number[]; covers: string[]; note: string }>;
 }
@@ -75,7 +59,6 @@ const classOf = (v: string | null | undefined) => {
 };
 const isSegment = (e: Element): e is DuctSnapshot["segments"][number] => "polyline" in e;
 const straightDuct = (e: Element) => isSegment(e) && e.kind === "duct" && e.polyline.length === 2;
-/** A connector's outward axis: Revit's facing, else a straight duct's run out of that end. */
 const axisOf = (e: Element, c: Connector) => {
   if (c.facing?.length === 3) return unit(c.facing);
   if (!straightDuct(e)) return null;
@@ -107,7 +90,6 @@ const FIX = "Fix it in Revit; its own tools enforce the rules its API does not."
 
 const plans = new WeakMap<Capture<DuctSnapshot>, { key: string; plan: HealPlan }>();
 
-/** Only edit topology verdicts affect healing; a unit-flow edit cannot rebuild it. */
 export function healPlan(
   snapshot: Capture<DuctSnapshot>,
   work: DuctsDesign | null = null,
@@ -121,7 +103,6 @@ export function healPlan(
 }
 
 function build(snapshot: Capture<DuctSnapshot>, raw: DuctsDesign | null): HealPlan {
-  // A stored ruling (an end left out) holds like a edit one (`rulings.ts`).
   const work = withStoredRulings(raw, snapshot.store, snapshot);
   const tolerated = tolerate(snapshot, work);
   const groupOf = new Map(
@@ -130,8 +111,6 @@ function build(snapshot: Capture<DuctSnapshot>, raw: DuctsDesign | null): HealPl
       e.groupId ?? null,
     ]),
   );
-  // C# measures each open end against the whole document (DuctHealth `near`), so a partner outside a
-  // per-system read is still known; physical repair uses HEAL_JOIN_GAP_IN (independent of design rules).
   const facingOf = new Map(
     snapshot.issues.flatMap((i) => {
       const port =
@@ -177,7 +156,6 @@ function build(snapshot: Capture<DuctSnapshot>, raw: DuctsDesign | null): HealPl
   );
   const ruled = (x: End) => x.issue != null && verdictOf(work, x.issue) === "ignore";
   const live = ends.filter((x) => !ruled(x));
-  // Two ends Revit already connects through the network (a stub and a riser around a bend) never
   const matches = (x: End, y: End) =>
     x.e.id !== y.e.id &&
     (x.e.groupId == null || x.e.groupId !== y.e.groupId) &&
@@ -344,7 +322,6 @@ function build(snapshot: Capture<DuctSnapshot>, raw: DuctsDesign | null): HealPl
     done.add(x.k).add(y.k);
   }
 
-  // A join touches the groups of both its ends; it is listed under each, and healed once.
   const byGroup = new Map<string, HealItem[]>();
   for (const item of items) {
     for (const c of item.covers) covered.add(c);
@@ -369,7 +346,6 @@ export const healRequestGroup = (group: HealGroup, only?: ReadonlySet<string>) =
     .map((i) => ({ key: i.key, kind: i.kind, end: i.end, ...(i.other ? { other: i.other } : {}) })),
 });
 
-/** Fold one repair's ends and join before either the inbox or picture numbers findings. */
 export function healFindings(
   findings: readonly DuctFinding[],
   plan:

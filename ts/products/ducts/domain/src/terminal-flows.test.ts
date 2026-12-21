@@ -67,11 +67,6 @@ const duct = (id: number, groupId: string, connectors: Connector[]) =>
 const mark = (text: string) => factOf("mark", text);
 const flow = (value: number) => factOf("flow", value, { unit: "cfm" });
 
-/**
- * Equipment 1 (FC-4) feeds duct 10, which taps duct 11; terminals 30 (12"ø) and 31 hang off them.
- * Equipment 2 (FC-7) feeds duct 12 and nothing else. Equipment 3 (FC-99) is in no system.
- * Terminals 40 (Revit flow 120) and 41 (no flow) sit in group g40 with no equipment.
- */
 const snapshot = (area31: number | null): DuctSnapshot =>
   snapshotOf({
     groups: [
@@ -111,8 +106,6 @@ const run = (edit = {}) => {
   return { flows: Object.fromEntries(flows), findings };
 };
 
-// FANSPLIT (kaitpw 2026-11-03): the Load Preview source is deleted, so its neck-area split, even
-// split and tag/mark findings cases are gone; precedence is edit, then rooms, then Revit.
 describe("terminalFlows", () => {
   it("falls back to Revit, and a terminal with no flow is a finding", () => {
     const { flows, findings } = run();
@@ -153,7 +146,6 @@ describe("terminalFlows", () => {
 describe("a group with no air mover", () => {
   it("raises one blocking no-fan finding; an edit passive root is no fan", () => {
     const s = snapshot(0.7854);
-    // Units 1 and 2 are the base equipment of the systems their groups carry: proposed fans.
     s.groups[0]!.systemNames = ["SA 1"];
     s.groups[1]!.systemNames = ["SA 2"];
     s.systems = [
@@ -165,7 +157,6 @@ describe("a group with no air mover", () => {
     expect(found.map((f) => f.groupId)).toEqual(["g40"]);
     expect(found[0]!.elementIds).toEqual([40, 41]);
     expect(bin(found[0]!)).toBe("blocking");
-    // Staging unit 1 passive leaves g10 with no fan too.
     const passive = designOf({
       roles: {
         "UniqueId:6d52156a-3876-4d76-b641-341454252f26-00000001": {

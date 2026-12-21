@@ -1,4 +1,3 @@
-/** What the Work has edit for a write, counted from the document alone. */
 import { workElementId } from "./work-subject.ts";
 import { decode, type Immutable } from "@pe/host-contracts/agent";
 import { fanWriteSegments, type FanWriteCell } from "@pe/ducts-contract/product/fans";
@@ -10,10 +9,6 @@ import type { DuctsApply } from "@pe/host-contracts/generated";
 import { pendingRulings } from "./rulings.ts";
 import type { DuctSnapshot } from "./types.ts";
 
-/**
- * Fan targets are a projection of current edits, never a list frozen when scope was chosen. The walk
- * clips every segment. Required ESP has no Work cell; its native cohort belongs to the write mint.
- */
 export function fanWriteCells(
   doc: Immutable<FansDocument> | null,
   snapshot: Immutable<Pick<DuctSnapshot, "nodes" | "segments">>,
@@ -34,11 +29,6 @@ export function fanWriteCells(
   );
 }
 
-/**
- * How each written Fans cell rides `ducts.apply`: the request rows that carry it and the native write
- * kind that answers them. `tsc` refuses a cell the declared `writes` lands with no entry here. Null is
- * the unit role: it rides the store and a `role` write answers it per UniqueId.
- */
 export const APPLY_ROWS = {
   roles: null,
   terminalDrops: ["terminals", "terminal"],
@@ -47,7 +37,6 @@ export const APPLY_ROWS = {
   equipmentFlows: ["equipmentFlows", "equipment-flow"],
 } as const satisfies Record<FanWriteCell, readonly [keyof DuctsApplyInput, string] | null>;
 export type FanApplyRows = NonNullable<(typeof APPLY_ROWS)[FanWriteCell]>[0];
-/** Every written Fans cell that has request rows of its own, with those rows and their write kind. */
 export const fanApplyRows = fanWriteSegments.flatMap((cell) => {
   const at = APPLY_ROWS[cell];
   return at ? [{ cell, rows: at[0], kind: at[1] }] : [];
@@ -55,11 +44,6 @@ export const fanApplyRows = fanWriteSegments.flatMap((cell) => {
 const isRole = (segment: string) =>
   fanWriteSegments.some((cell) => cell === segment && APPLY_ROWS[cell] === null);
 
-/**
- * The staged segments the /duct-systems pending count names. A /fans apply writes the Fans Work segments and a
- * scoped rule's fitting coefficients to elements, and roles to the store; `rules` tables and `assumptions`
- * verdicts stay staged in /duct-systems Work until that route's own apply stores them (D9, `rulingsRequest`).
- */
 const stagedCells = (doc: DuctsDesign | null) =>
   (
     ["rules", "catalogs", "ruleAssignments", ...fanApplyRows.map(({ cell }) => cell)] as const
@@ -69,14 +53,12 @@ const stagedCells = (doc: DuctsDesign | null) =>
     ),
   );
 
-/** How many changes a write would carry: edit cells, and rulings that differ from the store's. */
 export const pendingCount = (
   doc: DuctsDesign | null,
   store: DuctSnapshot["store"],
   snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
 ) => stagedCells(doc).length + pendingRulings(doc, store, snapshot).length;
 
-/** Retire only Fans Work cells whose transmitted native writes succeeded; held and refused cells stay edit. No /duct-systems cell is retired here (D9). */
 export function appliedCellPaths(
   input: DuctsApplyInput,
   response: DuctsApply.Res.Response,
@@ -107,7 +89,6 @@ export function appliedCellPaths(
   return paths;
 }
 
-/** Explicit cell scope limits both native writes and the provenance delta sent with them. */
 export function scopeApplyRequest(
   request: DuctsApplyInput,
   store: DuctSnapshot["store"],
@@ -127,7 +108,6 @@ export function scopeApplyRequest(
     (rows: FanApplyRows) =>
     ({ id }: { id: number }) =>
       fanApplyRows.some((at) => at.rows === rows && has(at.cell, id));
-  // Typed by the table's rows: a cell given new request rows fails here until those rows are scoped.
   const sent: Pick<DuctsApplyInput, FanApplyRows> = {
     terminals: request.terminals.filter(scoped("terminals")),
     components: request.components.filter(scoped("components")),

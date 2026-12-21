@@ -1,14 +1,4 @@
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
-/**
- * The web's one caught-fault owner. A boundary, a reading deadline or a lost stream reports here
- * and nowhere else: no `console.error` beside it, no second sender. A fact is the receipt
- * schema's closed `diagnostic` body; the message stays in this tab's memory and never leaves it.
- *
- * Delivery is independent of `/host/status` and of every Reading: the owner exists at import and
- * posts to the host's diagnostic intake with its own deadline. The buffer is bounded (oldest
- * drops, counted), and the delivery state is visible: delivered, silent (the host has no intake),
- * refused, or unreachable. A refused batch is discarded and counted; it is never resent.
- */
 import { useSyncExternalStore } from "react";
 import {
   receiptBodySchema,
@@ -33,12 +23,10 @@ type Pending = { at: string; body: Body; message: string | null };
 export type Delivery = "idle" | "sending" | "delivered" | "silent" | "refused" | "unreachable";
 export interface DiagnosticsState {
   readonly delivery: Delivery;
-  /** Why the last delivery did not land, in the host's words or the transport's. */
   readonly detail: string | null;
   readonly pending: number;
   readonly dropped: number;
   readonly refused: number;
-  /** The newest faults this tab caught, local only; the message is never sent. */
   readonly recent: readonly Pending[];
 }
 
@@ -60,7 +48,6 @@ export class Diagnostics {
   private pending: Pending[] = [];
   private recent: Pending[] = [];
   private dropped = 0;
-  /** Dropped facts the host has already been told about. */
   private reported = 0;
   private refused = 0;
   private delivery: Delivery = "idle";
@@ -80,7 +67,6 @@ export class Diagnostics {
     this.snapshot = this.project();
   }
 
-  /** Record one caught fault. Never throws: a broken fact is kept locally as its message only. */
   report(fact: DiagnosticFact, error?: unknown) {
     const parsed = receiptBodySchema.safeParse({ kind: "diagnostic", ...fact });
     const message =
@@ -140,7 +126,6 @@ export class Diagnostics {
       if (response.ok) {
         this.settle(batch, dropped, "delivered", null);
       } else if (response.status === 404) {
-        // No intake on this host: the facts stay here, and the state says so.
         this.delivery = "silent";
         this.detail = "this host has no diagnostic intake; faults stay in this tab";
         retry = true;
@@ -186,7 +171,6 @@ export class Diagnostics {
     this.reported = dropped;
     this.delivery = delivery;
     this.detail = detail;
-    // The host answered again: the outage it could not hear about is itself a fault.
     if (this.downSince !== null) {
       const elapsedMs = this.now() - this.downSince;
       this.downSince = null;
@@ -217,7 +201,6 @@ export class Diagnostics {
 
 const diagnostics = new Diagnostics();
 
-/** Every caught fault in the web goes through this one call. */
 export const reportFault = (fact: DiagnosticFact, error?: unknown) =>
   diagnostics.report(fact, error);
 

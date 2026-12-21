@@ -12,7 +12,6 @@ import { systemList } from "@pe/ducts-domain/duct-systems/system-list";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
 import { FIRM_SEED } from "@pe/ducts-domain/input-layers";
 
-// Every declared read projects the same registered snapshot, without native or home reads.
 const providers = <D>(
   project: (snapshot: (typeof networkFixtures)[keyof typeof networkFixtures]["snapshot"]) => D,
 ) =>

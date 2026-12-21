@@ -19,7 +19,6 @@ public sealed class RailsTests {
         return [(x * Math.Cos(r)) - (y * Math.Sin(r)), (x * Math.Sin(r)) + (y * Math.Cos(r))];
     };
 
-    /// <summary>A vertical face projects to a degenerate 4-point ring, as Project D's IFC wall pieces do.</summary>
     private static double[] Face(Func<double, double, double[]> f, double x0, double y0, double x1, double y1) =>
         [.. f(x0, y0), .. f(x1, y1), .. f(x1, y1), .. f(x0, y0)];
 
@@ -43,7 +42,6 @@ public sealed class RailsTests {
     [TestCase(27)]
     public void Straight_wall_faces_give_one_centerline_rail_with_their_spacing(double deg) {
         var f = Rot(deg);
-        // Two long faces split into pieces with a float-noise offset, plus two end caps.
         var wall = new SliceElement(H("Walls"), [
             Face(f, 0, 0, 6, 0), Face(f, 6, 0.001, 12, 0.001), Face(f, 0, 0.5, 12, 0.5),
             Face(f, 0, 0, 0, 0.5), Face(f, 12, 0, 12, 0.5)]);
@@ -105,16 +103,15 @@ public sealed class RailsTests {
     public void Stud_rows_become_framing_rails_split_at_openings_and_dropped_on_walls() {
         var f = Rot(33);
         var id = 10L;
-        // A 2x6 stud cut: 0.125 ft along the wall, 0.46 ft deep across it.
         SliceElement Stud(string category, double x, double y) => new(H(category, id: id++), [Box(f, x - 0.0625, y - 0.23, x + 0.0625, y + 0.23)]);
         IEnumerable<SliceElement> Row(string category, double y, params double[] xs) => xs.Select(x => Stud(category, x, y));
         var sixteen = Enumerable.Range(0, 7).Select(k => k * 4 / 3.0).ToArray();
         var input = Input([
-            .. Row("Structural Framing", 0, [.. sixteen, 11, 11 + (4 / 3.0), 11 + (8 / 3.0)]), // 3 ft door gap
-            .. Row("Structural Framing", 10, 0, 2, 4, 6), // 24 in on centre
-            .. Row("Structural Framing", 20, 0, 0.1), // jamb pack
-            .. Row("Generic Models", 30, sixteen), // stud-shaped millwork
-            .. Row("Structural Framing", 40, sixteen), // on a modeled wall
+            .. Row("Structural Framing", 0, [.. sixteen, 11, 11 + (4 / 3.0), 11 + (8 / 3.0)]),
+            .. Row("Structural Framing", 10, 0, 2, 4, 6),
+            .. Row("Structural Framing", 20, 0, 0.1),
+            .. Row("Generic Models", 30, sixteen),
+            .. Row("Structural Framing", 40, sixteen),
             new SliceElement(H("Walls", id: 1), [Face(f, -1, 39.77, 10, 39.77), Face(f, -1, 40.23, 10, 40.23)])]);
         Assert.That(Rails.From(input with { Knobs = input.Knobs with { FramingRails = false } }).Count(r => r.Source == Rails.Framing), Is.Zero, "off");
         var framing = Rails.From(input)
@@ -134,7 +131,6 @@ public sealed class RailsTests {
     public void Dwg_wall_line_pair_gives_a_midline_rail_and_a_lone_line_gives_none(double deg) {
         var f = Rot(deg);
         var layer = H("plan.dwg", PrimKind.Curve2D, "A_WALL_1", 7);
-        // Two lines drawn in pieces, one lone line far off, and hatch pieces too short to be faces.
         var rails = Rails.From(Input(new SliceElement(layer, [
             Face(f, 0, 0, 5, 0), Face(f, 5, 0, 10, 0), Face(f, 0, 0.45, 10, 0.45),
             Face(f, 0, 20, 10, 20),

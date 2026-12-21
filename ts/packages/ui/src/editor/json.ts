@@ -1,8 +1,3 @@
-/**
- * The pure half of the editor: Ajv judges a document against a C#-owned schema, each violation is
- * addressed to the syntax node its pointer names, and the same schema answers what may be typed where.
- * No CodeMirror view here, so `problemsOf` runs before or without a mount (B8).
- */
 import { jsonLanguage } from "@codemirror/lang-json";
 import type { SyntaxNode } from "@lezer/common";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
@@ -23,7 +18,6 @@ const keyOf = (s: Slice, n: SyntaxNode | null) => {
   }
 };
 
-/** Two-space JSON that never throws: a cycle, a bigint or a bare `undefined` reads as a word (B19). */
 export function stringify(value: unknown): string {
   const up: object[] = [];
   return (
@@ -40,14 +34,10 @@ export function stringify(value: unknown): string {
   );
 }
 
-// COHESION default: these options are the host's settings options (`apps/host/src/settings.ts`), not
-// yet exported from `@pe/host-contracts`; a UI base that may leave the repo does not import the host.
-// `validateFormats: false` says what the host does silently: C#'s `int32` is no Ajv format, so ignored.
 const base = { strict: false, validateFormats: false } as const;
 const ajv = new Ajv({ ...base, allErrors: true, allowUnionTypes: true });
 const defaults = new Ajv({ ...base, useDefaults: true });
 const read = new Map<string, { root: Shape; check: ValidateFunction } | Error>();
-/** C# stamps draft-04, whose meta-schema Ajv refuses; like the host, compile it as Ajv's default draft. */
 export function schemaOf(text: string) {
   let hit = read.get(text);
   if (!hit) {
@@ -65,7 +55,6 @@ export function schemaOf(text: string) {
 const propOf = (s: Slice, obj: SyntaxNode, key: string) =>
   obj.getChildren("Property").find((p) => keyOf(s, p.getChild("PropertyName")) === key);
 
-/** The syntax node a JSON pointer names, or the deepest one the document still holds (B4). */
 function nodeAt(s: Slice, node: SyntaxNode, pointer: string): SyntaxNode {
   for (const raw of pointer.split("/").slice(1)) {
     const seg = raw.replaceAll("~1", "/").replaceAll("~0", "~");
@@ -83,7 +72,6 @@ function valuesOf(n: SyntaxNode) {
   return out;
 }
 
-/** Keys and indexes from the document root down to `node`. */
 export function pathOf(s: Slice, node: SyntaxNode): string[] {
   const path: string[] = [];
   for (let at = node; at.parent; at = at.parent) {
@@ -96,11 +84,6 @@ export function pathOf(s: Slice, node: SyntaxNode): string[] {
   return path;
 }
 
-/**
- * A union reports only the branch the value came closest to (B5). Generated schemas wrap every
- * optional object as `oneOf [null, $ref]`, and Ajv reports the union, the null branch and the real
- * branch; the union word and the null branch go whenever another error explains the same value.
- */
 const echo = (e: ErrorObject) =>
   e.keyword === "oneOf" ||
   e.keyword === "anyOf" ||
@@ -121,11 +104,6 @@ const said = (e: ErrorObject) =>
         ? `must be one of ${(e.params.allowedValues as unknown[]).map((v) => JSON.stringify(v)).join(", ")}`
         : (e.message ?? e.keyword);
 
-/**
- * Every problem in one document: a syntax failure alone, else each schema violation. Blank text is
- * no request, not an invalid one (`ops/form.tsx` sends none). An unknown key's path is the key's own
- * pointer, which is what a head prints (COHESION: F1's path, B4 amended).
- */
 export function problemsOf(text: string, schema?: string): readonly Problem[] {
   if (!text.trim()) return [];
   const s: Slice = (a, b) => text.slice(a, b);
@@ -159,7 +137,6 @@ export function problemsOf(text: string, schema?: string): readonly Problem[] {
     .sort((a, b) => a.from - b.from);
 }
 
-/** Follow local `$ref`s and fold composed branches into one shape; a `null` branch is never the shape. */
 function settle(root: Shape, node: unknown, depth = 0): Shape | undefined {
   if (!isNode(node) || depth > 16) return undefined;
   if (typeof node.$ref === "string")
@@ -185,7 +162,6 @@ function settle(root: Shape, node: unknown, depth = 0): Shape | undefined {
     );
 }
 
-/** The schema governing one document path. An array's items inherit the array's `x-options` (B11). */
 export const schemaAt = (root: Shape, path: readonly string[]) =>
   path.reduce<Shape | undefined>(
     (n, seg) => {
@@ -197,14 +173,11 @@ export const schemaAt = (root: Shape, path: readonly string[]) =>
     settle(root, root),
   );
 
-/** Starting text: the example if it parses, else `{}`, with the schema's declared defaults filled in. */
 export function seedText(schema?: string, example?: string): string {
   let value: unknown = {};
   try {
     value = example ? JSON.parse(example) : {};
-  } catch {
-    // An example that does not parse seeds `{}`.
-  }
+  } catch {}
   const read = schema ? schemaOf(schema) : undefined;
   if (read && !(read instanceof Error)) defaults.compile(read.root)(value);
   return stringify(value);

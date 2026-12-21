@@ -54,7 +54,6 @@ import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
 import { hostRedirectionTrust } from "./redirection-trust.ts";
 import { unreadLeg, type UpdateReader } from "./update-reader.ts";
 
-/** A retained answer predates this host or its latest failed attempt. */
 const keptMachineLegAt = (leg: MachineLeg | undefined) =>
   leg && (leg.attemptedAtUtc === null || leg.error !== null) ? leg.observedAtUtc : null;
 
@@ -100,7 +99,6 @@ const sessionKey = ({
     holdingsLeg.error,
   ]);
 };
-/** What people can act on: SDK sampling time and bridge ticks never move it. */
 const machineActionKey = ({ revit, legs }: Agent.Machine) =>
   Agent.canonicalRouteInput([
     revit.years?.slice().sort((a, b) => a - b) ?? null,
@@ -110,11 +108,9 @@ const machineActionKey = ({ revit, legs }: Agent.Machine) =>
     legs.sessions?.observedAtUtc != null,
     legs.sessions?.error ?? null,
   ]);
-/** The Machine's InputClock; the owner stamps every publication with it. */
 const machineClock = () => inputClock(machineActionKey);
 type MachineListener = (value: Agent.Machine, clock: ClockStamp) => void;
 
-/** What the bridge socket says; Machine adds `access`. */
 export type AttachmentRead = Omit<MachineAttachment, "documents"> & {
   readonly documents: readonly Omit<MachineAttachmentDocument, "access">[] | null;
 };
@@ -158,14 +154,7 @@ export interface MachineSources {
   subscribe?(this: void, notify: () => void): () => void;
 }
 
-/**
- * Every leg refreshes under one deadline. The first `machine` frame waits for every leg, so one
- * leg that never settles (a `pe-revit` spawn with no timeout, an APS call) was a tray that read
- * "reading this machine" forever (DELL_PE, 2026-10-12). Now it is a leg error in the frame.
- */
 const LEG_DEADLINE_MS = 15_000;
-// Stop's admission can run three fresh SDK lists in sequence. Give that read budget room
-// for process startup under load while still bounding the whole admission below a display leg.
 const LIFECYCLE_CENSUS_DEADLINE_MS = 8_000;
 const lifecycleCensusTimeout = () => unreadable("Pe couldn’t check this Revit in time. Try again.");
 const lifecycleSessionUnread = () =>
@@ -175,20 +164,13 @@ const lifecycleDocumentsUnread = () =>
     "Pe couldn’t list the open documents in this Revit. Switch to Revit and save or sync your work, then retry when Revit responds.",
   );
 
-/** Slow housekeeping heartbeat (live sessions push via SSE; callers pass `options.periodMs` in tests). */
 const HOUSEKEEPING_PERIOD_MS = 60_000;
-/** The update feed is GitHub's API at 60 unauthenticated calls an hour: read at boot and this often. */
 const UPDATE_PERIOD_MS = 30 * 60_000;
-/** Feed-failure backoff base: retry sooner than the 30 min cadence, never faster than 2 min. */
 const FEED_RETRY_MS = 2 * 60_000;
-/** An automatic update attempt for one candidate backs off by `updatePeriodMs * 2^n`, up to this. */
 const ATTEMPT_CAP_MS = 6 * 60 * 60_000;
-/** Revit must be absent this long before an automatic update may start. */
 const NO_REVIT_QUIET_MS = 120_000;
-/** One `pe-revit` CLI read. */
 const SDK_DEADLINE_MS = 60_000;
 
-/** A leg that did not settle inside {@link LEG_DEADLINE_MS}. */
 class LegDeadline extends Schema.TaggedError<LegDeadline>()("LegDeadline", {
   key: Schema.String,
   ms: Schema.Number,
@@ -198,22 +180,16 @@ class LegDeadline extends Schema.TaggedError<LegDeadline>()("LegDeadline", {
   }
 }
 
-/** A leg's source answered, but not with evidence Machine can use. */
 class MachineReadFailed extends Schema.TaggedError<MachineReadFailed>()("MachineReadFailed", {
   message: Schema.String,
 }) {}
 
-/** The owner's scope closed; nothing refreshes or observes any more. */
 class MachineRetired extends Schema.TaggedError<MachineRetired>()("MachineRetired", {}) {
   override get message() {
     return "Machine owner is retired.";
   }
 }
 
-/**
- * A leg that stopped being readable: typed for the receipt spine, which publishes it once per
- * outage (the transition into failure), never once per 5 s tick of a stuck leg.
- */
 interface MachineLegFault {
   readonly leg: MachineReadingLeg;
   readonly kind: "deadline" | "error";
@@ -221,15 +197,12 @@ interface MachineLegFault {
 }
 
 export interface MachineOptions {
-  /** The wall stamp on every leg; absent, `Clock` supplies it (a test's `TestClock` included). */
   now?: () => string;
   periodMs?: number;
   updatePeriodMs?: number;
   automaticUpdates?: { peaActive(): boolean };
   yearsState?: StateDirectory;
-  /** The spine's intake for leg faults; absent where nothing observes them. */
   fault?: (fault: MachineLegFault) => void;
-  /** Capture the shell dependencies before the async census starts. */
   shellPublication?: () => (value: Agent.Machine) => void;
 }
 
@@ -240,28 +213,16 @@ const installedYearsSchema = z.strictObject({
   observedAtUtc: z.iso.datetime(),
 });
 
-/**
- * A leg's error as the wire has always spelled it: `Error: <message>`, so a tagged failure reads
- * as the plain `Error` it replaced; other throwables keep their own name.
- */
 const legError = (error: unknown) =>
   error instanceof Error && "_tag" in error ? `Error: ${error.message}` : String(error);
 
-/** A Promise-world source (the update reader, the journal) becomes a failure value carrying its cause. */
 const attempt = <A>(evaluate: () => PromiseLike<A>) =>
   Effect.tryPromise({ try: evaluate, catch: (error) => error });
-/** A throwing parse is a leg failure, never a defect that would end the refresh fiber. */
 const parsed = <A>(parse: () => A) => Effect.try({ try: parse, catch: (error) => error });
 
-/** The feed's next due time after `failures` consecutive failed checks. */
 const feedBackoffMs = (updatePeriodMs: number, failures: number) =>
   Math.min(updatePeriodMs, FEED_RETRY_MS * 2 ** (failures - 1));
 
-/**
- * One clock, one in-flight refresh, full confirmed data retained independently of every leg.
- * Built in the layer's scope: the poll, the kick worker and every refresh are fibers forked into
- * it, so closing the scope stops polling and abandons nothing that a caller could still await.
- */
 const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   sources: MachineSources,
   options: MachineOptions = {},
@@ -270,17 +231,13 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   const nowIso: Effect.Effect<string> = options.now
     ? Effect.sync(options.now)
     : Clock.currentTimeMillis.pipe(Effect.map((ms) => new Date(ms).toISOString()));
-  // The update feed has its own clock, read at boot and every updatePeriodMs. Recheck and newly
-  // eligible automatic updates read explicitly. The tick recovers receipts without reading the feed.
   const updatePeriodMs = options.updatePeriodMs ?? UPDATE_PERIOD_MS;
   let updateDueAt = 0;
   let yearsDueAt = 0;
   let yearsPending = false;
   let noRevitSince: number | null = null;
   let eligibleBefore = false;
-  /** Feed-failure count: the backoff is {@link feedBackoffMs}. */
   let feedFailures = 0;
-  /** Automatic attempts keyed by candidate version, not plan UUID (every feed check mints a plan). */
   let attemptState: { candidate: string; count: number; notBefore: number } | null = null;
   let announced: string | null = null;
   const listeners = new Set<MachineListener>();
@@ -308,7 +265,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   let years: readonly number[] | null = keptYears?.years ?? null;
   const legs: Record<string, MachineLeg> = {};
   if (keptYears) legs.years = { ...unreadLeg(), observedAtUtc: keptYears.observedAtUtc };
-  /** The last fold of the journal this Machine read; an unread actions leg folds nothing. */
   let acquisitions: readonly Acquisition[] = [];
   const documents = new Map<
     string,
@@ -327,7 +283,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   let published = false;
   let lastPublishShell: ((value: Agent.Machine) => void) | undefined;
 
-  /** Bound one source by the leg deadline; a stall is a typed failure, not an unsettled frame. */
   const deadline = <A, E>(effect: Effect.Effect<A, E>, key: string) =>
     effect.pipe(
       Effect.timeoutOrElse({
@@ -374,7 +329,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       );
     });
 
-  // The one choke point: the clock is stamped from typed state here, never parsed from output.
   const publish = (value: Agent.Machine) => {
     latest = value;
     published = true;
@@ -405,9 +359,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       });
       if (readYears) yearsDueAt = (yield* Clock.currentTimeMillis) + updatePeriodMs;
     });
-    // With no evidence yet, the first census still answers with the first check's result.
     if (years === null) return yield* check;
-    // Keep one scoped check in flight while censuses and their callers use the held evidence.
     yearsPending = true;
     yield* Effect.forkIn(
       Effect.gen(function* () {
@@ -443,7 +395,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       ),
     );
 
-  /** One census pass over every leg. It never fails: a bad leg is a leg error in the frame. */
   const collect = Effect.gen(function* () {
     const publishShell = options.shellPublication?.();
     let actions: readonly Agent.ActionReceipt[] = [];
@@ -497,9 +448,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       noRevitSince = null;
     else noRevitSince ??= tickAt;
     const offered = sources.update.current();
-    // Once per version per host boot; the spine's id/revision dedupe covers the restart repeat.
     const latestVersion = offered.plan?.latest;
-    // Automatic or not, the person hears once: with Revit always open, automatic can wait for days.
     if (policy && offered.plan?.available && latestVersion && latestVersion !== announced) {
       announced = latestVersion;
       sources.update.announce({
@@ -514,7 +463,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       noRevitSince !== null &&
       tickAt - noRevitSince >= NO_REVIT_QUIET_MS &&
       !policy.peaActive();
-    // A newly empty fleet or completed Pea turn needs a fresh plan, even inside the feed interval.
     if (eligible && !eligibleBefore)
       yield* attempt(() => sources.update.refresh(true)).pipe(
         Effect.catch((error) =>
@@ -552,9 +500,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
           count,
           notBefore: tickAt + Math.min(ATTEMPT_CAP_MS, updatePeriodMs * 2 ** (count - 1)),
         };
-        // The mutation outlives every observation deadline: the reader owns it and its exit
-        // handoff. This tick never awaits it, so a long download is not a failed read.
-        // Started here, so the call has been made by the time this pass settles; only the wait forks.
         const applying = yield* parsed(() => sources.update.apply(plan.planId, "automatic")).pipe(
           Effect.catch((error) => automaticFault(error).pipe(Effect.as(null))),
         );
@@ -616,7 +561,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
                       liveAttachment.documents.map((d) => [d.openId, d.key, d.fence, d.isActive]),
                     )
                   : undefined;
-              // Avoid redundant periodic `pe-revit doc list` polling when the live SSE attachment unchanged.
               if (sig !== undefined && previous.value !== null && previous.attachmentSig === sig) {
                 return;
               }
@@ -690,7 +634,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
             : unreadLeg(),
         };
       }) ?? null;
-    // Receipt/gone rows cannot keep old documents or classify a socket as currently attached.
     const currentKeys = new Set(
       (sessions ?? []).flatMap((row) => {
         const process = processOf(row);
@@ -708,7 +651,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       revit: {
         years,
         sessions: rows,
-        // Nobody proved these Pea's or attested their identity, so they read as yours.
         unclassifiedAttachments: attachments
           .filter((attachment) => !classified.has(attachment))
           .map((attachment) => withAccess(attachment, new Map())),
@@ -721,10 +663,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     return value;
   });
 
-  /**
-   * Single flight: a second ask joins the pass in progress. The pass runs as a fiber of this scope,
-   * so a caller that is interrupted (a browser that left) never cancels the pass others await.
-   */
   const refresh: Effect.Effect<Agent.Machine> = Effect.suspend(() => {
     if (closed) return Effect.succeed(latest);
     if (inFlight) return Deferred.await(inFlight);
@@ -743,8 +681,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     ).pipe(Effect.andThen(Deferred.await(flight)));
   });
 
-  // A lifecycle gate needs this exact process and its document identities. It owns a new read
-  // so a slow display poll (or the next poll behind it) cannot delay or certify a mutation.
   const sessionCensus = Effect.fn("MachineOwner.sessionCensus")(
     function* (process: Pick<ProcessIdentity, "pid" | "processStartUtc">) {
       if (closed) return yield* new MachineRetired();
@@ -813,14 +749,11 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     }),
   );
 
-  // Callback sources (the bridge) cannot yield: they offer a
-  // kick that one worker fiber drains into a refresh. A kick while a pass runs coalesces.
   const kick = yield* Queue.dropping<void>(1);
   const notify = () => {
     Queue.offerUnsafe(kick, undefined);
   };
   yield* Effect.forkIn(Queue.take(kick).pipe(Effect.andThen(refresh), Effect.forever), scope);
-  // Housekeeping heartbeat only (live bridge changes push immediately via `sources.subscribe`).
   yield* Effect.forkIn(
     Effect.sync(() => {
       if (listeners.size) notify();
@@ -866,7 +799,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     if (published || latest.revit.years !== null) accept(latest, clock);
     if (listeners.size === 1) {
       const unwatch = sources.subscribe?.(notify);
-      // Admission and handoff have to reach observers even while a census is busy or the host is exiting.
       const unupdate = sources.update.observe((update) => {
         const value = publish({ ...latest, update });
         lastPublishShell?.(value);
@@ -897,10 +829,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   };
 });
 
-/**
- * The Machine census owner (ADR 0029 rule 3): built once in `peRoutesLayer`'s scope, closed with it.
- * A test swaps the sources and the clock, not a module.
- */
 export class MachineOwner extends Context.Service<
   MachineOwner,
   Effect.Success<ReturnType<typeof makeMachineOwner>>
@@ -910,8 +838,6 @@ export class MachineOwner extends Context.Service<
       MachineOwner,
       Effect.gen(function* () {
         const owner = yield* makeMachineOwner(sources, options);
-        // The Promise-world readers below (`currentMachine`, `processCustody`, ...) find the owner
-        // through `hostMachine` until phase 5 gives them the service; its lifetime is this scope's.
         yield* Effect.acquireRelease(
           Effect.sync(() => useHostMachine(machineOwnerPromise(owner))),
           () => Effect.sync(() => useHostMachine(undefined)),
@@ -921,10 +847,6 @@ export class MachineOwner extends Context.Service<
     );
 }
 
-/**
- * The Promise face for callers that are not on a fiber yet: control binds, local ops and the
- * action doors. Sync reads pass through; the two asks cross one marked edge.
- */
 const machineOwnerPromise = (machine: MachineOwner["Service"]) => {
   const edge = <A, E>(effect: Effect.Effect<A, E>, signal?: AbortSignal) =>
     // effect-edge: island, phase 5
@@ -943,10 +865,6 @@ const machineOwnerPromise = (machine: MachineOwner["Service"]) => {
 };
 export type MachineOwnerPromise = ReturnType<typeof machineOwnerPromise>;
 
-/**
- * The host process's one Machine owner, for the ops that answer with SDK facts (the session
- * summary and list) but run outside the Machine's own routes. Set once at boot.
- */
 let hostMachine: MachineOwnerPromise | undefined;
 export function currentMachine(): Agent.Machine {
   if (!hostMachine) throw Error("Machine census is unavailable.");
@@ -957,15 +875,10 @@ const useHostMachine = (owner: MachineOwnerPromise | undefined) => {
   hostMachine = owner;
 };
 
-/**
- * The owner as routes built before its layer see it: every call resolves the host's owner at call
- * time, so a route never holds a retired one.
- */
 const liveMachine = () => {
   if (!hostMachine) throw Error("Machine census is unavailable.");
   return hostMachine;
 };
-/** The host Machine's InputClock, late-bound like the face below; no owner, no clock. */
 const hostMachineClock = (stamped: (clock: ClockStamp) => void) =>
   hostMachine ? hostMachine.observe((_, clock) => stamped(clock)) : () => {};
 export const hostMachineFace: MachineOwnerPromise = {
@@ -977,11 +890,6 @@ export const hostMachineFace: MachineOwnerPromise = {
   acquisitions: () => liveMachine().acquisitions(),
 };
 
-/**
- * What the SDK census says about one process: `controlled` (pe-revit holds a receipt) or
- * `observed` (it does not). Null while the census has not answered; asking starts the first
- * read, so a host nobody is watching still learns the answer for the next ask.
- */
 export function processCustody(
   pid: number | null | undefined,
   processStartUtcUnixMs: number | null | undefined,
@@ -1006,7 +914,6 @@ export function processCustody(
   return row ? (row.row.case === "observed-active" ? "observed" : "controlled") : null;
 }
 
-/** Fresh SDK documents and the exact process attachment, never retained error-leg data. */
 export async function readMachineSession(
   process: {
     pid: number;
@@ -1018,7 +925,6 @@ export async function readMachineSession(
   return hostMachine.sessionCensus(process, signal);
 }
 
-/** The acquisition that holds one exact product lifetime now; unproven (no census) is none. */
 function machineAcquisition(lifetime: Agent.DocumentActTarget): string | null {
   for (const row of hostMachine?.current().revit.sessions ?? [])
     for (const doc of row.attachment?.documents ?? [])
@@ -1027,7 +933,6 @@ function machineAcquisition(lifetime: Agent.DocumentActTarget): string | null {
   return null;
 }
 
-/** The held acquisition that started the Revit behind one bridge session; none when unproven. */
 function machineSessionAcquisition(session: string): string | null {
   const row = hostMachine
     ?.current()
@@ -1036,7 +941,6 @@ function machineSessionAcquisition(session: string): string | null {
   return process ? (heldProcess(hostMachine!.acquisitions(), process)?.id ?? null) : null;
 }
 
-/** A failed journal retains provenance, but does not certify a live attachment or document read. */
 export const receiptProcessOf = (row: SessionObservation): ProcessIdentity | null =>
   row.case === "failed-receipt" && row.failure.source === "journal"
     ? row.failure.process
@@ -1061,7 +965,6 @@ const matches = (
   attachment.processStartUtcUnixMs !== null &&
   attachment.processStartUtcUnixMs === Date.parse(process.processStartUtc);
 
-/** One `pe-revit` read. Its environment is `never`: the launcher spawns through `runHostChild`. */
 const sdk = Effect.fn("machine.sdk")(function* <A>(
   config: Pick<DesktopHostConfigValue, "lane" | "sourceRoot" | "revitState">,
   args: string[],
@@ -1080,9 +983,6 @@ const sdk = Effect.fn("machine.sdk")(function* <A>(
 
 const unreadable = (message: string) => new MachineReadFailed({ message });
 
-// beta.227: the stamp replaces top-level `isModified`. The CLI writes CLR names; the SDK's TS contract
-// advertises camelCase. Either decodes. Absent or unreadable is null, an unread stamp: the row stays,
-// and every guard counts null as modified (fail closed).
 const stampSpellings = z.union([
   z
     .strictObject({ Saves: z.number(), IsModified: z.boolean() })
@@ -1154,7 +1054,6 @@ export function machineSources(
         ),
       ),
     host: Effect.fn("machine.host")(function* () {
-      // The first census starts before onListening. Only this leg needs the published claim.
       yield* Deferred.await(claim);
       const file = yield* attempt(() =>
         serviceCredentials.readServiceFile(config.rootPath, config.serviceName),
@@ -1236,7 +1135,6 @@ export function machineSources(
                 isActive: z.boolean(),
                 isFamily: z.boolean(),
                 window: z.string().nullable(),
-                // Native facts (beta.203): null is a read that failed, never independence.
                 isWorkshared: z.boolean().nullable(),
                 isDetached: z.boolean().nullable(),
                 isCloud: z.boolean().nullable(),
@@ -1268,11 +1166,8 @@ export function machineSources(
       return envelope.result.documents;
     }),
     attachments: () => fleetAttachments(fleet),
-    // Doctor can report unrelated wiring refusals while still identifying installed years.
     years: Effect.fn("machine.years")(function* () {
       if (config.revitState.kind === "isolated") return [];
-      // Doctor names skipped checks in `partial`, but its tool probes have their own timeouts.
-      // A 5 s budget avoids starting optional work; the 15 s Machine leg still owns cancellation.
       const { result } = yield* sdk<DoctorResult>(
         config,
         doctorArgv({ deadline: "5s" }),
@@ -1303,7 +1198,6 @@ export function machineSources(
   };
 }
 
-/** What the fleet says about each connected session: the one projection Machine reads. */
 const fleetAttachments = Effect.fn("machine.attachments")(function* (
   fleet: Pick<RevitFleet["Service"], "roster"> | undefined,
 ): Effect.fn.Return<readonly AttachmentRead[]> {
@@ -1333,7 +1227,6 @@ const fleetAttachments = Effect.fn("machine.attachments")(function* (
   });
 });
 
-/** Read/discover only: stale files remain visible and no display sweeps another host's record. */
 async function readMachinePeers(
   appBase: string,
   ownServiceName: string,
@@ -1381,7 +1274,6 @@ async function readMachinePeers(
   return rows.filter((row): row is MachinePeer => row !== null);
 }
 
-/** Read Windows' Run and StartupApproved values; never enable an entry the user disabled. */
 async function readAutostart(
   executablePath: string,
   lane: DesktopHostConfigValue["lane"],

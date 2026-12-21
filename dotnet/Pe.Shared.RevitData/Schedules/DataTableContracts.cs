@@ -1,14 +1,14 @@
+using System.ComponentModel;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 
 namespace Pe.Shared.RevitData.Schedules;
 
-/// <summary>
-///     Contracts for synthetic data tables: key schedules on a dummy category whose rows are
-///     abstract key elements populated from a fixed shared-parameter column pool. Rows carry a
-///     stable key (the Revit key name) and real element handles, so cells stay addressable by
-///     parameter-links and external UIs while remaining freely editable in Revit's schedule editor.
-/// </summary>
+[Description(
+    "Contracts for synthetic data tables: key schedules on a dummy category whose rows are\n" +
+    "abstract key elements populated from a fixed shared-parameter column pool. Rows carry a\n" +
+    "stable key (the Revit key name) and real element handles, so cells stay addressable by\n" +
+    "parameter-links and external UIs while remaining freely editable in Revit's schedule editor.\n            ")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum DataTableColumnKind {
     Text,
@@ -18,15 +18,14 @@ public enum DataTableColumnKind {
 public record DataTableColumnSpec(string Heading) {
     public DataTableColumnKind Kind { get; init; } = DataTableColumnKind.Text;
 
-    /// <summary>Sheet column width in feet. Null keeps the Revit default.</summary>
+    [Description("Sheet column width in feet. Null keeps the Revit default.")]
     public double? ColumnWidth { get; init; }
 }
 
 public record DataTableRowSpec(string Key) {
-    /// <summary>
-    ///     Cell values aligned to the table's column order. Numbers are invariant-culture strings.
-    ///     Null clears the cell; a shorter list leaves trailing cells untouched.
-    /// </summary>
+    [Description(
+        "Cell values aligned to the table's column order. Numbers are invariant-culture strings.\n" +
+        "Null clears the cell; a shorter list leaves trailing cells untouched.\n            ")]
     public List<string?> Values { get; init; } = [];
 }
 
@@ -34,27 +33,27 @@ public record DataTableSpec(string Name) {
     public List<DataTableColumnSpec> Columns { get; init; } = [];
     public List<DataTableRowSpec> Rows { get; init; } = [];
 
-    /// <summary>Show the key column in the rendered table. Hidden by default.</summary>
+    [Description("Show the key column in the rendered table. Hidden by default.")]
     public bool ShowKeyColumn { get; init; }
 
-    /// <summary>Delete existing rows whose key is absent from <see cref="Rows" />.</summary>
+    [Description("Delete existing rows whose key is absent from Rows.")]
     public bool PruneMissingRows { get; init; }
 }
 
 public record ScheduleSheetPlacementSpec(string Sheet) {
-    /// <summary>Placement origin on the sheet in feet. Defaults to (1, 1).</summary>
+    [Description("Placement origin on the sheet in feet. Defaults to (1, 1).")]
     public double? OriginX { get; init; }
     public double? OriginY { get; init; }
 }
 
-/// <summary>Upsert one synthetic data table. Authored element schedules apply through `schedule.apply`.</summary>
+[Description("Upsert one synthetic data table. Authored element schedules apply through `schedule.apply`.")]
 public record ScheduleApplyRequest {
     public DataTableSpec Table { get; init; } = null!;
 
-    /// <summary>Optionally place the resulting schedule on a sheet.</summary>
+    [Description("Optionally place the resulting schedule on a sheet.")]
     public ScheduleSheetPlacementSpec? Placement { get; init; }
 
-    /// <summary>Run every step in a transaction that is rolled back. Returned handles are discarded ids.</summary>
+    [Description("Run every step in a transaction that is rolled back. Returned handles are discarded ids.")]
     public bool DryRun { get; init; }
 }
 
@@ -64,10 +63,9 @@ public record DataTableColumnHandle(
     string ParameterName,
     string SharedParameterGuid
 ) {
-    /// <summary>
-    ///     The column's pool slot within its kind: apply binds the n-th spec column of a kind to slot n, so a column
-    ///     keeps its parameter (and values) only when re-sent at the same ordinal.
-    /// </summary>
+    [Description(
+        "The column's pool slot within its kind: apply binds the n-th spec column of a kind to slot n, so a column\n" +
+        "keeps its parameter (and values) only when re-sent at the same ordinal.\n            ")]
     public int Slot { get; init; }
 }
 
@@ -91,7 +89,7 @@ public record ScheduleApplyData {
 }
 
 public record DataTableDetailRequest {
-    /// <summary>Exact table (schedule) names to read. Empty reads every data table in the document.</summary>
+    [Description("Exact table (schedule) names to read. Empty reads every data table in the document.")]
     public List<string> Names { get; init; } = [];
 }
 

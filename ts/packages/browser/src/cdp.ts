@@ -25,7 +25,6 @@ export interface CdpTarget {
   webSocketDebuggerUrl?: string;
 }
 
-/** The caller hands custody of these two dedicated CDP streams to the client. */
 export interface PipeEndpoint {
   readable: NodeJS.ReadableStream;
   writable: NodeJS.WritableStream;
@@ -33,12 +32,10 @@ export interface PipeEndpoint {
 
 export interface ConnectOptions {
   timeoutMs?: number;
-  /** Cancels acquisition only. Commands have their own cancellation signal. */
   signal?: AbortSignal;
 }
 
 export interface CdpClient extends Evaluation {
-  /** Aborts when the CDP transport closes. */
   readonly disconnected: AbortSignal;
   send<M extends keyof ProtocolMapping.Commands>(
     method: M,
@@ -84,7 +81,6 @@ interface Transport {
   close: () => void;
 }
 
-/** One correlation engine for both transports and both Promise/Effect entry points. */
 async function acquireClient(
   endpoint: string | PipeEndpoint,
   options: ConnectOptions = {},
@@ -166,7 +162,6 @@ async function acquireClient(
         if (!Number.isSafeInteger(message.id)) throw new Error("Invalid CDP response id");
         const id = message.id as number;
         const call = pending.get(id);
-        // A cancelled/timed-out command can still return; never replay it or deliver it twice.
         if (!call) return;
         if (message.sessionId !== call.sessionId)
           throw new Error("CDP response session does not match request");
@@ -230,13 +225,11 @@ async function acquireClient(
       for (const listener of subscribers) {
         if (!listeners.has(listener)) continue;
         try {
-          // `void` callbacks can still return a rejected Promise at runtime.
           void Promise.resolve(listener(event)).catch((error) => {
             console.error("cdp: asynchronous operation failed", error);
           });
         } catch (error) {
           console.warn("ts/packages/browser/src/cdp.ts: fallback after failure", error);
-          /* A consumer cannot take down another consumer or the receive loop. */
         }
       }
     } catch (cause) {
@@ -299,7 +292,6 @@ async function acquireClient(
         cause,
       });
     }
-    // Serialization can execute user-defined toJSON hooks, including cancellation/close.
     if (closed)
       throw new BrowserError("Closed", "CDP client closed before sending", commandContext);
     if (command.signal?.aborted)
@@ -445,7 +437,6 @@ async function acquireClient(
           socket.removeListener("open", opened);
           socket.removeListener("message", onMessage);
           socket.removeListener("close", failedTransport);
-          // Keep the error handler through terminate: a connecting socket emits error asynchronously.
           socket.once("close", () => socket.removeListener("error", failedTransport));
           socket.terminate();
         },
@@ -481,7 +472,6 @@ async function acquireClient(
           readable.removeListener("end", failedTransport);
           readable.removeListener("close", failedTransport);
           writable.removeListener("close", failedTransport);
-          // Dedicated pipe ends belong to this client; ending them is not process cleanup proof.
           writable.end();
           if ("destroy" in readable && typeof readable.destroy === "function") readable.destroy();
           if ("destroy" in writable && typeof writable.destroy === "function") writable.destroy();
@@ -520,14 +510,12 @@ function typedError(cause: unknown): BrowserError {
     : new BrowserError("ConnectionFailed", "CDP operation failed", { cause });
 }
 
-/** Scope closes the connection and every pending command/subscription; acquisition is interruptible. */
 export function connectCdpEffect(
   endpoint: string | PipeEndpoint,
   options: ConnectOptions = {},
 ): Effect.Effect<CdpClient, BrowserError, Scope.Scope> {
   return Effect.gen(function* () {
     let acquired: CdpClient | undefined;
-    // Install ownership before starting I/O, including interruption at the Promise handoff.
     const lifetime = yield* Effect.acquireRelease(
       Effect.sync(() => new AbortController()),
       (controller) =>

@@ -45,7 +45,6 @@ test("cache.db rolls back a killed save and indexes concurrent schedules in comm
         ),
       ),
     );
-    // Re-saving a prior observation moves it to the front without changing its capture time.
     await withStore(root, (store) => store.saveSchedule(reading(0)));
     const db = openCacheDbSync(join(root, "cache.db"));
     const committed = (() => {
@@ -59,7 +58,6 @@ test("cache.db rolls back a killed save and indexes concurrent schedules in comm
     expect(committed[0]?.observationId).toBe(reading(0).id);
     const saved = new Map(Array.from({ length: 57 }, (_, n) => [reading(n).id, reading(n)]));
     await withStore(root, async (store) => {
-      // The newest retained reading is evidence: its History row, then its exact bytes by id.
       expect((await store.scheduleHistory("sheet"))[0]?.id).toBe(reading(0).id);
       for (const [id, value] of saved) expect(await store.schedule(id)).toEqual(value);
       expect(await store.scheduleHistory("sheet")).toEqual(
