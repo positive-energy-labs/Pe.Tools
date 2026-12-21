@@ -24,7 +24,6 @@ export interface InvocationContext {
   readonly device?: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly admissions?: Map<string, InvocationRecord>;
-  readonly running?: Map<string, string>;
 }
 
 // Frozen into the served page's module graph by the web build, like `host/runtime.ts`.

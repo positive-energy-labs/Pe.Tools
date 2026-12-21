@@ -22,7 +22,6 @@ import {
   sdkReadingSchema,
   workHandleSchema,
   workKeySchema,
-  type ActionControlKey,
   type ActionReceipt,
   type Caller,
   type Capability,
@@ -378,7 +377,7 @@ export async function actCapability(
     }
 
     if (kind === "op" && Object.hasOwn(actionControls, operation)) {
-      const ck = operation as ActionControlKey;
+      const ck = operation as keyof typeof actionControls;
       const { id } = actionControls[ck].input.parse(input);
       const receipt = await run(
         Effect.gen(function* () {
