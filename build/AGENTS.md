@@ -11,6 +11,7 @@ cannot run the callback and must fail before staging.
 - `PackageSigning.cs` owns identity, timestamp, development refusal and unsigned
   policy. Every distribution child must run with development signing disabled.
 - Use `dotnet build build/Build.csproj -c Release` to compile the signer.
-  Exercise local development signing only on disposable copies.
+  SDK `dev-sign pack` reuses the release steps with the exact local identity.
+  Keep its packages and receipts under `.artifacts/dev-sign/`.
 - Follow [build guidance](../docs/BUILD.md) and the execute skill for Windows proof.
   The SDK installer receipt must match the final MSI. Never patch a receipted file.

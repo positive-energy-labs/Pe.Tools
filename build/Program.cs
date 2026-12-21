@@ -18,17 +18,7 @@ static string Run(string command, params string[] arguments) {
 }
 
 try {
-    if (args is ["dev", var file] && Env("PeDistributionBuild") is null && Env("PE_RELEASE_MSI_PATH") is null) {
-        // Exercise local signing on a disposable copy. No release graph or SDK receipt.
-        var init = JsonSerializer.Deserialize<JsonElement>(Run("dotnet", "tool", "run", "pe-revit", "--", "dev-sign", "init", "--json"));
-        var result = init.GetProperty("result");
-        PackageSigning.Development(Text(result, "thumbprint"), Text(result, "signToolPath")).SignAndVerifyFile(file);
-        return 0;
-    }
-
-    if (Env("PeDistributionBuild") != "true" || Env("PeDevSignDisabled") != "true")
-        throw new InvalidOperationException("Run the SDK distribution build with development signing disabled.");
-    var signing = PackageSigning.Distribution();
+    var signing = PackageSigning.Resolve();
     var product = Read("product.payloads.json");
     var apps = product.GetProperty("payloads").EnumerateArray().Where(row => Text(row, "type") == "VersionedApp")
         .ToDictionary(row => Text(row, "name"));
@@ -56,15 +46,18 @@ try {
                     || pe.PEHeaders.PEHeader?.Subsystem != subsystem)
                     throw new InvalidDataException($"Invalid x64 launcher for {name}.");
             }
-            foreach (var exe in Executables(name)) signing.SignAndVerifyFile(exe);
+            foreach (var exe in Executables(name)) {
+                signing.SignFile(exe);
+                signing.VerifyProductFile(exe);
+            }
         } else throw new ArgumentException($"Unknown signing policy for '{name}'.");
         return 0;
     }
 
     var msi = Env("PE_RELEASE_MSI_PATH");
     var version = Text(product, "version");
-    var expected = Path.GetFullPath($".artifacts/out/installers/{Text(product, "product")}-{version}.msi");
-    if (args is not ["msi"] || msi is null || !Path.IsPathFullyQualified(msi)
+    var expected = Path.GetFullPath($"{signing.OutputRoot}/installers/{Text(product, "product")}-{version}.msi");
+    if (args is not ["msi"] || Env("PE_RELEASE_SIGN_MSI") is not null || msi is null || !Path.IsPathFullyQualified(msi)
         || !string.Equals(Path.GetFullPath(msi), expected, StringComparison.OrdinalIgnoreCase))
         throw new InvalidOperationException($"Expected the SDK signer callback for '{expected}'.");
 
@@ -77,8 +70,9 @@ try {
         foreach (var exe in Executables(app)) signing.VerifyProductFile(exe);
     signing.VerifyVendorFile(Entry("runtime"));
     VerifyBundle(product, signing, head);
-    signing.SignAndVerifyFile(msi);
+    signing.SignFile(msi);
     using var verified = File.OpenRead(msi);
+    signing.VerifyProductFile(msi);
     Console.WriteLine(Convert.ToHexString(SHA256.HashData(verified)));
     return 0;
 } catch (Exception exception) {
@@ -90,7 +84,7 @@ static void VerifyBundle(JsonElement product, PackageSigning signing, string hea
     var addin = product.GetProperty("payloads").EnumerateArray().Single(row => Text(row, "type") == "VersionedAddin");
     var app = Text(addin, "name");
     var root = Text(addin, "source");
-    using var bundle = ZipFile.OpenRead($".artifacts/out/revit-bundles/{app}.bundle.zip");
+    using var bundle = ZipFile.OpenRead($"{signing.OutputRoot}/revit-bundles/{app}.bundle.zip");
     foreach (var item in product.GetProperty("years").EnumerateArray()) {
         var year = item.GetString()!;
         var legacy = RevitVersionCatalog.RequireDesktopYear(int.Parse(year)).TargetFramework == "net48";

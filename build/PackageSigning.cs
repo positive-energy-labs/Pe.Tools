@@ -19,33 +19,44 @@ internal sealed class PackageSigning {
         _development = development;
     }
 
-    public static PackageSigning Development(string thumbprint, string signToolPath) =>
-        new(thumbprint, null, signToolPath, true);
+    public string OutputRoot => _development ? ".artifacts/dev-sign/out" : ".artifacts/out";
 
-    public static PackageSigning Distribution() {
-        var thumbprint = Environment.GetEnvironmentVariable("PeCodeSignThumbprint");
-        var pfx = Environment.GetEnvironmentVariable("PeCodeSignPfx");
+    public static PackageSigning Resolve() {
+        static string? Env(string name) => Environment.GetEnvironmentVariable(name);
+        var local = Env("PE_LOCAL_SIGN_THUMBPRINT");
+        var thumbprint = Env("PeCodeSignThumbprint");
+        var pfx = Env("PeCodeSignPfx");
+        var timestamp = Env("PeSignTimestamp");
+        var tool = Env("PeSignToolPath");
+        if (Env("PeDevSignDisabled") != "true" || Env("PeDistributionBuild") != (local is null ? "true" : "false"))
+            throw new InvalidOperationException("Expected SDK release or local development signing context.");
+        if (local is not null) {
+            if (local.Length != 40 || !local.All(Uri.IsHexDigit) || local != thumbprint || timestamp != "false"
+                || !string.IsNullOrEmpty(pfx) || !string.IsNullOrEmpty(Env("PE_CODESIGN_PFX_PASSWORD"))
+                || string.IsNullOrEmpty(tool) || !Path.IsPathFullyQualified(tool))
+                throw new InvalidOperationException("Expected only the SDK-resolved local signing identity and SignTool.");
+            using var dev = FindCertificate(local);
+            if (!dev.HasPrivateKey || dev.Subject != "CN=" + DevelopmentSigningSubject || dev.Issuer != dev.Subject)
+                throw new InvalidOperationException("Local packaging requires the SDK development certificate.");
+            return new(dev.Thumbprint, null, tool, true);
+        }
         if (string.IsNullOrWhiteSpace(thumbprint) && string.IsNullOrWhiteSpace(pfx))
-            return new(null, null, ResolveSignToolPath(), false);
+            return new(null, null, tool, false);
 
-        var timestamp = Environment.GetEnvironmentVariable("PeSignTimestamp");
         if (!string.IsNullOrEmpty(timestamp) && !string.Equals(timestamp, "true", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Distribution signing requires RFC3161 timestamping. PeSignTimestamp=false is development-only.");
 
         if (!string.IsNullOrWhiteSpace(thumbprint)) {
-            using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
-            store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
-            using var identity = store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, false).SingleOrDefault()
-                ?? throw new InvalidOperationException($"Signing certificate '{thumbprint}' was not found in CurrentUser/My.");
+            using var identity = FindCertificate(thumbprint);
             RejectDevelopmentCertificate(identity);
-            return new(identity.Thumbprint, null, ResolveSignToolPath(), false);
+            return new(identity.Thumbprint, null, tool, false);
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(pfx);
         var path = Path.GetFullPath(pfx);
         using var certificate = X509CertificateLoader.LoadPkcs12FromFile(path, PfxPassword(), X509KeyStorageFlags.EphemeralKeySet);
         RejectDevelopmentCertificate(certificate);
-        return new(certificate.Thumbprint, path, ResolveSignToolPath(), false);
+        return new(certificate.Thumbprint, path, tool, false);
     }
 
     private static string PfxPassword() =>
@@ -58,21 +69,14 @@ internal sealed class PackageSigning {
             throw new InvalidOperationException("Distribution payloads cannot use the SDK development certificate.");
     }
 
-    private static string? ResolveSignToolPath() {
-        var configured = Environment.GetEnvironmentVariable("PeSignToolPath");
-        if (!string.IsNullOrWhiteSpace(configured))
-            return Path.GetFullPath(configured);
-
-        var kits = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Windows Kits", "10", "bin");
-        var installed = Directory.Exists(kits) ? Directory.EnumerateDirectories(kits)
-            .OrderDescending(StringComparer.OrdinalIgnoreCase)
-            .SelectMany(path => new[] { Path.Combine(path, "x64"), Path.Combine(path, "x86") }) : [];
-        var search = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator,
-            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return installed.Concat(search).Select(dir => Path.Combine(dir, "signtool.exe")).FirstOrDefault(File.Exists);
+    private static X509Certificate2 FindCertificate(string thumbprint) {
+        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+        return store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, false).SingleOrDefault()
+            ?? throw new InvalidOperationException($"Signing certificate '{thumbprint}' was not found in CurrentUser/My.");
     }
 
-    public void SignAndVerifyFile(string path) {
+    public void SignFile(string path) {
         if (_thumbprint is not null) {
             var args = new List<string> { "sign", "/fd", "SHA256" };
             if (_pfx is null)
@@ -83,7 +87,6 @@ internal sealed class PackageSigning {
                 args.AddRange(["/tr", Environment.GetEnvironmentVariable("PeSignTimestampUrl") ?? "http://timestamp.digicert.com", "/td", "SHA256"]);
             RunSignTool(path, args);
         }
-        VerifyProductFile(path);
     }
 
     public void VerifyProductFile(string path) {

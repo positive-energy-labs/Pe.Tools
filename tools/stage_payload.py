@@ -1,6 +1,7 @@
 """Build one VersionedApp for the SDK. It dispatches these commands concurrently."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,15 +12,25 @@ import xml.etree.ElementTree as ET
 
 def run(*args, **options):
     env = os.environ.copy()
-    for key in ("PE_CODESIGN_PFX_PASSWORD", "PeCodeSignPfx", "PeCodeSignThumbprint"):
+    # Ordinary build tools never need the signing identity or the SDK callback context.
+    for key in ("PE_CODESIGN_PFX_PASSWORD", "PeCodeSignPfx", "PeCodeSignThumbprint",
+                "PE_LOCAL_SIGN_THUMBPRINT", "PE_RELEASE_SIGN_MSI"):
         env.pop(key, None)
     return subprocess.run(args, check=True, env=env, **options)
 
 
 def stage(name):
-    if (os.getenv("PE_RELEASE_SIGN_MSI") != "1" or os.getenv("PeDistributionBuild") != "true"
-            or os.getenv("PeDevSignDisabled") != "true" or os.getenv("PE_RELEASE_MSI_PATH")):
-        raise SystemExit("SDK release.signMsi support is required before staging distribution payloads.")
+    local = os.getenv("PE_LOCAL_SIGN_THUMBPRINT")
+    if (os.getenv("PE_RELEASE_SIGN_MSI") != "1" or os.getenv("PeDevSignDisabled") != "true"
+            or os.getenv("PeDistributionBuild") != ("true" if local is None else "false")
+            or "PE_RELEASE_MSI_PATH" in os.environ):
+        raise SystemExit("SDK release.signMsi support is required before staging payloads.")
+    if local is not None and (
+        not re.fullmatch(r"[a-fA-F0-9]{40}", local) or local != os.getenv("PeCodeSignThumbprint")
+        or os.getenv("PeSignTimestamp") != "false" or not Path(os.getenv("PeSignToolPath", "")).is_absolute()
+        or os.getenv("PeCodeSignPfx") or os.getenv("PE_CODESIGN_PFX_PASSWORD")
+    ):
+        raise SystemExit("Expected only the SDK-resolved local signing identity and SignTool.")
     if Path.cwd() != Path(__file__).resolve().parents[1]:
         raise SystemExit("Run the SDK from this checkout root.")
     if os.name == "nt":

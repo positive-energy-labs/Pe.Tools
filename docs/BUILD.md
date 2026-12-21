@@ -420,9 +420,15 @@ also requires `PE_CODESIGN_PFX_PASSWORD`. Production requires RFC 3161 timestamp
 identity, product binaries and the MSI must be unsigned. The shared Node executable
 always needs a valid timestamped vendor signature.
 
-Use `dotnet run --project build -c Release -- dev <disposable-file>` on Windows
-to initialize SDK development signing and sign a local copy. It exercises one
-file only. Full local development-certificate packaging remains unserved.
+For local acceptance, the matching Windows checkout CLI provides
+`dotnet tool run pe-revit -- dev-sign pack`. It selects the SDK development
+certificate explicitly and runs the same payload, bundle and MSI steps with
+publishing disabled. The signer requires the SDK’s exact thumbprint in
+`PE_LOCAL_SIGN_THUMBPRINT` and `PeCodeSignThumbprint`, development imports
+disabled, `PeDistributionBuild=false` and `PeSignTimestamp=false`. Vendor
+verification still requires a timestamp. Local packages and receipts stay in
+`.artifacts/dev-sign/out/` and `.artifacts/dev-sign/receipts/`. Never submit
+those files for publication.
 
 ## Runtime and install layout decisions
 
