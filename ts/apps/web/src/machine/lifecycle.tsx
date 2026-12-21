@@ -167,7 +167,7 @@ export function useLifecycle({
           open={hrOpen}
           onOpenChange={setHrOpen}
           {...{ label: "hr", refusal: blocked, busy, target, commit: "restart, save first" }}
-          hint={`pe-revit session hr ${selector} --restart`}
+          hint={`pe-revit session hr ${selector} --restart --unsaved keep`}
           says={`${said} Restart reopens saved documents. Save first saves before restarting and refuses unsaveable documents; discard drops unsaved edits.`}
           onCommit={() => run("restart", "keep")}
         >
