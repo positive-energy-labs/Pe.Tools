@@ -63,7 +63,7 @@ export async function windowsGuardianExecutable(sourceDirectory: string): Promis
       return buildWindowsGuardian(sourceDirectory);
     }
   }
-  const executable = join(app.directory, guardianFileName);
+  const executable = join(app.nativeDirectory, guardianFileName);
   for (const asset of [executable, executable + ".config"]) {
     try {
       await access(asset);
