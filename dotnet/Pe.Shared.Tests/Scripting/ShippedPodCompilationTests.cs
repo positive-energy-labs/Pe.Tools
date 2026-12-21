@@ -22,7 +22,8 @@ public sealed class ShippedPodCompilationTests {
 
         var bundle = new ScriptPodSourceBundle([
             Member("pod.json", """{"schemaVersion":2,"id":"counts","name":"Counts","version":"1.0.0"}"""),
-            Member("lib/Tally.cs", "public static class Tally { public static int Value; public const int Seed = 21; }"),
+            Member("lib/Usings.cs", "global using Tally = Counts.Counter;"),
+            Member("lib/Tally.cs", "namespace Counts; public static class Counter { public static int Value; public const int Seed = 21; }"),
             Member("src/Other.cs", "public class Other : PeScriptContainer { public override void Execute() => Tally.Value = -1; }"),
             Member("src/Census.cs", """
                 namespace Reports;
@@ -31,7 +32,7 @@ public sealed class ShippedPodCompilationTests {
                 }
                 """),
             Member("src/Check.cs", "Tally.Value = Tally.Seed + 1;"),
-            Member("pages/check/Run.csx", "using Count = Tally; Count.Value = 2 * Count.Seed;"),
+            Member("pages/check/Run.csx", "using Count = Counts.Counter; Tally.Value = 2 * Count.Seed;"),
             Member("pages/check/Broken.csx", "class Broken { void Invalid( }"),
             Member("src/Unselected.cs", "MissingMethod();")
         ]);
@@ -45,7 +46,7 @@ public sealed class ShippedPodCompilationTests {
             .ResolveEntryPointContainerTypeNames(sources).Single();
         var script = (PeScriptContainer)Activator.CreateInstance(assembly.GetType(entry, throwOnError: true)!)!;
         script.Execute();
-        Assert.That(assembly.GetType("Tally")!.GetField("Value")!.GetValue(null), Is.EqualTo(expected));
+        Assert.That(assembly.GetType("Counts.Counter")!.GetField("Value")!.GetValue(null), Is.EqualTo(expected));
     }
 
     [Test]

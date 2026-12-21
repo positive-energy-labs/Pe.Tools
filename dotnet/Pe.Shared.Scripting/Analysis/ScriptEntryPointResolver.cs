@@ -27,13 +27,12 @@ public sealed class ScriptEntryPointResolver(
         return ResolveContainerDeclarations(root).Select(GetFullTypeName).ToList();
     }
 
-    public bool ContainsTypeDeclaration(string sourceContent) {
-        var root = CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot();
-        return root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().Any();
-    }
+    public bool IsStatementBody(string sourceContent) =>
+        IsStatementBody(CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot());
 
-    /// <summary>True when the file is a statement body: it declares no type, so it runs only once wrapped.</summary>
-    public bool IsStatementBody(string sourceContent) => !this.ContainsTypeDeclaration(sourceContent);
+    // A standalone global using contributes to sibling files but has no statements to run.
+    private static bool IsStatementBody(CompilationUnitSyntax root) =>
+        root.Members.Count > 0 && root.Members.All(member => member is GlobalStatementSyntax);
 
     /// <summary>
     ///     The one wrapping of a statement body, for an inline snippet and a Pod entrypoint alike: leading using
@@ -41,10 +40,10 @@ public sealed class ScriptEntryPointResolver(
     ///     type is returned as written.
     /// </summary>
     public string WrapStatementBody(string sourceContent) {
-        if (!this.IsStatementBody(sourceContent))
+        var root = CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot();
+        if (!IsStatementBody(root))
             return sourceContent;
 
-        var root = CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot();
         var leadingUsings = root.Usings.Count == 0
             ? string.Empty
             : string.Join(Environment.NewLine, root.Usings.Select(item => item.ToFullString().TrimEnd())) +

@@ -20,7 +20,8 @@ public sealed class PodSourceCompilationTests {
                 """),
             ("src/Census.Seed.cs", "public partial class Census { readonly int seed = Defaults.Start; }"),
             ("lib/Report.cs", "public abstract class Report { protected int Offset => 1; }"),
-            ("lib/Defaults.cs", "global using Calculations; public static class Defaults { public static int Start => 21; }"),
+            ("lib/Usings.cs", "global using Calculations;"),
+            ("lib/Defaults.cs", "public static class Defaults { public static int Start => 21; }"),
             ("lib/Reading.cs", "namespace Measurements; public record Reading<T>(T Value);"),
             ("lib/Double.cs", """
                 namespace Calculations;
@@ -29,7 +30,7 @@ public sealed class PodSourceCompilationTests {
                 }
                 """),
             ("pages/other/Broken.csx", "class Broken { void Invalid( }"),
-            ("src/Other.cs", "MissingMethod();"));
+            ("src/Other.cs", "global using System; MissingMethod();"));
 
         var compiled = Compile(sources);
         Assert.That(compiled.Success, Is.True, string.Join("\n", compiled.Diagnostics.Select(d => d.Message)));
@@ -37,13 +38,11 @@ public sealed class PodSourceCompilationTests {
         Assert.That(census.GetMethod("Count")!.Invoke(Activator.CreateInstance(census), null), Is.EqualTo(43));
     }
 
-    // At the compiler boundary a standalone import works. Pod normalization currently drops type-free siblings.
     [Test]
-    public void The_compiler_binds_a_standalone_global_using_file() {
-        var compiled = Compile(new ScriptSourceSet([
-            new("lib/Usings.cs", "global using System.Globalization;"),
-            new("src/Census.cs", "public class Census { public CultureInfo Language => CultureInfo.CurrentCulture; }")
-        ], "src/Census.cs"));
+    public void A_captured_pod_binds_a_standalone_global_using_file() {
+        var compiled = Compile(Normalize("src/Census.cs",
+            ("lib/Usings.cs", "global using System.Globalization;"),
+            ("src/Census.cs", "public class Census { public CultureInfo Language => CultureInfo.CurrentCulture; }")));
         Assert.That(compiled.Success, Is.True, string.Join("\n", compiled.Diagnostics.Select(d => d.Message)));
     }
 
