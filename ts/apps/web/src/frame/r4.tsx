@@ -4,13 +4,13 @@ import { useRouterState } from "@tanstack/react-router";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { Pane, Split } from "@pe/ui/pane";
 import { Tutorial } from "@pe/ui/teach";
-import { Button, Chip, Empty, OutcomeDetails, useKeys } from "@pe/ui/write";
+import { Button, OutcomeDetails, useKeys } from "@pe/ui/write";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { useShellNavigation } from "#/frame/navigation";
 import { ShellLineScope, useShellLine } from "./line-scope";
 import { noRunningRevit } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
-import { useThreadWorks } from "#/work/thread-work";
+import { useEnvironmentReading } from "#/host/environment-state";
 import { BandDestination } from "#/navigation/route-controls";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { SHELL_REGIONS } from "#/route/teaching";
@@ -212,21 +212,12 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   });
   const { allDocuments } = useShellLine();
   const desk = useDeskDoor();
-  const closed = tabs.closedWork;
-  const works = useThreadWorks();
-  const reconnect =
-    closed &&
-    [...works.of.values()].some(
-      (entry) =>
-        entry.documents.find((doc) => doc.id === closed.documentId)?.availability !== "open",
-    )
-      ? closed
-      : null;
+  // Keep the host’s Work discovery diagnostics live. Fixture windows stay local.
+  useEnvironmentReading({ kind: "thread-work" }, "threadWork");
   const needs = tabs.route ? manifestByKey.get(tabs.route)?.needs : undefined;
   const noRevit = useMachineSlice(noRunningRevit);
   const missingDocument =
     !standalone &&
-    !reconnect &&
     needs === "project" &&
     (noRevit || !tabs.document.busy) &&
     !tabs.document.bound &&
@@ -244,7 +235,6 @@ function useDockParts({ children, renderRoute }: FrameProps) {
     peaHead: <div ref={setPeaHead} className="contents" />,
     tools: (
       <>
-        {reconnect && <ClosedWorkBand closed={reconnect} onOpen={() => desk?.reveal()} />}
         {missingDocument && (
           <div className="grid flex-1 place-content-center justify-items-center gap-2 p-gutter text-center">
             <p className="m-0">Open a Revit document to use this tool.</p>
@@ -278,35 +268,5 @@ function FaceDoors() {
         onPress={() => toggle("tutorial")}
       />
     </span>
-  );
-}
-
-/** Retained Work for a closed document, saved or never saved: its name, what is kept, the one way
- *  back, and the host's reason. Nothing promises the same file reopens, and the Work never moves
- *  to a replacement document; the tool's verbs stay refused while it is closed. */
-function ClosedWorkBand({
-  closed,
-  onOpen,
-}: {
-  closed: { document: string | null; intent: string; unfinished: number; reason: string | null };
-  onOpen: () => void;
-}) {
-  return (
-    <div data-closed-work="" className="flex shrink-0 flex-col gap-1 p-gutter border-b border-line">
-      <Empty story="scope" exit="reconnect in Revit">
-        {`${closed.document ?? "Its document"} is closed`}
-      </Empty>
-      <span className="flex min-w-0 flex-wrap items-center gap-1">
-        {closed.unfinished ? <Chip>{closed.unfinished} unfinished</Chip> : null}
-        <span className="min-w-0 truncate">{closed.intent}</span>
-        <Button label="Open or choose a document in Revit" onPress={onOpen}>
-          Open in Revit…
-        </Button>
-      </span>
-      <p className="m-0 text-small text-ink-mute">
-        Work is kept, read-only, while its document is closed.
-      </p>
-      <OutcomeDetails detail={closed.reason} />
-    </div>
   );
 }

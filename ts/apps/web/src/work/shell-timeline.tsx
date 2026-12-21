@@ -4,11 +4,8 @@ import {
   RefreshCw,
   ArrowUpRight,
   Check,
-  Circle,
   CircleDashed,
   CircleHelp,
-  CircleStop,
-  Clock,
   Crosshair,
   Diamond,
   FilePlus,
@@ -17,11 +14,8 @@ import {
   GitMerge,
   History,
   Minus,
-  Pause,
   Pencil,
-  Play,
   RotateCcw,
-  TriangleAlert,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -36,7 +30,6 @@ import {
   type ShellTimelineEvent,
   type ShellTimelineTarget,
 } from "@pe/host-contracts/agent";
-import { isActiveRun } from "@pe/host-contracts/agent/pea-session";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { Hint } from "@pe/ui/overlay";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
@@ -53,7 +46,7 @@ const timelineOffset = (age: number, width: number) =>
   (width * Math.log1p(Math.max(0, age) / 10_000)) / Math.log1p(86_400_000 / 10_000);
 
 function timelinePositions(events: readonly ShellTimelineEvent[], now: number, width = 360) {
-  const right = { work: -timelineHitWidth, pea: -timelineHitWidth, machine: -timelineHitWidth };
+  const right = { work: -timelineHitWidth, machine: -timelineHitWidth };
   const offsets = new Array<number>(events.length);
   for (const [reverseIndex, event] of [...events].reverse().entries()) {
     right[event.lane] = Math.max(
@@ -67,8 +60,6 @@ function timelinePositions(events: readonly ShellTimelineEvent[], now: number, w
 
 function timelineDestination(target: ShellTimelineTarget, document: DocumentKey, pathname: string) {
   switch (target.kind) {
-    case "thread":
-      return routeAddress("chat").link({}, { thread: target.thread, target: document });
     case "run":
       return routeAddress("ops").link({ actionId: target.id }, { target: document });
     case "document":
@@ -121,27 +112,7 @@ const glyphs = {
   "alternative-fork": [GitBranch, "Alternative forked"],
   "alternative-adopted": [GitMerge, "Work adopted"],
   "crossing-pin": [Crosshair, "Crossing pinned"],
-} satisfies Record<Exclude<ShellTimelineEvent["kind"], "pea-run">, readonly [LucideIcon, string]>;
-type PeaRun = Extract<ShellTimelineEvent, { kind: "pea-run" }>;
-const peaGlyphs = {
-  queued: [Clock, "Pea queued"],
-  starting: [Play, "Pea starting"],
-  running: [Play, "Pea running"],
-  waiting: [Clock, "Pea waiting"],
-  completed: [Circle, "Pea finished"],
-  interrupted: [Pause, "Pea interrupted"],
-  failed: [TriangleAlert, "Pea failed"],
-  cancelled: [CircleStop, "Pea cancelled"],
-  rolled_back: [RotateCcw, "Pea rewound"],
-  unknown: [CircleHelp, "Pea status unknown"],
-} satisfies Record<PeaRun["phase"], readonly [LucideIcon, string]>;
-/** A run's span in words: the mark sits at its start. */
-function runLength({ at, endedAt, phase }: PeaRun) {
-  if (endedAt === null) return isActiveRun(phase) ? "still open" : "end unknown";
-  const seconds = Math.max(0, Math.round((endedAt - at) / 1000));
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
+} satisfies Record<ShellTimelineEvent["kind"], readonly [LucideIcon, string]>;
 function actorLabel(actor: ShellTimelineEvent["actor"]) {
   switch (actor?.kind) {
     case "human":
@@ -182,7 +153,7 @@ function Mark({
   /** The sync before this one in the window, for a sync mark's impact check. */
   previousSync: string | null;
 }) {
-  const [Glyph, kind] = event.kind === "pea-run" ? peaGlyphs[event.phase] : glyphs[event.kind];
+  const [Glyph, kind] = glyphs[event.kind];
   const target = event.target;
   const pathname = browserAddress().pathname;
   const destination = target && timelineDestination(target, event.scope.document, pathname);
@@ -193,7 +164,6 @@ function Mark({
     target?.kind === "work" ? `r${target.revision}` : null,
     actorLabel(event.actor),
     activityTime(event.at),
-    event.kind === "pea-run" ? runLength(event) : null,
     event.detail,
     crowded ? "Spaced for access" : null,
   ]
@@ -207,7 +177,6 @@ function Mark({
       style={{ right: offset }}
       data-event={event.kind}
       data-source={event.source.id}
-      data-phase={event.kind === "pea-run" ? event.phase : undefined}
       data-crowded={crowded || undefined}
       data-target={target?.kind}
     >
@@ -235,7 +204,6 @@ function Mark({
 
 const lanes = [
   ["work", "Work"],
-  ["pea", "Pea"],
   ["machine", "Machine"],
 ] as const;
 const ticks = [

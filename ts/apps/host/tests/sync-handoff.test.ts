@@ -421,7 +421,7 @@ test("the Timeline shows each sync and joins Space only at the exact After basis
       const syncs = yield* timelineSyncs([local1]);
       return {
         exact: exact.record.observationId,
-        view: projectShellTimeline(local1, [], [], [], syncs),
+        view: projectShellTimeline(local1, [], [], syncs),
         syncs,
       };
     }),

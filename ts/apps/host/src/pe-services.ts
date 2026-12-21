@@ -70,7 +70,7 @@ import { publishFeedSources } from "./feed.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import { MachineOwner, hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
-import { readWorkCensus, type NavigationSources } from "./navigation.ts";
+import { readWorkCensus } from "./navigation.ts";
 import { resolvePodActScript } from "./operation-script.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import {
@@ -162,15 +162,12 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     runPort,
     Context.make(AuthorityDb, yield* AuthorityDb).pipe(Context.add(BlobStore, yield* BlobStore)),
   );
-  // Fleet changes, fanned out to the route callbacks that follow the open documents.
-  // Also discover `projectHome` once per live non-family document opening via `project.home.get`
+  // Discover `projectHome` once per live non-family document opening via `project.home.get`
   // so `FleetDocument.projectHome` stays populated for project-tier settings & Pod Do-scripts.
-  const fleetListeners = new Set<() => void>();
   const probedProjectHomes = new Set<string>();
   yield* Effect.forkScoped(
     Stream.runForEach(fleet.events, (event) =>
       Effect.sync(() => {
-        fleetListeners.forEach((listener) => listener());
         if (event.type === "roster") {
           importSyncs();
           for (const doc of event.roster.documents) {
@@ -249,21 +246,14 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       id !== "prototype",
   );
   hostWork.pointers.bind(pointers);
-  const navigationSources = {
-    contexts: () => [],
-    subscribe: (notify) => {
-      fleetListeners.add(notify);
-      return () => void fleetListeners.delete(notify);
-    },
-    documents: async () =>
-      (await runRouteEffect(fleet.roster)).documents.map((document) => ({
-        key: document.act.key,
-        session: document.sessionId,
-        fence: document.act.fence,
-        address: document.address ?? null,
-        projectHome: document.projectHome ?? null,
-      })),
-  } satisfies NavigationSources;
+  const openDocuments = async () =>
+    (await runRouteEffect(fleet.roster)).documents.map((document) => ({
+      key: document.act.key,
+      session: document.sessionId,
+      fence: document.act.fence,
+      address: document.address ?? null,
+      projectHome: document.projectHome ?? null,
+    }));
   const shell = openShellState(hostState(), admittedRoutes, true);
   const inventoryInput: { current?: object; committed?: object } = {};
   type Census = {
@@ -483,7 +473,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   >();
   const timeline = hostTimeline(
     hostWork.workspace,
-    navigationSources.documents,
+    openDocuments,
     createHomeWriteTimelineSource(homesServices),
   );
   const routes = createPeRoutes({
@@ -537,7 +527,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
           }),
         ),
       ),
-    navigation: navigationSources,
+    openDocuments,
     capabilityCatalog: catalog,
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
     revitCommandIcon: catalog.revitCommandIcon,
@@ -573,7 +563,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       journal,
       shell,
       workspace: routes.workspace,
-      navigation: navigationSources,
+      openDocuments,
       catalog,
       pointers,
     });
@@ -604,7 +594,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       ? await runPort(timelineDesign([...keys]).pipe(Effect.provideContext(designs)))
       : undefined;
     return {
-      view: projectShellTimeline(document, workHistory.flat(), entries, [], syncs, design),
+      view: projectShellTimeline(document, workHistory.flat(), entries, syncs, design),
       documents: [...keys],
     };
   };
@@ -616,8 +606,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     const domains = new Set(transfer.frames.map((frame) => frame.domain));
     if (domains.has("Machine")) canonical(feedDep.machine);
     if (domains.has("Inventory")) canonical(feedDep.inventory);
-    // Every transfer moves `shell`, a Work one too: a thread's Works (`thread-work`) hold no Work
-    // dep of their own, so the Work fact alone would never reach them.
+    // The automatic thread-work diagnostic follows every transfer, including Work.
     canonical(feedDep.shell);
   });
   yield* Effect.addFinalizer(() =>

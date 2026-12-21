@@ -57,7 +57,7 @@ import {
   refusalHeaders,
   refusalJson,
 } from "./http-problems.ts";
-import { readThreadWork, type NavigationSources } from "./navigation.ts";
+import { readThreadWork } from "./navigation.ts";
 import { PackageDiscoveryExceeded, podIconResponse, type AdmittedPackage } from "./pod-index.ts";
 import { historyHeaders, historyReadOnly, pointSelection } from "@pe/host-core/selection";
 import { localHistory } from "./reads/history-routes.ts";
@@ -190,7 +190,7 @@ interface PeRoutesOptions {
   workspace: RouteWorkspace;
   /** The newest `host_fact.seq`, which `work.get` returns beside the Work (`/feed?after=<seq>`). */
   seq: () => number;
-  navigation: NavigationSources;
+  openDocuments: () => Promise<unknown>;
   turnElementNames: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
   capabilityCatalog: Pick<CapabilityCatalogSource, "read" | "search">;
   capabilityAct: Omit<CapabilityActPorts, "tool" | "open">;
@@ -319,8 +319,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
   }
 
   /** The open models, which resolve a `project:<id>` file home and a document's project root. */
-  const openDocuments = async () =>
-    z.array(documentRowSchema).parse(await options.navigation.documents());
+  const openDocuments = async () => z.array(documentRowSchema).parse(await options.openDocuments());
   // ponytail: route options carry no Pods root yet, so a `pod:` file resolves under the product's
   // Pods roots here while command admission uses the runtime's; pass it in with the composition.
   const homes = fileHomes(openDocuments);
@@ -505,7 +504,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     "family.spec": async ({ request, url }) => {
       const scope = readSessionScope(Object.fromEntries(request.headers), "asset");
       if (scope.documentKey) {
-        const document = await options.navigation.documents();
+        const document = await options.openDocuments();
         const matches = z
           .array(
             z.object({
@@ -546,7 +545,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "thread-work.get": async () => {
       try {
-        return json(await readThreadWork(work, options.navigation));
+        return json(await readThreadWork(work, options.openDocuments));
       } catch (error) {
         return json({ error: message(error) }, 502);
       }
