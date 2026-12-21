@@ -66,7 +66,7 @@ function Install-LocalMsi($localMsi,$LogName,$CheckName) {
 }
 try {
     $config=Get-Content "$inputRoot\gate.json" -Raw | ConvertFrom-Json;Copy-Item "$inputRoot\source-spec.json" "$run\source-spec.json";Copy-Item "$inputRoot\gate.json" "$run\gate.json"
-    Check 'Increasing releases' ([version]$config.previousVersion -lt [version]$config.candidateVersion) $config.candidateVersion
+    Check 'Increasing releases' ((Get-GateProductVersion $config.previousVersion) -lt (Get-GateProductVersion $config.candidateVersion)) $config.candidateVersion
     foreach ($script in $config.scripts) {Check ('Script '+$script.name) ((Get-FileHash (Join-Path $inputRoot $script.name)).Hash -eq $script.sha256) $script.sha256}
     foreach ($file in $config.files) {Check ('Input '+$file.name) ((Get-FileHash (Join-Path $inputRoot $file.name)).Hash -eq $file.sha256) $file.sha256}
     $root=Join-Path $env:LOCALAPPDATA 'Positive Energy\Pe.Tools';$manifest=Join-Path $root 'product.payloads.json';$cli=Join-Path $root 'shims\pe-revit.exe'
@@ -123,11 +123,11 @@ try {
         ConvertTo-Json -InputObject @([PeConsoleObserver]::DrainEvents()) -Depth 20|Set-Content "$run\admission-window-events.json"
         Check 'Admission zero dropped events' ([PeConsoleObserver]::DroppedEvents() -eq 0) ''
         $installed=Get-Content $manifest -Raw|ConvertFrom-Json
-        Check 'Authentic previous installed version' ($installed.version -eq $config.previousVersion) $installed.version
+        Check 'Authentic previous installed version' ($installed.version -ceq $config.previousVersion) $installed.version
         Copy-Item $manifest "$run\previous-manifest.json";Assert-GateInstalledClosure 'previous'
         if(!$retainedInputs.Count -and !(Get-Process Pe.Host -ErrorAction SilentlyContinue)) {Start-Process (Join-Path $root 'bin\host\Pe.Host.exe') -ArgumentList '--open' -WindowStyle Hidden|Out-Null}
         $before=Observe 'before'
-        Check 'Previous responsive installed identity' ($before.version -eq $config.previousVersion) $before
+        Check 'Previous responsive installed identity' ($before.version -ceq $config.previousVersion) $before
         if($retainedInputs.Count) {$retained=Get-Content (Join-Path $inputRoot $retainedInputs[0].name) -Raw|ConvertFrom-Json;Check 'Exact retained previous incarnation' ($before.pid -eq $retained.pid -and $before.processStartUtc -eq $retained.processStartUtc -and $before.instanceId -eq $retained.instanceId) $retained}
         if($gateMode -eq 'direct-upgrade') {
             Install-LocalMsi $local.candidate 'candidate-install.log' 'Candidate direct MSI upgrade'
@@ -148,10 +148,10 @@ try {
     Assert-GateInstalledClosure
     $profile=Read-GateProfile 'after'
     Check 'State, logs and cache sentinels preserved' ($profile.sentinels.Count -eq 3 -and !(Compare-Object $baseline.sentinels $profile.sentinels -Property Path,Hash)) $profile.sentinels
-    $paths=@($profile.userPath.Split(';') | Where-Object { $_.Trim().Trim('"').TrimEnd('\') -eq "$root\shims" })
+    $paths=@(([string]$profile.userPath).Split(';') | Where-Object { $_.Trim().Trim('"').TrimEnd('\') -eq "$root\shims" })
     Check 'One installed shims entry in user PATH' ($paths.Count -eq 1) $profile.userPath
     Check 'HKCU Run starts installed host' ($profile.autostart -eq ('"'+$root+'\bin\host\Pe.Host.exe"')) $profile.autostart
-    $after=Observe 'after';Check 'Responsive successor incarnation' ($after.version -eq $config.candidateVersion -and (!$before -or $after.instanceId -ne $before.instanceId)) $after
+    $after=Observe 'after';Check 'Responsive successor incarnation' ($after.version -ceq $config.candidateVersion -and (!$before -or $after.instanceId -ne $before.instanceId)) $after
     & "$inputRoot\ReadInstalledMcp.ps1" -InstallRoot $root -Output "$run\installed-mcp"
     Copy-Item $manifest "$run\candidate-manifest.json"
     # Observe helper already binds the actual claimed port/PID/tray. Read current claim for canonical status.

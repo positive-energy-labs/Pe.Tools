@@ -1,6 +1,19 @@
+function Get-GateProductVersion($Version) {
+    # MSI upgrades compare only the numeric triple. Keep the suffix for release identity.
+    $number = '(?:0|[1-9][0-9]*)'
+    $identifier = "(?:$number|[0-9]*[A-Za-z-][A-Za-z0-9-]*)"
+    if ($Version -isnot [string] -or $Version -cnotmatch "\A($number\.$number\.$number)(?:-$identifier(?:\.$identifier)*)?\z") {
+        throw "Invalid MSI release version: $Version"
+    }
+    $product = [version]$Matches[1]
+    if ($product.Major -gt 255 -or $product.Minor -gt 255 -or $product.Build -gt 65535) { throw "Invalid MSI product version: $product" }
+    return $product
+}
+
 function Read-GateReceipt($Config, $Release, $Msi, $ReceiptPath) {
     $receipt = Get-Content -LiteralPath $ReceiptPath -Raw | ConvertFrom-Json
-    if ($receipt.packageId -ne 'Pe.Tools' -or $receipt.releaseVersion -ne $Config.($Release+'Version') -or
+    if ($receipt.packageId -ne 'Pe.Tools' -or ![string]::Equals($receipt.releaseVersion, $Config.($Release+'Version'), [StringComparison]::Ordinal) -or
+        $receipt.productVersion -isnot [string] -or $receipt.productVersion -cne (Get-GateProductVersion $receipt.releaseVersion).ToString() -or
         $receipt.productKind -ne 'Msi' -or $receipt.sha256 -ne $Msi.sha256 -or $receipt.sourceRevision -notmatch '^[a-fA-F0-9]{40}$') {
         throw "SDK installer receipt does not bind $Release version, source revision and final MSI hash."
     }
@@ -57,7 +70,7 @@ function Get-GatePayload($ProductRoot, $Addins) {
 function Assert-GateLayout($Image, $Product, $Version) {
     $years = @($Product.years)
     $smoke = @($Product.release.smokePaths | Where-Object { $_ -like 'app/bin/*' })
-    if ($Product.product -ne 'Pe.Tools' -or $Product.version -ne $Version -or !$years.Count -or !$smoke.Count) { throw 'Incomplete MSI product manifest' }
+    if ($Product.product -ne 'Pe.Tools' -or $Product.version -cne $Version -or !$years.Count -or !$smoke.Count) { throw 'Incomplete MSI product manifest' }
     $required = @('bin/host/Pe.Host.exe','bin/pea/pea.exe','shims/pe-revit.exe','shims/pea.exe')
     foreach ($year in $years) {
         $required += "Addins/$year/Pe.App.addin"

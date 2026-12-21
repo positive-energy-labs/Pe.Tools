@@ -85,17 +85,39 @@ try {
         $files += @{ role = $role; name = $role + '.msi'; path = $path; sha256 = $hash }
         $role = $release + 'Receipt'
         $path = Join-Path $scratch ($role + '.json')
-        @{ packageId = 'Pe.Tools'; releaseVersion = $(if ($release -eq 'previous') { '1.0' } else { '2.0' }); productKind = 'Msi'; sourceRevision = $(if ($release -eq 'previous') { 'a' * 40 } else { 'b' * 40 }); sha256 = $hash } | ConvertTo-Json | Set-Content $path
+        @{ packageId = 'Pe.Tools'; releaseVersion = $(if ($release -eq 'previous') { '0.7.9' } else { '0.7.10-beta.1' }); productVersion = $(if ($release -eq 'previous') { '0.7.9' } else { '0.7.10' }); productKind = 'Msi'; sourceRevision = $(if ($release -eq 'previous') { 'a' * 40 } else { 'b' * 40 }); sha256 = $hash } | ConvertTo-Json | Set-Content $path
         $files += @{ role = $role; name = $role + '.json'; path = $path; sha256 = (Get-FileHash $path).Hash }
     }
     $path = Join-Path $scratch 'sdk.nupkg'; 'exact package fixture' | Set-Content $path
     $files += @{ role = 'sdkPackage'; name = 'sdk.nupkg'; path = $path; sha256 = (Get-FileHash $path).Hash }
     $spec = Join-Path $scratch 'spec.json'
-    @{ previousVersion = '1.0'; candidateVersion = '2.0'; expectedSdkVersion = '0.1.0-beta.196'; files = $files } | ConvertTo-Json -Depth 10 | Set-Content $spec
+    @{ previousVersion = '0.7.9'; candidateVersion = '0.7.10-beta.1'; expectedSdkVersion = '0.1.0-beta.196'; files = $files } | ConvertTo-Json -Depth 10 | Set-Content $spec
     $config = Get-Content $spec -Raw | ConvertFrom-Json
     Read-GateReceipt $config previous $files[0] $files[1].path | Out-Null
     Read-GateReceipt $config candidate $files[2] $files[3].path | Out-Null
     if ($config.previousSourceRevision -ne 'a'*40 -or $config.sourceRevision -ne 'b'*40) { throw 'Endpoint revisions lost.' }
+    foreach ($candidate in '0.7.9-beta.2','0.7.8','0.7','0.7.10.1','0.7.10-','0.7.10-beta..1','0.7.10-beta.01','0.07.10','0.7.65536') {
+        $wrong = Get-Content $spec -Raw | ConvertFrom-Json
+        $wrong.previousVersion = '0.7.9-beta.1'
+        $wrong.candidateVersion = $candidate
+        $wrong | ConvertTo-Json -Depth 10 | Set-Content "$scratch/wrong.json"
+        $refused = $false
+        try { & "$PSScriptRoot\Prepare.ps1" -Spec "$scratch/wrong.json" -RunDirectory "$scratch/wrong" | Out-Null }
+        catch { $refused = $_.Exception.Message -match '^(Candidate MSI product version must increase|Invalid MSI)' }
+        if (!$refused -or (Test-Path "$scratch/wrong")) { throw "Unexpected version verdict for $candidate" }
+    }
+    $wrong = Get-Content $spec -Raw | ConvertFrom-Json
+    $wrong.candidateVersion = '0.7.10-BETA.1'
+    $refused = $false
+    try { Read-GateReceipt $wrong candidate $files[2] $files[3].path | Out-Null } catch { $refused = $_.Exception.Message -like 'SDK installer receipt does not bind candidate*' }
+    if (!$refused) { throw 'Changed release suffix accepted' }
+    $wrong = Get-Content $files[3].path -Raw | ConvertFrom-Json
+    $wrong.productVersion = "0.7.11"
+    $wrong | ConvertTo-Json | Set-Content "$scratch/wrong-product.json"
+    $refused = $false
+    try { Read-GateReceipt $config candidate $files[2] "$scratch/wrong-product.json" | Out-Null } catch { $refused = $_.Exception.Message -like "SDK installer receipt does not bind candidate*" }
+    if (!$refused) { throw "Changed receipt product version accepted" }
+    'PASS: strictly increasing MSI versions and exact prerelease identity.'
     foreach ($release in 'previous','candidate') {
         $wrong = Get-Content $spec -Raw | ConvertFrom-Json
         $endpoint = @($wrong.files | Where-Object role -eq ($release+'Msi'))[0]
