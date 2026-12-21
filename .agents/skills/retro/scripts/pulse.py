@@ -45,12 +45,24 @@ def is_prod(p):
         r'\.d\.ts$|\.(test|spec|guard|journey|gen|generated)\.|(^|/)(tests?|__tests__|fixtures?|generated)/|Tests?/', p)
 
 
-def prod_lines(a, b):
-    add = dele = 0
+def is_test(p):
+    return p.endswith(('.ts', '.tsx', '.cs')) and not is_prod(p) and not re.search(
+        r'\.d\.ts$|\.(gen|generated)\.|(^|/)generated/', p)
+
+
+def code_lines(a, b):
+    pa = pd = ta = td = 0
     for l in git('diff', '--numstat', a, b).splitlines():
         x, d, p = l.split('\t', 2)
-        if x != '-' and is_prod(p): add += int(x); dele += int(d)
-    return add, dele
+        if x == '-': continue
+        if is_prod(p): pa += int(x); pd += int(d)
+        elif is_test(p): ta += int(x); td += int(d)
+    return pa, pd, ta, td
+
+
+def prod_lines(a, b):
+    pa, pd, _, _ = code_lines(a, b)
+    return pa, pd
 
 
 def line_verdict(planned, sign, add, dele):

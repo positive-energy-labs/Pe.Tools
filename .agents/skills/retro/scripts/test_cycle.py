@@ -4,11 +4,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from cycle import (backlog_counts, branch_rows, merged_name, next_n, pending_requests, read_tip, resolve,
-                   row_counts, three_counts, wave_rows)
+from cycle import (backlog_counts, branch_rows, format_run_so_far, merged_name, next_n, parse_ceiling,
+                   pending_requests, read_tip, resolve, row_counts, three_counts, wave_rows)
 import datetime as dt
 import sqlite3
-from pulse import ESTIMATE, line_verdict
+from pulse import ESTIMATE, is_prod, is_test, line_verdict
 import re
 
 
@@ -87,6 +87,25 @@ class CycleTests(unittest.TestCase):
                                             'Merge pp/done\nMerge old/a\nMerge old/b']):
             rows = branch_rows('tip', 'tip', [])
         self.assertEqual([r['name'] for r in rows], ['pp/open'])
+
+    def test_ceiling_and_prod_test_split(self):
+        self.assertEqual(parse_ceiling('Ceiling: +2600L\n'), 2600)
+        self.assertEqual(parse_ceiling('- Ceiling: 0L (no net growth)\n'), 0)
+        self.assertEqual(parse_ceiling('Ceiling: -2000L\n'), -2000)
+        self.assertIsNone(parse_ceiling('Estimate: cv/a 1h 400L -\n'))
+        self.assertTrue(is_prod('ts/packages/foo/src/a.ts'))
+        self.assertFalse(is_test('ts/packages/foo/src/a.ts'))
+        self.assertTrue(is_test('ts/packages/foo/src/a.test.ts'))
+        self.assertTrue(is_test('dotnet/tests/Pe.Host.Tests/A.cs'))
+        self.assertFalse(is_test('ts/packages/foo/src/a.generated.ts'))
+        self.assertEqual(
+            format_run_so_far(1800, 200, 100, 900, 3.5, 'abcdef123456', ceiling=2600, base_ceiling=2600),
+            'production +1800 -200, moved 2000 (net +1600) | tests +100 -900 (net -800) in 3.5 h since abcdef12; ceiling +2600L (within by 1000L)',
+        )
+        self.assertEqual(
+            format_run_so_far(5000, 1000, 100, 8000, 2.0, 'abcdef123456', ceiling=17000, base_ceiling=2600),
+            'production +5000 -1000, moved 6000 (net +4000) | tests +100 -8000 (net -7900) in 2.0 h since abcdef12; ceiling +2600L (OVER CEILING by +1400L) [MAP CEILING CHANGED +2600L -> +17000L]',
+        )
 
 
 if __name__ == '__main__':

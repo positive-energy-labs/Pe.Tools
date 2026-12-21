@@ -16,6 +16,40 @@ DB = Path(os.environ.get('PE_T3_STATE_DB', Path.home() / '.t3/userdata/statev2.s
 ROLES = re.compile(r'\b(implementor|driver|purger|integrator)\b', re.I)
 STATES = ('open', 'fixing', 'fixed', 'owed?', 'owed')
 STAMPS = ('PROVEN', 'FALSIFIED', 'UNPROVEN')
+CEILING = re.compile(r'^\W*Ceiling:\s*([+-]?\d+)L\b', re.M)
+
+
+def parse_ceiling(text):
+    """Map net-production ceiling (`Ceiling: +2600L`, `Ceiling: 0L`, `Ceiling: -2000L`), or None."""
+    match = CEILING.search(text or '')
+    return int(match[1]) if match else None
+
+
+def base_map_text(base_sha, map_path):
+    """Read the map as it stood at base.sha so a mid-run ceiling edit cannot hide."""
+    if not base_sha or not map_path or base_sha.startswith('unknown:'):
+        return ''
+    try:
+        top = Path(git('rev-parse', '--show-toplevel')).resolve()
+        rel = map_path.resolve().relative_to(top).as_posix()
+        return git('show', '%s:%s' % (base_sha, rel))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ''
+
+
+def format_run_so_far(pa, pd, ta, td, hours, base_sha, ceiling=None, base_ceiling=None):
+    net = pa - pd
+    line = 'production +%d -%d, moved %d (net %+d) | tests +%d -%d (net %+d) in %.1f h since %s' % (
+        pa, pd, pa + pd, net, ta, td, ta - td, hours, base_sha[:8])
+    effective = base_ceiling if base_ceiling is not None else ceiling
+    if effective is not None:
+        fmt_c = '%+dL' % effective if effective else '0L'
+        status = 'OVER CEILING by %+dL' % (net - effective) if net > effective else 'within by %dL' % (effective - net)
+        line += '; ceiling %s (%s)' % (fmt_c, status)
+        if base_ceiling is not None and ceiling is not None and ceiling != base_ceiling:
+            fmt_now = '%+dL' % ceiling if ceiling else '0L'
+            line += ' [MAP CEILING CHANGED %s -> %s]' % (fmt_c, fmt_now)
+    return line
 
 
 def git(*args):
@@ -264,13 +298,15 @@ def main(argv=None):
              'Previous tip: ' + previous, '', '## Merged since the last cycle', '']
     lines.append(optional(lambda: git('log', '--first-parent', '--merges', '--reverse', '--format=%h %s', previous + '..' + tip)) or 'none')
     whole = optional(lambda: git('rev-parse', args.base + '^{commit}') if args.base else git('merge-base', args.branch, 'main'))
+    map_text = optional(lambda: args.map.read_text(encoding='utf-8')) if args.map else ''
     def run_so_far():
         import pulse as pulse_module
-        add, dele = pulse_module.prod_lines(whole, tip)
+        pa, pd, ta, td = pulse_module.code_lines(whole, tip)
         hours = (pulse_module.when(tip) - pulse_module.when(whole)).total_seconds() / 3600
-        return 'production +%d -%d, moved %d (net %+d) in %.1f h since %s' % (add, dele, add + dele, add - dele, hours, whole[:8])
+        return format_run_so_far(pa, pd, ta, td, hours, whole,
+                                 ceiling=parse_ceiling(map_text),
+                                 base_ceiling=parse_ceiling(base_map_text(whole, args.map)))
     lines += ['', '## Run so far', '', optional(run_so_far)]
-    map_text = optional(lambda: args.map.read_text(encoding='utf-8')) if args.map else ''
     def waves():
         subjects = git('log', '--first-parent', '--merges', '--format=%s', whole + '..' + tip) if whole != tip else ''
         rows = wave_rows(map_text, subjects, git('for-each-ref', '--format=%(refname:short)', 'refs/heads').splitlines())
