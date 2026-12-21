@@ -11,7 +11,13 @@ function Wait-GateAutomaticAdmission {
         Copy-Item $statePath "$run\baseline-host-update.json"
         $baseline=Get-Content "$run\baseline-host-update.json" -Raw | ConvertFrom-Json
         $baselineRequestIds+= $baseline.requestId
-        Check 'No active prior host admission' ($baseline.receipt.state -in 'ok','failed','refused') $baseline
+        Assert-GateAttempt $baseline.requestId $baseline.planId
+        $prior=$baseline.receipt
+        if (!$prior -and !(Test-GateLegacyUpdater $config)) {
+            $prior=Read-GateRecord (Join-Path $planDirectory ($baseline.requestId+'.progress.json'))
+        }
+        Check 'No active prior host admission' ($prior.requestId -ceq $baseline.requestId -and $prior.planId -ceq $baseline.planId -and
+            $prior.state -cin 'ok','failed','refused','abandoned') $baseline
     }
     @{watchStartedUtc=$watchStarted.ToString('o');hostPid=$before.pid;hostStartUtc=$before.processStartUtc;instanceId=$before.instanceId;baselineRequestIds=$baselineRequestIds} | ConvertTo-Json -Depth 5 | Set-Content "$run\watch-start.json"
     $productManifest=Get-Content $manifest -Raw | ConvertFrom-Json
@@ -23,13 +29,17 @@ function Wait-GateAutomaticAdmission {
             Copy-Item $statePath "$run\admission-$index.json"
             $state=Get-Content "$run\admission-$index.json" -Raw | ConvertFrom-Json
             if ($state.requestId -and $baselineRequestIds -notcontains $state.requestId) {
+                Assert-GateAttempt $state.requestId $state.planId
                 $planPath=Join-Path $planDirectory ($state.planId+'.plan.json')
                 Check 'Actual admission SDK plan exists' (Test-Path $planPath) $planPath
-                Copy-Item $planPath "$run\actual-admitted-plan.json"
-                $actualPlan=Get-Content "$run\actual-admitted-plan.json" -Raw | ConvertFrom-Json
+                $archive=New-Item -ItemType Directory -Force (Join-Path $run 'updates')
+                $verified=Join-Path $archive.FullName ($state.planId+'.plan.json')
+                Copy-Item -LiteralPath $planPath -Destination $verified
+                $actualPlan=Get-Content $verified -Raw | ConvertFrom-Json
                 AssertAutomaticAdmission $state $actualPlan $config $length $root $watchStarted $baselineRequestIds ([datetime]::Parse($before.processStartUtc)) $feed
                 $requestId=$state.requestId;$admittedPlanId=$state.planId
-                @{requestId=$requestId;planId=$admittedPlanId;candidateSha256=$candidate[0].sha256;sourceRevision=$sourceReceipt.sourceRevision;actualPlanHash=(Get-FileHash "$run\actual-admitted-plan.json").Hash} | ConvertTo-Json | Set-Content "$run\bound-automatic-admission.json"
+                $planHash=(Get-FileHash $verified).Hash
+                @{requestId=$requestId;planId=$admittedPlanId;candidateSha256=$candidate[0].sha256;sourceRevision=$sourceReceipt.sourceRevision;actualPlanHash=$planHash} | ConvertTo-Json | Set-Content "$run\bound-automatic-admission.json"
                 break
             }
         }
@@ -69,10 +79,34 @@ function Wait-GateAutomaticAdmission {
         }
         $index++;Start-Sleep -Seconds 1
     } while([datetime]::UtcNow -lt $deadline)
-    Check 'Automatic admission observed' ($requestId -match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') $requestId
-    return [pscustomobject]@{requestId=$requestId;planId=$admittedPlanId}
+    Check 'Automatic admission observed' ([bool]$planHash) $requestId
+    return [pscustomobject]@{requestId=$requestId;planId=$admittedPlanId;planHash=$planHash;directory=$planDirectory}
 }
-function Wait-GateUpdate([string]$RequestId,[string]$PlanId) {
+function Wait-GateUpdate($binding) {
+    $requestId=$binding.requestId; $planId=$binding.planId
+    Assert-GateAttempt $requestId $planId
+    if (!(Test-GateLegacyUpdater $config)) {
+        $path=Join-Path $binding.directory ($requestId+'.progress.json')
+        $deadline=[datetime]::UtcNow.AddMinutes(10)
+        do {
+            NoRevit
+            $record=Read-GateRecord $path
+            if ($record) {
+                if ($record.state -cne 'running') {
+                    $archive=Join-Path $run ('updates/'+$requestId+'.progress.json')
+                    Copy-Item -LiteralPath $path -Destination $archive
+                    $terminal=Read-GateRecord $archive
+                    if (Test-Path -LiteralPath "$path.msi.log") { Copy-Item -LiteralPath "$path.msi.log" -Destination "$archive.msi.log" }
+                    Assert-GateProgress $terminal $binding $before
+                    Check 'Installer log for actual attempt' ((Get-Item -LiteralPath "$archive.msi.log").Length -gt 0) $archive
+                    return $terminal
+                }
+                Assert-GateProgressIdentity $record $binding
+            }
+            Start-Sleep -Seconds 2
+        } while ([datetime]::UtcNow -lt $deadline)
+        throw 'Update progress did not settle in ten minutes; no retry'
+    }
     $deadline=[datetime]::UtcNow.AddMinutes(10);$stub=$null
     $directory=Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\sessions\receipts\_update'
     do {

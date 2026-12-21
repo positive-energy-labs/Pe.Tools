@@ -135,13 +135,15 @@ try {
         } else {
             $binding=Wait-GateAutomaticAdmission;$mode='previous-host-automatic-update'
             $requestId=$binding.requestId;$admittedPlanId=$binding.planId
-            $terminal=Wait-GateUpdate $requestId $admittedPlanId
-            $terminal | ConvertTo-Json -Depth 25 | Set-Content "$run\terminal-receipt.json"
+            $terminal=Wait-GateUpdate $binding
             $work=Join-Path $env:TEMP ('Pe.Revit.Sdk\update\'+$requestId);Copy-Item $work "$run\sdk-work" -Recurse
-            $stub=Get-Content "$run\sdk-work\update.ps1" -Raw
-            $waitLine=[regex]::Match($stub,'(?m)^\$waitPids = @\(([^)]*)\)').Groups[1].Value
-            $waitIds=@($waitLine.Split(',') | ForEach-Object {$_.Trim()})
-            if($before){Check 'Automatic stub waits original host PID' ($waitIds -contains [string]$before.pid) $waitIds}
+            if (Test-GateLegacyUpdater $config) {
+                $terminal | ConvertTo-Json -Depth 25 | Set-Content "$run\terminal-receipt.json"
+                $stub=Get-Content "$run\sdk-work\update.ps1" -Raw
+                $waitLine=[regex]::Match($stub,'(?m)^\$waitPids = @\(([^)]*)\)').Groups[1].Value
+                $waitIds=@($waitLine.Split(',') | ForEach-Object {$_.Trim()})
+                if($before){Check 'Automatic stub waits original host PID' ($waitIds -contains [string]$before.pid) $waitIds}
+            }
             $consumed=@(Get-ChildItem "$run\sdk-work" -Recurse -Filter '*.msi');Check 'One exact consumed final candidate MSI' ($consumed.Count -eq 1 -and (Get-FileHash $consumed[0].FullName).Hash -eq $candidate[0].sha256) $candidate[0].sha256
         }
     }
@@ -159,6 +161,12 @@ try {
     $status=Invoke-RestMethod ('http://127.0.0.1:'+$claimAfter.port+'/host/status') -Headers @{'x-pe-runtime-service'='host';'X-Pe-Service-Token'=$claimAfter.token} -TimeoutSec 10
     $status | ConvertTo-Json -Depth 20 | Set-Content "$run\successor-status.json"
     Check 'Successor canonical installed owner' ($status.installedRoot -eq $root -and $status.serviceName -eq 'host' -and $status.sourceRoot -eq $null -and $status.processId -eq $after.pid) $status
+    if ($mode -eq 'previous-host-automatic-update' -and !(Test-GateLegacyUpdater $config)) {
+        $successor=$terminal.timings.successor
+        Check 'Authenticated successor matches update attempt' ($successor.pid -eq $status.processId -and $successor.instanceId -ceq $after.instanceId -and
+            $claimAfter.pid -eq $after.pid -and $claimAfter.instanceId -ceq $after.instanceId -and
+            ([datetime]$successor.processStartUtc).ToUniversalTime() -eq ([datetime]$claimAfter.processStartUtc).ToUniversalTime()) $successor
+    }
     $second=Start-Process (Join-Path $root 'bin\host\Pe.Host.exe') -ArgumentList '--open' -WindowStyle Hidden -PassThru
     $secondHandle=$second.Handle
     if(!$second.WaitForExit(60000)){throw 'Second --open did not exit; no retry'}

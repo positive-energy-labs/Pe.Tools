@@ -1,8 +1,8 @@
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\Boundary.ps1"
 . "$PSScriptRoot\AutomaticBoundary.ps1"
-$config=@{previousVersion='0.7.18';candidateVersion='0.7.19';files=@(@{role='candidateMsi';sha256=('a'*64)})}
-$plan=@{planId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';product='Pe.Tools';current='0.7.18';latest='0.7.19';available=$true;installedRoot='C:\Product';feed='https://api.github.com/repos/owner/product/releases/latest';observedAtUtc='2026-10-11T17:01:00Z';quiet=$true;msi=@{digest=('sha256:'+('a'*64));size=1234};revits=@();blockers=@();effects=@{close=@();reopen=@();restartYears=@()}}
+$config=@{previousVersion='0.7.47';candidateVersion='0.7.48';files=@(@{role='candidateMsi';sha256=('a'*64)})}
+$plan=@{planId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';product='Pe.Tools';current='0.7.47';latest='0.7.48';available=$true;installedRoot='C:\Product';feed='https://api.github.com/repos/owner/product/releases/latest';observedAtUtc='2026-10-11T17:01:00Z';quiet=$true;msi=@{digest=('sha256:'+('a'*64));size=1234};revits=@();blockers=@();effects=@{close=@();reopen=@();restartYears=@()}}
 $admission=@{requestId='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';planId=$plan.planId;admittedAtUtc='2026-10-11T17:01:01Z'}
 $watch=[datetime]'2026-10-11T17:00:00Z';$hostStart=[datetime]'2026-10-11T16:57:00Z';$prior=@('cccccccc-cccc-cccc-cccc-cccccccccccc');$rows=@()
 function Vector($name,$change,[bool]$accept) {
@@ -27,8 +27,19 @@ Vector 'Revit close effect' {param($a,$p) $p.effects.close=@(@{pid=123})} $false
 Vector 'Busy plan' {param($a,$p) $p.quiet=$false} $false
 
 Vector 'Malformed36char UUID' {param($a,$p) $a.requestId='xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'} $false
+Vector 'Missing legacy quiet' {param($a,$p) $p.PSObject.Properties.Remove('quiet')} $false
+$config.previousVersion=$plan.current='0.7.48'
+$config.candidateVersion=$plan.latest='0.7.49'
+Vector 'Predecessor fields on new outgoing version' {} $false
+foreach ($key in 'quiet','effects','revits') { $plan.Remove($key) }
+Vector 'No blockers on current plan' {} $true
+Vector 'Blocker present' {param($a,$p) $p.blockers=@('Close Revit to update')} $false
+Vector 'Missing blockers' {param($a,$p) $p.PSObject.Properties.Remove('blockers')} $false
+Vector 'Null blockers' {param($a,$p) $p.blockers=$null} $false
+Vector 'Reused plan ID' {param($a,$p) $a.requestId=$p.planId} $false
+Vector 'Noncanonical request' {param($a,$p) $a.requestId=$a.requestId.ToUpperInvariant()} $false
 if((Get-Content "$PSScriptRoot\Automatic.ps1" -Raw) -match 'Method Post|Start-Process|update.+apply'){throw 'Ordinary watcher contains lifecycle/update mutation'}
-Write-Output 'PASS:14 actual admission identity/root/hash/time/feed/quiet vectors'
+Write-Output "PASS:$($rows.Count) outgoing plan, blocker and admission checks"
 foreach ($case in @(
     @{name='nested empty sessions';map=@{map=@{total=1};sources=@{catalog='no Revit'};machine=@{revit=@{sessions=@()}}};accept=$true},
     @{name='nested active session cannot hide behind legacy empty';map=@{map=@{total=1};sources=@{catalog='ok'};machine=@{revit=@{sessions=@(@{pid=123})}};sessions=@()};accept=$false},
