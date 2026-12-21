@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { PassThrough } from "node:stream";
 import { gunzipSync } from "node:zlib";
-import { ActionJournal, AuthorityDb, hostCoreLayer, RevitFleet } from "@pe/host-core";
+import { AuthorityDb, hostCoreLayer, RevitFleet } from "@pe/host-core";
 import { Context, Effect, FiberSet, Layer, Stream } from "effect";
 import { PostHog } from "posthog-node";
 import { expect } from "vite-plus/test";
@@ -39,7 +39,6 @@ effectTest("a native open and a Windows exit join across a lost Revit connection
     const emitter = { version: "0.7.43", build: "a".repeat(12), commit: "a".repeat(40) };
     const telemetry = createReceiptExport(
       Context.get(ctx, AuthorityDb),
-      Context.get(ctx, ActionJournal),
       {
         host: {
           ...emitter,
