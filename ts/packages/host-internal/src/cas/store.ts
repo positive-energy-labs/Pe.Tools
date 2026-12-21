@@ -61,16 +61,17 @@ async function syncParent(dir: string) {
 export type CasStore = ReturnType<typeof createCasStore>;
 
 /** One immutable byte pool under <root>/blobs/sha256/<aa>/<sha>. */
-export function createCasStore(rootDir: string) {
-  // Cache reclamation must never cross a link into the retained pool. Check on use,
-  // since a cache reset can replace the directories while this store is open.
+export function createCasStore(rootDir: string, role: "retained" | "disposable" = "retained") {
   const local = (path: string) => {
     if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
       throw Error(`Unexpected link in blob storage at ${path}`);
     return path;
   };
   const shardsRoot = () => {
-    const blobs = local(join(local(rootDir), "blobs"));
+    // A retained root can name relocated storage. The cache owns its root and must
+    // recheck it after resets so disposal cannot follow a link into retained bytes.
+    if (role === "disposable") local(rootDir);
+    const blobs = local(join(rootDir, "blobs"));
     return local(join(blobs, "sha256"));
   };
   const pathOf = (sha256: string) => {

@@ -127,7 +127,7 @@ const isMissing = (error: unknown) =>
  * the shell runs it once at open, before any write, so a reset or a crashed reclaim leaves nothing.
  */
 export function makeDesktopCacheBlobStore(rootDir: string) {
-  const cas = createCasStore(rootDir);
+  const cas = createCasStore(rootDir, "disposable");
   const { put: publish, get, stat } = blobAccess(cas, "DesktopCacheBlobStore");
   const put = (sha256: Sha256, bytes: Uint8Array) => publish(bytes, { sync: false, sha256 });
   // Synchronous on purpose: reclamation checks its in-flight set and unlinks with no yield between.
