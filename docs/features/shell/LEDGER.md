@@ -4,6 +4,7 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
 
 ## Decided
 
+- 2026-12-19, owner: time tracking gets no built-in screen yet. The recorder ships silently, diagnostics exports from coworker machines tune it, and screens come later as Pod Pages a coworker can copy and change ("I want to allow my coworkers to create their own time tracking ui's to fit thier own needs and preferences"). Judgment about what a span was belongs to Pea in chat ([ADR 0076](../../adr/0076-private-local-activity.md)). Delivering finished entries to an outside time system is out of scope until that system is a real project.
 - 2026-12-01, saved-state resets appear only in the host log. The Register draws live work, receipts and sent-file events.
 - 2026-11-21, kaitpw: the shell is rebuilt from scratch through protoui ("burn the app shell to the ground, it is atrocious is basically every way"). Each variant must be "at least vaguely mergable", so variants read real hooks on a live Chadds Revit 2025 lane and mock only what has no reader. "visual feedback is the most important piece of this."
 - 2026-11-21, kaitpw, round 1 scope: five variants ("I like 5 variants ... the more the merrier"); desktop first. The tray is not designed this round ("tray is not even close to settled yet ... i only have it there to save the idea").
@@ -138,11 +139,16 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
 
 ## Tried & rejected
 
+- 2026-12-19, built-in time entries without Pea: a rule-based drafting engine, a draft, accept and deliver state machine with its own storage, a 1,280-line editing screen and plumbing that kept activity out of Pea's context, about 5,000 production lines. It followed from a ruling that recorded activity may never enter a model conversation, which the owner reversed. Deleted in `cut/time` (−6,612 lines) before 0.7.45.
+
 - 2026-11-30, a Place link stored on the host beside per-document parks, with the address projecting the row and seeding entry (`t3/desk-b-retarget-rebase-main`, paused at `5239789d`). Two stores of one Place's fields kept looping through reviews 3-5; replaced by one host record and an address that only names it.
 
 - 2026-11-23, S7b round 1: a frame rail passed by props to the frame's own splits only, with `null` for no rail. The protoui re-port (6fd9ed6f) needed four frame-local patches, rails stayed in route-owned splits (Rulings, Threads), and a null rail that reached a route split would leave its panes unreachable. Replaced by the `PaneRailFrame` context. Evidence in `.artifacts/runs/shell-crusade-20261122/wave/6.md` (Round 2).
 
 ## Owed
+- 2026-12-19, the activity record is unproven on a real day (0.7.45 close-out). Pea's time-entry answer was never driven on the installed product, the diagnostics export was never compared span for span with the recorded rows, and lock and unlock need a person at the machine. One real designer day covers all three.
+- 2026-12-19, the diagnostics export rewrites the whole activity record every 5 minutes, up to about 12 MB (reported by the 0.7.45 run as `T1-size`; not re-read in code).
+- 2026-12-19, owner: a lane of p3 resource readings over time in the activity band, for debugging and data collection on coworker machines. Nice to have, never a gate.
 - 2026-12-01, an agent opening Pods can lose a race with the web's own Places write: Pods shows "This tool didn't open." with "Places update refused (stale-basis)" ([place-acts.ts](../../../ts/packages/agent-contracts/src/place-acts.ts), `added`). Seen once in three runs of the `real conversation Work cutover` journey on main `726dee88`; evidence `.artifacts/runs/browser-20261201-route-launch/20261023-1796105681293/failure.png`. Cause not yet found.
 - Pea lane: merged into `crusade/t3-engine` 2026-11-28 (fast-forward to `dfcf3539`, not pushed); it feeds the lane from T3's wire and deletes `recordSessionRuns`. Handoff: `.artifacts/handoffs/t3-engine-20261127.md`.
 - openId cutover: done on `chrono/openid-cutover` at `cd25a089`, merged into `crusade/t3-engine` at `0f846ddc` by its owner 2026-11-29, not pushed. Addresses carry the DocumentKey; acts carry key and fence; the fence order has one authority on the Revit thread per `ts/tools/kernel-tla/models/FenceAuthority.tla`. Host 1,693 and the fast gate green with no retries; the web suite's intermittent `route-panes` failures also occur on `crusade/t3-engine` alone. Still owed: the SDK gaps in the spatial ledger (`expectDoc` takes only an open id; `DocRoutes.cs:659` begins before validation), and a live reopen and Save As drive on a running host. Census and reviews: `.artifacts/runs/openid-census-20261128/`, `.artifacts/runs/openid-cutover-review-20261128/`.
