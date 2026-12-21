@@ -10,16 +10,16 @@ import {
 
 import { z } from "zod";
 
-const blocker = z.object({ code: z.string(), detail: z.string() });
 const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.string().nullable() });
 const step = z.object({
+  installer: processIdentity.optional(),
   observedAtUtc: z.string(),
   detail: z.string().nullable(),
   exitCode: z.number().int().nullable(),
   argument: z.null(),
 });
 // The pinned SDK projects the journal's stop and reopen arguments into separate fields.
-export const leg = z.union([
+const leg = z.union([
   step.extend({ name: z.literal("admission"), status: z.literal("refused") }),
   step.extend({ name: z.literal("download"), status: z.enum(["ok", "failed"]) }),
   step.extend({
@@ -44,55 +44,29 @@ export const leg = z.union([
   step.extend({ name: z.literal("timings"), status: z.literal("failed") }),
   step.extend({ name: z.literal("done"), status: z.enum(["ok", "warning"]) }),
 ]);
-const sdkReceipt = sdkSchema("UpdateReceipt").shape;
-const receiptSchema = z.object({
+const receiptSchema = sdkSchema("UpdateReceipt").extend({
   state: z.enum(["running", "ok", "failed", "refused", "abandoned"]),
   requestId: z.string().min(1),
   planId: z.string().min(1),
-  readerPath: sdkReceipt.readerPath,
   receiptPath: z.string().min(1),
   reopen: z.array(z.string()),
   restartYears: z.array(z.number().int()),
   legs: z.array(leg),
   // beta.210: the stub's identity lets the SDK read a lost stub as abandoned; older receipts lack it.
   stub: processIdentity.nullable(),
-  outcome: sdkReceipt.outcome,
-  timings: sdkReceipt.timings,
-  timingsStatus: sdkReceipt.timingsStatus,
 });
 export type Receipt = z.infer<typeof receiptSchema>;
 export type ReceiptLeg = Receipt["legs"][number];
-const planSchema: z.ZodType<MachineUpdatePlan> = z.object({
-  installedRoot: z.string(),
-  available: z.boolean(),
-  blockers: z.array(blocker),
-  current: z.string(),
-  effects: z.object({
-    close: z.array(processIdentity),
-    reopen: z.array(z.string()),
-    restartYears: z.array(z.number().int()),
-  }),
-  feed: z.string(),
-  latest: z.string().nullable(),
-  msi: z
-    .object({ digest: z.string(), name: z.string(), size: z.number(), url: z.string() })
-    .nullable(),
-  observedAtUtc: z.string(),
-  planId: z.string().min(1),
-  product: z.string(),
-  quiet: z.boolean(),
-  revits: machineUpdatePlanSchema.shape.revits,
+const planSchema = machineUpdatePlanSchema.extend({
+  installedRoot: z.string().min(1),
+  planId: z.uuid(),
 });
 
-/** Validate without projecting: all confirmed SDK fields survive unchanged. */
-function assertUpdatePlan(value: unknown): asserts value is MachineUpdatePlan {
+export function validateUpdatePlan(value: unknown): MachineUpdatePlan {
   const plan = planSchema.parse(value);
   if (plan.available && !isOfferedUpdate(plan))
     throw Error("An available update must name its version.");
-}
-export function validateUpdatePlan(value: unknown): MachineUpdatePlan {
-  assertUpdatePlan(value);
-  return value;
+  return plan;
 }
 export function validateReceipt(value: unknown, requestId: string, planId: string): Receipt {
   const receipt = receiptSchema.parse(value);
@@ -112,8 +86,9 @@ const admissionSchema = z.object({
   admittedAtUtc: z.iso.datetime(),
   deadlineAtUtc: z.iso.datetime(),
   port: z.number().int().min(1).max(65535).nullable(),
-  revits: z.array(z.object({ pid: z.number(), label: z.string() })),
-  reopenNames: z.array(z.object({ source: z.string(), title: z.string() })),
+  // Preserve 0.7.43–47 admissions and their history when the successor settles the request.
+  revits: z.array(z.object({ pid: z.number(), label: z.string() })).optional(),
+  reopenNames: z.array(z.object({ source: z.string(), title: z.string() })).optional(),
   receiptObservedAtUtc: z.string().nullable(),
   bannerShownAtUtc: z.iso.datetime().nullable(),
   receipt: receiptSchema.nullable(),

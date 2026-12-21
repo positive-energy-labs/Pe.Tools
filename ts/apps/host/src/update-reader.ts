@@ -1,6 +1,8 @@
 import { storedFiles } from "@pe/host-contracts/node/kinds";
 import {
+  CLOSE_REVIT,
   isOfferedUpdate,
+  updatePlanRefusal,
   updateAppReady,
   updateInProgress,
   type UpdateLifecycle,
@@ -269,8 +271,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         admittedAtUtc: at,
         deadlineAtUtc: after(at, PREPARATION_MS),
         port: null,
-        revits: [],
-        reopenNames: [],
         receipt,
         receiptObservedAtUtc: at,
         receiptError: error,
@@ -427,14 +427,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         throw new UpdateApplyRefusal(
           "An update is still being checked. Wait for its result or abandon it in Settings.",
         );
-      const admittedPlan = value.plan?.planId === planId ? value.plan : null;
-      const candidate = admittedPlan && isOfferedUpdate(admittedPlan) ? admittedPlan.latest : null;
-      if (noShortcutArgs && pausedVersion && candidate === pausedVersion)
-        throw new UpdateApplyRefusal("Automatic updates are paused for this version.");
-      if (source !== "command" && !candidate)
-        throw new UpdateApplyRefusal(
-          "The update check changed. Review the current update before installing.",
-        );
       // The replay guard (MAP decision log 2026-11-12). After a discard this reader cannot say
       // whether a plan it is handed was already applied or is still running, and the installer
       // refuses only a plan whose installed version already changed. So it admits only a plan
@@ -448,6 +440,35 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         )
       )
         throw new UpdateApplyRefusal(RECHECK);
+      let admittedPlan = value.plan?.planId === planId ? value.plan : null;
+      if (!admittedPlan && source === "command") {
+        // A command may name a persisted SDK plan that this host never checked.
+        // Ask the installed SDK for that exact plan before admitting any effects.
+        const before = stored;
+        const preview = await bounded(
+          options.run(
+            updateApplyArgv({
+              planId,
+              manifest: options.manifest,
+              plan: true,
+            }),
+          ),
+          READ_MS,
+        );
+        if (preview.diagnostics.some(({ code }) => code === "update.revit-blocks"))
+          throw new UpdateApplyRefusal(CLOSE_REVIT);
+        if (stored !== before || preview.exitCode !== 0) throw new UpdateApplyRefusal(RECHECK);
+        admittedPlan = validateUpdatePlan(preview.result);
+      }
+      if (!admittedPlan || admittedPlan.planId !== planId || !isOfferedUpdate(admittedPlan))
+        throw new UpdateApplyRefusal(
+          "The update check changed. Review the current update before installing.",
+        );
+      const refusal = updatePlanRefusal(admittedPlan);
+      if (refusal) throw new UpdateApplyRefusal(refusal);
+      const candidate = admittedPlan.latest;
+      if (noShortcutArgs && pausedVersion && candidate === pausedVersion)
+        throw new UpdateApplyRefusal("Automatic updates are paused for this version.");
       const admittedAtUtc = now();
       const record: Admission = {
         requestId: randomUUID(),
@@ -455,25 +476,12 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         admittedAtUtc,
         deadlineAtUtc: after(admittedAtUtc, PREPARATION_MS),
         port: options.boundPort?.() ?? null,
-        revits: (admittedPlan?.revits ?? []).map(({ pid, year, documents }) => ({
-          pid,
-          label:
-            documents
-              .map(({ title }) => title)
-              .filter(Boolean)
-              .join(", ") || `Revit ${year}`,
-        })),
-        reopenNames: (admittedPlan?.revits ?? []).flatMap(({ documents }) =>
-          documents.flatMap(({ reopenSource, title }) =>
-            reopenSource && title ? [{ source: reopenSource, title }] : [],
-          ),
-        ),
         receiptObservedAtUtc: null,
         bannerShownAtUtc: null,
         receipt: null,
         receiptError: null,
         candidate,
-        fromVersion: admittedPlan?.current ?? null,
+        fromVersion: admittedPlan.current,
         source,
         launchFailure: null,
         discardedAtUtc,
