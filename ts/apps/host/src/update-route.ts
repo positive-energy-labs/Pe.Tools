@@ -180,43 +180,57 @@ export const makeInstalledUpdateReader = (
     serviceFile: serviceFilePath(config.rootPath, config.serviceName),
   });
 
+const readJson = (request: { readonly json: Effect.Effect<unknown, unknown> }) =>
+  request.json.pipe(Effect.catch(() => Effect.succeed(null)));
+const json = (data: unknown, status = 200) => Response.jsonUnsafe(data, { status });
+const respondAction = (run: () => Promise<unknown>) =>
+  Effect.tryPromise({ try: run, catch: (error) => error }).pipe(
+    Effect.map(() => json({ accepted: true })),
+    Effect.catch((error) =>
+      Effect.succeed(
+        json(
+          {
+            error:
+              error instanceof UpdateResponseRefusal
+                ? error.message
+                : "Pe.Tools could not save the update response.",
+          },
+          409,
+        ),
+      ),
+    ),
+  );
+
 export const updateRoutes = Layer.mergeAll(
   HttpRouter.add(...requireHostMount("GET", "/host/update", "Reading").address, (request) =>
     Effect.gen(function* () {
       const reader = yield* UpdateReader;
       const query = new URL(request.url, "http://host").searchParams;
-      if (query.has("timings")) {
-        const updateTimings = yield* Effect.promise(() => reader.timings());
-        return Response.jsonUnsafe({ updateTimings });
-      }
+      if (query.has("timings"))
+        return json({ updateTimings: yield* Effect.promise(() => reader.timings()) });
       // Ordinary readers share Machine's clock; Recheck explicitly reads the feed and plan.
       const current = reader.current();
       const status =
         !query.has("recheck") && current.planLeg.attemptedAtUtc
           ? current
           : yield* Effect.promise(() => reader.refresh());
-      const updateTimings = yield* Effect.promise(() => reader.timings());
-      return Response.jsonUnsafe({ ...status, updateTimings });
+      return json({ ...status, updateTimings: yield* Effect.promise(() => reader.timings()) });
     }),
   ),
   HttpRouter.add(...requireHostMount("POST", "/host/update/automatic", "Act").address, (request) =>
     Effect.gen(function* () {
-      const body = yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)));
-      const enabled = (body as { enabled?: unknown } | null)?.enabled;
-      if (typeof enabled !== "boolean")
-        return Response.jsonUnsafe({ error: "Say enabled: true or false." }, { status: 400 });
+      const enabled = ((yield* readJson(request)) as { enabled?: unknown } | null)?.enabled;
+      if (typeof enabled !== "boolean") return json({ error: "Say enabled: true or false." }, 400);
       const reader = yield* UpdateReader;
       return yield* Effect.tryPromise(() => reader.setAutomatic(enabled)).pipe(
-        Effect.map((update) => Response.jsonUnsafe(update)),
-        Effect.catch((error) =>
-          Effect.succeed(Response.jsonUnsafe({ error: String(error) }, { status: 409 })),
-        ),
+        Effect.map((update) => json(update)),
+        Effect.catch((error) => Effect.succeed(json({ error: String(error) }, 409))),
       );
     }),
   ),
   HttpRouter.add(...requireHostMount("POST", "/host/update", "Command").address, (request) =>
     Effect.gen(function* () {
-      const body = (yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)))) as {
+      const body = (yield* readJson(request)) as {
         planId?: unknown;
         surface?: unknown;
         requestId?: unknown;
@@ -225,61 +239,21 @@ export const updateRoutes = Layer.mergeAll(
       } | null;
       const reader = yield* UpdateReader;
       if (body?.action === "resume" && typeof body.version === "string") {
-        const version = body.version;
-        return yield* Effect.tryPromise({
-          try: () => reader.resumeAutomatic(version),
-          catch: (error) => error,
-        }).pipe(
-          Effect.map(() => Response.jsonUnsafe({ accepted: true })),
-          Effect.catch((error) =>
-            Effect.succeed(
-              Response.jsonUnsafe(
-                {
-                  error:
-                    error instanceof UpdateResponseRefusal
-                      ? error.message
-                      : "Pe.Tools could not save the update response.",
-                },
-                { status: 409 },
-              ),
-            ),
-          ),
-        );
+        const { version } = body;
+        return yield* respondAction(() => reader.resumeAutomatic(version));
       }
       if (
         (body?.action === "dismiss" || body?.action === "abandon" || body?.action === "shown") &&
         isUpdatePlanId(body.requestId)
       ) {
         const { requestId, action } = body;
-        return yield* Effect.tryPromise({
-          try: () => reader.respond(requestId, action),
-          catch: (error) => error,
-        }).pipe(
-          Effect.map(() => Response.jsonUnsafe({ accepted: true })),
-          Effect.catch((error) =>
-            Effect.succeed(
-              Response.jsonUnsafe(
-                {
-                  error:
-                    error instanceof UpdateResponseRefusal
-                      ? error.message
-                      : "Pe.Tools could not save the update response.",
-                },
-                { status: 409 },
-              ),
-            ),
-          ),
-        );
+        return yield* respondAction(() => reader.respond(requestId, action));
       }
       const planId = body?.planId;
       if (!isUpdatePlanId(planId))
-        return Response.jsonUnsafe(
-          { error: "An update planId must be a canonical UUID." },
-          { status: 400 },
-        );
+        return json({ error: "An update planId must be a canonical UUID." }, 400);
       const surface = updateSurfaceSchema.optional().safeParse(body?.surface);
-      if (!surface.success)
-        return Response.jsonUnsafe({ error: "Unknown update surface." }, { status: 400 });
+      if (!surface.success) return json({ error: "Unknown update surface." }, 400);
       // The refusal's own words reach the caller: a kept admission names its file and reason.
       const outcome = yield* Effect.tryPromise({
         try: () => reader.apply(planId, surface.data ?? "command"),
@@ -299,24 +273,21 @@ export const updateRoutes = Layer.mergeAll(
           ),
         ),
       );
-
-      if ("error" in outcome) return Response.jsonUnsafe(outcome, { status: 409 });
-      const receipt = outcome.receipt;
+      if ("error" in outcome) return json(outcome, 409);
       const decision = "outcome" in outcome.lifecycle ? outcome.lifecycle.outcome : null;
-      const error = decision ? updateFailure(decision) : null;
       const status = decision?.status ?? "pending";
       const accepted = status !== "failed" && status !== "refused";
-      return Response.jsonUnsafe(
+      return json(
         {
           accepted,
           status,
           requestId: outcome.requestId,
           planId,
-          receiptPath: receipt?.receiptPath ?? null,
-          receipt,
-          error,
+          receiptPath: outcome.receipt?.receiptPath ?? null,
+          receipt: outcome.receipt,
+          error: decision ? updateFailure(decision) : null,
         },
-        { status: accepted ? 202 : 409 },
+        accepted ? 202 : 409,
       );
     }),
   ),

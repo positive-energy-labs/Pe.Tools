@@ -6,7 +6,6 @@ import { routeAddress } from "@pe/host-contracts/agent";
  */
 import {
   planWaits,
-  updateAppReady,
   updateInProgress,
   type Machine,
   type MachineSession,
@@ -37,6 +36,15 @@ export const machineOf = (reading: Reading<Machine>): Machine | null =>
 /** The host stopped answering after it had answered: the honest gap, said in the body. */
 export const disconnected = (reading: Reading<Machine>) =>
   reading.state === "stale" && reading.reason === "disconnected";
+
+export function updateAppReady(state: UpdateProgress) {
+  const evidence = state.outcome.evidence;
+  return (
+    evidence?.kind === "attempted" &&
+    evidence.installation === "succeeded" &&
+    evidence.restart === "succeeded"
+  );
+}
 
 export function updateProgressWords(state: UpdateProgress) {
   if (updateAppReady(state))
