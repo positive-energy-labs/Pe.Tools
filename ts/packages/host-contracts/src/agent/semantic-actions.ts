@@ -158,7 +158,6 @@ export const actionControls = {
     input: z.object({ id: z.string().min(1) }),
   },
 } as const satisfies Record<string, Command>;
-export type ActionControlKey = keyof typeof actionControls;
 
 /** The local catalog a registration site assembled: the built-in rows plus each product's. */
 export type LocalCatalog = readonly HostLocalCatalogEntry<string>[];

@@ -14,13 +14,9 @@ import {
   actionAdmissionSchema,
   ADMISSION_RESEND_HEADER,
   actionReceiptSchema,
-  actionStatusSchema,
-  actionControls,
-  type ActionControlKey,
   type ActionAdmission,
   type ActionReceipt,
   type DetachedAction,
-  type WorkKey,
 } from "@pe/host-contracts/agent";
 import { commands, type SemanticActionKey } from "../product-actions.generated.ts";
 
@@ -88,13 +84,6 @@ function transportLost(error: unknown) {
 function forget(slot: string, id: string) {
   if (getRetained(slot)?.id === id) retain(slot);
 }
-/**
- * Admissions this client has posted and not yet seen settle, so a stop control can name them.
- * Keyed by id; the value is the endpoint that owns the journal row.
- */
-const localInFlight = new Map<string, string>();
-const inFlight = () => invocationContext()?.running ?? localInFlight;
-export const runningAdmissions = () => [...inFlight()].map(([id, base]) => ({ id, base }));
 type ActionObserver = (
   id: string,
   base: string,
@@ -111,27 +100,6 @@ export function bindActionObserver(observer: ActionObserver): () => void {
   };
 }
 
-/**
- * Stop a running action: the host signals its in-flight bridge request past the session gate, and
- * the row settles `cancelled` at the operation's next checkpoint. Work already written stands.
- */
-export async function cancelAction(id: string, base = "") {
-  const response = await createPeClient(base, fetch).response(
-    "action.cancel",
-    { body: { id } },
-    {
-      signal: AbortSignal.timeout(30_000),
-    },
-  );
-  if (!response.ok) {
-    throw Error((await readPeError(response)).message);
-  }
-  return actionReceiptSchema.parse(await response.json());
-}
-
-/** Stop everything this client still has in flight. Each refusal is the caller's to report. */
-export const cancelRunningAdmissions = () =>
-  Promise.allSettled(runningAdmissions().map(({ id, base }) => cancelAction(id, base)));
 export async function readAction(id: string, base = "", signal?: AbortSignal, wait?: number) {
   const response = await createPeClient(base, fetch).response(
     "actions.read",
@@ -173,55 +141,50 @@ export async function submitAction(
   // Upload bytes travel in the POST only. Recovery retains the same digest intent, not a PDF in localStorage.
   retain(slot, { id: admission.id, admission: retainedAdmission, sentAt });
   const deadline = Date.now() + waitMs;
-  inFlight().set(admission.id, base);
   let row: ActionReceipt | undefined;
   let acceptance: DetachedAction["acceptance"] = "unknown";
-  try {
-    while (!row) {
-      let response: Response;
-      try {
-        response = await createPeClient(base, fetch).response(
-          "actions.admit",
-          { body: admission },
-          {
-            signal: AbortSignal.timeout(Math.max(1, Math.min(30_000, deadline - Date.now()))),
-            ...(resent ? { headers: { [ADMISSION_RESEND_HEADER]: sentAt ?? "" } } : {}),
-          },
-        );
-      } catch {
-        resent = true;
-        row = await readAction(admission.id, base, AbortSignal.timeout(5000)).catch(transportLost);
-        if (row) await assertIdentity(admission, row);
-        if (!row) {
-          if (Date.now() >= deadline)
-            return { state: "detached", id: admission.id, key: admission.key, acceptance };
-          // HTTP refusals are decisions. Only a lost transport may repeat the same retained bytes.
-          await new Promise((resolve) => setTimeout(resolve, 250));
-        }
-        continue;
+  while (!row) {
+    let response: Response;
+    try {
+      response = await createPeClient(base, fetch).response(
+        "actions.admit",
+        { body: admission },
+        {
+          signal: AbortSignal.timeout(Math.max(1, Math.min(30_000, deadline - Date.now()))),
+          ...(resent ? { headers: { [ADMISSION_RESEND_HEADER]: sentAt ?? "" } } : {}),
+        },
+      );
+    } catch {
+      resent = true;
+      row = await readAction(admission.id, base, AbortSignal.timeout(5000)).catch(transportLost);
+      if (row) await assertIdentity(admission, row);
+      if (!row) {
+        if (Date.now() >= deadline)
+          return { state: "detached", id: admission.id, key: admission.key, acceptance };
+        // HTTP refusals are decisions. Only a lost transport may repeat the same retained bytes.
+        await new Promise((resolve) => setTimeout(resolve, 250));
       }
-      if (!response.ok) {
-        const refusal = await refusedAdmission(admission.id, response);
-        if (response.status < 500 && refusal.notDispatched) forget(slot, admission.id);
-        throw refusal;
-      }
-      row = actionReceiptSchema.parse(await response.json());
-      await assertIdentity(admission, row);
+      continue;
     }
-    acceptance = "admitted";
-    retain(slot, { id: admission.id });
-    const result = await waitForAction(
-      admission.id,
-      base,
-      Math.max(0, deadline - Date.now()),
-      undefined,
-      row,
-    );
-    if (result.state !== "detached" && terminal(result)) forget(slot, admission.id);
-    return result;
-  } finally {
-    inFlight().delete(admission.id);
+    if (!response.ok) {
+      const refusal = await refusedAdmission(admission.id, response);
+      if (response.status < 500 && refusal.notDispatched) forget(slot, admission.id);
+      throw refusal;
+    }
+    row = actionReceiptSchema.parse(await response.json());
+    await assertIdentity(admission, row);
   }
+  acceptance = "admitted";
+  retain(slot, { id: admission.id });
+  const result = await waitForAction(
+    admission.id,
+    base,
+    Math.max(0, deadline - Date.now()),
+    undefined,
+    row,
+  );
+  if (result.state !== "detached" && terminal(result)) forget(slot, admission.id);
+  return result;
 }
 
 export async function waitForAction(
@@ -234,81 +197,76 @@ export async function waitForAction(
   const deadline = Date.now() + waitMs;
   let row = initial ?? (await readAction(id, base, signal));
   if (!row) throw Error(`Action '${id}' has no retained receipt`);
-  inFlight().set(id, base);
-  try {
-    if (actionObserver && row.state === "running" && Date.now() < deadline) {
-      const original = row;
-      const observer = actionObserver;
-      const deadlineSignal = Number.isFinite(waitMs)
-        ? AbortSignal.timeout(Math.max(1, waitMs))
-        : undefined;
-      const abort =
-        signal && deadlineSignal
-          ? AbortSignal.any([signal, deadlineSignal])
-          : (signal ?? deadlineSignal);
-      return await new Promise<ActionReceipt | DetachedAction>((resolve, reject) => {
-        let unsubscribe = () => {};
-        let settled = false;
-        const finish = (complete: () => void) => {
-          if (settled) return;
-          settled = true;
-          unsubscribe();
-          abort?.removeEventListener("abort", interrupted);
-          complete();
-        };
-        const interrupted = () =>
-          finish(() =>
-            signal?.aborted
-              ? reject(signal.reason)
-              : resolve({ state: "detached", id, key: original.key, acceptance: "admitted" }),
-          );
-        abort?.addEventListener("abort", interrupted, { once: true });
-        if (abort?.aborted) return interrupted();
-        const release = observer(
-          id,
-          base,
-          async (next) => {
-            try {
-              await assertIdentity(original, next);
-              if (next.state !== "running") finish(() => resolve(next));
-            } catch (error) {
-              finish(() => reject(error));
-            }
-          },
-          (error) => finish(() => reject(error)),
+  if (actionObserver && row.state === "running" && Date.now() < deadline) {
+    const original = row;
+    const observer = actionObserver;
+    const deadlineSignal = Number.isFinite(waitMs)
+      ? AbortSignal.timeout(Math.max(1, waitMs))
+      : undefined;
+    const abort =
+      signal && deadlineSignal
+        ? AbortSignal.any([signal, deadlineSignal])
+        : (signal ?? deadlineSignal);
+    return await new Promise<ActionReceipt | DetachedAction>((resolve, reject) => {
+      let unsubscribe = () => {};
+      let settled = false;
+      const finish = (complete: () => void) => {
+        if (settled) return;
+        settled = true;
+        unsubscribe();
+        abort?.removeEventListener("abort", interrupted);
+        complete();
+      };
+      const interrupted = () =>
+        finish(() =>
+          signal?.aborted
+            ? reject(signal.reason)
+            : resolve({ state: "detached", id, key: original.key, acceptance: "admitted" }),
         );
-        if (settled) release();
-        else unsubscribe = release;
-      });
-    }
-    while (row.state === "running") {
+      abort?.addEventListener("abort", interrupted, { once: true });
+      if (abort?.aborted) return interrupted();
+      const release = observer(
+        id,
+        base,
+        async (next) => {
+          try {
+            await assertIdentity(original, next);
+            if (next.state !== "running") finish(() => resolve(next));
+          } catch (error) {
+            finish(() => reject(error));
+          }
+        },
+        (error) => finish(() => reject(error)),
+      );
+      if (settled) release();
+      else unsubscribe = release;
+    });
+  }
+  while (row.state === "running") {
+    if (Date.now() >= deadline)
+      return { state: "detached", id, key: row.key, acceptance: "admitted" };
+    const timeout = Math.max(1, Math.min(25_000, deadline - Date.now()));
+    try {
+      const next = await readAction(
+        id,
+        base,
+        signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(timeout + 1000)])
+          : AbortSignal.timeout(timeout + 1000),
+        timeout,
+      );
+      if (!next) throw Error(`Action '${id}' lost its durable receipt`);
+      row = next;
+    } catch (error) {
       if (Date.now() >= deadline)
         return { state: "detached", id, key: row.key, acceptance: "admitted" };
-      const timeout = Math.max(1, Math.min(25_000, deadline - Date.now()));
-      try {
-        const next = await readAction(
-          id,
-          base,
-          signal
-            ? AbortSignal.any([signal, AbortSignal.timeout(timeout + 1000)])
-            : AbortSignal.timeout(timeout + 1000),
-          timeout,
-        );
-        if (!next) throw Error(`Action '${id}' lost its durable receipt`);
-        row = next;
-      } catch (error) {
-        if (Date.now() >= deadline)
-          return { state: "detached", id, key: row.key, acceptance: "admitted" };
-        // A slice is a poll interval, not a budget: a host that answers late is asked again, so
-        // `waitMs` is the only deadline (D35). The caller's own abort and a refusal still throw.
-        if (signal?.aborted || !(error instanceof Error) || error.name !== "TimeoutError")
-          throw error;
-      }
+      // A slice is a poll interval, not a budget: a host that answers late is asked again, so
+      // `waitMs` is the only deadline (D35). The caller's own abort and a refusal still throw.
+      if (signal?.aborted || !(error instanceof Error) || error.name !== "TimeoutError")
+        throw error;
     }
-    return row;
-  } finally {
-    inFlight().delete(id);
   }
+  return row;
 }
 export class ActionResultError extends Error {
   constructor(readonly action: ActionReceipt | DetachedAction) {
@@ -361,47 +319,6 @@ export function receiptForModel(row: unknown): unknown {
 export function actionResult(row: ActionReceipt | DetachedAction): unknown {
   if (row.state !== "succeeded") throw new ActionResultError(row);
   return row.result;
-}
-
-export async function controlAction(
-  key: ActionControlKey,
-  input: unknown,
-  base = "",
-): Promise<ActionReceipt> {
-  const { id } = actionControls[key].input.parse(input);
-  if (key === "action.read") {
-    const row = await readAction(id, base);
-    if (!row) throw Error("Original action not found");
-    return row;
-  }
-  const response = await createPeClient(base, fetch).response(
-    key,
-    { body: { id } },
-    {
-      signal: AbortSignal.timeout(30_000),
-    },
-  );
-  if (!response.ok) throw Error(await response.text());
-  return actionReceiptSchema.parse(await response.json());
-}
-
-export async function readActionStatuses(
-  subject: { work?: WorkKey; tool?: string },
-  base = "",
-  signal?: AbortSignal,
-) {
-  const query = {
-    ...(subject.work ? { work: JSON.stringify(subject.work) } : {}),
-    ...(subject.tool ? { tool: subject.tool } : {}),
-  };
-  const response = await createPeClient(base, fetch).response(
-    "actions.read",
-    { query },
-    { signal },
-  );
-  if (!response.ok)
-    throw Error(`Action list failed (${response.status}): ${await response.text()}`);
-  return actionStatusSchema.array().parse(await response.json());
 }
 
 /** Retained local admission evidence only; no recovery or dispatch. */
