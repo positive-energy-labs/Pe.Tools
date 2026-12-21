@@ -1,7 +1,7 @@
 import * as Agent from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
 import type { Refusal } from "@pe/host-internal/refused";
-import { isPageDeniedOperation, resolveOperationIntent } from "./capability-act.ts";
+import { resolveOperationIntent } from "./capability-act.ts";
 import { isTsOnlyOperationKey } from "@pe/product-catalog/operations";
 import { HISTORY_POINT_HEADER } from "@pe/host-core/selection";
 import { operationDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
@@ -316,6 +316,26 @@ export const pageLibrary = (path: string, config?: PageLibraryConfig): string | 
 };
 
 /** One file segment: a leading dot is refused, so editor droppings stay private. */
+/**
+ * Every document a Host read's args name, at any depth: a `target`, `document` or `doc` string (a
+ * Work binding's `target` among them) and an execution target's `{ kind: "document", key }`.
+ */
+const documentsNamedIn = (args: unknown): string[] => {
+  if (Array.isArray(args)) return args.flatMap(documentsNamedIn);
+  if (typeof args !== "object" || args === null) return [];
+  const record = args as Record<string, unknown>;
+  return [
+    ...(record.kind === "document" && typeof record.key === "string" ? [record.key] : []),
+    ...Object.entries(record).flatMap(([field, value]) =>
+      typeof value !== "string"
+        ? documentsNamedIn(value)
+        : ["target", "document", "doc"].includes(field)
+          ? [value]
+          : [],
+    ),
+  ];
+};
+
 const SEGMENT = /^[a-z0-9_-][a-z0-9_.-]*$/i;
 const HEARTBEAT_MS = 15_000;
 const isMissing = (error: unknown) => (error as { code?: string } | null)?.code === "ENOENT";
@@ -359,8 +379,10 @@ type LiveDocument = {
 const CATALOGUE = peRoutes["capabilities.find"].path;
 const capabilityActPath = httpRoutes["capabilities.act"].path;
 const placesPath = httpRoutes["places.get"].path;
+const readsValuePath = peRoutes["reads.value"].path;
 type PageForward =
   | "/call"
+  | typeof readsValuePath
   | typeof capabilityActPath
   | typeof placesPath
   | `${typeof CATALOGUE}?${string}`
@@ -1285,18 +1307,44 @@ export function createPagesHandler(
         if (!body.success)
           return problem(400, "a page call is { key, request?, expectedDocument? }");
         const bare = bareOp(body.data.key);
+        const readOnlyIdentity: RequestIdentityValue = {
+          requestId: identity?.requestId ?? randomUUID(),
+          caller,
+          readOnly: true,
+        };
         const decl = operationDeclaration(bare);
+        const intent = resolveOperationIntent(bare);
+        // A key that names no operation is a Host read (`shell.activity`, `settings.machine`, each
+        // product's readings): it runs as Pea's `route:reads.value` does, through the reads door as
+        // this Page (ADR 0062 rule 3), and answers its value. No Host read returns a credential.
+        if (!decl && !intent) {
+          const args = body.data.request ?? {};
+          if (body.data.expectedDocument)
+            return problem(400, `'${bare}' selects its evidence in its request`);
+          // A Page works on its address's document only, however deep a read names one (ADR 0062).
+          const refusal = [null, ...documentsNamedIn(args)]
+            .map((named) => documentOf(caller, named, at))
+            .find((doc): doc is Response => doc instanceof Response);
+          if (refusal) return refusal;
+          const point = request.headers.get(HISTORY_POINT_HEADER);
+          const answer = await cross(
+            request.signal,
+            page,
+            readsValuePath,
+            point ? { [HISTORY_POINT_HEADER]: point } : {},
+            { read: bare, args },
+            readOnlyIdentity,
+          );
+          return answer.ok ? Response.json((await answer.json()).value ?? null) : answer;
+        }
         const axes = Agent.commandCatalogAxes[bare as keyof typeof Agent.commandCatalogAxes];
         // A host read that needs nothing (`space.query`) answers from retained evidence, Revit open
         // or closed; from a Page it never acquires (`/call` runs a Page's Space ask dated only).
-        // `/act` already admits the same reads to a Page under the same denylist, so this door
-        // widens nothing; it only lets `pe.read` reach them as Pea's `/call` does.
-        const intent = resolveOperationIntent(bare);
         const hostRead =
           isTsOnlyOperationKey(bare) && intent?.door === "call" && intent.needs === "nothing";
         const nativeRead =
           !!decl && !!axes && (axes.effect === "Read" || axes.effect === "TransactRead");
-        if ((!hostRead && !nativeRead) || isPageDeniedOperation(bare)) {
+        if (!hostRead && !nativeRead) {
           return refused({
             code: "grant.context-cannot-hold",
             door: at,
@@ -1318,11 +1366,6 @@ export function createPagesHandler(
           if (resolution.kind !== "resolved") return unresolved(at, resolution);
           if (expected && !sameAct(expected, lifetimeOf(resolution))) return stalePageAct(at);
         }
-        const readOnlyIdentity: RequestIdentityValue = {
-          requestId: identity?.requestId ?? randomUUID(),
-          caller,
-          readOnly: true,
-        };
         const response = await cross(
           request.signal,
           page,
@@ -1371,12 +1414,6 @@ export function createPagesHandler(
       const kind = Agent.doCapabilityKindOf(doKey);
       if (!kind) return problem(400, "Expected a canonical Do key");
       const opKey = kind === "op" ? doKey.slice(3) : undefined;
-      if (opKey && isPageDeniedOperation(opKey))
-        return refused({
-          code: "grant.context-cannot-hold",
-          door: at,
-          reason: `Refused at ${at}: a Page cannot invoke '${opKey}'.`,
-        });
       const intent = opKey ? resolveOperationIntent(opKey) : undefined;
       const isRead = intent !== undefined && !intent.mutates && intent.door !== "cancel";
       const opens = kind === "tool" || kind === "page";

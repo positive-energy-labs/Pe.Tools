@@ -70,11 +70,13 @@ import { resolveSessionInRoster } from "./session-inventory.ts";
 
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
-const PAGE_DENIED_PREFIXES = ["aps.auth.", "pointers.", "settings.tiers.", "pod.member."];
-
-/** Single Page operation denylist shared across `/pages/:slug/call`, `/call`, and Host Do. */
-export const isPageDeniedOperation = (key: string): boolean =>
-  key === "host.shell.open" || PAGE_DENIED_PREFIXES.some((p) => key.startsWith(p));
+/**
+ * The one operation a Page may not run, at `/call` and at Host Do: the Autodesk access token (owner,
+ * 2026-12-20). No other operation is withheld from a Page by name. This is a refusal at the Host's
+ * doors, not a sandbox: a Page that starts a local process (a Revit script, or `host.shell.open` on a
+ * file it wrote) acts as the machine's user, as ADR 0017 rule 1 and ADR 0062 rule 7 accept.
+ */
+export const pageMayNotRun = (key: string): boolean => key === "aps.auth.token";
 
 export const actRefusal = (
   code: string,
@@ -318,10 +320,10 @@ export async function actCapability(
       "capability.unavailable",
       `Revit command '${key}' is unavailable to this caller.`,
     );
-  if (kind === "op" && caller.kind === "page" && isPageDeniedOperation(operation))
+  if (kind === "op" && caller.kind === "page" && pageMayNotRun(operation))
     return refuseUnsent(
       "grant.context-cannot-hold",
-      `Refused at capabilities.act: a Page cannot invoke '${operation}'.`,
+      `Refused at capabilities.act: a Page cannot obtain the Autodesk token ('${operation}').`,
     );
 
   const settle = (row: ActionReceipt) =>

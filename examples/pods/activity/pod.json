@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 2,
+  "id": "activity",
+  "name": "Activity",
+  "version": "0.1.0",
+  "description": "Views of this machine's recorded activity, read through shell.activity: one day as a band, and one day as candidate time entries. Stores nothing."
+}

@@ -1,5 +1,6 @@
 import { shellActivity } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
@@ -24,7 +25,13 @@ import { ActivityHistory } from "../src/activity.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { HostFacts } from "../src/host-facts.ts";
-import { mintContext, retireContext, writeTerminalContext } from "../src/page-identity.ts";
+import {
+  mintContext,
+  mintPageLoad,
+  PAGE_LOAD_HEADER,
+  retireContext,
+  writeTerminalContext,
+} from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { activityReader } from "../src/reads/shell-activity.ts";
 import {
@@ -103,6 +110,88 @@ test("the Host uses the live Tray cutoff and checks CLI issuance", async ({ onTe
   expect(retired.status).toBe(403);
   expect(retired.headers.get("x-pe-refusal")).toBe("context.unknown");
   await retired.body?.cancel();
+});
+
+test("a Page reads the activity record and every Host read Pea reads; the Autodesk token stays refused", async ({
+  onTestFinished,
+}) => {
+  const host = await bootSpaceHost({
+    stateRoot: mkdtempSync(join(tmpdir(), "pe-page-activity-")),
+    recordActivity: true,
+    doc: target.key,
+    fence: target.fence,
+    sessions: false,
+    reply: () => null,
+  });
+  const human = mintContext({ kind: "human", via: "local" });
+  onTestFinished(async () => {
+    retireContext(human);
+    await host.close();
+  });
+  const toMs = Date.now();
+  const args = { fromMs: toMs - 10000, toMs };
+  const sample = tray(host.activity!, args.fromMs);
+  const foreground = { ...app, processStartMs: args.fromMs - 1000 };
+  sample(0, foreground);
+  sample(5000, foreground);
+  sample(10000, foreground, 5000);
+  const slug = "activity-reader";
+  const html = "<!doctype html><html><body>reader</body></html>";
+  const published = await host.http(
+    "/actions",
+    {
+      id: randomUUID(),
+      key: "page.publish",
+      target: { kind: "host" },
+      input: { kind: "page", slug, title: slug, html },
+    },
+    human,
+  );
+  expect([200, 202], published.text).toContain(published.status);
+  const load = mintPageLoad(`page:@pages/${slug}`, null, Date.now(), null, false);
+  // What `pe.read(key, request)` sends from a served Page: its own door, its load, an opaque origin.
+  const call = async (key: string, request: unknown, opened = load) => {
+    const res = await fetch(`${host.baseUrl}/pages/${slug}/call`, {
+      method: "POST",
+      headers: {
+        origin: "null",
+        "content-type": "application/json",
+        [PAGE_LOAD_HEADER]: reveal(opened),
+      },
+      body: JSON.stringify({ key, request }),
+    });
+    return { status: res.status, refusal: res.headers.get("x-pe-refusal"), text: await res.text() };
+  };
+  // The read Pea drafts time entries from, answering the read's own value, titles included.
+  const read = await call(shellActivity.key, args);
+  expect(read.status, read.text).toBe(200);
+  expect(shellActivity.data.parse(JSON.parse(read.text))).toMatchObject({
+    ...args,
+    coverage: { trayCutoffMs: toMs - 5000, foregroundMs: 5000, unknownMs: 5000 },
+  });
+  expect(read.text).toContain(title);
+  // A Host read no product names answers too, as it does for Pea (owner, 2026-12-20).
+  const pointers = await call("host.resource", { kind: "thread-pointers", thread: "t" });
+  expect(pointers.status, pointers.text).toBe(200);
+  expect(JSON.parse(pointers.text)).toMatchObject({ threadId: "t", pointers: [] });
+  // A Host read naming a document, at any depth, works only on the Page's own (ADR 0062 rule 2).
+  const binding = { binding: "document", route: "ducts", target: target.key };
+  for (const [key, request] of [
+    ["host.resource", { kind: "capabilities", doc: target.key }],
+    ["host.resource", { kind: "work-acks", work: binding }],
+    ["work.timeline", { works: [binding] }],
+  ] as const) {
+    const other = await call(key, request);
+    expect(other.status, other.text).toBe(403);
+    expect(other.refusal, other.text).toBe("page.other-document");
+  }
+  const onDocument = mintPageLoad(`page:@pages/${slug}`, target.key, Date.now(), null, false);
+  const own = await call("host.resource", { kind: "capabilities", doc: target.key }, onDocument);
+  expect(own.status, own.text).toBe(200);
+  // The one refusal left: a Page never gets the Autodesk token.
+  const token = await call("aps.auth.token", {});
+  expect(token.status, token.text).toBe(403);
+  expect(token.refusal).toBe("grant.context-cannot-hold");
 });
 
 function tray(history: ActivityHistory, startMs = fromMs) {

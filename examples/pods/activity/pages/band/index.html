@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Activity band</title>
+<meta name="description" content="One day of this machine's recorded activity, one lane per observer. Unknown time is drawn as unknown, never filled in.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/pages/pe.css">
+<script src="/pages/pe.js"></script>
+<style>
+  /* Reads shell.activity, the same read Pea uses for time entries; nothing here is stored. */
+  main { padding: 12px 16px 32px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+  header h1 { margin: 0; }
+  #sum { margin: 4px 0 8px; max-width: 120ch; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 8px; font-size: 12px; color: var(--ink-mute); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { position: relative; display: inline-block; width: 26px; height: 14px; }
+  .band { position: relative; background: var(--artifact); border: 1px solid var(--line); border-radius: var(--radius, 4px); }
+  .scale { position: relative; height: 18px; margin-left: var(--gutter); font: 11px/18px var(--font-mono, ui-monospace, monospace); color: var(--ink-mute); }
+  .scale span { position: absolute; transform: translateX(-50%); }
+  .lane { position: relative; display: grid; grid-template-columns: var(--gutter) 1fr; height: 22px; border-top: 1px solid var(--line); }
+  .lane > b { padding: 0 8px; font-size: 12px; font-weight: 600; line-height: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lane > b small { font-weight: 400; color: var(--ink-mute); }
+  .track { position: relative; }
+  .grid { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dotted var(--line); pointer-events: none; }
+  .m { position: absolute; top: 6px; height: 9px; min-width: 2px; border-radius: 1px; background: var(--commit); }
+  .m[data-kind="idle"], .m[data-kind="locked"] { background: var(--ink-mute); opacity: .55; }
+  .m[data-tone="done"] { background: var(--done); }
+  .m[data-tone="alarm"] { background: var(--alarm); }
+  .m[data-shape="tick"] { width: 2px; top: 3px; height: 15px; margin-left: -1px; }
+  /* unknown: an observer that cannot say what happened over this time */
+  .m[data-kind="unknown"], .m[data-kind="conflict"], .m[data-end="unknown"], .unobserved {
+    background: repeating-linear-gradient(135deg, var(--caution) 0 2px, transparent 2px 5px); opacity: .8;
+  }
+  .m[data-kind="conflict"] { background: repeating-linear-gradient(45deg, var(--alarm) 0 2px, transparent 2px 5px); }
+  .unobserved { position: absolute; top: 0; bottom: 0; opacity: .25; pointer-events: none; }
+  .m:hover { outline: 1px solid var(--ink); outline-offset: 1px; z-index: 2; }
+  #card { position: fixed; z-index: 10; display: none; max-width: 520px; padding: 8px 10px; margin: 0; pointer-events: none;
+          background: var(--page); border: 1px solid var(--line); border-radius: var(--radius, 4px); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #card strong { display: block; margin-bottom: 4px; font-size: 13px; }
+  #coverage td, #coverage th { padding: 1px 14px 1px 0; text-align: left; font-weight: 400; }
+  #coverage th { color: var(--ink-mute); }
+</style>
+</head>
+<body>
+<main style="--gutter: 170px">
+  <header>
+    <h1>Activity band</h1>
+    <label>Day <input id="day" type="date"></label>
+    <button id="reload" type="button">Read again</button>
+  </header>
+  <p id="sum" class="muted">Reading.</p>
+  <div class="legend">
+    <span><i><b class="m" style="left:0;right:0"></b></i>an observed span</span>
+    <span><i><b class="m" data-shape="tick" style="left:12px"></b></i>a point in time</span>
+    <span><i><b class="m" data-kind="idle" style="left:0;right:0"></b></i>idle or locked</span>
+    <span><i><b class="m" data-kind="unknown" style="left:0;right:0"></b></i>unknown: the observer cannot say</span>
+    <span><i><b class="m" data-kind="conflict" style="left:0;right:0"></b></i>conflict: observers disagree</span>
+    <span>blank: no row says anything; nothing is filled in</span>
+  </div>
+  <div class="band" id="band"></div>
+  <h2>Coverage</h2>
+  <table id="coverage"></table>
+</main>
+<pre id="card"></pre>
+<script type="module">
+  const DAY = 864e5, HOUR = 36e5;
+  // Lanes in a fixed order: the observers the read can answer, whether or not this day has rows for them.
+  const LANES = ["attention", "tray", "revit", "document", "save", "work", "action", "document-read", "machine", "sync"];
+  const NOTES = {
+    attention: "partitions time", tray: "desktop samples", revit: "Revit focus", document: "open, move, close",
+    save: "saves", work: "Work revisions", action: "acts", "document-read": "reads", machine: "app and Revit", sync: "synchronizes",
+  };
+  const $ = (id) => document.getElementById(id);
+  const local = (ms) => new Date(ms).toLocaleString("sv-SE");
+  const dur = (ms) => ms < 6e4 ? `${(ms / 1e3).toFixed(0)} s` : ms < HOUR ? `${(ms / 6e4).toFixed(1)} min` : `${(ms / HOUR).toFixed(1)} h`;
+  const dayStart = (value) => { const [y, m, d] = value.split("-").map(Number); return new Date(y, m - 1, d).getTime(); };
+  const iso = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+  // Every page of one window, following `next` until null. A 409 means the record changed under us: start over once.
+  async function readDay(fromMs, toMs) {
+    for (let attempt = 0; ; attempt++) {
+      const rows = [];
+      let page = null, after;
+      try {
+        do {
+          page = await pe.read("shell.activity", { fromMs, toMs, ...(after ? { after } : {}) });
+          rows.push(...page.rows);
+          after = page.next;
+        } while (after);
+        return { ...page, rows };
+      } catch (error) {
+        if (attempt === 0 && /activity read without after/.test(error.message)) continue;
+        throw error;
+      }
+    }
+  }
+
+  const span = (row) => "through" in row ? [row.at, row.through] : [row.at, row.at];
+  const label = (row) => {
+    const e = row.event;
+    if (e?.kind === "foreground") return e.app;
+    if (e?.kind) return e.kind;
+    if (row.source === "document") return row.action;
+    if (row.source === "sync") return `synchronize ${row.status}`;
+    if (row.source === "machine") return row.event;
+    if (row.source === "action") return `act ${row.state}`;
+    return row.source;
+  };
+  const tone = (row) =>
+    /failed|watch_failed/.test(`${row.status ?? ""} ${row.state ?? ""} ${typeof row.event === "string" ? row.event : ""}`) ? "alarm"
+      : row.source === "save" || row.status === "succeeded" ? "done" : null;
+
+  function draw({ fromMs, toMs, asOfMs, rows, coverage }) {
+    const band = $("band"), x = (ms) => `${((Math.min(Math.max(ms, fromMs), toMs) - fromMs) / (toMs - fromMs)) * 100}%`;
+    band.replaceChildren();
+    const scale = document.createElement("div");
+    scale.className = "scale";
+    for (let h = 0; h <= 24; h += 3) {
+      const s = document.createElement("span");
+      s.style.left = `${(h / 24) * 100}%`;
+      s.textContent = String(h).padStart(2, "0");
+      scale.append(s);
+    }
+    band.append(scale);
+    const seen = [...new Set(rows.map((r) => r.source))].filter((s) => !LANES.includes(s));
+    for (const source of [...LANES, ...seen]) {
+      const mine = rows.filter((r) => r.source === source);
+      const lane = document.createElement("div"), name = document.createElement("b"), track = document.createElement("div");
+      lane.className = "lane";
+      track.className = "track";
+      name.innerHTML = `${source} <small>${mine.length ? `${mine.length} · ` : "no rows · "}${NOTES[source] ?? ""}</small>`;
+      name.title = name.textContent;
+      for (let h = 3; h < 24; h += 3) {
+        const g = document.createElement("div");
+        g.className = "grid";
+        g.style.left = `${(h / 24) * 100}%`;
+        track.append(g);
+      }
+      // Time after the read's horizon has not been observed by anyone yet.
+      if (asOfMs < toMs) {
+        const u = document.createElement("div");
+        u.className = "unobserved";
+        u.style.left = x(asOfMs);
+        u.style.right = "0";
+        u.title = `Not observed yet: after ${local(asOfMs)}`;
+        track.append(u);
+      }
+      for (const row of mine) {
+        const [a, b] = span(row), m = document.createElement("div");
+        m.className = "m";
+        m.row = row;
+        m.dataset.kind = row.event?.kind ?? "";
+        if (row.end) m.dataset.end = row.end;
+        const t = tone(row);
+        if (t) m.dataset.tone = t;
+        m.style.left = x(a);
+        if (a === b) m.dataset.shape = "tick";
+        else m.style.width = `calc(${x(b)} - ${x(a)})`;
+        track.append(m);
+      }
+      lane.append(name, track);
+      band.append(lane);
+    }
+    const c = coverage;
+    $("sum").textContent = `${rows.length} rows for ${new Date(fromMs).toDateString()}, read through ${local(asOfMs)}. ` +
+      `Attention: ${dur(c.foregroundMs)} in a foreground app, ${dur(c.excludedMs)} idle or locked, ` +
+      `${dur(c.unknownMs)} unknown, ${dur(c.conflictMs)} in conflict. A foreground app never proves work.`;
+    $("coverage").innerHTML = "<tr><th>field</th><th>value</th></tr>" + Object.entries(c)
+      .map(([k, v]) => `<tr><td>${k}</td><td class="mono">${k.endsWith("Ms") && k !== "trayCutoffMs" ? dur(v) : k === "trayCutoffMs" ? local(v) : v}</td></tr>`).join("");
+  }
+
+  async function load() {
+    const fromMs = dayStart($("day").value), toMs = fromMs + DAY;
+    $("sum").textContent = "Reading.";
+    $("band").replaceChildren();
+    $("coverage").replaceChildren();
+    try {
+      draw(await readDay(fromMs, toMs));
+    } catch (error) {
+      $("sum").textContent = `The Host refused the activity read: ${error.message}`;
+    }
+  }
+
+  const card = $("card");
+  $("band").addEventListener("mousemove", (e) => {
+    const row = e.target.row;
+    if (!row) { card.style.display = "none"; return; }
+    const [a, b] = span(row);
+    card.innerHTML = "";
+    const head = document.createElement("strong");
+    head.textContent = `${row.source} · ${label(row)} · ${a === b ? local(a) : `${local(a)} to ${local(b)}, ${dur(b - a)}`}`;
+    card.append(head, JSON.stringify(row, null, 2));
+    card.style.display = "block";
+    card.style.left = `${Math.min(e.clientX + 14, innerWidth - card.offsetWidth - 8)}px`;
+    card.style.top = `${Math.min(e.clientY + 16, innerHeight - card.offsetHeight - 8)}px`;
+  });
+  $("band").addEventListener("mouseleave", () => (card.style.display = "none"));
+
+  $("day").value = iso(Date.now());
+  $("day").max = iso(Date.now());
+  $("day").addEventListener("change", load);
+  $("reload").addEventListener("click", load);
+  load();
+</script>
+</body>
+</html>

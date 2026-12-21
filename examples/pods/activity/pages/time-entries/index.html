@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Time entries</title>
+<meta name="description" content="One day of recorded attention as candidate time entries, grouped by Revit document or window title. Stores nothing.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/pages/pe.css">
+<script src="/pages/pe.js"></script>
+<style>
+  /* Reads shell.activity, the same read Pea uses for time entries; nothing here is stored or changed. */
+  main { padding: 12px 16px 32px; max-width: 120ch; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+  header h1 { margin: 0; }
+  #sum { margin: 4px 0 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 3px 14px 3px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+  th { font-weight: 400; color: var(--ink-mute); }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  small { display: block; color: var(--ink-mute); font: 11px/1.3 var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+  dl { display: grid; grid-template-columns: max-content max-content; gap: 2px 18px; margin: 0; }
+  dt { color: var(--ink-mute); }
+  dd { margin: 0; }
+  dt:first-of-type, dd:first-of-type { color: var(--ink); font-weight: 600; }
+  .copy { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 18px 0 6px; }
+  #text { margin: 0; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--artifact);
+          border: 1px solid var(--line); border-radius: var(--radius, 4px); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Time entries</h1>
+    <label>Day <input id="day" type="date" required></label>
+    <button id="reload" type="button">Read again</button>
+  </header>
+  <p id="sum" class="muted">Reading.</p>
+  <table>
+    <thead><tr><th>Start</th><th>End</th><th>Time</th><th>Entry</th></tr></thead>
+    <tbody id="entries"></tbody>
+  </table>
+  <h2>Unaccounted</h2>
+  <dl id="gaps"></dl>
+  <div class="copy">
+    <button type="button" command="--copy" commandfor="text">Copy as text</button>
+    <span id="tip" role="status"></span>
+  </div>
+  <pre id="text"></pre>
+</main>
+<script type="module">
+  // The two rules that make an entry. Change them to fit how you name your work.
+  // 1. Revit time belongs to a document Revit put in front in that same window (its `revit` rows) while the window
+  //    title still names what it named just after. Revit reports a switch only as it happens and only while it is in
+  //    front, so a Revit title that names no such document falls to rule 2.
+  // 2. Other time belongs to its window title's project: in Revit the name before the view in the brackets
+  //    ("Autodesk Revit 2025 - [24015 - Clinic.rvt - Sheet: M-101]" is "24015 - Clinic.rvt"), elsewhere the title
+  //    without its last segment ("24015 - Basis of Design.docx - Word" is "24015 - Basis of Design.docx").
+  const projectOf = (app, title) => {
+    const doc = /revit/i.test(app) && /\[(.+?)(?: - [^\]:-]+: [^\]]*)?\]/.exec(title)?.[1];
+    const cut = title.lastIndexOf(" - ");
+    return doc || (cut > 0 ? title.slice(0, cut) : title).trim() || app;
+  };
+
+  // Attention is the only additive time. These kinds are the part no foreground window accounts for.
+  const UNACCOUNTED = ["idle", "locked", "unknown", "conflict"];
+  const $ = (id) => document.getElementById(id);
+  const clock = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const dur = (ms) => {
+    const m = Math.round(ms / 6e4);
+    return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+  };
+  const bounds = (value) => {
+    const [y, m, d] = value.split("-").map(Number);
+    return [new Date(y, m - 1, d).getTime(), new Date(y, m - 1, d + 1).getTime()];
+  };
+  const iso = (ms) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+
+  // Every page of one window, following `next` until null. A 409 means the record changed under us: start over once.
+  async function readDay(fromMs, toMs) {
+    for (let attempt = 0; ; attempt++) {
+      const rows = [];
+      let page = null, after;
+      try {
+        do {
+          page = await pe.read("shell.activity", { fromMs, toMs, ...(after ? { after } : {}) });
+          rows.push(...page.rows);
+          after = page.next;
+        } while (after);
+        return { ...page, rows };
+      } catch (error) {
+        if (attempt === 0 && /activity read without after/.test(error.message)) continue;
+        throw error;
+      }
+    }
+  }
+
+  // Foreground attention, each span with the document of rule 1 or none. A focus is named by the title of the
+  // window's newest span starting within 12 s of it: the window's title lags a switch by up to one sample.
+  function pieces(rows) {
+    const shown = rows.filter((row) => row.source === "attention" && row.event.kind === "foreground");
+    const same = (a, b) => a.pid === b.pid && a.processStartMs === b.processStartMs;
+    const focus = rows.filter((row) => row.source === "revit").map((f) => {
+      const near = shown.findLast((row) => same(row.event, f) && Math.abs(row.at - f.at) <= 12e3)?.event;
+      return { ...f, name: near && projectOf(near.app, near.title) };
+    });
+    return shown.map(({ at, through, event: e }) => {
+      const name = projectOf(e.app, e.title);
+      const f = focus.findLast((f) => same(f, e) && f.at < through && f.name === name);
+      return { at, through, e, doc: f?.target.key ?? null };
+    });
+  }
+
+  // One candidate entry per document, or per app and title project where Revit named no document.
+  function entries(rows) {
+    const groups = new Map();
+    for (const p of pieces(rows)) {
+      const project = projectOf(p.e.app, p.e.title);
+      const key = JSON.stringify(p.doc ? ["document", p.doc] : ["title", p.e.app, project]);
+      const g = groups.get(key) ?? { doc: p.doc, app: p.e.app, names: new Map(), start: p.at, end: p.through, ms: 0 };
+      g.start = Math.min(g.start, p.at);
+      g.end = Math.max(g.end, p.through);
+      g.ms += p.through - p.at;
+      g.names.set(project, (g.names.get(project) ?? 0) + p.through - p.at);
+      groups.set(key, g);
+    }
+    // A document is called by the title project it showed longest.
+    return [...groups.values()]
+      .map((g) => ({ ...g, name: [...g.names].sort((a, b) => b[1] - a[1])[0][0] }))
+      .sort((a, b) => a.start - b.start);
+  }
+
+  const source = (e) => (e.doc ? `Revit document ${e.doc}` : `${e.app} window title`);
+  const element = (tag, text, data = {}) => {
+    const node = Object.assign(document.createElement(tag), { textContent: text });
+    Object.assign(node.dataset, data);
+    return node;
+  };
+
+  function draw({ fromMs, toMs, asOfMs, rows }) {
+    const list = entries(rows);
+    const gap = Object.fromEntries(UNACCOUNTED.map((kind) => [kind, 0]));
+    for (const row of rows) if (row.source === "attention" && row.event.kind in gap) gap[row.event.kind] += row.through - row.at;
+    const accounted = list.reduce((sum, e) => sum + e.ms, 0);
+    const unaccounted = UNACCOUNTED.reduce((sum, kind) => sum + gap[kind], 0);
+    const observed = Math.max(0, asOfMs - fromMs);
+
+    $("entries").replaceChildren(...list.map((e) => {
+      const row = element("tr", "", { kind: e.doc ? "document" : "title", start: e.start, end: e.end, ms: e.ms });
+      const entry = element("td", e.name);
+      entry.append(element("small", source(e)));
+      row.append(element("td", clock(e.start)), element("td", clock(e.end)), element("td", dur(e.ms)), entry);
+      for (const cell of [...row.children].slice(0, 3)) cell.className = "num";
+      return row;
+    }));
+    if (!list.length) $("entries").innerHTML = `<tr><td colspan="4">No foreground time recorded.</td></tr>`;
+
+    $("gaps").replaceChildren(
+      ...[["unaccounted", unaccounted], ...UNACCOUNTED.map((kind) => [kind, gap[kind]])].flatMap(([kind, ms]) => [
+        element("dt", kind),
+        element("dd", dur(ms), { kind, ms }),
+      ]),
+    );
+
+    const day = new Date(fromMs).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    const later = asOfMs < toMs ? ` Not observed yet: ${dur(toMs - asOfMs)} after ${clock(asOfMs)}.` : "";
+    const through = asOfMs < toMs ? `read through ${clock(asOfMs)}` : "whole day";
+    $("sum").textContent = `${list.length} candidate entries for ${day}, ${through}. ` +
+      `Accounted ${dur(accounted)} of ${dur(observed)} observed, ${dur(unaccounted)} unaccounted.${later} ` +
+      `A foreground window is what was in front, not proof of work.`;
+    Object.assign($("sum").dataset, { accounted, unaccounted, observed, asOf: asOfMs });
+
+    $("text").textContent = [
+      `Time entries, ${day} (${through})`,
+      ...list.map((e) => `${clock(e.start)}-${clock(e.end)}  ${dur(e.ms)}  ${e.name}  (${source(e)})`),
+      `Accounted ${dur(accounted)}. Unaccounted ${dur(unaccounted)}: ${UNACCOUNTED.map((kind) => `${kind} ${dur(gap[kind])}`).join(", ")}.`,
+    ].join("\n");
+  }
+
+  // Only the newest read draws, so stepping through days never leaves an older day on screen.
+  let reading = 0;
+  async function load() {
+    if (!$("day").value) return;
+    const ticket = ++reading;
+    const [fromMs, toMs] = bounds($("day").value);
+    $("sum").textContent = "Reading.";
+    for (const id of ["entries", "gaps", "text"]) $(id).replaceChildren();
+    try {
+      const answer = await readDay(fromMs, toMs);
+      if (ticket === reading) draw(answer);
+    } catch (error) {
+      if (ticket === reading) $("sum").textContent = `The Host refused the activity read: ${error.message}`;
+    }
+  }
+
+  // A framed Page may be refused the clipboard. Then copy the selected text, which also leaves it selected to copy by hand.
+  let tipTimer;
+  document.addEventListener("command", async (event) => {
+    if (event.command !== "--copy") return;
+    const text = event.target.textContent;
+    if (!text) return;
+    let copied = true;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      getSelection().selectAllChildren(event.target);
+      copied = document.execCommand("copy");
+    }
+    clearTimeout(tipTimer);
+    $("tip").textContent = copied ? "Copied" : "Copy failed: the text below is selected, press Ctrl+C";
+    tipTimer = setTimeout(() => ($("tip").textContent = ""), 4000);
+  }, true);
+
+  $("day").value = iso(Date.now());
+  $("day").max = iso(Date.now());
+  $("day").addEventListener("change", load);
+  $("reload").addEventListener("click", load);
+  load();
+</script>
+</body>
+</html>

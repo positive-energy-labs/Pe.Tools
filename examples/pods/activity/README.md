@@ -1,0 +1,8 @@
+# Activity Pod
+
+Two plain views of the activity this machine records. Both read `shell.activity`, the same read Pea uses to draft time entries, through `pe.read("shell.activity", { fromMs, toMs })`. Neither stores or changes anything. Copy a Page and change it to see your day your way.
+
+- `page:@activity/pages/band`: pick a day and see every row as one band, one lane per observer (`attention`, `tray`, `revit`, `document`, `save`, `work`, `action`, `document-read`, `machine`, `sync`). Hover a mark for its whole row. Unknown and conflicting attention is hatched, time after the read's horizon is shaded, and a blank stretch means no row says anything.
+- `page:@activity/pages/time-entries`: pick a day and see its attention time grouped into candidate entries, each with start, end and time. Revit time goes to the document Revit put in front in that window, while the window title still names it. Other time goes to its window title's project. The two rules are at the top of the Page's script. Idle, locked, unknown and conflicting time is listed as unaccounted. "Copy as text" copies the list.
+
+A foreground window is what was in front, not proof of work. Deciding what a stretch of time was belongs to the person, or to Pea in chat.
