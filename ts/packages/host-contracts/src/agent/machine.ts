@@ -54,13 +54,6 @@ export const machineHostSchema = z
   })
   .readonly();
 
-/** Host-owned access evidence (ADR 0017/0021): where a document came from, never a grant to write it. */
-export const machineAccessSchema = z
-  .discriminatedUnion("kind", [
-    z.object({ kind: z.literal("pea"), acquisition: z.string() }),
-    z.object({ kind: z.literal("read") }),
-  ])
-  .readonly();
 /** One roster row: the session that reported it and the open lifetime it minted. */
 export const machineAttachmentDocumentSchema = z
   .object({
@@ -72,7 +65,6 @@ export const machineAttachmentDocumentSchema = z
     address: z.string().nullable(),
     isFamilyDocument: z.boolean(),
     isActive: z.boolean(),
-    access: machineAccessSchema,
   })
   .readonly();
 /** Product socket evidence, not SDK custody. */
@@ -89,8 +81,6 @@ export const machineAttachmentSchema = z
   .readonly();
 export const machineSessionSchema = z
   .object({
-    /** Acquisition provenance, never write authority. */
-    whose: z.enum(["you", "pea"]),
     row: machineSessionObservationSchema,
     attachment: machineAttachmentSchema.nullable(),
     /** Observed SDK documents have no persistence metadata. */

@@ -8,11 +8,7 @@ import {
 } from "./reading.ts";
 import { sdkSessionSelectionSchema, type SdkSessionSelection } from "./sdk-session.ts";
 
-/**
- * A new Revit. `owner: "pea"` starts it in the background (no window brought forward) as an
- * acquisition: Pea may stop it while every document in it is its own. `addins: "on"` opts into all
- * add-ins. The SDK defaults to private add-ins on Revit 2026 and reports when a year cannot use them.
- */
+/** Owner selects foreground or background only. Add-ins are an independent choice. */
 export const instancesStartSchema = z.strictObject({
   year: z.string().regex(/^20\d{2}$/),
   owner: z.enum(["you", "pea"]),
@@ -27,32 +23,38 @@ export const cloudVersionSchema = z.strictObject({
   versionId: z.string().regex(/^urn:adsk\.[^:]+:fs\.file:vf\.[^?]+\?version=\d+$/),
 });
 
-/**
- * One launch: a source opened into a running session or into a new Revit. Every option is the
- * SDK's own `doc open` flag; the press that named it is the consent (ADR 0016), so nothing is
- * staged and nothing waits for a second approval. Whether a launch is an acquisition is derived
- * from `into.start.owner` or the target Revit's acquisition receipts, never passed.
- */
-export const instancesLaunchSchema = z.strictObject({
-  /** A local path, a `cld://` identity or `recent:<title>`. Unused with `reload`. */
+const openOptions = {
   source: z.string().trim().min(1),
-  /** Pea downloads this immutable version; it never opens the connected cloud model. */
-  cloudVersion: cloudVersionSchema.optional(),
-  /** `source` is a .rte or .rft template path: a new unsaved document is created from it. */
-  template: z.boolean().optional(),
-  into: z.union([
-    z.strictObject({ session: sdkSessionSelectionSchema }),
-    z.strictObject({ start: instancesStartSchema }),
-  ]),
-  /** Open detached from central, preserving worksets. Pea's copies of workshared models set it. */
-  detach: z.boolean().optional(),
-  /** Open a file saved by an older Revit in this newer one; nothing is saved. */
   upgrade: z.boolean().optional(),
-  /** A missing linked file: allow (open without it, reported) or refuse the open. Default refuse. */
   links: z.enum(["allow", "refuse"]).optional(),
-  /** Reload the latest central changes into this open document lifetime; `source` is its key. */
-  reload: documentActTargetSchema.optional(),
-});
+};
+const newRevit = z.strictObject({ start: instancesStartSchema });
+
+/** Only a new process may open a disposable copy. No template, reload or connected fallback. */
+export const instancesLaunchSchema = z.union([
+  z.strictObject({
+    ...openOptions,
+    into: newRevit,
+    copy: z.literal(true),
+    cloudVersion: cloudVersionSchema.optional(),
+    detach: z.literal(true).optional(),
+  }),
+  z
+    .strictObject({
+      ...openOptions,
+      into: z.union([z.strictObject({ session: sdkSessionSelectionSchema }), newRevit]),
+      copy: z.literal(false).optional(),
+      template: z.boolean().optional(),
+      detach: z.boolean().optional(),
+      reload: documentActTargetSchema.optional(),
+    })
+    .refine(
+      ({ into, copy, template }) =>
+        !("start" in into) || into.start.owner !== "pea" || template || copy === false,
+      "Choose copy true for a disposable copy or false to open the original in the background.",
+    ),
+]);
+export type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
 
 const sessionInput = z.strictObject({
   session: z.strictObject({ selection: sdkSessionSelectionSchema, process: nativeProcessSchema }),
@@ -92,7 +94,7 @@ export const instancesActions = {
   },
   "instances.open": {
     catalogEffect: "SessionWrite",
-    says: "Open a source into a running session (into.session) or a new Revit (into.start). A Pea acquisition copies local bytes, or downloads an explicit immutable APS cloudVersion, into its baseline/work folder. Only the local work copy opens, detached when workshared. Pea writes only after native facts certify independence. The receipt names the acquisition and baseline.",
+    says: "Open a path, cld:// model or recent:title into a session or new Revit. Use copy:true with into.start for a disposable local file or an immutable cld:// cloudVersion. Revit opens only the copy, with detach for projects. No reload or template with copy. For a background file open explicitly choose copy:true or copy:false (original). Save As to keep a separate result. Inspect the receipt before retrying an incomplete open.",
     dirties: ["sdk"],
     needs: "nothing",
     effect: "command",
@@ -136,7 +138,7 @@ export const instancesActions = {
   },
   "instances.save": {
     catalogEffect: "SessionWrite",
-    says: "Save the explicitly supplied document lifetime in place, by Save As to a new file (the open document then lives at that file and the old file keeps its last save), or by synchronizing with central, optionally returning its workshared ownership. A Save As of an acquired document records the new file as that acquisition's artifact; cleanup keeps it.",
+    says: "Save the explicitly supplied document lifetime in place, by Save As to a new file (the open document then lives at that file and the old file keeps its last save), or by synchronizing with central, optionally returning its workshared ownership.",
     dirties: ["sdk"],
     needs: "document",
     effect: "command",
@@ -145,22 +147,6 @@ export const instancesActions = {
       to: saveTo,
       release: release.optional(),
     }),
-  },
-  "instances.handover": {
-    catalogEffect: "SessionWrite",
-    says: "Hand over one acquisition by its id: save its document to the acquisition's reserved result path (create-only, never central, ownership kept), then write a diff plan against its recorded baseline that names what it could not compare. Review only: nothing merges, loads back, overwrites or syncs.",
-    dirties: ["sdk"],
-    needs: "nothing",
-    effect: "command",
-    input: z.strictObject({ acquisition: z.string().min(1) }),
-  },
-  "instances.cleanup": {
-    catalogEffect: "SessionWrite",
-    says: "Release one acquisition by its id: close its document (keep refuses while it holds changes no handover saved; discard drops them), stop the Revit it started once nothing else is open there, and remove its temporary copies. A handover's result, diff plan and baseline are kept.",
-    dirties: ["sdk"],
-    needs: "nothing",
-    effect: "command",
-    input: z.strictObject({ acquisition: z.string().min(1), unsaved }),
   },
   "instances.close": {
     catalogEffect: "SessionWrite",

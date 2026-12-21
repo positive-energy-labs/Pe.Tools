@@ -15,7 +15,6 @@ import {
   Schema,
   Stream,
 } from "effect";
-import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { z } from "zod";
 import { cliFence } from "./sdk-document-identity.ts";
@@ -40,14 +39,7 @@ import {
   type SessionListResult,
 } from "@pe/host-contracts/pe-revit-contract";
 
-import { RequestIdentity, type ActionJournal, type RevitFleet } from "@pe/host-core";
-import {
-  acquiredDocuments,
-  foldAcquisitions,
-  heldProcess,
-  processWhose,
-  type Acquisition,
-} from "./acquisition.ts";
+import type { RevitFleet } from "@pe/host-core";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
 import type { HostLifecycle } from "./host-lifecycle.ts";
 import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
@@ -63,23 +55,13 @@ export type UpdateSource = z.infer<typeof Agent.updateSourceSchema>;
 export type MachineLeg = z.infer<typeof Agent.machineLegSchema>;
 type MachinePeer = z.infer<typeof Agent.machinePeerSchema>;
 type MachineHost = z.infer<typeof Agent.machineHostSchema>;
-type MachineAccess = z.infer<typeof Agent.machineAccessSchema>;
-type MachineAttachmentDocument = z.infer<typeof Agent.machineAttachmentDocumentSchema>;
-type MachineAttachment = z.infer<typeof Agent.machineAttachmentSchema>;
-
 export type MachineUpdate = z.infer<typeof Agent.machineUpdateSchema>;
 
 type MachineReadingLeg = z.infer<typeof Agent.machineReadingLegSchema>;
 
 type SessionObservation = Agent.MachineSession["row"];
 
-const sessionKey = ({
-  row,
-  whose,
-  attachment,
-  documentsLeg,
-  holdingsLeg,
-}: Agent.MachineSession) => {
+const sessionKey = ({ row, attachment, documentsLeg, holdingsLeg }: Agent.MachineSession) => {
   const process =
     row.case === "controlled-pending" && row.attempt.attempt === "launched"
       ? row.attempt.process
@@ -92,7 +74,6 @@ const sessionKey = ({
     row.year,
     process,
     row.execution,
-    whose,
     "bridge" in row ? row.bridge.bridge : null,
     row.case === "controlled-active" && row.bridge.bridge === "ready" && row.bridge.unresponsive,
     attachment?.session ?? null,
@@ -114,33 +95,12 @@ const machineActionKey = ({ revit, legs }: Agent.Machine) =>
 const machineClock = () => inputClock(machineActionKey);
 type MachineListener = (value: Agent.Machine, clock: ClockStamp) => void;
 
-/** What the bridge socket says; Machine adds `access`. */
-export type AttachmentRead = Omit<MachineAttachment, "documents"> & {
-  readonly documents: readonly Omit<MachineAttachmentDocument, "access">[] | null;
-};
-
-function withAccess(
-  attachment: AttachmentRead,
-  acquired: ReadonlyMap<string, string>,
-): MachineAttachment {
-  const joined = attachment.documentIdentity === DOCUMENT_IDENTITY_AUTHORITY;
-  return {
-    ...attachment,
-    documents:
-      attachment.documents?.map((document): MachineAttachmentDocument => {
-        if (!joined) return { ...document, access: { kind: "read" } };
-        const acquisition = document.key ? acquired.get(document.key) : undefined;
-        const access: MachineAccess = acquisition ? { kind: "pea", acquisition } : { kind: "read" };
-        return { ...document, access };
-      }) ?? null,
-  };
-}
+export type AttachmentRead = z.infer<typeof Agent.machineAttachmentSchema>;
 
 export interface MachineSources {
-  actions(this: void): Promise<readonly Agent.ActionReceipt[]>;
   host(this: void): Effect.Effect<Omit<MachineHost, "peers">, unknown>;
   peers(this: void): Effect.Effect<readonly MachinePeer[], unknown>;
-  sessions(this: void, pid?: number): Effect.Effect<readonly SessionObservation[], unknown>;
+  sessions(this: void): Effect.Effect<readonly SessionObservation[], unknown>;
   documents(
     this: void,
     process: ProcessIdentity,
@@ -164,17 +124,6 @@ export interface MachineSources {
  * "reading this machine" forever (DELL_PE, 2026-10-12). Now it is a leg error in the frame.
  */
 const LEG_DEADLINE_MS = 15_000;
-// Stop's admission can run three fresh SDK lists in sequence. Give that read budget room
-// for process startup under load while still bounding the whole admission below a display leg.
-const LIFECYCLE_CENSUS_DEADLINE_MS = 8_000;
-const lifecycleCensusTimeout = () => unreadable("Pe couldn’t check this Revit in time. Try again.");
-const lifecycleSessionUnread = () =>
-  unreadable("Pe couldn’t verify this Revit session. Check the session and try again.");
-const lifecycleDocumentsUnread = () =>
-  unreadable(
-    "Pe couldn’t list the open documents in this Revit. Switch to Revit and save or sync your work, then retry when Revit responds.",
-  );
-
 /** Slow housekeeping heartbeat (live sessions push via SSE; callers pass `options.periodMs` in tests). */
 const HOUSEKEEPING_PERIOD_MS = 60_000;
 /** The update feed is GitHub's API at 60 unauthenticated calls an hour: read at boot and this often. */
@@ -308,8 +257,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   let years: readonly number[] | null = keptYears?.years ?? null;
   const legs: Record<string, MachineLeg> = {};
   if (keptYears) legs.years = { ...unreadLeg(), observedAtUtc: keptYears.observedAtUtc };
-  /** The last fold of the journal this Machine read; an unread actions leg folds nothing. */
-  let acquisitions: readonly Acquisition[] = [];
+
   const documents = new Map<
     string,
     { value: Agent.MachineSession["documents"]; leg: MachineLeg; attachmentSig?: string }
@@ -446,7 +394,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   /** One census pass over every leg. It never fails: a bad leg is a leg error in the frame. */
   const collect = Effect.gen(function* () {
     const publishShell = options.shellPublication?.();
-    let actions: readonly Agent.ActionReceipt[] = [];
     const [censusRead, attachmentsRead] = yield* Effect.all(
       [
         read("sessions", sources.sessions(), (value) => {
@@ -454,9 +401,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         }),
         read("attachments", sources.attachments(), (value) => {
           attachments = value;
-        }),
-        read("actions", attempt(sources.actions), (value) => {
-          actions = value;
         }),
         read("host", sources.host(), (value) => {
           host = value;
@@ -650,7 +594,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         { concurrency: "unbounded", discard: true },
       );
     const classified = new Set<AttachmentRead>();
-    acquisitions = foldAcquisitions(actions);
     const rows =
       sessions?.map((row): Agent.MachineSession => {
         const process = processOf(row);
@@ -660,28 +603,9 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         const attachment = matched.length === 1 ? matched[0]! : null;
         if (attachment) classified.add(attachment);
         const held = process ? documents.get(processKey(process)) : undefined;
-        const allowed =
-          row.execution?.allowed === true &&
-          censusRead &&
-          attachmentsRead &&
-          held?.leg.observedAtUtc != null &&
-          held.leg.error === null;
         return {
           row,
-          whose: receiptProcessOf(row) ? processWhose(acquisitions, receiptProcessOf(row)!) : "you",
-          attachment: attachment
-            ? withAccess(
-                attachment,
-                allowed && process
-                  ? acquiredDocuments(
-                      acquisitions,
-                      process,
-                      held?.value ?? null,
-                      attachment.documents ?? [],
-                    )
-                  : new Map(),
-              )
-            : null,
+          attachment,
           documents: held?.value ?? null,
           documentsLeg: held?.leg ?? unreadLeg(),
           holdings: process ? (holdings.get(processKey(process)) ?? null) : null,
@@ -708,10 +632,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       revit: {
         years,
         sessions: rows,
-        // Nobody proved these Pea's or attested their identity, so they read as yours.
-        unclassifiedAttachments: attachments
-          .filter((attachment) => !classified.has(attachment))
-          .map((attachment) => withAccess(attachment, new Map())),
+        unclassifiedAttachments: attachments.filter((attachment) => !classified.has(attachment)),
       },
       update: sources.update.current(),
       legs: { ...legs },
@@ -742,76 +663,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       scope,
     ).pipe(Effect.andThen(Deferred.await(flight)));
   });
-
-  // A lifecycle gate needs this exact process and its document identities. It owns a new read
-  // so a slow display poll (or the next poll behind it) cannot delay or certify a mutation.
-  const sessionCensus = Effect.fn("MachineOwner.sessionCensus")(
-    function* (process: Pick<ProcessIdentity, "pid" | "processStartUtc">) {
-      if (closed) return yield* new MachineRetired();
-      const [rows, sockets, receipts] = yield* Effect.all(
-        [
-          sources.sessions(process.pid).pipe(Effect.mapError(lifecycleSessionUnread)),
-          sources.attachments().pipe(Effect.mapError(lifecycleDocumentsUnread)),
-          attempt(sources.actions).pipe(
-            Effect.mapError(() =>
-              unreadable("Pe couldn’t check the action receipts for this Revit. Try again."),
-            ),
-          ),
-        ],
-        { concurrency: "unbounded" },
-      );
-      const exact = rows.filter(
-        (
-          row,
-        ): row is Extract<SessionObservation, { case: "controlled-active" | "observed-active" }> =>
-          (row.case === "controlled-active" || row.case === "observed-active") &&
-          row.process.pid === process.pid &&
-          row.process.processStartUtc === process.processStartUtc,
-      );
-      const [row] = exact;
-      if (exact.length !== 1 || !row) return yield* lifecycleSessionUnread();
-      if (row.execution?.allowed === false)
-        return yield* unreadable("This Revit is outside this host’s scope.");
-      if (row.execution?.allowed !== true) return yield* lifecycleSessionUnread();
-      const matched = sockets.filter((socket) => matches(socket, process));
-      const [socket] = matched;
-      if (matched.length > 1 || (socket && socket.documentIdentity !== DOCUMENT_IDENTITY_AUTHORITY))
-        return yield* lifecycleDocumentsUnread();
-      const documents =
-        row.case === "controlled-active" &&
-        row.bridge.bridge === "ready" &&
-        !row.bridge.unresponsive
-          ? row.bridge.documents
-          : row.case === "observed-active" && bridgeAnswering(row)
-            ? (yield* sources
-                .documents(row.process)
-                .pipe(Effect.mapError(lifecycleDocumentsUnread))).documents.map((doc) => ({
-                ...doc,
-                persistence: null,
-              }))
-            : null;
-      if (!documents) return yield* lifecycleDocumentsUnread();
-      return {
-        documents,
-        roster: sockets,
-        attachment: socket
-          ? withAccess(
-              socket,
-              acquiredDocuments(
-                foldAcquisitions(receipts),
-                row.process,
-                documents,
-                socket.documents ?? [],
-              ),
-            )
-          : null,
-      };
-    },
-    Effect.timeoutOrElse({
-      duration: LIFECYCLE_CENSUS_DEADLINE_MS,
-      orElse: () => Effect.fail(lifecycleCensusTimeout()),
-    }),
-  );
 
   // Callback sources (the bridge) cannot yield: they offer a
   // kick that one worker fiber drains into a refresh. A kick while a pass runs coalesces.
@@ -889,11 +740,9 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
 
   return {
     refresh,
-    sessionCensus,
     roster: sources.attachments,
     observe,
     current: readRetainedYears,
-    acquisitions: () => acquisitions,
   };
 });
 
@@ -931,14 +780,9 @@ const machineOwnerPromise = (machine: MachineOwner["Service"]) => {
     Effect.runPromise(effect, { signal });
   return {
     refresh: () => edge(machine.refresh),
-    sessionCensus: (
-      process: Pick<ProcessIdentity, "pid" | "processStartUtc">,
-      signal?: AbortSignal,
-    ) => edge(machine.sessionCensus(process), signal),
     roster: () => edge(machine.roster()),
     observe: machine.observe,
     current: machine.current,
-    acquisitions: machine.acquisitions,
   };
 };
 export type MachineOwnerPromise = ReturnType<typeof machineOwnerPromise>;
@@ -970,11 +814,9 @@ const hostMachineClock = (stamped: (clock: ClockStamp) => void) =>
   hostMachine ? hostMachine.observe((_, clock) => stamped(clock)) : () => {};
 export const hostMachineFace: MachineOwnerPromise = {
   refresh: () => liveMachine().refresh(),
-  sessionCensus: (process, signal) => liveMachine().sessionCensus(process, signal),
   roster: () => liveMachine().roster(),
   observe: (accept) => liveMachine().observe(accept),
   current: () => liveMachine().current(),
-  acquisitions: () => liveMachine().acquisitions(),
 };
 
 /**
@@ -1004,36 +846,6 @@ export function processCustody(
     );
   });
   return row ? (row.row.case === "observed-active" ? "observed" : "controlled") : null;
-}
-
-/** Fresh SDK documents and the exact process attachment, never retained error-leg data. */
-export async function readMachineSession(
-  process: {
-    pid: number;
-    processStartUtc: string;
-  },
-  signal?: AbortSignal,
-) {
-  if (!hostMachine) throw lifecycleSessionUnread();
-  return hostMachine.sessionCensus(process, signal);
-}
-
-/** The acquisition that holds one exact product lifetime now; unproven (no census) is none. */
-function machineAcquisition(lifetime: Agent.DocumentActTarget): string | null {
-  for (const row of hostMachine?.current().revit.sessions ?? [])
-    for (const doc of row.attachment?.documents ?? [])
-      if (doc.key === lifetime.key && doc.fence && Agent.sameOpenFence(doc.fence, lifetime.fence))
-        return doc.access.kind === "pea" ? doc.access.acquisition : null;
-  return null;
-}
-
-/** The held acquisition that started the Revit behind one bridge session; none when unproven. */
-function machineSessionAcquisition(session: string): string | null {
-  const row = hostMachine
-    ?.current()
-    .revit.sessions?.find((each) => each.attachment?.session === session);
-  const process = row ? processOf(row.row) : null;
-  return process ? (heldProcess(hostMachine!.acquisitions(), process)?.id ?? null) : null;
 }
 
 /** A failed journal retains provenance, but does not certify a live attachment or document read. */
@@ -1135,24 +947,12 @@ function machineSessionRow(row: SdkSessionObservation): SessionObservation {
 }
 
 export function machineSources(
-  journal: ActionJournal["Service"],
   fleet: RevitFleet["Service"] | undefined,
   update: MachineSources["update"],
   config: DesktopHostConfigValue,
   claim: HostLifecycle["Service"]["handle"],
 ): MachineSources {
   return {
-    actions: () =>
-      // effect-edge: island, phase 5
-      Effect.runPromise(
-        journal.read({}).pipe(
-          Effect.provideService(RequestIdentity, {
-            requestId: randomUUID(),
-            caller: { kind: "human", via: "local" },
-            readOnly: true,
-          }),
-        ),
-      ),
     host: Effect.fn("machine.host")(function* () {
       // The first census starts before onListening. Only this leg needs the published claim.
       yield* Deferred.await(claim);
@@ -1189,11 +989,8 @@ export function machineSources(
       };
     }),
     peers: () => attempt(() => readMachinePeers(config.rootPath, config.serviceName)),
-    sessions: Effect.fn("machine.sessions")(function* (pid?: number) {
-      const { result } = yield* sdk<SessionListResult>(
-        config,
-        sessionListArgv(pid === undefined ? { all: true } : { pid }),
-      );
+    sessions: Effect.fn("machine.sessions")(function* () {
+      const { result } = yield* sdk<SessionListResult>(config, sessionListArgv({ all: true }));
       if (!Array.isArray(result.sessions))
         return yield* unreadable("SDK session census has no sessions array.");
       if (!Array.isArray(result.processReadErrors))

@@ -420,7 +420,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     },
   };
   const machineSpec = {
-    sources: machineSources(journal, fleet, update, config, (yield* HostLifecycle).handle),
+    sources: machineSources(fleet, update, config, (yield* HostLifecycle).handle),
     options: {
       yearsState: hostState().directory("host", config.serviceName),
       shellPublication: () => {

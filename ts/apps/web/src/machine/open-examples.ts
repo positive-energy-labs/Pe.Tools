@@ -93,7 +93,6 @@ const SHELL = doc("project-a Shell.rvt", "C:\\Models\\project-a Shell.rvt", {
 
 /** A checkout Revit this checkout's dev session controls, hot reload, one unsaved cloud model. */
 const CHECKOUT_HOT = {
-  whose: "you",
   row: {
     case: "controlled-active",
     custody: "controlled",
@@ -143,7 +142,6 @@ const CHECKOUT_HOT = {
 
 /** A Revit someone started from its icon: observed, addressed by pid, documents from doc list. */
 const OBSERVED_ICON: MachineSession = {
-  whose: "you",
   row: {
     case: "observed-active",
     custody: "observed",
@@ -176,7 +174,6 @@ const OBSERVED_ICON: MachineSession = {
 
 /** A background Revit with add-ins quarantined, still inside its startup window. */
 const BACKGROUND_BOOTING: MachineSession = {
-  whose: "you",
   row: {
     case: "controlled-pending",
     execution: { allowed: true, code: null, detail: null },
@@ -492,7 +489,6 @@ const HCB = "C:\\Families\\HCB-48.rfa";
 
 /** The person's own Revit 2025, started from its icon: Hospital-MEP unsaved, a family beside it. */
 const BAY_YOURS_25: MachineSession = {
-  whose: "you",
   row: {
     case: "observed-active",
     custody: "observed",
@@ -549,7 +545,6 @@ const peaSession = (
   pid: number,
   documents: DocumentInfo[],
 ): MachineSession => ({
-  whose: "pea",
   row: {
     case: "controlled-active",
     custody: "controlled",
