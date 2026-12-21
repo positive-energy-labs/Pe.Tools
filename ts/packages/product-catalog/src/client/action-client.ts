@@ -1,7 +1,6 @@
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { z } from "zod";
-import { parseContributionKey, refusalSchema } from "@pe/host-contracts/agent";
 import {
   contextFetch as fetch,
   invocationContext,
@@ -11,12 +10,9 @@ import {
 } from "@pe/runtime/context";
 import {
   canonicalRouteInput,
+  refusalSchema,
   actionAdmissionSchema,
   ADMISSION_RESEND_HEADER,
-  type ExecutionTarget,
-  type DocumentKey,
-  type Command,
-  type WorkHandle,
   actionReceiptSchema,
   actionStatusSchema,
   actionControls,
@@ -26,7 +22,7 @@ import {
   type DetachedAction,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import { commands, commandTarget, type SemanticActionKey } from "../product-actions.generated.ts";
+import { commands, type SemanticActionKey } from "../product-actions.generated.ts";
 
 /**
  * A refused admission. A door's typed refusal rides on the error (`refusal`) and its sentence is
@@ -51,8 +47,6 @@ async function refusedAdmission(id: string, response: Response) {
 
 // Diagnostic projection only; persisted outbox bytes decide every retry.
 const retained = new Map<string, InvocationRecord>();
-const retentionKey = (base: string, key: string, target: unknown) =>
-  `pe-action:${base}:${key}:${canonicalRouteInput(target)}`;
 function getRetained(slot: string): InvocationRecord | undefined {
   return readOutbox(slot);
 }
@@ -156,143 +150,12 @@ export async function readAction(id: string, base = "", signal?: AbortSignal, wa
   return row;
 }
 
-/** An explicit retry recovers its original target before consulting a current catalogue or Work. */
-export async function recoverAction(
-  id: string,
-  key: string,
-  input: Record<string, unknown>,
-  target: ExecutionTarget | DocumentKey | undefined,
-  base = "",
-  waitMs = Infinity,
-  session?: string,
-): Promise<ActionReceipt | DetachedAction | undefined> {
-  const slot = retentionKey(base, id, null);
-  const pending = getRetained(slot);
-  const row = await readAction(
-    id,
-    base,
-    AbortSignal.timeout(Math.max(1, Math.min(5000, waitMs))),
-  ).catch(transportLost);
-  const original = row ?? pending?.admission;
-  if (!original) {
-    if (pending)
-      throw Error(`Acknowledged action '${id}' is unavailable; retain its id for recovery`);
-    return undefined;
-  }
-  const scriptRef = parseContributionKey(key);
-  if (scriptRef?.kind === "script") {
-    const bundle = original.input.sourceBundle as
-      | { files?: { path: string; bytesBase64: string }[] }
-      | undefined;
-    const manifest = bundle?.files?.find((file) => file.path.toLowerCase() === "pod.json");
-    const manifestId = manifest
-      ? JSON.parse(
-          new TextDecoder("utf-8").decode(
-            Uint8Array.from(atob(manifest.bytesBase64), (c) => c.charCodeAt(0)),
-          ),
-        ).id
-      : undefined;
-    if (manifestId !== scriptRef.packageId || original.input.sourcePath !== scriptRef.path)
-      throw Error(`Script '${key}' conflicts with its sealed source identity`);
-    key = "scripting.execute";
-    input = { ...original.input, ...input };
-  }
-  if (target === undefined && original.target.kind === "document")
-    throw Error("Target choose: missing. Pass the original documentKey to recover this action.");
-  if (typeof target === "string") {
-    if (
-      original.target.kind !== "document" ||
-      original.target.key !== target ||
-      (session !== undefined && original.target.session !== session)
-    )
-      throw Error(`Action '${id}' already holds a different intent or target document key`);
-    target = original.target;
-  }
-  await assertIdentity(original, { id, key, input, target: target ?? original.target });
-  if (row) {
-    retain(slot, { id });
-    const result = await waitForAction(id, base, waitMs, undefined, row);
-    if (result.state !== "detached" && terminal(result)) forget(slot, id);
-    return result;
-  }
-  return recoverInvocation(slot, pending!, base, waitMs);
-}
-
-export async function runSemanticAction(
-  key: SemanticActionKey,
-  input: Record<string, unknown>,
-  target?: ExecutionTarget,
-  work?: WorkHandle,
-  base = "",
-  id?: string | (() => string),
-  waitMs = Infinity,
-): Promise<ActionReceipt | DetachedAction> {
-  const definition: Command = commands[key];
-  const bound = work && definition.work ? definition.work.bind(input, work) : input;
-  if (typeof id === "string") {
-    const recovered = await recoverAction(
-      id,
-      key,
-      bound as Record<string, unknown>,
-      // A retry names its document by key: the original keeps the fence it was admitted with.
-      target?.kind === "document" ? target.key : target,
-      base,
-      waitMs,
-      target?.kind === "document" ? target.session : undefined,
-    );
-    if (recovered) return recovered;
-  }
-  const destination = target ?? commandTarget(key, bound as Record<string, unknown>);
-  const slot =
-    typeof id === "string"
-      ? retentionKey(base, id, null)
-      : // The slot is the stable document subject; the frozen act lives inside the retained admission.
-        retentionKey(
-          base,
-          key,
-          work?.key ??
-            (destination.kind === "document"
-              ? { kind: "document", key: destination.key }
-              : destination),
-        );
-  const prior = getRetained(slot);
-  if (prior && typeof id !== "string") {
-    const row = await recoverInvocation(slot, prior, base, waitMs);
-    if (prior.admission || row.state === "detached" || !terminal(row)) return row;
-    forget(slot, prior.id);
-  }
-  const admission = actionAdmissionSchema.parse({
-    id: typeof id === "function" ? id() : (id ?? crypto.randomUUID()),
-    key,
-    target: destination,
-    input: bound,
-  });
-  return submitAction(admission, base, waitMs, slot);
-}
-
-/** Retry the immutable pre-ack bytes; after acknowledgement status needs only the id. */
-async function recoverInvocation(
-  slot: string,
-  pending: InvocationRecord,
-  base: string,
-  waitMs: number,
-): Promise<ActionReceipt | DetachedAction> {
-  const row = await readAction(pending.id, base).catch(transportLost);
-  if (row) {
-    if (pending.admission) await assertIdentity(pending.admission, row);
-    retain(slot, { id: pending.id });
-    return waitForAction(pending.id, base, waitMs, undefined, row);
-  }
-  if (pending.admission) return submitAction(pending.admission, base, waitMs, slot);
-  throw Error(`Acknowledged action '${pending.id}' is unavailable; retain its id for recovery`);
-}
-
 export async function submitAction(
   admission: ActionAdmission,
   base = "",
   waitMs = Infinity,
-  slot = retentionKey(base, admission.id, null),
 ): Promise<ActionReceipt | DetachedAction> {
+  const slot = `pe-action:${base}:${admission.id}:${canonicalRouteInput(null)}`;
   admission = structuredClone(actionAdmissionSchema.parse(admission));
   const retainedAdmission = {
     ...admission,

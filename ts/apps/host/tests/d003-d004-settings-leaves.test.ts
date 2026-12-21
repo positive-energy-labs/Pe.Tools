@@ -12,7 +12,7 @@ import {
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 /**
  * Zero-mock driven-fix witnesses for D-003 and D-004:
- * - D-003: real `@pe/product-catalog/client/actions` (`runSemanticAction`) against a live cutover
+ * - D-003: real `@pe/product-catalog/client/actions` (`submitAction`) against a live cutover
  *   host (`settings.adopt` + Stage + `settings.apply`) verifies `receipt.input` equals
  *   `admission.input` verbatim (no double-wrapping), Stage+Save persists to disk, and replay with
  *   a different `target` still fails `intentSha` conflict.
@@ -58,7 +58,7 @@ import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { closeSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { tools } from "@pe/product-catalog/actions";
-import { runSemanticAction } from "@pe/product-catalog/client/actions";
+import { submitAction } from "@pe/product-catalog/client/actions";
 import { localOperations } from "@pe/rooms-contract/local-operations";
 import { regionCode, roomsWork, takeoffsWork } from "@pe/rooms-contract/product";
 import {
@@ -2023,13 +2023,9 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
         sha256: null,
         work: { key: fileWork, revision: workEnv.revision },
       };
-      const adoptReceipt = await runSemanticAction(
-        "settings.adopt",
-        adoptInput,
-        { kind: "host" },
-        undefined,
+      const adoptReceipt = await submitAction(
+        { id: adoptId, key: "settings.adopt", target: { kind: "host" }, input: adoptInput },
         origin.baseUrl,
-        () => adoptId,
         10_000,
       );
       expect(adoptReceipt.state).toBe("succeeded");
@@ -2091,13 +2087,9 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
 
       // 3. Save (`settings.apply`) via real action-client and verify persistence on disk
       const applyInput = { work: { key: fileWork, revision: staged.revision } };
-      const applyReceipt = await runSemanticAction(
-        "settings.apply",
-        applyInput,
-        { kind: "host" },
-        undefined,
+      const applyReceipt = await submitAction(
+        { id: randomUUID(), key: "settings.apply", target: { kind: "host" }, input: applyInput },
         origin.baseUrl,
-        () => randomUUID(),
         10_000,
       );
       expect(applyReceipt.state).toBe("succeeded");
@@ -2149,13 +2141,14 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
 
       // 1. Adopt settings basis.
       const work0 = (await (await fetch(workUrl)).json()) as { revision: number };
-      const adoptReceipt = await runSemanticAction(
-        "settings.adopt",
-        { sha256: null, work: { key: fileWork, revision: work0.revision } },
-        { kind: "host" },
-        undefined,
+      const adoptReceipt = await submitAction(
+        {
+          id: randomUUID(),
+          key: "settings.adopt",
+          target: { kind: "host" },
+          input: { sha256: null, work: { key: fileWork, revision: work0.revision } },
+        },
         origin.baseUrl,
-        () => randomUUID(),
         10_000,
       );
       expect(adoptReceipt.state).toBe("succeeded");
@@ -2207,13 +2200,14 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       });
 
       // 4. Run settings.apply consuming edit A at `stagedA.revision`.
-      const applyReceipt = await runSemanticAction(
-        "settings.apply",
-        { work: { key: fileWork, revision: stagedA.revision } },
-        { kind: "host" },
-        undefined,
+      const applyReceipt = await submitAction(
+        {
+          id: randomUUID(),
+          key: "settings.apply",
+          target: { kind: "host" },
+          input: { work: { key: fileWork, revision: stagedA.revision } },
+        },
         origin.baseUrl,
-        () => randomUUID(),
         10_000,
       );
       expect(applyReceipt.state).toBe("succeeded");
@@ -2260,13 +2254,14 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       const workUrl = `${host.baseUrl}/pe/route-state/settings?file=${encodeURIComponent("firm/Settings/ducts.json")}`;
       const applyUrl = `${host.baseUrl}/pe/route-state/settings/apply?file=${encodeURIComponent("firm/Settings/ducts.json")}`;
       const work0 = (await (await fetch(workUrl)).json()) as { revision: number };
-      const adopted = await runSemanticAction(
-        "settings.adopt",
-        { sha256: null, work: { key: fileWork, revision: work0.revision } },
-        { kind: "host" },
-        undefined,
+      const adopted = await submitAction(
+        {
+          id: randomUUID(),
+          key: "settings.adopt",
+          target: { kind: "host" },
+          input: { sha256: null, work: { key: fileWork, revision: work0.revision } },
+        },
         origin.baseUrl,
-        () => randomUUID(),
         10_000,
       );
       expect(adopted.state).toBe("succeeded");
