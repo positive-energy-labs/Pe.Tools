@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
@@ -30,6 +29,7 @@ public static class Program {
     private const long MaxTotalPayloadBytes = 256L * 1024 * 1024;
     private const int Sha256HexLength = 64;
 
+    private static readonly byte[] FrameMagic = Encoding.ASCII.GetBytes(SpaceReplayProtocol.FrameMagic);
     private static readonly UTF8Encoding Utf8Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly JsonSerializerSettings JsonSettings = SpaceReplayProtocol.CreateJsonSettings();
 
@@ -43,18 +43,17 @@ public static class Program {
         var cache = new SpaceReplayCache();
 
         try {
-            using var stdin = Console.OpenStandardInput();
-            using var stdout = Console.OpenStandardOutput();
+            using var stdin = new BinaryReader(Console.OpenStandardInput());
+            using var stdout = new BinaryWriter(Console.OpenStandardOutput());
 
             if (!serve) {
                 if (!TryReadFramedRequest(stdin, out var requestJson, out var chunks))
                     throw new ProtocolException(ExitProtocolError, "Truncated stdin frame header (expected 12 bytes).");
-                Span<byte> trailing = stackalloc byte[1];
-                if (stdin.Read(trailing) != 0)
+                if (stdin.BaseStream.ReadByte() != -1)
                     throw new ProtocolException(ExitProtocolError, "Unexpected trailing bytes after framed stdin payload.");
 
                 var jsonBytes = Dispatch(requestJson, chunks, cache, stagingRoot);
-                stdout.Write(jsonBytes, 0, jsonBytes.Length);
+                stdout.Write(jsonBytes);
                 stdout.Flush();
                 return ExitOk;
             }
@@ -132,7 +131,8 @@ public static class Program {
             var path = Path.Combine(folder, "scene.psc1");
             using (var output = File.Create(path)) write(output);
             using var input = File.OpenRead(path);
-            var sha = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
+            using var hasher = SHA256.Create();
+            var sha = BitConverter.ToString(hasher.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
             var staged = new SpaceStagedFile(sha, new FileInfo(path).Length);
             return (staged, new SpaceStagingReceipt(token, null, [], staged));
         } catch {
@@ -141,84 +141,67 @@ public static class Program {
         }
     }
 
-    private static void WriteFramedResponse(Stream stdout, byte[] jsonBytes) {
-        Span<byte> header = stackalloc byte[12];
-        header[0] = (byte)'P';
-        header[1] = (byte)'E';
-        header[2] = (byte)'S';
-        header[3] = (byte)'R';
-        BinaryPrimitives.WriteUInt32LittleEndian(header.Slice(4, 4), ProtocolVersion);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.Slice(8, 4), (uint)jsonBytes.Length);
-        stdout.Write(header);
-        stdout.Write(jsonBytes, 0, jsonBytes.Length);
-        Span<byte> zeroChunks = stackalloc byte[4];
-        BinaryPrimitives.WriteUInt32LittleEndian(zeroChunks, 0u);
-        stdout.Write(zeroChunks);
+    private static void WriteFramedResponse(BinaryWriter stdout, byte[] jsonBytes) {
+        stdout.Write(FrameMagic);
+        stdout.Write(ProtocolVersion);
+        stdout.Write((uint)jsonBytes.Length);
+        stdout.Write(jsonBytes);
+        stdout.Write(0u); // No response chunks.
     }
 
     /// <summary>Reads the next PESR v1 frame completely (header, UTF-8 JSON body, and all chunks) so --serve
     /// stays frame-aligned even when strict JSON decoding rejects unknown members. Returns false ONLY on clean
     /// 0-byte EOF before the header; any partial/malformed frame throws <see cref="ProtocolException" />.</summary>
     private static bool TryReadFramedRequest(
-        Stream stdin,
+        BinaryReader stdin,
         out string requestJson,
         out Dictionary<string, byte[]> chunks
     ) {
         requestJson = null!;
         chunks = null!;
 
-        Span<byte> header = stackalloc byte[12];
-        var first = stdin.Read(header.Slice(0, 1));
-        if (first == 0) return false;
-        if (!ReadExact(stdin, header.Slice(1)))
-            throw new ProtocolException(ExitProtocolError, "Truncated stdin frame header (expected 12 bytes).");
-
-        if (header[0] != (byte)'P' || header[1] != (byte)'E' || header[2] != (byte)'S' || header[3] != (byte)'R')
+        var magic = stdin.ReadBytes(FrameMagic.Length);
+        if (magic.Length == 0) return false;
+        const string truncatedHeader = "Truncated stdin frame header (expected 12 bytes).";
+        var version = ReadUInt32(stdin, truncatedHeader);
+        var jsonLength = ReadUInt32(stdin, truncatedHeader);
+        if (!magic.SequenceEqual(FrameMagic))
             throw new ProtocolException(ExitProtocolError, "Invalid stdin frame magic (expected 'PESR').");
 
-        var version = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(4, 4));
         if (version != ProtocolVersion)
             throw new ProtocolException(ExitProtocolError, $"Unsupported stdin frame protocol version {version} (expected {ProtocolVersion}).");
 
-        var jsonLength = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(8, 4));
         if (jsonLength == 0 || jsonLength > MaxJsonBytes)
             throw new ProtocolException(jsonLength == 0 ? ExitProtocolError : ExitLimitExceeded,
                 $"Invalid JSON request length {jsonLength} (allowed 1..{MaxJsonBytes}).");
 
         long totalBytes = 12L + jsonLength;
-        var jsonBuffer = new byte[jsonLength];
-        if (!ReadExact(stdin, jsonBuffer))
+        var jsonBuffer = stdin.ReadBytes((int)jsonLength);
+        if (jsonBuffer.Length != jsonLength)
             throw new ProtocolException(ExitProtocolError, $"Truncated JSON request body (expected {jsonLength} bytes).");
 
         string jsonText;
         try { jsonText = Utf8Strict.GetString(jsonBuffer); }
         catch (DecoderFallbackException ex) { throw new ProtocolException(ExitInvalidJson, $"Request JSON is not valid UTF-8: {ex.Message}"); }
 
-        Span<byte> u32 = stackalloc byte[4];
-        if (!ReadExact(stdin, u32))
-            throw new ProtocolException(ExitProtocolError, "Truncated stdin frame: missing chunk count.");
-        var chunkCount = BinaryPrimitives.ReadUInt32LittleEndian(u32);
+        var chunkCount = ReadUInt32(stdin, "Truncated stdin frame: missing chunk count.");
         if (chunkCount > MaxChunkCount)
             throw new ProtocolException(ExitLimitExceeded, $"Chunk count {chunkCount} exceeds maximum {MaxChunkCount}.");
 
         var chunkMap = new Dictionary<string, byte[]>((int)chunkCount, StringComparer.OrdinalIgnoreCase);
-        Span<byte> shaBuf = stackalloc byte[Sha256HexLength];
         for (uint i = 0; i < chunkCount; i++) {
-            if (!ReadExact(stdin, u32))
-                throw new ProtocolException(ExitProtocolError, $"Truncated stdin frame: missing SHA-256 length for chunk {i}.");
-            var shaLen = BinaryPrimitives.ReadUInt32LittleEndian(u32);
+            var shaLen = ReadUInt32(stdin, "SHA-256 length", i);
             if (shaLen != Sha256HexLength)
                 throw new ProtocolException(ExitProtocolError, $"Invalid SHA-256 digest length {shaLen} for chunk {i} (expected {Sha256HexLength}).");
-            if (!ReadExact(stdin, shaBuf))
+            var shaBuf = stdin.ReadBytes(Sha256HexLength);
+            if (shaBuf.Length != Sha256HexLength)
                 throw new ProtocolException(ExitProtocolError, $"Truncated stdin frame: missing SHA-256 digest for chunk {i}.");
 
             var shaHex = Encoding.ASCII.GetString(shaBuf).ToLowerInvariant();
             if (!IsHex64(shaHex))
                 throw new ProtocolException(ExitProtocolError, $"Invalid non-hex SHA-256 digest for chunk {i}.");
 
-            if (!ReadExact(stdin, u32))
-                throw new ProtocolException(ExitProtocolError, $"Truncated stdin frame: missing byte length for chunk {i}.");
-            var chunkLen = BinaryPrimitives.ReadUInt32LittleEndian(u32);
+            var chunkLen = ReadUInt32(stdin, "byte length", i);
             if (chunkLen > MaxSingleChunkBytes)
                 throw new ProtocolException(ExitLimitExceeded, $"Chunk {i} size {chunkLen} exceeds maximum {MaxSingleChunkBytes}.");
 
@@ -226,12 +209,13 @@ public static class Program {
             if (totalBytes > MaxTotalPayloadBytes)
                 throw new ProtocolException(ExitLimitExceeded, $"Total framed stdin payload exceeds maximum {MaxTotalPayloadBytes} bytes.");
 
-            var chunkBytes = new byte[chunkLen];
-            if (!ReadExact(stdin, chunkBytes))
+            var chunkBytes = stdin.ReadBytes((int)chunkLen);
+            if (chunkBytes.Length != chunkLen)
                 throw new ProtocolException(ExitProtocolError, $"Truncated stdin frame: missing body for chunk {i} (expected {chunkLen} bytes).");
 
-            if (!chunkMap.TryAdd(shaHex, chunkBytes))
+            if (chunkMap.ContainsKey(shaHex))
                 throw new ProtocolException(ExitProtocolError, $"Duplicate chunk digest '{shaHex}' in stdin frame.");
+            chunkMap.Add(shaHex, chunkBytes);
         }
 
         requestJson = jsonText;
@@ -239,14 +223,12 @@ public static class Program {
         return true;
     }
 
-    private static bool ReadExact(Stream stream, Span<byte> buffer) {
-        var offset = 0;
-        while (offset < buffer.Length) {
-            var read = stream.Read(buffer.Slice(offset));
-            if (read == 0) return false;
-            offset += read;
+    private static uint ReadUInt32(BinaryReader reader, string field, uint? chunk = null) {
+        try { return reader.ReadUInt32(); }
+        catch (EndOfStreamException) {
+            throw new ProtocolException(ExitProtocolError,
+                chunk is null ? field : $"Truncated stdin frame: missing {field} for chunk {chunk}.");
         }
-        return true;
     }
 
     private static bool IsHex64(string value) {
