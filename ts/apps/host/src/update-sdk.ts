@@ -37,9 +37,11 @@ export async function readReceipt(
   const result = z
     .object({
       requestId: z.string(),
+      state: z.string(),
       response: z.object({
         requestId: z.string(),
         key: z.literal("update.apply"),
+        verdict: z.string(),
         result: z.unknown(),
         code: z.string().nullable().optional(),
         detail: z.string().nullable().optional(),
@@ -49,6 +51,11 @@ export async function readReceipt(
   if (result.requestId !== record.requestId || result.response.requestId !== record.requestId)
     throw Error("op result returned a different update request.");
   const receipt = validateReceipt(result.response.result, record.requestId, record.planId);
+  if (
+    result.state !== receipt.state ||
+    (receipt.state === "ok" && (result.response.verdict !== "ok" || envelope.exitCode !== 0))
+  )
+    throw Error("The SDK returned conflicting update results.");
   if (envelope.diagnostics.length && receipt.state === "running") throw Error(said(envelope));
   return { receipt, error: failureDiagnostic(receipt, envelope, result.response) };
 }

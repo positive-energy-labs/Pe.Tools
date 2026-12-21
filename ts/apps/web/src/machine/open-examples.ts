@@ -8,7 +8,6 @@ import {
   type Machine,
   type MachineSession,
   type Reading,
-  unsaved,
 } from "@pe/host-contracts/agent";
 import type {
   DocumentInfo,
@@ -226,62 +225,16 @@ const SESSIONS = [
   BACKGROUND_BOOTING,
 ];
 
-const revitOf = (
-  session: MachineSession,
-  blocked: boolean,
-): MachineUpdatePlan["revits"][number] => {
-  const process =
-    session.row.case === "controlled-pending" && session.row.attempt.attempt === "launched"
-      ? session.row.attempt.process
-      : "process" in session.row
-        ? session.row.process
-        : null;
-  return {
-    kind: "identified",
-    answering: session.documents !== null,
-    blockers:
-      blocked && session.documents?.some(unsaved)
-        ? [
-            {
-              code: "update.modified-cloud-document",
-              detail: "project-a Tower.rvt is a modified cloud document; sync or discard it first",
-            },
-          ]
-        : [],
-    custody: session.row.case === "observed-active" ? "observed" : "controlled",
-    documents: (session.documents ?? []).map((document) => ({
-      central: null,
-      isModified: unsaved(document),
-      openId: document.openId,
-      path: document.path,
-      persistence: document.persistence,
-      reopenSource: document.path,
-      title: document.title,
-    })),
-    idle: session.documents !== null,
-    modal: null,
-    pid: process!.pid,
-    processStartUtc: process!.processStartUtc,
-    queue: null,
-    sessionId: session.row.case === "observed-active" ? null : session.row.id,
-    unknown: session.documents === null,
-    year: session.row.year,
-  };
-};
-
-const plan = (sessions: readonly MachineSession[], blocked: boolean): MachineUpdatePlan => {
-  const revits = sessions.map((session) => revitOf(session, blocked));
+const plan = (blocked: boolean): MachineUpdatePlan => {
   return {
     available: true,
-    blockers: revits.flatMap((revit) => revit.blockers),
+    blockers: blocked
+      ? [{ code: "update.revit-blocks", detail: "Close Revit to update Pe.Tools." }]
+      : [],
     current: "0.7.0",
     installedRoot: "C:\\Users\\demo\\AppData\\Local\\Positive Energy\\Pe.Tools",
     latest: "0.7.1",
-    effects: {
-      close: revits.map((revit) => ({ pid: revit.pid, processStartUtc: revit.processStartUtc })),
-      reopen: revits.flatMap((revit) => revit.documents.map((document) => document.title ?? "")),
-      restartYears: [2025],
-    },
+    effects: { close: [], reopen: [], restartYears: [] },
     feed: "https://releases.positive-energy.example/pe-tools/feed.json",
     msi: {
       name: "Pe.Tools-0.7.1.msi",
@@ -292,17 +245,16 @@ const plan = (sessions: readonly MachineSession[], blocked: boolean): MachineUpd
     observedAtUtc: AT,
     planId: "plan-20261008-1712-7f3a",
     product: "Pe.Tools",
-    quiet: false,
-    revits,
+    quiet: !blocked,
+    revits: [],
   };
 };
 
 const UP_TO_DATE: MachineUpdatePlan = {
-  ...plan([], false),
+  ...plan(false),
   available: false,
   latest: null,
   msi: null,
-  effects: { close: [], reopen: [], restartYears: [] },
   planId: "plan-20261008-1712-0000",
 };
 
@@ -348,7 +300,7 @@ const ready = (observation: Machine): Reading<Machine> => ({ state: "ready", obs
 const withUpdate = (update: Partial<Machine["update"]>, over: Partial<Machine> = {}) =>
   base({ ...over, update: { ...base().update, ...update } });
 
-const BLOCKED = plan(SESSIONS, true);
+const BLOCKED = plan(true);
 const RECEIPT: UpdateReceipt = {
   readerPath: null,
   stub: null,
@@ -365,22 +317,6 @@ const RECEIPT: UpdateReceipt = {
       exitCode: null,
     },
     {
-      name: "stop",
-      argument: "2501",
-      status: "ok",
-      observedAtUtc: "2026-10-08T17:20:31.000Z",
-      detail: "kept 2 documents",
-      exitCode: null,
-    },
-    {
-      name: "stop",
-      argument: "2402",
-      status: "ok",
-      observedAtUtc: "2026-10-08T17:20:40.000Z",
-      detail: null,
-      exitCode: null,
-    },
-    {
       name: "handoff",
       argument: null,
       status: "ok",
@@ -391,14 +327,14 @@ const RECEIPT: UpdateReceipt = {
   ],
   planId: "plan-20261008-1712-7f3a",
   receiptPath: `${REGISTRY}\\updates\\plan-20261008-1712-7f3a.receipt.json`,
-  reopen: ["project-a Tower.rvt", "project-a Shell.rvt", "Clinic Renovation.rvt"],
+  reopen: [],
   requestId: "6c1f0d1e-2b7a-4e0f-9a51-0b6f3c2d7e11",
-  restartYears: [2025],
+  restartYears: [],
   state: "running",
 };
 const HANDOFF = withUpdate(
   {
-    plan: plan(SESSIONS, false),
+    plan: plan(false),
     receipt: RECEIPT,
     requestId: RECEIPT.requestId,
     admittedPlanId: RECEIPT.planId,
@@ -406,7 +342,6 @@ const HANDOFF = withUpdate(
     lifecycle: {
       state: "handing-off",
       outcome: { status: "pending", evidence: null },
-      revitWindows: 3,
       requestId: RECEIPT.requestId,
       version: "0.7.1",
       startedAtUtc: "2026-10-08T17:20:00.000Z",
@@ -425,7 +360,7 @@ const HANDOFF = withUpdate(
 /** An admitted apply, read at a different point of its receipt. */
 const receiptAt = (lifecycle: Machine["update"]["lifecycle"], legs: UpdateReceipt["legs"]) =>
   withUpdate({
-    plan: plan(SESSIONS, false),
+    plan: plan(false),
     receipt: { ...RECEIPT, state: lifecycle.state === "result" ? "failed" : "running", legs },
     requestId: RECEIPT.requestId,
     admittedPlanId: RECEIPT.planId,
@@ -445,7 +380,6 @@ const DOWNLOADING = receiptAt(
     dialog: "blocking",
     outcome: { status: "pending", evidence: null },
     deadlineAtUtc: "2026-10-08T17:35:00.000Z",
-    revitWindows: 3,
   },
   [],
 );
@@ -457,7 +391,6 @@ const FAILED = receiptAt(
       status: "failed",
       evidence: {
         kind: "not-attempted",
-        closure: [],
         reason: "Tools could not download or verify the update.",
       },
     },
@@ -637,7 +570,7 @@ export const MACHINE_SEEDS = {
     }),
   ),
   "blocked-plan": ready(withUpdate({ plan: BLOCKED })),
-  "waiting-plan": ready(withUpdate({ plan: plan(SESSIONS, false) })),
+  "waiting-plan": ready(withUpdate({ plan: plan(false) })),
   "receipt-handoff": ready(HANDOFF),
   "update-downloading": ready(DOWNLOADING),
   "update-failed": ready(FAILED),
