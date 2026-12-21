@@ -149,24 +149,6 @@ const hostDescriptor = (version: string): HostDescriptor =>
     features: { peApi: 1, nativeAdapter: NATIVE_ADAPTER_VERSION },
   });
 
-/**
- * The fields an open puts a Place on: a builtin's subject, as values (the `view.set` patch). A
- * registered Pod's fields are its owner's, so it opens on a document only and its fields are set
- * once open.
- */
-function viewOpenFields(
-  view: Agent.ViewRoute,
-  subject?: Record<string, Agent.JsonValue>,
-): { ok: true; fields?: Record<string, Agent.JsonValue> } | { ok: false; error: string } {
-  if (!subject) return { ok: true };
-  if (!view.builtin)
-    return { ok: false, error: `${view.key} opens on a document only; set its fields once open` };
-  const checked = Agent.routeAddress(view.builtin).agent.patch.safeParse(subject);
-  return checked.success
-    ? { ok: true, fields: checked.data }
-    : { ok: false, error: `${view.key} subject: ${checked.error.message}` };
-}
-
 type RequestContext = Context.Context<RequestIdentity | RunRegistry>;
 
 const callerThread = (caller: Agent.Caller) => (caller.kind === "pea" ? caller.thread : null);
@@ -375,19 +357,14 @@ export function createPeRoutes(options: PeRoutesOptions) {
     <B>(
       run: (
         ctx: RouteContext<B>,
-        route: string,
-        leased: NonNullable<ReturnType<typeof Agent.viewRoute>>,
+        route: Agent.RouteViewRoute,
         conversation: (thread: string | null) => string | null,
       ) => Promise<Response> | Response,
     ): RouteHandler<B> =>
     (ctx) => {
-      const route = ctx.params.route;
-      const leased = route ? Agent.viewRoute(route, null) : null;
-      if (!route || !leased)
-        return json({ error: `No route ${ctx.request.method} ${ctx.url.pathname}` }, 404);
-      return run(ctx, route, leased, (thread) =>
-        thread === "self" ? callerThread(ctx.caller) : thread,
-      );
+      const route = Agent.builtinViewRoute(ctx.params.route ?? "");
+      if (!route) return json({ error: `No route ${ctx.request.method} ${ctx.url.pathname}` }, 404);
+      return run(ctx, route, (thread) => (thread === "self" ? callerThread(ctx.caller) : thread));
     };
 
   const graphHandler: RouteHandler = async ({ request, invocation }) => {
@@ -561,13 +538,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "capabilities.act": async ({ body, request, invocation }) => {
       const { capabilityAct } = options;
-      const findTool = (route: string) => {
-        const builtin = Agent.appRouteByKey(route);
-        return {
-          builtin,
-          path: builtin?.path ?? work.admittedRoutes().find((e) => e.key === route)?.address,
-        };
-      };
       const rawHeaderId = request.headers.get("x-pe-action-id");
       const headerActionId = rawHeaderId?.trim() || undefined;
       if (
@@ -592,19 +562,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
         {
           ...capabilityAct,
           tool: (route) => {
-            const { builtin, path } = findTool(route);
-            return path && (!builtin || (builtin.key === route && Agent.isDoToolRoute(builtin)))
-              ? { address: path }
-              : undefined;
+            const tool = Agent.appRouteByKey(route);
+            return tool && Agent.isDoToolRoute(tool) ? { address: tool.path } : undefined;
           },
           open: async ({ route, document, fields, identity }, sent, principal) => {
-            const { builtin, path } = findTool(route);
+            const path = Agent.appRouteByKey(route)?.path;
             if (!path) return actRefusal("capability.unavailable", "This tool is unavailable.");
-            if (
-              sent.surface === "revit-strip" &&
-              builtin &&
-              !Agent.appRouteMount(path, "revit-pane")
-            )
+            if (sent.surface === "revit-strip" && !Agent.appRouteMount(path, "revit-pane"))
               return actRefusal(
                 "capability.no-surface",
                 "This tool is unavailable in the Revit pane.",
@@ -778,7 +742,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     }),
 
-    "view.open": leasedView(async ({ body: open, caller }, route, leased, conversation) => {
+    "view.open": leasedView(async ({ body: open, caller }, route, conversation) => {
       const thread = conversation(open.thread);
       if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
       if (caller.kind === "pea" && caller.thread !== thread)
@@ -786,8 +750,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
           { ok: false, error: "A Pea context may only open a tool for its own conversation" },
           403,
         );
-      const fields = viewOpenFields(leased, open.subject);
-      if (!fields.ok) return json({ ok: false, error: fields.error }, 400);
+      const fields = open.subject && Agent.routeAddress(route).agent.patch.safeParse(open.subject);
+      if (fields && !fields.success)
+        return json({ ok: false, error: `${route} subject: ${fields.error.message}` }, 400);
       const document = open.target ? Agent.documentKeySchema.safeParse(open.target).data : null;
       if (document === undefined)
         return json({ ok: false, error: `not a document key: ${open.target}` }, 400);
@@ -796,7 +761,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         { requestId, hostStart, ticket },
         route,
         document,
-        fields.fields,
+        fields?.data,
         caller.kind === "pea" ? "pea" : "typed",
         { thread, facing: open.facing },
       );
@@ -807,7 +772,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       return json({ ok: true, place: result.place });
     }),
 
-    "view.get": leasedView(async ({ url, caller }, route, _leased, conversation) => {
+    "view.get": leasedView(async ({ url, caller }, route, conversation) => {
       const thread = conversation(url.searchParams.get("thread"));
       if (!thread) return json({ error: "thread required" }, 400);
       if (caller.kind === "pea" && caller.thread !== thread)
@@ -838,7 +803,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       });
     }),
 
-    "view.set": leasedView(async ({ body: set, caller }, route, leased, conversation) => {
+    "view.set": leasedView(async ({ body: set, caller }, route, conversation) => {
       const thread = conversation(set.thread);
       if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
       if (caller.kind === "pea" && caller.thread !== thread)
@@ -846,9 +811,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
           { ok: false, error: "A Pea context may only move a view for its own conversation" },
           403,
         );
-      const keys = leased.builtin
-        ? Object.keys(Agent.routeAddress(leased.builtin).agent.fields.shape)
-        : [];
+      const keys = Object.keys(Agent.routeAddress(route).agent.fields.shape);
       const named = Object.keys(set.patch);
       if (!named.length || named.some((key) => !keys.includes(key)))
         return json({ ok: false, error: `patch names keys Pea may not set on ${route}` }, 400);

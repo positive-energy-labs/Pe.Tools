@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
+import { documentKeySchema } from "./document-key.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
 import { registerRowSchema } from "./notice-feed.ts";
 import { jsonValue, placeOpenTicketSchema, placeSchema, THREAD_TABS_MAX } from "./places.ts";
@@ -178,8 +178,6 @@ const refusalText = {
   "invalid-place-link": "This tool link contains values the tool cannot use.",
 } satisfies Record<ShellActRefusal["reason"], string>;
 export const shellRefusalText = (reason: ShellActRefusal["reason"]) => refusalText[reason];
-const shellDispatchFenceSchema = z.strictObject({ reads, target: documentActTargetSchema });
-export type ShellDispatchFence = z.infer<typeof shellDispatchFenceSchema>;
 
 const shellOutcomeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("success"), value: z.unknown() }),

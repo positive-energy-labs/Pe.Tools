@@ -1,71 +1,18 @@
-import { routeManifest, type AppTask, type RouteManifestEntry } from "./route-manifest.ts";
+import { routeManifest, type RouteManifestEntry } from "./route-manifest.ts";
 export { type AppTask } from "./route-manifest.ts";
 
-type AppExposure = RouteManifestEntry["exposure"];
 /** The surfaces a route declares its own mount for. */
 type RouteSurface = keyof RouteManifestEntry["surfaces"];
 /** Revit's ribbon strip and dockable pane host the same app without a per-route column of their own. */
 export type AppSurface = RouteSurface | "revit-strip" | "revit-pane";
 type AppRouteMount = Exclude<RouteManifestEntry["surfaces"][RouteSurface], false>;
-interface AppRoute {
-  key: RouteManifestEntry["key"];
-  surfaces: Readonly<Record<RouteSurface, AppRouteMount | false>>;
-  path: string;
-  title: string;
-  label: string;
-  description: string;
-  /** Any Lucide icon name; codegen:routes refuses one `lucide-react` does not export. */
-  iconKey: string;
-  task: AppTask;
-  exposure: AppExposure;
-  aliases: string;
-  runtimeNeed: string;
-  satellites?: readonly { to: string; label: string }[];
-  directory: boolean;
-  resume?: "document";
-}
-
-export const ROUTE_DIRECTORY: readonly AppRoute[] = routeManifest.map(
-  ({
-    key,
-    path,
-    title,
-    label,
-    surfaces,
-    icon,
-    category,
-    blurb,
-    exposure,
-    aliases,
-    runtimeNeed,
-    satellites,
-    listed,
-    ...entry
-  }) => ({
-    key,
-    path,
-    title,
-    label,
-    surfaces,
-    exposure,
-    runtimeNeed,
-    satellites,
-    iconKey: icon,
-    task: category,
-    description: blurb,
-    aliases: aliases.join(" "),
-    directory: listed,
-    ...("resume" in entry ? { resume: entry.resume } : {}),
-  }),
-);
-
-export function appRouteByPath(path: string): AppRoute | undefined {
-  return ROUTE_DIRECTORY.find(
-    (route) => route.path === path || route.satellites?.some((satellite) => satellite.to === path),
+export function appRouteByPath(path: string): RouteManifestEntry | undefined {
+  return routeManifest.find(
+    (route) => route.path === path || route.satellites.some((satellite) => satellite.to === path),
   );
 }
-export function appRouteByKey(key: string): AppRoute | undefined {
-  return ROUTE_DIRECTORY.find((route) => route.key === key);
+export function appRouteByKey(key: string): RouteManifestEntry | undefined {
+  return routeManifest.find((route) => route.key === key);
 }
 export function routePath(key: string): string {
   const route = appRouteByKey(key);

@@ -3,7 +3,6 @@ import {
   feedDep,
   sdkReadingSchema,
   shellTimelineArgsSchema,
-  type AdmittedRoutes,
   type FeedDep,
 } from "@pe/host-contracts/agent";
 import { outwardSendsKind } from "@pe/host-contracts/node/outward-sends";
@@ -231,8 +230,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     },
   });
   bindPodIndex(content.lifecycle);
-  // The workspace's admissions are built before the HTTP mount. Static routes use their contracts.
-  const admittedRoutes: AdmittedRoutes = () => hostWork.workspace.admittedRoutes();
   // Thread lifecycle and canonical thread IDs are owned externally by T3 (`t3.db`), so Pe does not
   // maintain a shadow thread registry here; validate only a bounded, safe non-empty thread ID.
   const pointers = openThreadPointers(
@@ -254,7 +251,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       address: document.address ?? null,
       projectHome: document.projectHome ?? null,
     }));
-  const shell = openShellState(hostState(), admittedRoutes, true);
+  const shell = openShellState(hostState());
   const inventoryInput: { current?: object; committed?: object } = {};
   type Census = {
     inputs: { Inventory: ShellBasis };

@@ -29,6 +29,7 @@ interface Access {
 export interface RouteField<S extends z.ZodType = z.ZodType> extends Access {
   /** The typed value; it accepts `undefined` (its default, or absent). */
   schema: S;
+  readonly initial?: unknown;
   codec: Codec<z.output<S>>;
 }
 
@@ -102,11 +103,6 @@ export function field<S extends z.ZodType, const A extends Access>(
   return { schema, codec: codec ?? codecOf(schema), ...access };
 }
 
-export type Resolve = (
-  input: Record<string, unknown>,
-  facts: Record<string, unknown>,
-) => { ok: true; patch: Record<string, JsonValue> } | { ok: false; error: string };
-
 export type Fields = Record<string, RouteField>;
 
 export interface RouteDeclaration<F extends Fields = Fields> {
@@ -114,24 +110,10 @@ export interface RouteDeclaration<F extends Fields = Fields> {
   path: `/${string}`;
   title: string;
   fields: F;
-  /** The web folder of the builtin declared at this key; absent for a route no builtin owns. */
-  module?: string;
-  /**
-   * A rule between fields: the key that breaks it and why, or null. `transition` (a person's move
-   * and Pea's alike) refuses a named key that breaks it and resets an unnamed one to its default;
-   * `read` (a forgiving URL read) resets either.
-   */
-  conflict?: (page: Record<string, unknown>) => { key: string; error: string } | null;
   /** Present when the route leases a mounted view to Pea; its `agent` fields are the lease. */
   agent?: {
     /** What the person sees, and the rule Pea follows when it sets a key. */
     policy: string;
-    /** Search words Pea finds the view by, beside its title. */
-    finds?: readonly string[];
-    /** Input words beside the keys that `resolve` turns into keys. */
-    words?: z.ZodObject<Record<string, z.ZodString>>;
-    /** Turns the patch Pea wrote into one the lease can take, or refuses it by name. */
-    resolve?: Resolve;
   };
 }
 

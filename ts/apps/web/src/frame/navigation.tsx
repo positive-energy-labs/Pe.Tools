@@ -75,16 +75,9 @@ interface Opener {
   readonly thread?: string;
 }
 
-const manifestByPath = new Map<string, (typeof routeManifest)[number]>(
-  routeManifest.map((entry) => [entry.path, entry]),
-);
-const manifestByKey = new Map<string, (typeof routeManifest)[number]>(
-  routeManifest.map((entry) => [entry.key, entry]),
-);
-
 function placePath(route: string): string | null {
   const builtin = routeOf(route);
-  return builtin ? routeAddress(builtin).path : (manifestByKey.get(route)?.path ?? null);
+  return builtin ? routeAddress(builtin).path : null;
 }
 
 /** A sendable link to Place `row`: its route and stored fields only. */
@@ -293,8 +286,8 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   /** A `?fixture=` window has no host: it applies the same acts to its own Places (ADR 0063). */
   const [local, setLocal] = useState<readonly Place[]>([]);
 
-  const manifestEntry = manifestByPath.get(location.pathname);
-  const route = manifestEntry ? (routeOf(manifestEntry.key) ?? null) : null;
+  const manifestEntry = routeManifest.find((entry) => entry.path === location.pathname);
+  const route = manifestEntry?.key ?? null;
   const search = useMemo(() => new URLSearchParams(location.searchStr), [location.searchStr]);
   const fixture = fixtureName(Object.fromEntries(search));
   const placeParam = search.get("place");

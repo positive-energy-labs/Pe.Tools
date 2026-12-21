@@ -1,24 +1,19 @@
 import {
-  domain,
   placeOpenIdentitySchema,
-  shellBasisSchema,
   shellDomains,
-  type DocumentActTarget,
-  type DocumentKey,
   type DocumentLineageEvent,
   type OpenPlaceAct,
   type ShellAct,
   type ShellActRefusal,
   type ShellActResult,
-  type ShellDispatchFence,
-  type ShellDomain,
+  type ShellBasis,
   type ShellRuns,
   type ShellTransfer,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import type { PlacesFile } from "./places.ts";
 
-import { applyPlaceIntent, placesFileSchema, type AdmittedRoutes } from "@pe/host-contracts/agent";
+import { applyPlaceIntent, placesFileSchema } from "@pe/host-contracts/agent";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import { basis, compareBasis } from "@pe/runtime/basis";
 import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
@@ -28,26 +23,13 @@ import { isDeepStrictEqual } from "node:util";
 import {
   cutOf,
   immutable,
-  inventoryIdentity,
   makeFrame,
   value,
   type ShellRoster,
   type Update,
 } from "./shell-publication.ts";
 
-const shellVectorSchema = z.record(domain, shellBasisSchema);
-type ShellVector = z.infer<typeof shellVectorSchema>;
-
 export type PlaceOpenIdentity = z.infer<typeof placeOpenIdentitySchema>;
-
-const shellActReads = {
-  "open-place": [],
-  "retarget-place": [],
-  "patch-place": [],
-  "close-place": [],
-  see: ["Runs"],
-  native: ["Inventory"],
-} as const satisfies Record<ShellAct["kind"] | "native", readonly ShellDomain[]>;
 
 export type { ShellRoster } from "./shell-publication.ts";
 
@@ -63,7 +45,6 @@ type Options = {
   initial: Shared;
   load?: () => Shared;
   persist: (state: Shared, previous: Shared) => void;
-  admittedRoutes?: AdmittedRoutes;
   now?: () => string;
 };
 
@@ -87,14 +68,7 @@ type Subscriber = {
   pending: ShellTransfer[];
 };
 
-export function createShellState({
-  incarnation,
-  initial,
-  load,
-  persist,
-  admittedRoutes,
-  now,
-}: Options) {
+export function createShellState({ incarnation, initial, load, persist, now }: Options) {
   const hostStart = randomUUID();
   let shared = immutable(initial);
   let epoch = 0;
@@ -105,8 +79,6 @@ export function createShellState({
   const start = immutable(basis(incarnation, 0, 0));
   const cutBasis = (nextEpoch = epoch, nextSeq = sequence) =>
     immutable(basis(incarnation, nextEpoch, nextSeq));
-  /** Explicit Inventory identity floor (Fence #1); current per-domain stamps live in `cut[d].basis`. */
-  let inventoryFloor = start;
   const outcomes: Required<Update> = {
     Machine: { kind: "failure", error: "Machine has not published" },
     Inventory: { kind: "failure", error: "Inventory has not published" },
@@ -194,8 +166,6 @@ export function createShellState({
       lineageTrace({ kind: "commit" });
     }
     if (!changed.length) return stamp;
-    if (roll || !isDeepStrictEqual(inventoryIdentity(nextCut), inventoryIdentity(cut)))
-      inventoryFloor = stamp;
     epoch = nextEpoch;
     sequence = nextSeq;
     cut = nextCut;
@@ -303,38 +273,16 @@ export function createShellState({
     }
     return result;
   }
-  function check(kind: keyof typeof shellActReads, reads: Partial<ShellVector>) {
-    const required: readonly ShellDomain[] = shellActReads[kind];
-    if (Object.keys(reads).length !== required.length || required.some((d) => !reads[d]))
-      return refuse("read-set");
-    if (
-      required.some((d) => {
-        const stamp = reads[d];
-        const current = cut[d].basis;
-        const floor = d === "Inventory" ? inventoryFloor : current;
-        return !stamp || compareBasis(stamp, current) > 0 || compareBasis(stamp, floor) < 0;
-      })
-    )
-      return refuse("stale-basis");
-    return undefined;
-  }
-
   function inventory() {
     const value = cut.Inventory.outcome;
     return value.kind === "success" ? value.value.documents : [];
   }
-  function target(key: DocumentKey) {
-    const matches = inventory().filter((document) => document.key === key);
-    return matches.length === 1 ? undefined : refuse(matches.length ? "ambiguous" : "closed");
-  }
-  // The published roster must still hold the exact open; dispatch.ts beforeWrite checks the live one.
-  function fenced({ key, fence }: DocumentActTarget) {
-    const published = inventory().find((document) => document.key === key)?.fence;
-    return target(key) ?? (isDeepStrictEqual(fence, published) ? undefined : refuse("stale-fence"));
-  }
   function apply(act: ShellAct): ShellActResult | typeof HELD {
-    const stale = check(act.kind, act.reads);
-    if (stale) return stale;
+    const count = Object.keys(act.reads).length;
+    if (act.kind === "see") {
+      if (count !== 1 || !act.reads.Runs) return refuse("read-set");
+      if (compareBasis(act.reads.Runs, cut.Runs.basis) !== 0) return refuse("stale-basis");
+    } else if (count) return refuse("read-set");
     if (applyingLineage) return HELD;
     switch (act.kind) {
       case "open-place":
@@ -346,7 +294,6 @@ export function createShellState({
           act,
           shared.saveAs,
           inventory().map(({ key }) => key),
-          admittedRoutes,
           now,
         );
         if (result.kind === "refused") return result;
@@ -398,11 +345,8 @@ export function createShellState({
     },
     /** The Save As journal's length: the basis a patch made now names (`patch-place`). */
     journal: () => (shared.saveAs ?? []).length,
-    matches(reads: Partial<ShellVector>) {
-      return shellDomains.every((domain) => {
-        const stamp = reads[domain];
-        return !stamp || compareBasis(stamp, cut[domain].basis) === 0;
-      });
+    matches({ Inventory }: { Inventory: ShellBasis }) {
+      return compareBasis(Inventory, cut.Inventory.basis) === 0;
     },
     subscribe(send: Subscriber["send"]) {
       refresh();
@@ -559,22 +503,6 @@ export function createShellState({
         if (result.kind !== "held") return result;
         await ends;
       }
-    },
-    captureDispatch(target: DocumentActTarget): ShellDispatchFence {
-      return { target, reads: { Inventory: cut.Inventory.basis } };
-    },
-    dispatch<T>(fence: ShellDispatchFence, send: () => T): T | ShellActRefusal {
-      const refusal =
-        check("native", fence.reads) ??
-        fenced(fence.target) ??
-        (applyingLineage ? refuse("stale-basis") : undefined);
-      emitRuntimeTrace(trace, () => ({
-        kind: "shell-dispatch",
-        fence,
-        bases: cutBasis(),
-        outcome: refusal ?? { kind: "dispatched" },
-      }));
-      return refusal ?? send();
     },
   };
 }

@@ -717,9 +717,6 @@ importers:
       '@pe/ui':
         specifier: workspace:*
         version: link:../ui
-      '@tanstack/react-router':
-        specifier: 1.170.31
-        version: 1.170.31(@types/react@19.2.17)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
       effect:
         specifier: 'catalog:'
         version: 4.2.0

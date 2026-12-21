@@ -30,7 +30,6 @@ import {
   type ShellTimelineEvent,
   type ShellTimelineTarget,
 } from "@pe/host-contracts/agent";
-import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { Hint } from "@pe/ui/overlay";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { explicitPeClient } from "#/host/pe-client";
@@ -79,13 +78,7 @@ function timelineDestination(target: ShellTimelineTarget, document: DocumentKey,
         target.work.binding === "document"
           ? { target: target.work.target, work: undefined }
           : { target: undefined, work: workKey(target.work) };
-      if (route) return routeAddress(route).link(undefined, carry);
-      const path = routeManifest.find((entry) => entry.key === target.work.route)?.path;
-      if (!path) return null;
-      const search = new URLSearchParams();
-      if (carry.target) search.set("target", carry.target);
-      if (carry.work) search.set("work", carry.work);
-      return search.size ? `${path}?${search}` : path;
+      return route ? routeAddress(route).link(undefined, carry) : null;
     }
   }
 }
@@ -113,6 +106,7 @@ const glyphs = {
   "alternative-adopted": [GitMerge, "Work adopted"],
   "crossing-pin": [Crosshair, "Crossing pinned"],
 } satisfies Record<ShellTimelineEvent["kind"], readonly [LucideIcon, string]>;
+
 function actorLabel(actor: ShellTimelineEvent["actor"]) {
   switch (actor?.kind) {
     case "human":

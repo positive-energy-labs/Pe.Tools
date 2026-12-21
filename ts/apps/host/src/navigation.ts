@@ -1,10 +1,8 @@
 import {
-  ROUTE_DIRECTORY,
+  appRouteByKey,
   addressSchema,
   documentKeySchema,
-  encodeDocumentKeyForUrl,
   routeAddress,
-  routeAt,
   threadWorkSnapshotSchema,
   type WorkKey,
 } from "@pe/host-contracts/agent";
@@ -48,13 +46,6 @@ export async function readThreadWork(
   return { observedAt: new Date().toISOString(), threads: [] };
 }
 
-const documentRoutes: Readonly<Record<string, string | undefined>> = Object.fromEntries(
-  ROUTE_DIRECTORY.filter((route) => route.resume === "document").map((route) => [
-    route.key,
-    route.path,
-  ]),
-);
-
 function destination(scope: WorkKey, state: string) {
   const unlinked = (reason: string) => ({ url: null, reason });
   if (state === "unreadable") return unlinked("Saved Work is unreadable.");
@@ -63,16 +54,10 @@ function destination(scope: WorkKey, state: string) {
     return unlinked(
       "A file's Work resumes from the file in Settings or Pods, not a document route.",
     );
-  const path = documentRoutes[scope.route];
-  if (!path) return unlinked("This Work has no document route that accepts its identity.");
-  const target = scope.target;
-  const route = routeAt(path);
-  return {
-    url: route
-      ? routeAddress(route).link({}, { target })
-      : `${path}?target=${encodeDocumentKeyForUrl(target)}`,
-    reason: null,
-  };
+  const route = appRouteByKey(scope.route);
+  if (route?.resume !== "document")
+    return unlinked("This Work has no document route that accepts its identity.");
+  return { url: routeAddress(route.key).link({}, { target: scope.target }), reason: null };
 }
 
 const context = (scope: WorkKey) =>

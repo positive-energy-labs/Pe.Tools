@@ -19,9 +19,8 @@ import {
   type BridgeSessionListEntry,
   type HostOpResponse,
 } from "@pe/host-contracts/operation-types";
-import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
-import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
-import { deepEqual } from "@tanstack/react-router";
+import { currentFixture, fixtureName } from "@pe/web-kernel/shell/fixture-name";
+import { deepEqual, useRouter } from "@tanstack/react-router";
 import { Exit, Schema } from "effect";
 import { peClient } from "./pe-client";
 import { feed, type FeedClient } from "#/work/feed";
@@ -217,7 +216,16 @@ export function useResourceReading<T = unknown>(request: ReadingRequest | null):
 }
 
 export function useEnvironmentAccess() {
-  const name = useRouteSearchSlice(fixtureName);
+  const router = useRouter({ warn: false });
+  const subscribe = useCallback(
+    (notify: () => void) => (router ? router.subscribe("onResolved", notify) : () => {}),
+    [router],
+  );
+  const snapshot = () => {
+    const search = router?.state.location.search;
+    return search == null ? currentFixture() : fixtureName(search);
+  };
+  const name = useSyncExternalStore(subscribe, snapshot, snapshot);
   return { key: name, remote: name === null };
 }
 

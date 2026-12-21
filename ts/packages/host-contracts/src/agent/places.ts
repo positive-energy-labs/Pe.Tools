@@ -33,7 +33,7 @@ export type PlaceFields = z.infer<typeof placeFieldsSchema>;
 /** One tool on one document: the host's record, and the only store of its fields. */
 export const placeSchema = z.strictObject({
   id: z.uuid(),
-  /** A builtin key or a registered route's key; `canonicalPlace` checks it against live registration. */
+  /** A route key checked against its declaration by `canonicalPlace`. */
   route: z.string().min(1).max(256),
   document: documentKeySchema.nullable(),
   work: z.string().min(1).max(1024).nullable(),

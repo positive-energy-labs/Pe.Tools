@@ -549,36 +549,29 @@ async function dispatch(
     }
     case "route-doc":
     case "route-command": {
-      // One executor for every leasing route's projected row (`viewRoutes`). The host's channel
-      // rechecks the live registration, so a withdrawn or unregistered route refuses there.
+      // The host checks the route lease again when opening, reading or setting a Place.
       const view = row.source === "browser Page" ? /^route:(.+)\.(view|set)$/.exec(row.key) : null;
       const route = view?.[1];
       if (view && route) {
         if (!viewThread) throw Error("This MCP server has no thread (no harness context).");
         const client = createPeClient(host.baseUrl, fetch);
-        const read = (instance: unknown) =>
-          client.response("view.get", {
-            params: { route },
-            query: {
-              thread: viewThread,
-              ...(typeof instance === "string" ? { instance } : {}),
-            },
-          });
         let response: Response;
-        if (view[2] === "view") response = await read(payload.instance);
-        else {
+        if (view[2] === "view") {
+          const { instance } = payload;
+          response = await client.response("view.get", {
+            params: { route },
+            query: { thread: viewThread, ...(typeof instance === "string" ? { instance } : {}) },
+          });
+        } else {
           const { place: named, facing: face, ...rest } = payload;
           const facing = face === undefined ? undefined : Agent.routeFacingSchema.parse(face);
           if (facing && named !== undefined) throw Error("facing opens the tool: omit place.");
           const builtin = Agent.builtinViewRoute(route);
-          const spec = builtin && Agent.routeAddress(builtin).agent;
-          // Values the lease takes open the Place on them (one step); a name the view's facts
-          // must resolve opens the Place, then sets.
-          const lease =
-            named === undefined && spec && !spec.resolve && Object.keys(rest).length
-              ? spec.patch.safeParse(rest)
+          // A valid unnamed patch seeds the open. Otherwise let the host judge it on the Place.
+          const subject =
+            named === undefined && builtin
+              ? Agent.routeAddress(builtin).agent.patch.safeParse(rest).data
               : undefined;
-          const subject = lease?.success ? lease.data : undefined;
           let place = typeof named === "string" ? named : undefined;
           let opened: Record<string, unknown> | undefined;
           if (place === undefined) {
@@ -599,32 +592,12 @@ async function dispatch(
             opened = answer;
             place = answer.place.id;
           }
-          let patch: Record<string, unknown> = rest;
-          let refused: string | null = null;
-          // An open on a face alone, or on its subject, sets nothing: the opened Place is the answer.
-          const openedOnly = !Object.keys(rest).length || !!subject;
-          if (spec && spec.resolve && !openedOnly) {
-            // A name resolves against the ids a mounted view's facts hold, or not at all.
-            const mounted = await read(undefined);
-            const lease = mounted.ok
-              ? ((await mounted.json()) as { facts?: Record<string, unknown> })
-              : null;
-            const resolved = lease
-              ? spec.resolve(rest, lease.facts ?? {})
-              : {
-                  ok: false as const,
-                  error: `No window shows ${route} for this conversation, so a name cannot be resolved; pass the key's own value (route:${route}.view lists them when a window is open).`,
-                };
-            if (resolved.ok) patch = resolved.patch;
-            else refused = resolved.error;
-          }
-          response = refused
-            ? Response.json({ ok: false, error: refused }, { status: 409 })
-            : openedOnly
+          response =
+            !Object.keys(rest).length || subject
               ? Response.json(opened ?? { ok: true, place: { id: place } })
               : await client.response("view.set", {
                   params: { route },
-                  body: peRoutes["view.set"].body.parse({ thread: viewThread, place, patch }),
+                  body: peRoutes["view.set"].body.parse({ thread: viewThread, place, patch: rest }),
                 });
         }
         const result = (await response.json()) as Record<string, unknown>;

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { GraduationCap } from "lucide-react";
 import { useRouterState } from "@tanstack/react-router";
-import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
+import { appRouteByKey } from "@pe/host-contracts/agent";
 import { Pane, Split } from "@pe/ui/pane";
 import { Tutorial } from "@pe/ui/teach";
 import { Button, OutcomeDetails, useKeys } from "@pe/ui/write";
@@ -26,10 +26,6 @@ import { T3Embed } from "./t3-embed";
 import { piece } from "./move";
 import "./frame.css";
 import "./r4.css";
-
-const manifestByKey = new Map<string, (typeof routeManifest)[number]>(
-  routeManifest.map((entry) => [entry.key, entry]),
-);
 
 /** The Foldout manual's id: `?facing=tutorial` shows it, `Alt+/` and the face door toggle it. */
 const MANUAL = "pe-manual";
@@ -214,7 +210,7 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   const desk = useDeskDoor();
   // Keep the host’s Work discovery diagnostics live. Fixture windows stay local.
   useEnvironmentReading({ kind: "thread-work" }, "threadWork");
-  const needs = tabs.route ? manifestByKey.get(tabs.route)?.needs : undefined;
+  const needs = tabs.route ? appRouteByKey(tabs.route)?.needs : undefined;
   const noRevit = useMachineSlice(noRunningRevit);
   const missingDocument =
     !standalone &&
@@ -255,7 +251,7 @@ function FaceDoors() {
   const { face, toggle } = useFace();
   const route = useShellNavigation()?.route;
   if (!route) return null;
-  const name = manifestByKey.get(route)?.title ?? "this tool";
+  const name = appRouteByKey(route)?.title ?? "this tool";
   return (
     <span data-face-doors="" role="group" aria-label={`${name} views`}>
       <Button

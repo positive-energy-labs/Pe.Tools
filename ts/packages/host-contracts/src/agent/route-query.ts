@@ -37,6 +37,18 @@ export function placeQuery(current: URLSearchParams, id: string, point = false):
 /** Root keys a link carries beside any route's fields; no route declares one. */
 export const carryKeys = ["thread", "target", "work", "fixture", "open"] as const;
 export type Carry = Partial<Record<(typeof carryKeys)[number], string>>;
+
+/** Shell keys carried by a Page redirect, separate from the authored Page query. */
+export function routeCarry(query: Readonly<Record<string, string>>): Carry {
+  const carry: Carry = {};
+  for (const key of carryKeys) {
+    const value =
+      key === "target" ? documentKeyCodec.safeParse(query[key]).data : query[key]?.trim();
+    if (value) carry[key] = value;
+  }
+  return carry;
+}
+
 export function serializeRouteQuery(query: URLSearchParams): string {
   const rest = new URLSearchParams(query);
   rest.delete("target");
