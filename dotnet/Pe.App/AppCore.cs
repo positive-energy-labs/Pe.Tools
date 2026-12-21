@@ -36,7 +36,6 @@ public sealed class AppCore : IPePayload {
     private static RevitTaskQueue? _revitTaskQueue;
     internal static RevitTaskQueue ApiQueue => _revitTaskQueue
         ?? throw new InvalidOperationException("The Revit API queue is unavailable.");
-    private IDisposable? _sdkOperations;
     private Action? _stopOpenTelemetry;
     private RevitActivityObserver? _observations;
     private HostStartupReadiness? _devHostStartup;
@@ -90,8 +89,6 @@ public sealed class AppCore : IPePayload {
 
         RevitReceipts.Boot(context.Application.ControlledApplication.VersionNumber);
         _stopOpenTelemetry = RevitReceipts.ObserveOpens(context.Application, documents);
-        // Raw Revit pre-events, not the SDK tracker: the tracker carries no cancellable save event.
-        Pe.Revit.Scripting.Execution.ScriptSaveHold.Register(context.Application.ControlledApplication);
         Autodesk.Windows.ComponentManager.ItemExecuted += OnRibbonItemExecuted;
 
         HostRuntime.Initialize(
@@ -104,7 +101,7 @@ public sealed class AppCore : IPePayload {
             }
         );
         // The SDK HTTP/SSE bridge is the single native door: `pe-revit op run` and Pe.Host both enter here.
-        this._sdkOperations = SdkOperations.Bind(context.Operations, revitTaskQueue);
+        SdkOperations.Bind(context.Operations, revitTaskQueue);
         this.StartHostReadiness();
 
         const string ribbonTab = "PE TOOLS";
@@ -183,8 +180,6 @@ public sealed class AppCore : IPePayload {
 
         ParameterLinksService.Instance.Shutdown();
         HostRuntime.Shutdown();
-        this._sdkOperations?.Dispose();
-        this._sdkOperations = null;
         var queue = _revitTaskQueue;
         _revitTaskQueue = null;
         queue?.Dispose();

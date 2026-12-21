@@ -38,15 +38,12 @@ public record ExecuteRevitScriptRequest(
     string? SourcePath = null,
     string WorkspaceKey = "default",
     string? SourceName = null,
-    // Absent, a Pod entrypoint runs in the mode pod.json declares for it, and anything else runs ReadOnly.
-    ScriptPermissionMode? PermissionMode = null,
     int TimeoutSeconds = 600,
     ScriptPodSourceBundle? SourceBundle = null,
-    // Host-stamped over anything the input carried; a run with no stamp is the agent's and is held (ADR 0038).
-    ScriptCaller Caller = ScriptCaller.Agent,
-    // The script's arguments: one JSON object, at most 256 KiB, passed through untouched by every door (contract C1).
     JObject? Input = null,
-    ScriptHoldOrigin? HoldOrigin = null
+    bool SuppressDialogs = true,
+    bool Rollback = false,
+    string? PodDirectory = null
 );
 
 public record ScriptPodSourceFile(string Path, string BytesBase64);
@@ -72,55 +69,35 @@ public record ExecuteRevitScriptData(
     List<ScriptArtifactData>? Artifacts = null,
     object? Data = null,
     PodReceipt? Attribution = null,
-    // The one reason a project save or synchronize inside this run was cancelled (ADR 0038); null when none was.
-    string? Held = null,
-    // What the run changed in its document, in every mode; null when the script never started.
     ScriptChanges? Changes = null,
     // Every failure Revit raised while the script ran, and what became of it; null when the script never started.
-    List<ScriptFailure>? Failures = null,
-    ScriptHoldDetails? HeldDetails = null
+    List<ScriptFailure>? Failures = null
 );
-
-public sealed record ScriptHoldOrigin(
-    string ThreadId,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] string? RunId);
-
-public sealed record ScriptHeldDocument(
-    string Act,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] string? DocumentKey);
-
-public sealed record ScriptHoldDetails(
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] ScriptHoldOrigin? Origin,
-    List<ScriptHeldDocument> Documents);
 
 /// <summary>Element ids of one kind of change. `Ids` holds at most 2,000; `Total` counts them all.</summary>
 public record ScriptChangedIds(List<long> Ids, int Total);
 
 /// <summary>
-///     What a script run changed in the document it ran on, as Revit reported each commit. An element added and
-///     then modified is added; one added and then deleted is in no list. `Kept` is false for a ReadOnly run, and for a
-///     WriteTransaction or NoTransaction run that did not finish (it threw, timed out or was cancelled) and was
-///     rolled back: the lists are then what it would have changed or had committed, and none of that is in the
-///     document. `Transactions` names each commit in order. `Summary` says the same in one sentence for that
-///     document alone, says so when Revit rolled back what the run tried to commit, and says when a failed run
-///     Revit could not roll back left its changes in the document.
-///     `Undo` names the single entry Ctrl+Z in Revit undoes; when it is null on a run that kept changes,
-///     `Ungrouped` says why the run's transactions are separate undo entries. `Overlapped` is true when another
-///     call ran at the same time: the lists may then include that call's changes. A script changes only the
-///     document it runs on: what it commits in another document that was already open is rolled back, and
-///     `Summary` says so.
+///     Net committed element ids in the target document. Kept is false after confirmed rollback and null
+///     when recovery is uncertain. Other documents have their own identities and transaction counts.
 /// </summary>
 public record ScriptChanges(
     ScriptChangedIds Added,
     ScriptChangedIds Modified,
     ScriptChangedIds Deleted,
     List<string> Transactions,
-    bool Kept,
+    bool? Kept,
     string Summary,
     string? Undo = null,
     string? Ungrouped = null,
-    bool Overlapped = false
+    bool Overlapped = false,
+    string? DocumentKey = null,
+    List<ScriptDocumentChange>? OtherDocuments = null,
+    string? OpenId = null
 );
+
+public record ScriptDocumentChange(string? DocumentKey, string? OpenId, string Title, List<string> Transactions,
+    int Added, int Modified, int Deleted, bool? Kept);
 
 /// <summary>What became of a failure Revit raised during a script run.</summary>
 [JsonConverter(typeof(StringEnumConverter))]
@@ -130,12 +107,12 @@ public enum ScriptFailureOutcome {
     /// <summary>A warning the run acknowledged; its transaction went on.</summary>
     Dismissed,
     /// <summary>The failure's transaction committed: a warning that stands, or a failure something resolved.</summary>
-    Committed
+    Committed,
+    Unknown
 }
 
 /// <summary>
 ///     One failure in Revit's words. `DefinitionId` is Revit's failure definition GUID; `Severity` is Warning, Error or DocumentCorruption.
-///     A commit the run made in another open document, which was rolled back, is one row in the host's words with an empty `DefinitionId`.
 /// </summary>
 public record ScriptFailure(
     string Message,
@@ -143,7 +120,8 @@ public record ScriptFailure(
     string DefinitionId,
     List<long> ElementIds,
     string Transaction,
-    ScriptFailureOutcome Outcome
+    ScriptFailureOutcome Outcome,
+    string? DocumentKey = null
 );
 
 /// <summary>What a run's source was: a saved member's bytes, a supplied draft, or operation input with no member.</summary>
@@ -228,23 +206,8 @@ public enum ScriptExecutionStatus {
     CompilationFailed,
     RuntimeFailed,
     Rejected,
-    PolicyRejected,
     Cancelled,
     TimedOut
-}
-
-/// <summary>Who started a script run. Only a <c>Person</c>'s run may save or synchronize a project document.</summary>
-[JsonConverter(typeof(StringEnumConverter))]
-public enum ScriptCaller {
-    Agent,
-    Person
-}
-
-[JsonConverter(typeof(StringEnumConverter))]
-public enum ScriptPermissionMode {
-    ReadOnly,
-    WriteTransaction,
-    NoTransaction
 }
 
 [JsonConverter(typeof(StringEnumConverter))]

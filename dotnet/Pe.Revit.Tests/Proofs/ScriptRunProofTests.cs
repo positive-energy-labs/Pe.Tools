@@ -9,28 +9,20 @@ using Pe.Shared.HostContracts.Scripting;
 namespace Pe.Revit.Tests;
 
 /// <summary>
-///     How a script run ends, on fresh Revit: what the document holds afterwards is read from the document, and
-///     the run's report is checked against that reading. Every case runs a real script through
-///     <see cref="OpRunner" /> under a ModelWrite scope, the scope scripting.execute declares; the op here runs
-///     the script in place on the API thread, as the SDK op queue does, because the real op waits for an
-///     external event a test cannot pump. Each case prints one [PE_PROOF] JSON row.
-///     This file holds the cases that needed no ruling (a dialog, a leaked transaction, a normal return);
-///     ScriptRollbackOnThrowProofTests.cs holds the 2026-11-18 ruling's.
+///     Compare the real scripting operation's report with independent reads of the model.
 /// </summary>
 [TestFixture]
 public sealed partial class ScriptRunProofTests {
     private const string FamilyName = "PeProofFam";
     private const string OpenTransactionKey = "pe-proof-open-transaction";
     private static UIApplication _ui = null!;
-    private static ScriptingBridgeMessageHandler _scripting = null!;
     private static string _familyPath = null!;
 
     [OneTimeSetUp]
     public void SetUp(UIApplication ui) {
         _ui = ui;
         OperationMonitor.Attach(ui.Application);
-        _ = OpRegistry.RegisterFrom(typeof(ScriptRunProofTests).Assembly);
-        _scripting = new ScriptingBridgeMessageHandler(() => _ui);
+        _ = OpRegistry.Bind(new ScriptingBridgeMessageHandler(() => _ui));
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(ScriptRunProofTests));
         _familyPath = Path.Combine(output, FamilyName + ".rfa");
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_GenericModel, FamilyName);
@@ -43,19 +35,20 @@ public sealed partial class ScriptRunProofTests {
         _ = family.Close(false);
     }
 
-    [OneTimeTearDown]
-    public void TearDown() => _scripting?.Dispose();
-
-    [Op("test.proof.script", OpSubject.None, OpTouches.Metadata, Does = "Run a script in place under a ModelWrite scope.", Actor = OpActor.Any, IsPublic = false, Thread = OpThread.Revit)]
-    private static ExecuteRevitScriptData ProofScript(ExecuteRevitScriptRequest request, RevitDocument target, ModelWrite scope, CancellationToken cancellationToken) =>
-        _scripting.ExecuteOnApiThread(request, target, cancellationToken, scope);
+    [Test]
+    public void Bootstrap_and_execution_use_the_Revit_queue() {
+        foreach (var key in new[] { "scripting.execute", "scripting.workspace.bootstrap" }) {
+            Assert.That(OpRegistry.TryGet(key, out var op), Is.True);
+            Assert.That(op.Thread, Is.EqualTo(OpThread.Revit));
+        }
+    }
 
     private static (OpRun Ran, ExecuteRevitScriptData Result) Run(Document document, string script, string name, int timeoutSeconds = 0,
-        ScriptPermissionMode mode = ScriptPermissionMode.NoTransaction, ScriptCaller caller = ScriptCaller.Agent) {
-        Assert.That(OpRegistry.TryGet("test.proof.script", out var op), Is.True);
+        bool suppressDialogs = true, bool rollback = false, CancellationToken cancellation = default) {
+        Assert.That(OpRegistry.TryGet("scripting.execute", out var op), Is.True);
         var ran = OpRunner.RunAsync(op,
-            JsonConvert.SerializeObject(new ExecuteRevitScriptRequest(script, SourceName: name, PermissionMode: mode, TimeoutSeconds: timeoutSeconds, Caller: caller), SdkOperations.Json),
-            SdkOperations.Wrap(op.Definition.Needs, document), CancellationToken.None).GetAwaiter().GetResult();
+            JsonConvert.SerializeObject(new ExecuteRevitScriptRequest(script, SourceName: name, TimeoutSeconds: timeoutSeconds, SuppressDialogs: suppressDialogs, Rollback: rollback), SdkOperations.Json),
+            SdkOperations.Wrap(op.Definition.Needs, document), cancellation).GetAwaiter().GetResult();
         Assert.That(ran.Response, Is.InstanceOf<ExecuteRevitScriptData>(), ran.Error?.ToString());
         return (ran, (ExecuteRevitScriptData)ran.Response!);
     }
@@ -110,15 +103,9 @@ public sealed partial class ScriptRunProofTests {
     private static string Seeds(string script, long seedDelete, long seedKeep) =>
         script.Replace("SEED_DELETE", seedDelete.ToString()).Replace("SEED_KEEP", seedKeep.ToString()).Replace("FAMILY_PATH", _familyPath);
 
-    /// <summary>
-    ///     FOOTGUN: a script's leaked transaction cannot be ended by the run (RevitScriptExecutionService
-    ///     LeakedTransactionWords). The run says which document was left with a transaction open and names it from
-    ///     the source, the run fails whether the script threw or returned, and the document really is still
-    ///     modifiable. The test holds the Transaction object only to end it afterwards; that a collected one does
-    ///     not roll back was measured apart, with no reference kept (2026-11-18).
-    /// </summary>
+    // Keep the leaked object so the test can clean it up after independently checking the document.
     [TestCase(true), TestCase(false)]
-    public void A_leaked_transaction_is_named_and_fails_the_run(bool throws) {
+    public void A_leaked_transaction_names_the_document_and_fails_the_run(bool throws) {
         var (document, seedDelete, seedKeep) = Seeded();
         try {
             var before = Snapshot.Of(document, seedDelete, seedKeep);
@@ -136,8 +123,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(modifiableAfterRun, Is.True, "Revit gave the run no way to end the transaction");
                 Assert.That(statusAfterRun, Is.EqualTo(TransactionStatus.Started));
                 Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
-                Assert.That(said.Count(message => message.Contains("still open on '" + document.Title + "'") && message.Contains("'Proof 2 left open'")
-                    && !message.Contains("Proof 1 add+modify")), Is.EqualTo(1), string.Join(" | ", said));
+                Assert.That(said.Count(message => message.Contains("still open on '" + document.Title + "'")), Is.EqualTo(1), string.Join(" | ", said));
                 // The first commit is in the document: nothing could roll the run back past an open transaction.
                 Assert.That(after.Walls, Is.EqualTo(before.Walls + 2));
             });
@@ -186,7 +172,7 @@ public sealed partial class ScriptRunProofTests {
                     CommonButtons = Autodesk.Revit.UI.TaskDialogCommonButtons.Yes | Autodesk.Revit.UI.TaskDialogCommonButtons.No
                 };
                 WriteLine("answer: " + dialog.Show());
-                """, "person-dialog", caller: ScriptCaller.Person);
+                """, "person-dialog", suppressDialogs: false);
             Row("person-dialog", new { status = result.Status.ToString(), result.Output, said = Said(result, "dialog", ScriptDiagnosticSeverity.Warning) });
             Assert.Multiple(() => {
                 Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded));
@@ -199,9 +185,8 @@ public sealed partial class ScriptRunProofTests {
         }
     }
 
-    /// <summary>A script that returns keeps everything it committed, as one undo entry.</summary>
     [Test]
-    public void A_script_that_returns_keeps_its_commits_as_one_undo_entry() {
+    public void A_script_that_returns_keeps_its_raw_commits() {
         var (document, seedDelete, seedKeep) = Seeded();
         try {
             var before = Snapshot.Of(document, seedDelete, seedKeep);
@@ -216,8 +201,8 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(after.SeedKeepComment, Is.EqualTo("__proof_comment__"));
                 Assert.That(ran.Touched, Is.InstanceOf<Touched.Wrote>());
                 Assert.That(result.Changes!.Kept, Is.True);
-                Assert.That(result.Changes.Undo, Is.EqualTo("Pe script: returns"));
-                Assert.That(result.Changes.Summary, Does.StartWith("Changed "));
+                Assert.That(result.Changes.Transactions, Is.EqualTo(new[] { "Proof 1 add+modify", "Proof 2 delete+modify" }));
+                Assert.That(result.Changes.Summary, Does.StartWith("Committed in"));
                 // One run and no other call: the run's window is inside its own op's window, which is no overlap.
                 Assert.That(result.Changes.Overlapped, Is.False);
                 Assert.That(result.Changes.Summary, Does.Not.Contain("Another call ran"));

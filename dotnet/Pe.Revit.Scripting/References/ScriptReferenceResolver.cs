@@ -7,691 +7,127 @@ using System.Text.RegularExpressions;
 
 namespace Pe.Revit.Scripting.References;
 
-public sealed class ScriptReferenceResolver(
-    CsProjReader csProjReader
-) {
-    private readonly CsProjReader _csProjReader = csProjReader;
-
-    public ResolvedScriptProject Resolve(
-        string projectContent,
-        string workspaceRoot,
-        string? revitVersion = null
-    ) {
+public sealed class ScriptReferenceResolver(CsProjReader csProjReader) {
+    public ResolvedScriptProject Resolve(string projectContent, string workspaceRoot, string? revitVersion = null) {
         var diagnostics = new List<ScriptDiagnostic>();
-        var compileReferencePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var runtimeReferencePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
+        var compile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var runtime = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string Expand(string value) => string.IsNullOrWhiteSpace(revitVersion) ? value :
+            Regex.Replace(value, @"\$\(Revit(Version|Year)\)", revitVersion!, RegexOptions.IgnoreCase);
         try {
-            var project = this._csProjReader.Read(projectContent, workspaceRoot);
+            var project = csProjReader.Read(projectContent, workspaceRoot);
             foreach (var reference in project.References) {
-                var resolvedPath = this.ResolveHintPath(
-                    reference.HintPath,
-                    project.ProjectDirectory,
-                    workspaceRoot,
-                    revitVersion
-                );
-                if (!File.Exists(resolvedPath)) {
-                    diagnostics.Add(ScriptDiagnosticFactory.Error(
-                        "resolve",
-                        $"Reference hint path not found: {resolvedPath}",
-                        reference.Include
-                    ));
+                var hint = Expand(reference.HintPath).Replace('\\', Path.DirectorySeparatorChar);
+                var path = Path.GetFullPath(Path.Combine(workspaceRoot, hint));
+                if (!File.Exists(path)) {
+                    diagnostics.Add(ScriptDiagnosticFactory.Error("resolve", $"Reference hint path not found: {path}", reference.Include));
                     continue;
                 }
-
-                _ = compileReferencePaths.Add(resolvedPath);
-                _ = runtimeReferencePaths.Add(resolvedPath);
-                diagnostics.Add(ScriptDiagnosticFactory.Info(
-                    "resolve",
-                    $"Resolved reference hint path: {resolvedPath}",
-                    reference.Include
-                ));
+                compile.Add(path);
+                runtime.Add(path);
+                diagnostics.Add(ScriptDiagnosticFactory.Info("resolve", $"Resolved reference hint path: {path}", reference.Include));
             }
 
-            foreach (var packageReference in project.PackageReferences) {
-                var packageResult = this.ResolvePackageReference(
-                    packageReference.Include,
-                    packageReference.Version,
-                    project.TargetFramework,
-                    revitVersion
-                );
-                diagnostics.AddRange(packageResult.Diagnostics);
-                foreach (var assemblyPath in packageResult.CompileReferencePaths)
-                    _ = compileReferencePaths.Add(assemblyPath);
-                foreach (var assemblyPath in packageResult.RuntimeReferencePaths)
-                    _ = runtimeReferencePaths.Add(assemblyPath);
-            }
-
-            return new ResolvedScriptProject(
-                project.ProjectContent,
-                project.TargetFramework,
-                compileReferencePaths.ToList(),
-                runtimeReferencePaths.ToList(),
-                project.Usings,
-                diagnostics
-            );
-        } catch (Exception ex) {
-            diagnostics.Add(ScriptDiagnosticFactory.Error(
-                "resolve",
-                $"Project resolution failed: {ex.Message}"
-            ));
-            return new ResolvedScriptProject(projectContent, string.Empty, [], [], [], diagnostics);
-        }
-    }
-
-    private string ResolveHintPath(
-        string hintPath,
-        string? projectDirectory,
-        string workspaceRoot,
-        string? revitVersion
-    ) {
-        hintPath = ExpandRevitPlaceholders(hintPath, revitVersion) ?? string.Empty;
-        if (Path.IsPathRooted(hintPath))
-            return Path.GetFullPath(hintPath);
-
-        var baseDirectory = string.IsNullOrWhiteSpace(projectDirectory) ? workspaceRoot : projectDirectory;
-        return Path.GetFullPath(Path.Combine(baseDirectory, hintPath));
-    }
-
-    private PackageResolutionResult ResolvePackageReference(
-        string packageName,
-        string? packageVersion,
-        string targetFramework,
-        string? revitVersion
-    ) {
-        var diagnostics = new List<ScriptDiagnostic>();
-        var compileReferencePaths = new List<string>();
-        var runtimeReferencePaths = new List<string>();
-        var alreadyLoadedRuntimePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        try {
-            packageVersion = ExpandRevitPlaceholders(packageVersion, revitVersion);
-            var nugetRoot = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
-            if (string.IsNullOrWhiteSpace(nugetRoot)) {
-                nugetRoot = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                    ".nuget",
-                    "packages"
-                );
-            }
-
-            if (!Directory.Exists(nugetRoot)) {
-                diagnostics.Add(ScriptDiagnosticFactory.Error(
-                    "resolve",
-                    $"NuGet package cache not found: {nugetRoot}",
-                    packageName
-                ));
-                return new PackageResolutionResult([], [], diagnostics);
-            }
-
-            var packageDirectory = Path.Combine(nugetRoot, packageName.ToLowerInvariant());
-            if (!Directory.Exists(packageDirectory)) {
-                diagnostics.Add(ScriptDiagnosticFactory.Error(
-                    "resolve",
-                    $"Package '{packageName}' is not installed in the NuGet cache.",
-                    packageName
-                ));
-                return new PackageResolutionResult([], [], diagnostics);
-            }
-
-            var versionDirectory = this.ResolvePackageVersionDirectory(packageDirectory, packageVersion);
-            if (string.IsNullOrWhiteSpace(versionDirectory)) {
-                diagnostics.Add(ScriptDiagnosticFactory.Error(
-                    "resolve",
-                    $"No installed version matched '{packageVersion ?? "<latest>"}' for package '{packageName}'.",
-                    packageName
-                ));
-                return new PackageResolutionResult([], [], diagnostics);
-            }
-
-            diagnostics.Add(ScriptDiagnosticFactory.Info(
-                "resolve",
-                $"Resolved package '{packageName}' to '{versionDirectory}'.",
-                packageName
-            ));
-
-            var assetSelection = this.ResolvePackageAssemblies(versionDirectory, targetFramework);
-            if (assetSelection.CompileReferencePaths.Count == 0) {
-                diagnostics.Add(ScriptDiagnosticFactory.Error(
-                    "resolve",
-                    $"No compatible compile assemblies were found for package '{packageName}'.",
-                    packageName
-                ));
-                return new PackageResolutionResult([], [], diagnostics);
-            }
-
-            compileReferencePaths.AddRange(assetSelection.CompileReferencePaths);
-            runtimeReferencePaths.AddRange(assetSelection.RuntimeReferencePaths);
-
-            if (runtimeReferencePaths.Count == 0 && compileReferencePaths.Count != 0) {
-                var loadedRuntimePaths = ResolveAlreadyLoadedRuntimePaths(compileReferencePaths);
-                runtimeReferencePaths.AddRange(loadedRuntimePaths);
-                foreach (var assemblyPath in loadedRuntimePaths) {
-                    _ = alreadyLoadedRuntimePaths.Add(assemblyPath);
-                    diagnostics.Add(ScriptDiagnosticFactory.Info(
-                        "resolve",
-                        $"Using already-loaded runtime assembly: {assemblyPath}",
-                        packageName
-                    ));
+            foreach (var package in project.PackageReferences) {
+                try {
+                    var version = Expand(package.Version ?? "");
+                    var folder = PackageFolder(package.Include, version);
+                    if (version.Length > 0 && !version.Contains('*') && !string.Equals(version, Path.GetFileName(folder), StringComparison.OrdinalIgnoreCase))
+                        diagnostics.Add(ScriptDiagnosticFactory.Warning("resolve", $"Package version {version} is not installed. Using {Path.GetFileName(folder)}.", package.Include));
+                    var assets = new Assets(folder, project.TargetFramework);
+                    var refs = assets.Nearest("ref");
+                    var implementations = assets.WindowsRuntime();
+                    var lib = refs.Count == 0 || implementations.Count == 0 ? assets.Nearest("lib") : [];
+                    if (refs.Count == 0) refs = lib;
+                    if (implementations.Count == 0) implementations = lib;
+                    if (refs.Count == 0) throw new InvalidDataException("No compatible compile assemblies.");
+                    compile.UnionWith(refs);
+                    var loaded = implementations.Count == 0;
+                    if (loaded) implementations = AlreadyLoaded(refs);
+                    if (implementations.Count == 0)
+                        throw new InvalidDataException("Found compile assemblies but no compatible runtime assemblies.");
+                    runtime.UnionWith(implementations);
+                    foreach (var path in refs)
+                        diagnostics.Add(ScriptDiagnosticFactory.Info("resolve", $"Resolved package compile assembly: {path}", package.Include));
+                    var message = loaded ? "Using already-loaded runtime assembly" : "Resolved package runtime assembly";
+                    foreach (var path in implementations)
+                        diagnostics.Add(ScriptDiagnosticFactory.Info("resolve", $"{message}: {path}", package.Include));
+                } catch (Exception ex) {
+                    diagnostics.Add(ScriptDiagnosticFactory.Error("resolve", $"Failed to resolve package '{package.Include}': {ex.Message}", package.Include));
                 }
             }
-
-            foreach (var assemblyPath in assetSelection.CompileReferencePaths) {
-                diagnostics.Add(ScriptDiagnosticFactory.Info(
-                    "resolve",
-                    $"Resolved package compile assembly: {assemblyPath}",
-                    packageName
-                ));
-            }
-
-            foreach (var assemblyPath in runtimeReferencePaths) {
-                if (alreadyLoadedRuntimePaths.Contains(assemblyPath))
-                    continue;
-
-                diagnostics.Add(ScriptDiagnosticFactory.Info(
-                    "resolve",
-                    $"Resolved package runtime assembly: {assemblyPath}",
-                    packageName
-                ));
-            }
-
-            if (runtimeReferencePaths.Count == 0) {
-                diagnostics.Add(ScriptDiagnosticFactory.Error(
-                    "resolve",
-                    $"Package '{packageName}' resolved compile assemblies but no compatible runtime assemblies.",
-                    packageName
-                ));
-            }
-
-            return new PackageResolutionResult(compileReferencePaths, runtimeReferencePaths, diagnostics);
+            return new(project.ProjectContent, project.TargetFramework, [.. compile], [.. runtime], project.Usings, diagnostics);
         } catch (Exception ex) {
-            diagnostics.Add(ScriptDiagnosticFactory.Error(
-                "resolve",
-                $"Failed to resolve package '{packageName}': {ex.Message}",
-                packageName
-            ));
-            return new PackageResolutionResult([], [], diagnostics);
+            diagnostics.Add(ScriptDiagnosticFactory.Error("resolve", $"Project resolution failed: {ex.Message}"));
+            return new(projectContent, string.Empty, [], [], [], diagnostics);
         }
     }
 
-    private string? ResolvePackageVersionDirectory(string packageDirectory, string? packageVersion) {
-        if (!string.IsNullOrWhiteSpace(packageVersion) && !packageVersion.Contains('*')) {
-            var exactDirectory = Path.Combine(packageDirectory, packageVersion);
-            if (Directory.Exists(exactDirectory))
-                return exactDirectory;
-        }
-
-        if (!string.IsNullOrWhiteSpace(packageVersion) && packageVersion.Contains('*'))
-            return this.GetLatestVersionDirectoryMatchingWildcard(packageDirectory, packageVersion);
-
-        return this.GetLatestVersionDirectory(packageDirectory);
-    }
-
-    private string? GetLatestVersionDirectory(string packageDirectory) {
-        var versionDirectory = Directory
-            .GetDirectories(packageDirectory)
-            .Select(Path.GetFileName)
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Select(name => new {
-                Name = name!, IsParsed = NuGetVersion.TryParse(name, out var version), Version = version
-            })
-            .Where(item => item.IsParsed)
+    private static string PackageFolder(string name, string version) {
+        var root = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
+        if (string.IsNullOrWhiteSpace(root))
+            root = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".nuget", "packages");
+        var directory = Path.Combine(root!, name.ToLowerInvariant());
+        if (!Directory.Exists(directory)) throw new DirectoryNotFoundException($"Not installed in the NuGet cache at '{directory}'.");
+        // Exact if installed, otherwise the latest cached version. A wildcard always restricts the search.
+        var installed = Directory.EnumerateDirectories(directory).ToList();
+        var exact = installed.FirstOrDefault(path => string.Equals(Path.GetFileName(path), version, StringComparison.OrdinalIgnoreCase));
+        if (exact != null) return exact;
+        var pattern = "^" + Regex.Escape(version).Replace("\\*", ".*") + "$";
+        return installed
+            .Where(path => !version.Contains('*') || Regex.IsMatch(Path.GetFileName(path), pattern, RegexOptions.IgnoreCase))
+            .Select(path => (Path: path, Version: NuGetVersion.TryParse(Path.GetFileName(path), out var parsed) ? parsed : null))
+            .Where(item => item.Version != null)
             .OrderByDescending(item => item.Version)
-            .FirstOrDefault();
-
-        return versionDirectory == null
-            ? null
-            : Path.Combine(packageDirectory, versionDirectory.Name);
+            .Select(item => item.Path).FirstOrDefault()
+            ?? throw new InvalidDataException($"No installed version matched '{version}'.");
     }
 
-    private string? GetLatestVersionDirectoryMatchingWildcard(
-        string packageDirectory,
-        string wildcardVersion
-    ) {
-        var regex = new Regex(
-            "^" + Regex.Escape(wildcardVersion).Replace("\\*", ".*") + "$",
-            RegexOptions.IgnoreCase
-        );
+    // One TFM reduction for ref, lib and RID-specific runtime assemblies. A folder reader also
+    // handles unpacked local packages without a nuspec. Revit is a Windows x64 process.
+    private sealed class Assets {
+        private readonly string _root;
+        private readonly NuGetFramework _target;
+        private readonly string[] _files;
 
-        var versionDirectory = Directory
-            .GetDirectories(packageDirectory)
-            .Select(Path.GetFileName)
-            .Where(name => !string.IsNullOrWhiteSpace(name) && regex.IsMatch(name))
-            .Select(name => new {
-                Name = name!, IsParsed = NuGetVersion.TryParse(name, out var version), Version = version
-            })
-            .Where(item => item.IsParsed)
-            .OrderByDescending(item => item.Version)
-            .FirstOrDefault();
-
-        return versionDirectory == null
-            ? null
-            : Path.Combine(packageDirectory, versionDirectory.Name);
-    }
-
-    private PackageAssetSelection ResolvePackageAssemblies(
-        string versionDirectory,
-        string targetFramework
-    ) {
-        var reducer = new FrameworkReducer();
-        var projectFramework = this.ParseProjectFramework(targetFramework);
-        IReadOnlyList<FrameworkSpecificGroup> referenceGroups = [];
-        IReadOnlyList<FrameworkSpecificGroup> libGroups = [];
-        IReadOnlyList<FrameworkSpecificGroup> runtimeGroups = [];
-
-        try {
-            using var packageReader = new PackageFolderReader(versionDirectory);
-            referenceGroups = packageReader.GetReferenceItems()?.ToList() ?? [];
-            libGroups = packageReader.GetLibItems()?.ToList() ?? [];
-            runtimeGroups = packageReader.GetItems("runtimes")?.ToList() ?? [];
-        } catch {
-            // Allow bare folder layouts during tests and pragmatic local cache probing.
+        public Assets(string root, string framework) {
+            this._root = root;
+            this._target = NuGetFramework.ParseFolder(framework.EndsWith("-windows", StringComparison.OrdinalIgnoreCase)
+                ? framework + "7.0" : framework);
+            using var reader = new PackageFolderReader(root);
+            this._files = reader.GetFiles().Where(file => file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                .Select(file => file.Replace('\\', '/')).ToArray();
         }
 
-        var compileReferencePaths = this.SelectAssemblies(
-            versionDirectory,
-            referenceGroups,
-            projectFramework,
-            reducer
-        );
-        compileReferencePaths = this.FilterCompatibleAssetPaths(compileReferencePaths, projectFramework);
-        if (compileReferencePaths.Count == 0) {
-            compileReferencePaths = this.SelectAssembliesFromAssetDirectory(
-                Path.Combine(versionDirectory, "ref"),
-                projectFramework,
-                reducer
-            );
-            compileReferencePaths = this.FilterCompatibleAssetPaths(compileReferencePaths, projectFramework);
+        public List<string> Nearest(string prefix) {
+            var groups = this._files.Where(file => file.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
+                .Select(file => (File: file, Parts: file.Substring(prefix.Length + 1).Split('/')))
+                .Where(asset => asset.Parts.Length <= 2)
+                .ToLookup(asset => asset.Parts.Length == 1 ? NuGetFramework.AnyFramework
+                    : NuGetFramework.ParseFolder(asset.Parts[0]), asset => asset.File);
+            var targets = groups.Select(group => group.Key).Where(tfm => !tfm.IsUnsupported).ToList();
+            var nearest = this._target.IsUnsupported
+                ? targets.OrderByDescending(tfm => groups[tfm].Count()).FirstOrDefault()
+                : new FrameworkReducer().GetNearest(this._target, targets);
+            return nearest is null ? [] : groups[nearest].Select(file => Path.GetFullPath(Path.Combine(this._root, file))).ToList();
         }
 
-        if (compileReferencePaths.Count == 0) {
-            compileReferencePaths = this.SelectAssemblies(
-                versionDirectory,
-                libGroups,
-                projectFramework,
-                reducer
-            );
-            compileReferencePaths = this.FilterCompatibleAssetPaths(compileReferencePaths, projectFramework);
-        }
-
-        if (compileReferencePaths.Count == 0) {
-            compileReferencePaths = this.SelectAssembliesFromAssetDirectory(
-                Path.Combine(versionDirectory, "lib"),
-                projectFramework,
-                reducer
-            );
-            compileReferencePaths = this.FilterCompatibleAssetPaths(compileReferencePaths, projectFramework);
-        }
-
-        var runtimeReferencePaths = this.SelectRuntimeAssemblies(
-            versionDirectory,
-            runtimeGroups,
-            projectFramework,
-            reducer
-        );
-        runtimeReferencePaths = this.FilterCompatibleAssetPaths(runtimeReferencePaths, projectFramework);
-        if (runtimeReferencePaths.Count == 0) {
-            runtimeReferencePaths = this.SelectAssembliesFromRuntimeDirectory(
-                Path.Combine(versionDirectory, "runtimes"),
-                projectFramework,
-                reducer
-            );
-            runtimeReferencePaths = this.FilterCompatibleAssetPaths(runtimeReferencePaths, projectFramework);
-        }
-
-        if (runtimeReferencePaths.Count == 0) {
-            runtimeReferencePaths = this.SelectAssemblies(
-                versionDirectory,
-                libGroups,
-                projectFramework,
-                reducer
-            );
-            runtimeReferencePaths = this.FilterCompatibleAssetPaths(runtimeReferencePaths, projectFramework);
-        }
-
-        if (runtimeReferencePaths.Count == 0) {
-            runtimeReferencePaths = this.SelectAssembliesFromAssetDirectory(
-                Path.Combine(versionDirectory, "lib"),
-                projectFramework,
-                reducer
-            );
-            runtimeReferencePaths = this.FilterCompatibleAssetPaths(runtimeReferencePaths, projectFramework);
-        }
-
-        return new PackageAssetSelection(compileReferencePaths, runtimeReferencePaths);
-    }
-
-    private IReadOnlyList<string> SelectRuntimeAssemblies(
-        string versionDirectory,
-        IReadOnlyList<FrameworkSpecificGroup> groups,
-        NuGetFramework? projectFramework,
-        FrameworkReducer reducer
-    ) {
-        var runtimeGroups = groups
-            .Where(group =>
-                !group.HasEmptyFolder
-                && (group.Items ?? Array.Empty<string>()).Any(item =>
-                    item.StartsWith("runtimes/", StringComparison.OrdinalIgnoreCase)
-                    && item.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-                ))
-            .ToList();
-        if (runtimeGroups.Count == 0)
+        public List<string> WindowsRuntime() {
+            foreach (var rid in new[] { "win-x64", "win10-x64", "win81-x64", "win8-x64", "win7-x64", "win", "any" }) {
+                var assemblies = this.Nearest($"runtimes/{rid}/lib");
+                if (assemblies.Count != 0) return assemblies;
+            }
             return [];
-
-        return this.SelectAssemblies(
-            versionDirectory,
-            runtimeGroups,
-            projectFramework,
-            reducer
-        );
-    }
-
-    private NuGetFramework? ParseProjectFramework(string targetFramework) {
-        if (string.IsNullOrWhiteSpace(targetFramework))
-            return null;
-
-        var normalizedFramework = targetFramework;
-        var platformSeparatorIndex = normalizedFramework.IndexOf('-');
-        if (platformSeparatorIndex >= 0)
-            normalizedFramework = normalizedFramework[..platformSeparatorIndex];
-
-        var parsed = NuGetFramework.ParseFolder(normalizedFramework);
-        return parsed == NuGetFramework.UnsupportedFramework ? null : parsed;
-    }
-
-    private IReadOnlyList<string> SelectAssemblies(
-        string versionDirectory,
-        IReadOnlyList<FrameworkSpecificGroup> groups,
-        NuGetFramework? projectFramework,
-        FrameworkReducer reducer
-    ) {
-        if (groups.Count == 0)
-            return [];
-
-        FrameworkSpecificGroup? chosenGroup = null;
-        if (projectFramework != null) {
-            chosenGroup = SelectExactFrameworkGroup(groups, projectFramework)
-                          ?? SelectSameFrameworkFallback(groups, projectFramework);
         }
-
-        chosenGroup ??=
-            groups.FirstOrDefault(group =>
-                group.TargetFramework.GetShortFolderName().Equals("netstandard2.1", StringComparison.OrdinalIgnoreCase))
-            ?? groups.FirstOrDefault(group =>
-                group.TargetFramework.GetShortFolderName()
-                    .Equals("netstandard2.0", StringComparison.OrdinalIgnoreCase));
-
-        if (chosenGroup == null && projectFramework == null) {
-            chosenGroup = groups.OrderByDescending(group =>
-                (group.Items ?? Array.Empty<string>()).Count(item =>
-                    item.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-            ).FirstOrDefault();
-        }
-
-        if (chosenGroup == null || chosenGroup.HasEmptyFolder)
-            return [];
-
-        return (chosenGroup.Items ?? Array.Empty<string>())
-            .Where(item => item.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-            .Select(item => Path.Combine(versionDirectory, item))
-            .Where(File.Exists)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
     }
 
-    private IReadOnlyList<string> SelectAssembliesFromAssetDirectory(
-        string assetRoot,
-        NuGetFramework? projectFramework,
-        FrameworkReducer reducer
-    ) {
-        if (!Directory.Exists(assetRoot))
-            return [];
-
-        var directDlls = Directory.GetFiles(assetRoot, "*.dll", SearchOption.TopDirectoryOnly)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (directDlls.Count != 0)
-            return directDlls;
-
-        var groups = Directory.GetDirectories(assetRoot)
-            .Select(directoryPath => new DirectoryAssetGroup(
-                directoryPath,
-                this.ParsePackageFolderFramework(Path.GetFileName(directoryPath))
-            ))
-            .ToList();
-        if (groups.Count == 0)
-            return [];
-
-        var selectedGroup = this.SelectDirectoryAssetGroup(groups, projectFramework, reducer);
-        if (selectedGroup == null)
-            return [];
-
-        return Directory.GetFiles(selectedGroup.DirectoryPath, "*.dll", SearchOption.TopDirectoryOnly)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+    private static List<string> AlreadyLoaded(List<string> refs) {
+        var names = new HashSet<string>(refs.Select(Path.GetFileNameWithoutExtension)!, StringComparer.OrdinalIgnoreCase);
+        return AppDomain.CurrentDomain.GetAssemblies()
+            .Where(assembly => !assembly.IsDynamic && names.Contains(assembly.GetName().Name!) && File.Exists(assembly.Location))
+            .GroupBy(assembly => assembly.GetName().Name, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First().Location).ToList();
     }
-
-    private IReadOnlyList<string> SelectAssembliesFromRuntimeDirectory(
-        string runtimesRoot,
-        NuGetFramework? projectFramework,
-        FrameworkReducer reducer
-    ) {
-        if (!Directory.Exists(runtimesRoot))
-            return [];
-
-        var groups = Directory.GetDirectories(runtimesRoot, "*", SearchOption.AllDirectories)
-            .Where(directoryPath => string.Equals(
-                Path.GetFileName(Path.GetDirectoryName(directoryPath)),
-                "lib",
-                StringComparison.OrdinalIgnoreCase
-            ))
-            .Select(directoryPath => new DirectoryAssetGroup(
-                directoryPath,
-                this.ParsePackageFolderFramework(Path.GetFileName(directoryPath))
-            ))
-            .Where(group => Directory.GetFiles(group.DirectoryPath, "*.dll", SearchOption.TopDirectoryOnly).Length != 0)
-            .ToList();
-        if (groups.Count == 0)
-            return [];
-
-        var selectedGroup = this.SelectDirectoryAssetGroup(groups, projectFramework, reducer);
-        if (selectedGroup == null)
-            return [];
-
-        return Directory.GetFiles(selectedGroup.DirectoryPath, "*.dll", SearchOption.TopDirectoryOnly)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
-    private DirectoryAssetGroup? SelectDirectoryAssetGroup(
-        IReadOnlyList<DirectoryAssetGroup> groups,
-        NuGetFramework? projectFramework,
-        FrameworkReducer reducer
-    ) {
-        if (groups.Count == 0)
-            return null;
-
-        DirectoryAssetGroup? chosenGroup = null;
-        if (projectFramework != null) {
-            chosenGroup = SelectExactDirectoryFrameworkGroup(groups, projectFramework)
-                          ?? SelectSameDirectoryFrameworkFallback(groups, projectFramework);
-        }
-
-        chosenGroup ??=
-            groups.FirstOrDefault(group => string.Equals(
-                Path.GetFileName(group.DirectoryPath),
-                "netstandard2.1",
-                StringComparison.OrdinalIgnoreCase
-            ))
-            ?? groups.FirstOrDefault(group => string.Equals(
-                Path.GetFileName(group.DirectoryPath),
-                "netstandard2.0",
-                StringComparison.OrdinalIgnoreCase
-            ));
-
-        if (chosenGroup == null && projectFramework == null) {
-            chosenGroup = groups.OrderByDescending(group =>
-                Directory.GetFiles(group.DirectoryPath, "*.dll", SearchOption.TopDirectoryOnly).Length
-            ).FirstOrDefault();
-        }
-
-        return chosenGroup;
-    }
-
-    private NuGetFramework? ParsePackageFolderFramework(string? folderName) {
-        if (string.IsNullOrWhiteSpace(folderName))
-            return null;
-
-        var parsed = NuGetFramework.ParseFolder(folderName);
-        return parsed == NuGetFramework.UnsupportedFramework ? null : parsed;
-    }
-
-    private static FrameworkSpecificGroup? SelectExactFrameworkGroup(
-        IReadOnlyList<FrameworkSpecificGroup> groups,
-        NuGetFramework projectFramework
-    ) {
-        var projectShortFolder = projectFramework.GetShortFolderName();
-        return groups.FirstOrDefault(group =>
-            group.TargetFramework.GetShortFolderName().Equals(projectShortFolder, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static FrameworkSpecificGroup? SelectSameFrameworkFallback(
-        IReadOnlyList<FrameworkSpecificGroup> groups,
-        NuGetFramework projectFramework
-    ) => groups
-        .Where(group =>
-            string.Equals(group.TargetFramework.Framework, projectFramework.Framework,
-                StringComparison.OrdinalIgnoreCase)
-            && group.TargetFramework.Version <= projectFramework.Version)
-        .OrderByDescending(group => group.TargetFramework.Version)
-        .FirstOrDefault();
-
-    private static DirectoryAssetGroup? SelectExactDirectoryFrameworkGroup(
-        IReadOnlyList<DirectoryAssetGroup> groups,
-        NuGetFramework projectFramework
-    ) {
-        var projectShortFolder = projectFramework.GetShortFolderName();
-        return groups.FirstOrDefault(group =>
-            string.Equals(
-                group.Framework?.GetShortFolderName(),
-                projectShortFolder,
-                StringComparison.OrdinalIgnoreCase
-            ));
-    }
-
-    private static DirectoryAssetGroup? SelectSameDirectoryFrameworkFallback(
-        IReadOnlyList<DirectoryAssetGroup> groups,
-        NuGetFramework projectFramework
-    ) => groups
-        .Where(group =>
-            group.Framework != null
-            && string.Equals(group.Framework.Framework, projectFramework.Framework, StringComparison.OrdinalIgnoreCase)
-            && group.Framework.Version <= projectFramework.Version)
-        .OrderByDescending(group => group.Framework!.Version)
-        .FirstOrDefault();
-
-    private static IReadOnlyList<string> ResolveAlreadyLoadedRuntimePaths(
-        IReadOnlyList<string> compileReferencePaths
-    ) {
-        var loadedAssemblies = AppDomain.CurrentDomain.GetAssemblies()
-            .Where(assembly => !assembly.IsDynamic && !string.IsNullOrWhiteSpace(assembly.Location) &&
-                               File.Exists(assembly.Location))
-            .GroupBy(
-                assembly => assembly.GetName().Name ?? string.Empty,
-                StringComparer.OrdinalIgnoreCase
-            )
-            .Where(group => !string.IsNullOrWhiteSpace(group.Key))
-            .ToDictionary(
-                group => group.Key,
-                group => group.Select(assembly => assembly.Location).First(),
-                StringComparer.OrdinalIgnoreCase
-            );
-
-        return compileReferencePaths
-            .Select(path => Path.GetFileNameWithoutExtension(path))
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Select(name => loadedAssemblies.TryGetValue(name!, out var loadedPath) ? loadedPath : null)
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList()!;
-    }
-
-    private static string? ExpandRevitPlaceholders(string? value, string? revitVersion) {
-        if (string.IsNullOrWhiteSpace(value) || string.IsNullOrWhiteSpace(revitVersion))
-            return value;
-
-        return value
-            .Replace("$(RevitVersion)", revitVersion)
-            .Replace("$(revitversion)", revitVersion)
-            .Replace("$(RevitYear)", revitVersion)
-            .Replace("$(revityear)", revitVersion);
-    }
-
-    private IReadOnlyList<string> FilterCompatibleAssetPaths(
-        IReadOnlyList<string> assetPaths,
-        NuGetFramework? projectFramework
-    ) {
-        if (assetPaths.Count == 0 || projectFramework == null)
-            return assetPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-
-        var exactMatches = assetPaths
-            .Where(path => string.Equals(
-                Path.GetFileName(Path.GetDirectoryName(path)),
-                projectFramework.GetShortFolderName(),
-                StringComparison.OrdinalIgnoreCase
-            ))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (exactMatches.Count != 0)
-            return exactMatches;
-
-        var sameFrameworkMatches = assetPaths
-            .Select(path => new {
-                Path = path, Framework = this.ParsePackageFolderFramework(Path.GetFileName(Path.GetDirectoryName(path)))
-            })
-            .Where(item =>
-                item.Framework != null
-                && string.Equals(item.Framework.Framework, projectFramework.Framework,
-                    StringComparison.OrdinalIgnoreCase)
-                && item.Framework.Version <= projectFramework.Version)
-            .OrderByDescending(item => item.Framework!.Version)
-            .ToList();
-        if (sameFrameworkMatches.Count != 0) {
-            var highestVersion = sameFrameworkMatches[0].Framework!.Version;
-            return sameFrameworkMatches
-                .Where(item => item.Framework!.Version == highestVersion)
-                .Select(item => item.Path)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-        }
-
-        var netStandardMatches = assetPaths
-            .Where(path => {
-                var folder = Path.GetFileName(Path.GetDirectoryName(path));
-                return string.Equals(folder, "netstandard2.1", StringComparison.OrdinalIgnoreCase)
-                       || string.Equals(folder, "netstandard2.0", StringComparison.OrdinalIgnoreCase);
-            })
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (netStandardMatches.Count != 0)
-            return netStandardMatches;
-
-        return [];
-    }
-
-    private sealed record PackageResolutionResult(
-        IReadOnlyList<string> CompileReferencePaths,
-        IReadOnlyList<string> RuntimeReferencePaths,
-        IReadOnlyList<ScriptDiagnostic> Diagnostics
-    );
-
-    private sealed record PackageAssetSelection(
-        IReadOnlyList<string> CompileReferencePaths,
-        IReadOnlyList<string> RuntimeReferencePaths
-    );
-
-    private sealed record DirectoryAssetGroup(
-        string DirectoryPath,
-        NuGetFramework? Framework
-    );
 }

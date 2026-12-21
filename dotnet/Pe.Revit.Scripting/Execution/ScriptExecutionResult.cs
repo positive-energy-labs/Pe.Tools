@@ -1,34 +1,7 @@
 using System.Diagnostics;
-using Autodesk.Revit.UI;
 using Pe.Revit.Scripting.Context;
-using Pe.Shared.HostContracts.Scripting;
-using Pe.Shared.Scripting.Execution;
-using Pe.Shared.Scripting.Pods;
 
 namespace Pe.Revit.Scripting.Execution;
-
-internal sealed record ScriptExecutionPlan(
-    UIApplication UiApplication,
-    Autodesk.Revit.DB.Document? Document,
-    string ExecutionId,
-    string RevitVersion,
-    string TargetFramework,
-    string RuntimeAssemblyPath,
-    string WorkspaceRoot,
-    ScriptPermissionMode PermissionMode,
-    ScriptSourceSet SourceSet,
-    ScriptWorkspaceExecutionMode ExecutionMode,
-    PodManifest? PodManifest,
-    PodReceipt? Attribution,
-    string ProjectContent,
-    bool RequireSingleContainer,
-    Newtonsoft.Json.Linq.JObject? Input = null
-);
-
-internal enum ScriptWorkspaceExecutionMode {
-    InlineSnippet,
-    Pod
-}
 
 /// <summary>
 ///     Cooperative cancellation for one script execution: the linked token fires on caller cancel,
@@ -61,13 +34,6 @@ public sealed class ScriptCancellationScope(
         onExecutionStart?.Invoke();
     }
 }
-
-internal sealed record ScriptContainerResolutionResult(
-    ScriptExecutionStatus Status,
-    string? ContainerTypeName,
-    PeScriptContainer? Container,
-    IReadOnlyList<ScriptDiagnostic> Diagnostics
-);
 
 internal static class RevitRuntimeTargetFramework {
     public static string Resolve(string revitVersion) {

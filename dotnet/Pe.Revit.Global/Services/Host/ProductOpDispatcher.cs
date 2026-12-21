@@ -5,11 +5,9 @@ using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Loader;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
-using Pe.Revit.Scripting.Transport;
 using Pe.Revit.Tasks;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Operations;
-using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 using Serilog;
@@ -105,7 +103,7 @@ internal static class ProductOpDispatcher {
 
     internal static async Task<SdkWireReply> RunSdkAsync(Op op, object? uiApp, string requestId, string body,
         string? targetJson, string? via, Action<string, string?, string?, string?, string?, string?> lateSettle,
-        CancellationToken cancellationToken, RevitTaskQueue queue, ScriptingBridgeMessageHandler scripting) {
+        CancellationToken cancellationToken, RevitTaskQueue queue) {
         body = string.IsNullOrWhiteSpace(body) || body.Trim() == "null" ? "{}" : body;
         var evidenceStarted = false;
         var settlingLate = false;
@@ -124,14 +122,9 @@ internal static class ProductOpDispatcher {
                     var (document, resolved) = target is null ? (null, null) : ResolveSdkDocument(op, target, body,
                         app ?? throw new InvalidOperationException("The Revit API context is unavailable."));
                     using var scope = RevitReceiptTransport.EnterRequest(requestId);
-                    // Keep script execution in this API turn so the queue can track a stuck script.
-                    // Other handlers use their normal entry point, including those that return an incomplete Task.
-                    var running = op.Key == "scripting.execute"
-                        ? OpRunner.RunAsync(op, document, scope => Task.FromResult<object?>(scripting.ExecuteOnApiThread(
-                            JsonConvert.DeserializeObject<ExecuteRevitScriptRequest>(body, SdkOperations.Json)
-                            ?? throw BridgeOperationExceptions.BadRequest("scripting.execute needs a request body."),
-                            (RevitDocument)document!, beforeDispatch, scope)))
-                        : OpRunner.RunAsync(op, body, document, cancellationToken, via);
+                    // A handler may outlive its queue turn. Keep caller cancellation live until the task settles.
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(beforeDispatch, cancellationToken);
+                    var running = OpRunner.RunAsync(op, body, document, linked.Token, via);
                     // A reviewed step that finished in this API turn states the basis it left: nothing else could
                     // edit between its last commit and this read, so the next step of its command can chain on it.
                     var after = target?.ChangeRevision is not null && resolved is not null && running.IsCompleted

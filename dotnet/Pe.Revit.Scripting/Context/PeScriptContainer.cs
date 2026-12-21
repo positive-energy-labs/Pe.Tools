@@ -1,3 +1,6 @@
+using Pe.Revit.Failures;
+using Pe.Revit.Operations;
+using Pe.Revit.Tasks;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using Newtonsoft.Json.Linq;
@@ -48,6 +51,32 @@ public abstract class PeScriptContainer {
     protected void Notify(string message) => this.Context.Notify(message);
 
     protected void WriteLine(string message) => this.Context.WriteLine(message);
+
+    /// <summary>Commit one edit, rolling back on errors or cooperative cancellation.</summary>
+    protected void Transact(string name, Action edit) {
+        this.ThrowIfCancelled();
+        using var transaction = DocumentSandbox.BeginCommit(this.doc ?? throw new InvalidOperationException("No script document."), name);
+        var options = transaction.Transaction.GetFailureHandlingOptions();
+        _ = options.SetFailuresPreprocessor(new DelegatingFailuresPreprocessor(accessor => {
+            this.Context.ObserveFailures?.Invoke(accessor);
+            return PeToolsFailureHandling.RejectErrors(accessor, this.Context.TransactionMessages);
+        }));
+        _ = options.SetClearAfterRollback(true);
+        _ = options.SetForcedModalHandling(false);
+        transaction.Transaction.SetFailureHandlingOptions(options);
+        edit();
+        this.ThrowIfCancelled();
+        transaction.Complete();
+    }
+
+    /// <summary>Combine inner commits into one undo entry. Throwing rolls the group back.</summary>
+    protected void TransactGroup(string name, Action work) =>
+        OperationMonitor.Group(this.doc ?? throw new InvalidOperationException("No script document."), name, () => {
+            this.ThrowIfCancelled();
+            work();
+            this.ThrowIfCancelled();
+            return true;
+        });
 
     public abstract void Execute();
 }

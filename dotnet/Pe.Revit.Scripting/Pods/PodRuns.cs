@@ -70,7 +70,7 @@ public static class PodRuns {
     ///     The reviewed basis a run names: the host plan action whose journal preparation sealed this input, or,
     ///     for a direct call with no plan, the explicit gap. Never both.
     /// </summary>
-    public static JObject WithReviewBasis(object metadata, string? planActionId) {
+    private static JObject WithReviewBasis(object metadata, string? planActionId) {
         var input = metadata as JObject ?? JObject.FromObject(metadata, Serializer);
         if (planActionId is null) {
             input["unavailableEvidence"] = new JArray("reviewed Work revision");
@@ -82,7 +82,7 @@ public static class PodRuns {
     }
 
     /// <summary>The exact effective input, then the root, then each dependency in consumed order; every hash is checked against its bytes.</summary>
-    public static List<PodRunInputFile> ComposedInput(PodComposedSource source, string effectiveInput) {
+    private static List<PodRunInputFile> ComposedInput(PodComposedSource source, string effectiveInput) {
         var root = source.Root;
         if (root.Origin == PodRunOrigin.SavedMember && root.Id is null)
             throw new InvalidDataException("A saved composition root requires its pod id.");
@@ -112,7 +112,7 @@ public static class PodRuns {
     ///     Writes each consumed file, then `input.json` listing role, address, SHA-256, and run path for each. All or
     ///     nothing: a partial input is deleted before the error returns. Returns the run-relative names written.
     /// </summary>
-    public static List<string> WriteInputIn(string runFolder, object metadata, IReadOnlyList<PodRunInputFile> files) {
+    private static List<string> WriteInputIn(string runFolder, object metadata, IReadOnlyList<PodRunInputFile> files) {
         var written = new List<string>();
         try {
             foreach (var name in files.Select(file => file.File).Append("input.json")) {
@@ -149,11 +149,7 @@ public static class PodRuns {
         }
     }
 
-    /// <summary>Writes the outputs and the receipt; returns the receipt's full path. Output names are appended to `receipt.Outputs`.</summary>
-    public static string WriteReceipt(string? podId, PodReceipt receipt, IEnumerable<(string name, byte[] bytes)> outputs) =>
-        WriteReceiptIn(NewRunFolder(podId), receipt, outputs);
-
-    /// <summary>The same, into a run folder <see cref="NewRunFolder" /> already handed out.</summary>
+    /// <summary>Write outputs and their receipt into a run folder <see cref="NewRunFolder" /> already handed out.</summary>
     public static string WriteReceiptIn(string runFolder, PodReceipt receipt, IEnumerable<(string name, byte[] bytes)> outputs) {
         _ = Directory.CreateDirectory(runFolder);
         var written = new List<string>();

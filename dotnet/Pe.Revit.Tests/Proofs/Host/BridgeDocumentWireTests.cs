@@ -5,7 +5,6 @@ using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Loader;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
-using Pe.Revit.Scripting.Transport;
 using Pe.Revit.Tasks;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
@@ -33,9 +32,8 @@ public sealed class BridgeDocumentWireTests {
             var op = OpRegistry.All.Single(op => op.Key == "revit.apply.parameter-values");
             var body = JsonConvert.SerializeObject(new ParameterValueApplyRequest([], DryRun: true), SdkOperations.Json);
             using var queue = new RevitTaskQueue(ui);
-            using var scripting = new ScriptingBridgeMessageHandler(() => ui);
             var reply = ProductOpDispatcher.RunSdkAsync(op, ui, Guid.NewGuid().ToString(), body,
-                target, "test-parameter-write", (_, _, _, _, _, _) => { }, CancellationToken.None, queue, scripting);
+                target, "test-parameter-write", (_, _, _, _, _, _) => { }, CancellationToken.None, queue);
             Assert.That(reply.IsCompleted, Is.True, "The SDK must dispatch inline in this Revit API context.");
             var result = reply.GetAwaiter().GetResult();
             Assert.That(result.Verdict, Is.EqualTo(BridgeWire.Verdicts.Refused));
