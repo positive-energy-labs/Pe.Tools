@@ -72,6 +72,7 @@ const batchContracts = workWriteCommands(
 );
 
 interface BatchOptions {
+  readonly review?: "stale" | "refused" | "failed";
   readonly pauseBeforeStep?: number;
   readonly pause?: {
     readonly reached: Deferred.Deferred<void>;
@@ -135,14 +136,7 @@ function makeBatchPair(options: BatchOptions = {}) {
             const input = { ...derived, work };
             const chosen = previewOnly
               ? null
-              : selectPreviewReceipt(
-                  yield* ctx.readReceipts({ document: act.key }),
-                  wb.previewKey,
-                  act,
-                  ctx.by.caller,
-                  ctx.previewRef,
-                );
-            if (chosen instanceof Refused) return yield* chosen;
+              : yield* selectPreviewReceipt(ctx, wb.previewKey, { act, sessionId }, work);
             options.onBind?.({
               admissionId: ctx.admissionId,
               previewRef: chosen?.preview.id ?? ctx.previewRef,
@@ -166,7 +160,7 @@ function makeBatchPair(options: BatchOptions = {}) {
               return { name, stepId };
             });
             const reqPayload = { names: derived.names, cells: derived.cells };
-            const evPayload = { count: derived.names.length };
+            const evPayload = { count: derived.names.length, changed: options.review === "stale" };
             const seal = computeWriteSeal({
               caller: ctx.by.caller,
               request: reqPayload,
@@ -206,7 +200,17 @@ function makeBatchPair(options: BatchOptions = {}) {
         run: (prepared, step) =>
           Effect.gen(function* () {
             if (prepared.envelope.previewOnly) {
-              return { result: workWriteEnvelope(prepared.envelope) };
+              if (options.review === "failed")
+                return yield* new Refused({
+                  problem: "plan.failed",
+                  message: "Failed review",
+                  status: 409,
+                });
+              const refusal =
+                options.review === "refused"
+                  ? { planRefusal: "No applicable edits", planRefusalCode: "batch.empty" }
+                  : undefined;
+              return { result: workWriteEnvelope(prepared.envelope, refusal) };
             }
             const applied: string[] = [];
             for (const [idx, leaf] of prepared.leaves.entries()) {
@@ -337,16 +341,19 @@ describe("defineCommand: bound edits and partial retirement", () => {
         expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1, b: 2, c: 3 } });
 
         // Concurrent double-apply on the exact same preview: one claims and runs, the other is refused 409.
+        const run = { thread: "apply", turn: "one" };
+        yield* Context.get(host.ctx, RunRegistry).open(run, [], false);
+        const collaborator = pea(run.thread, run.turn);
         const apply1 = yield* Effect.forkChild(
           asWrite(
             host,
-            human,
+            collaborator,
           )((by) =>
             journal.execute(
               pair.apply,
               { work: { key: familiesWork, revision: seeded.revision } },
               by,
-              { id: "apply-1", target: docTarget },
+              { id: "apply-1", target: docTarget, previewRef: preview.id },
             ),
           ),
         );
@@ -459,6 +466,50 @@ describe("defineCommand: bound edits and partial retirement", () => {
       );
       expect(second).toBe("action.receipt-consumed");
     }),
+  );
+
+  effectTest(
+    "The latest matching plan governs implicit Apply across authors, including stale, refused and failed plans",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("latest-plan");
+        const journal = Context.get(host.ctx, ActionJournal);
+        const { revision } = yield* seedCells(host, { a: 1 });
+        const input = { work: { key: familiesWork, revision } };
+        const pair = makeBatchPair();
+        const run = { thread: "planner", turn: "one" };
+        const planner = pea(run.thread, run.turn);
+        yield* Context.get(host.ctx, RunRegistry).open(run, [], false);
+        const original = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.execute(pair.preview, input, by, { id: "original", target: docTarget }));
+        const apply = (id: string, previewRef?: string) =>
+          asWrite(
+            host,
+            human,
+          )((by) => journal.execute(pair.apply, input, by, { id, target: docTarget, previewRef }));
+        for (const outcome of ["stale", "refused", "failed"] as const) {
+          const newer = yield* asWrite(
+            host,
+            planner,
+          )((by) =>
+            journal.execute(makeBatchPair({ review: outcome }).preview, input, by, {
+              id: outcome,
+              target: docTarget,
+            }),
+          );
+          expect(newer.state).toBe(outcome === "failed" ? "failed" : "succeeded");
+          expect(yield* refusal(apply("implicit-" + outcome))).toBe(
+            outcome === "refused" ? "batch.empty" : "preview.stale",
+          );
+          expect(yield* journal.read({ id: "implicit-" + outcome })).toEqual([]);
+        }
+        expect(yield* apply("explicit", original.id)).toMatchObject({
+          state: "succeeded",
+          previewRef: original.id,
+        });
+      }),
   );
 
   effectTest(

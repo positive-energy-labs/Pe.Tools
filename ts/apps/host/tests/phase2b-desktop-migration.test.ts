@@ -277,8 +277,7 @@ async function copyJournal(
           )
           .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
       ),
-    read: (id: string) =>
-      settle(journal.read({ id }).pipe(Effect.provideService(RequestIdentity, identity))),
+    read: (id: string) => settle(journal.read({ id })),
     close: async () => {
       await settle(Scope.close(scope, Exit.void));
       closeAllSharedPeDbs();
@@ -950,9 +949,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       opStateReady = true;
       await settle(journal.reconcile());
       expect(recoveredIds).toEqual([persistedStepId]);
-      const afterReconcile = await settle(
-        journal.read({ id: unknownId }).pipe(Effect.provideService(RequestIdentity, humanId)),
-      );
+      const afterReconcile = await settle(journal.read({ id: unknownId }));
       expect(afterReconcile[0]?.state).toBe("succeeded");
 
       // (b) In-flight cancel delivers persisted stepId to `pe-revit-cli` cancel!
@@ -1365,15 +1362,31 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       );
       expect(planReceipt.state).toBe("succeeded");
 
+      const device = await settle(
+        writer({
+          requestId: "req-sheet-2",
+          caller: {
+            kind: "external-mcp",
+            context: "sheet",
+            label: "paired",
+            device: "a".repeat(64),
+          },
+          readOnly: false,
+        }).pipe(Effect.provide(ctx)),
+      );
       const applyReceipt = await settle(
         journal
-          .execute(cmds["sheet.apply"]!, { work: handleA }, by, {
+          .execute(cmds["sheet.apply"]!, { work: handleA }, device, {
             target: { kind: "document", ...actA },
             previewRef: planReceipt.id,
           })
           .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
       );
-      expect(applyReceipt.state).toBe("succeeded");
+      expect(applyReceipt).toMatchObject({
+        state: "succeeded",
+        caller: device.caller,
+        claims: [{ kind: "receipt", id: planReceipt.id }],
+      });
       expect(Array.isArray(applyReceipt.retirements)).toBe(true);
       if (Array.isArray(applyReceipt.retirements)) {
         expect(applyReceipt.retirements.length).toBeGreaterThan(0);

@@ -10,6 +10,7 @@ import type { NativeStepEvidence } from "../ports.ts";
  * One Layer builds all four, so Stop (`RunRegistry.apply`) reaches `cancelRun` and every write
  * door reads the same run book synchronously inside its own transaction, with no Layer cycle.
  */
+import { z } from "zod";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
   Cause,
@@ -41,7 +42,8 @@ import type {
 import {
   documentChangeSpanSchema,
   normalizePersistedReceipt,
-  retirementCellsSchema,
+  retainedAttempt,
+  workKeySchema,
   writeEvidenceSchema,
   sameOpenFence,
   SPACE_PROPOSALS_ROUTE,
@@ -165,22 +167,16 @@ const asReceipt = (r: Draft): ActionReceipt =>
   normalizePersistedReceipt(r) as unknown as ActionReceipt;
 const asFactReceipt = ({ claims: _, boundRetirement: __, ...r }: Draft): ActionReceipt =>
   r as unknown as ActionReceipt;
-const rawAdmissionHash = (a: {
-  readonly key: string;
-  readonly target: ExecutionTarget;
-  readonly input: Record<string, unknown>;
-}): Sha256 => sha256Hex(canonicalJson({ key: a.key, target: a.target, input: a.input }));
-const isLegacyAdmissionHash = (storedSha: string, draft: Draft): boolean => {
-  const t = draft.target;
-  if (
-    storedSha === rawAdmissionHash({ key: draft.key, target: t, input: draft.input }) ||
-    storedSha === sha256Hex(canonicalJson({ key: draft.key, input: draft.input }))
-  )
-    return true;
-  if (t.kind !== "document" || !t.session) return false;
-  const { session: _, ...noSession } = t;
-  return storedSha === rawAdmissionHash({ key: draft.key, target: noSession, input: draft.input });
-};
+
+// New declarations require a live Work key and editable path. Retained evidence stays readable.
+const retirementCellsSchema = retainedAttempt.shape.boundRetirement
+  .unwrap()
+  .shape.cells.element.extend({
+    work: workKeySchema,
+    path: z.array(z.string()).min(1),
+    stepId: z.string().regex(/\S/).optional(),
+  })
+  .array();
 
 const CANCELLED = 499;
 const encoder = new TextEncoder();
@@ -209,41 +205,11 @@ const storage = (error: DbError) =>
     status: 503,
   });
 const notFound = (id: string) =>
-  new Refused({ problem: "action.not-found", message: `No action ${id} you can see`, status: 404 });
+  new Refused({ problem: "action.not-found", message: `No action ${id}`, status: 404 });
 const iso = (ms: number) => new Date(ms).toISOString();
 /** The target's Revit session, or null: an empty id names no session. */
 const sessionOf = (target: ExecutionTarget) =>
   ((target.kind === "session" || target.kind === "document") && target.session) || null;
-/**
- * Legacy fail-closed `visibleTo` parity (P-063): only `local` and `cli` humans see and cancel all
- * actions; tailnet/remote callers and agents see and cancel only their own actions.
- */
-const visible = (caller: Caller, owner: Caller): boolean => {
-  if (caller.kind === "anonymous" || caller.kind === "service") return false;
-  if (caller.kind === "human" && (caller.via === "local" || caller.via === "cli")) return true;
-  if (caller.kind === "pea") {
-    const ownerAgent = agentOf(owner);
-    return (
-      ownerAgent !== null &&
-      (ownerAgent.thread === caller.thread ||
-        (caller.root !== undefined &&
-          ownerAgent.root !== undefined &&
-          sameJson(ownerAgent.root, caller.root)))
-    );
-  }
-  if (caller.kind === "page") {
-    return owner.kind === "page" && owner.page === caller.page;
-  }
-  if (caller.kind === "external-mcp") {
-    return (
-      owner.kind === "external-mcp" &&
-      (owner.context === caller.context ||
-        (caller.device !== undefined && owner.device === caller.device))
-    );
-  }
-  return authorOf(caller) === authorOf(owner);
-};
-
 const receiptDepsOf = (draft: Draft): ReadonlyArray<FeedDep> => [
   `receipts:${draft.id}` as FeedDep,
   draft.target.kind === "document" ? feedDep.receipts(draft.target.key) : feedDep.shell,
@@ -494,15 +460,6 @@ const reusedRefusal = (id: string) =>
     message: `Action id ${id} already names a different command`,
     status: 409,
   });
-const foreignCallerRefusal = (id: string, caller: Caller, owner: Caller) =>
-  visible(caller, owner)
-    ? new Refused({
-        problem: "context.foreign-caller",
-        message: "Original command belongs to another caller",
-        status: 403,
-      })
-    : reusedRefusal(id);
-
 /** Intent dedupe: the stored row when `id` replays the same intent by the same caller, else refused. */
 function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
   const stored = db
@@ -512,9 +469,7 @@ function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
     .get();
   if (!stored) return null;
   const draft = parseDraft(stored.json);
-  if (authorOf(draft.caller) !== authorOf(caller))
-    return { kind: "refused" as const, refused: foreignCallerRefusal(id, caller, draft.caller) };
-  return stored.intentSha === intentSha
+  return stored.intentSha === intentSha && authorOf(draft.caller) === authorOf(caller)
     ? { kind: "replay" as const, draft }
     : { kind: "refused" as const, refused: reusedRefusal(id) };
 }
@@ -819,32 +774,6 @@ function retireConfirmedCells(
   }
   return grouped.size ? retireCells(db, draft, [...grouped.values()], routes, at, onFact) : [];
 }
-
-const queryVisibleReceipts = (
-  db: CoreDb,
-  query: {
-    readonly id?: string;
-    readonly document?: import("@pe/host-contracts/agent").DocumentKey;
-  },
-  caller: Caller,
-): ActionReceipt[] =>
-  db
-    .select({ json: command.receiptJson })
-    .from(command)
-    .where(
-      and(
-        query.id === undefined ? undefined : eq(command.id, query.id),
-        query.document === undefined
-          ? undefined
-          : sql`json_extract(${command.receiptJson}, '$.target.key') = ${query.document}`,
-      ),
-    )
-    .orderBy(desc(command.firstSeq))
-    .limit(500)
-    .all()
-    .map(({ json }) => parseDraft(json))
-    .filter((d) => visible(caller, d.caller))
-    .map(asReceipt);
 
 /** Settles an unowned `execute` row: durably confirmed & evidenced cells still retire; others stay `unrecorded`. */
 function strand(
@@ -1606,6 +1535,45 @@ export const makeJournal = () =>
         Effect.catchCause((cause) => Effect.logError(`journal: command ${id} run stopped`, cause)),
       );
 
+    const read: ActionJournal["Service"]["read"] = (query) =>
+      db
+        .read((tx) =>
+          tx
+            .select({ json: command.receiptJson })
+            .from(command)
+            .where(
+              and(
+                query.id === undefined ? undefined : eq(command.id, query.id),
+                query.document === undefined
+                  ? undefined
+                  : sql`json_extract(${command.receiptJson}, '$.target.key') = ${query.document}`,
+              ),
+            )
+            .orderBy(desc(command.firstSeq))
+            .limit(500)
+            .all()
+            .map(({ json }) => asReceipt(parseDraft(json))),
+        )
+        .pipe(Effect.orDie);
+
+    const recoverIntent: ActionJournal["Service"]["recover"] = (id, intentSha, caller, options) =>
+      Effect.gen(function* () {
+        const prior = yield* db
+          .read((tx) => replayOf(tx, id, intentSha, caller))
+          .pipe(Effect.mapError(storage));
+        if (prior?.kind === "refused") return yield* prior.refused;
+        if (prior) return asReceipt(prior.draft);
+        const fence = yield* db.fence.pipe(Effect.mapError(storage));
+        if (!fence.open) return yield* refuse("journal.discarded", fence.reason);
+        const bad = checkResendTimestamp(
+          id,
+          options,
+          yield* Clock.currentTimeMillis,
+          fence.discardedAt,
+        );
+        return bad ? yield* bad : null;
+      });
+
     const execute: ActionJournal["Service"]["execute"] = (cmd, input, by, options) =>
       Effect.gen(function* () {
         const { caller } = by;
@@ -1622,26 +1590,8 @@ export const makeJournal = () =>
           );
         const answer = (receipt: ActionReceipt) =>
           options?.wait === false ? Effect.succeed(receipt) : wait(id);
-        // Replay first: an id already admitted answers from its row and never binds again.
-        const prior = yield* db
-          .read((tx) => replayOf(tx, id, intentSha, caller))
-          .pipe(Effect.mapError(storage));
-        if (prior?.kind === "refused") return yield* prior.refused;
-        if (prior) return yield* answer(asReceipt(prior.draft));
-        const fence = yield* db.fence.pipe(Effect.mapError(storage));
-        if (!fence.open)
-          return yield* new Refused({
-            problem: "journal.discarded",
-            message: fence.reason,
-            status: 409,
-          });
-        const resendRefusal = checkResendTimestamp(
-          id,
-          options,
-          yield* Clock.currentTimeMillis,
-          fence.discardedAt,
-        );
-        if (resendRefusal) return yield* resendRefusal;
+        const prior = yield* recoverIntent(id, intentSha, caller, options);
+        if (prior) return yield* answer(prior);
 
         const bound = yield* cmd
           .bind(input, {
@@ -1651,8 +1601,7 @@ export const makeJournal = () =>
             ...(options?.target !== undefined ? { target: options.target } : {}),
             ...(options?.previewRef !== undefined ? { previewRef: options.previewRef } : {}),
             incarnation: db.incarnation,
-            readReceipts: (query) =>
-              db.read((tx) => queryVisibleReceipts(tx, query, caller)).pipe(Effect.orDie),
+            readReceipts: read,
           })
           .pipe(Effect.provideService(RequestIdentity, by));
 
@@ -1912,59 +1861,16 @@ export const makeJournal = () =>
 
     const journal = ActionJournal.of({
       execute,
-      recover: (id, intentSha, caller, options) =>
-        Effect.gen(function* () {
-          const stored = yield* db
-            .read((tx) =>
-              tx
-                .select({ intentSha: command.intentSha, json: command.receiptJson })
-                .from(command)
-                .where(eq(command.id, id))
-                .get(),
-            )
-            .pipe(Effect.mapError(storage));
-          if (!stored) {
-            const fence = yield* db.fence.pipe(Effect.mapError(storage));
-            if (!fence.open)
-              return yield* new Refused({
-                problem: "journal.discarded",
-                message: fence.reason,
-                status: 409,
-              });
-            const bad = checkResendTimestamp(
-              id,
-              options,
-              yield* Clock.currentTimeMillis,
-              fence.discardedAt,
-            );
-            return bad ? yield* bad : null;
-          }
-          const draft = parseDraft(stored.json);
-          if (authorOf(draft.caller) !== authorOf(caller))
-            return yield* foreignCallerRefusal(id, caller, draft.caller);
-          const receipt = asReceipt(draft);
-          const matched =
-            stored.intentSha === intentSha ||
-            (isLegacyAdmissionHash(stored.intentSha, draft) &&
-              options?.matchesLegacy?.(receipt) === true);
-          return matched ? receipt : yield* reusedRefusal(id);
-        }),
+      recover: recoverIntent,
       wait,
-
-      read: (query) =>
+      read,
+      cancel: (id) =>
         Effect.gen(function* () {
-          const { caller } = yield* RequestIdentity;
-          return yield* db.read((tx) => queryVisibleReceipts(tx, query, caller)).pipe(Effect.orDie);
-        }),
-
-      cancel: (id, by) =>
-        Effect.gen(function* () {
-          const { caller } = by;
           const at = yield* Clock.currentTimeMillis;
           const hit = yield* db
             .tx("journal.cancel", (tx) => {
               const row = load(tx, id);
-              if (!row || !visible(caller, row.draft.caller)) return null;
+              if (!row) return null;
               if (row.draft.state !== "running")
                 return { receipt: row.draft, inFlight: [], queued: 0 };
               return requestCancel(
@@ -1977,7 +1883,8 @@ export const makeJournal = () =>
               );
             })
             .pipe(Effect.mapError(storage));
-          if (!hit) return yield* notFound(id);
+          if (!hit)
+            return yield* refuse("action.unknown", `Action '${id}' has no admitted receipt`, 404);
           // Straight to Revit: `RevitFleet.cancel` bypasses the session's serial slot.
           yield* Effect.forEach(hit.inFlight, signal, { concurrency: "unbounded", discard: true });
           yield* announce([id]);

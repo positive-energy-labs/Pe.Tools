@@ -1424,7 +1424,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
     }
   });
 
-  test("Round 3 Witnesses (P-073, P-074 F1c/F2c, P-079): receipts identity isolation, synchronous FactClock retry on HostFacts & Work, and Pea Page initiator Stop enforcement", async () => {
+  test("Round 3 Witnesses (P-073, P-074 F1c/F2c, P-079): shared receipt attribution, synchronous FactClock retry on HostFacts & Work, and Pea Page initiator Stop enforcement", async () => {
     const firmDir = makeIsolatedTempDir(join(tmpdir(), "pe-s2-firm-"));
     const prevFirm = process.env.PE_TOOLS_SHARED_ROOT;
     process.env.PE_TOOLS_SHARED_ROOT = firmDir;
@@ -1458,7 +1458,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
       };
 
-      // --- P-073: `host.resource { kind: "receipts" }` enforces caller RequestIdentity (no local default!) ---
+      // The same receipt is readable by a client. Only writers can stop it.
       const ownerActionId = "00000000-0000-4000-8000-000000000731";
       const ownerActRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
         method: "POST",
@@ -1498,7 +1498,16 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const clientReceipts = (await clientReceiptsRes.json()) as {
         value: Array<{ id: string }>;
       };
-      expect(clientReceipts.value).toEqual([]);
+      expect(clientReceipts.value).toContainEqual(
+        expect.objectContaining({ id: ownerActionId, caller: { kind: "human", via: "cli" } }),
+      );
+      const cancel = await fetch(`${booted.baseUrl}/actions/cancel`, {
+        method: "POST",
+        headers: tailnetClientHeaders,
+        body: JSON.stringify({ id: ownerActionId }),
+      });
+      expect(cancel.status).toBe(403);
+      await cancel.body?.cancel();
 
       // Wait for initial Machine census frame to publish before testing `settings.machine` read!
       for (let i = 0; i < 60; i++) {

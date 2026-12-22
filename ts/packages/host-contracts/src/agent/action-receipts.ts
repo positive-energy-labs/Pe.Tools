@@ -177,9 +177,6 @@ const boundRetirementOf = <W extends z.ZodType>(work: W) =>
   });
 
 const boundRetirement = boundRetirementOf(workKeySchema);
-export const retirementCellsSchema = boundRetirement.shape.cells.element
-  .extend({ path: z.array(z.string()).min(1), stepId: z.string().regex(/\S/).optional() })
-  .array();
 
 const actionAttempt = z.object({
   retirements: retirementState,
