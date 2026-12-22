@@ -67,7 +67,6 @@ export interface HostWorldOp {
   appliedDoc: string;
   consumedVersion: number;
   baseDigest: number;
-  approved: boolean;
 }
 
 export type Maturity = "live" | "vision";
@@ -161,7 +160,6 @@ export interface PickableInfo {
     | "doc"
     | "op"
     | "var"
-    | "hold"
     | "consumer"
     | "source";
   label: string;

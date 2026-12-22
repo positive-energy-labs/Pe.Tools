@@ -33,8 +33,6 @@ function buildHostWorldWeights(chaos: number): Record<string, number> {
     EnqueueWrite: 2.6,
     EnqueuePreview: 2.8,
     EnqueueSync: 1.8,
-    ApproveHeldAct: 4.0,
-    RejectHeldAct: 1.1,
     EditWorkWhileBusy: 4.2,
     SyncConsumers: 0.9,
     SwitchActiveTab: 1.3,
@@ -317,7 +315,6 @@ function renderReadout(snap: TlcSnapshot, violated: string[]) {
     ...le,
     fenceOk: op ? op.validAtApply : null,
     kind: op && op.kind !== "none" ? op.kind : null,
-    held: op?.stage === "held_for_human",
     refused: op ? isRefused(op.stage) : false,
   });
   if (op && isMisrouted(op)) {
@@ -349,10 +346,6 @@ function renderInspector() {
   renderPartInspector(els, snapshot, selectedPart ?? "host-kernel", models, {
     openModel,
     openSource: openSourceModal,
-    stepAction(action) {
-      bugPlaybackQueue = [];
-      runStep(() => client.stepAction(action));
-    },
   });
 }
 

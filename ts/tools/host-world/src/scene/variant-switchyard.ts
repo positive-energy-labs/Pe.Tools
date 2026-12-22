@@ -294,35 +294,6 @@ export function createSwitchyardLayout(
     return box.mat;
   }
 
-  const holdId = "human-hold";
-  const holdX = -1.45;
-  const holdZ = gateHalfZ + 1.5;
-  const parkingColumns = Math.max(1, Math.min(3, opSlotIds.length));
-  const parkingRows = Math.ceil(opSlotIds.length / parkingColumns);
-  stationBox(
-    root,
-    holdId,
-    [parkingColumns * 0.69 + 0.36, 0.32, parkingRows * 0.72 + 0.34],
-    [holdX, 0.16, holdZ],
-    pal.slab,
-  );
-  const holdBeam = stationBox(
-    root,
-    holdId,
-    [parkingColumns * 0.69 + 0.16, 0.08, 0.12],
-    [holdX, 0.36, holdZ + parkingRows * 0.36],
-    pal.slabAlt,
-  );
-  partAnchors.set(holdId, new THREE.Vector3(holdX, 0.95, holdZ));
-  const holdSeats = new Map(
-    opSlotIds.map((slot, i) => {
-      const x = holdX + distributeZ(i % parkingColumns, parkingColumns, 0.69);
-      const z = holdZ + distributeZ(Math.floor(i / parkingColumns), parkingRows, 0.72);
-      stationBox(root, holdId, [0.6, 0.06, 0.6], [x, 0.35, z], pal.recess);
-      return [slot, new THREE.Vector3(x, 0.38, z)];
-    }),
-  );
-
   const consumersId = "consumers-rail";
   const consumersX = -3.65;
   const consumersZ = -spineLen / 2 + 1.62;
@@ -924,8 +895,6 @@ export function createSwitchyardLayout(
       }
       if (freshEvent) trackTime = 1;
       applySources(s.sources ?? []);
-      const held = Object.values(s.ops).some((op) => op.stage === "held_for_human");
-      holdBeam.color.setHex(held ? p.caution : p.slabAlt);
 
       const sharedCut = new Set(consumerIds.map((id) => s.consumers[id]!.cut)).size <= 1;
       for (const [id, module] of consumerModules) {
@@ -1039,7 +1008,7 @@ export function createSwitchyardLayout(
           !dmg &&
           le?.revit === rId &&
           (le.action.startsWith("Enqueue") ||
-            le.action === "ApproveHeldAct" ||
+            (le.action === "ApplyBackToMain" && leOp?.stage === "queued") ||
             le.action === "DispatchToRevit");
         bay.queueTrack.tubeMat.color.setHex(dmg ? p.alarm : p.edgeSoft);
 
@@ -1102,17 +1071,9 @@ export function createSwitchyardLayout(
         if (terminalSuccess) color = p.done;
         if (damaged) color = p.alarm;
         tv.bodyMat.color.setHex(color);
-        tv.ringMat.color.setHex(
-          damaged
-            ? p.alarm
-            : op.stage === "held_for_human"
-              ? p.caution
-              : isPreview
-                ? p.host
-                : p.edge,
-        );
-        tv.ringMat.emissive.setHex(damaged ? p.alarm : p.caution);
-        tv.ringMat.emissiveIntensity = damaged ? 0.52 : op.stage === "held_for_human" ? 0.3 : 0;
+        tv.ringMat.color.setHex(damaged ? p.alarm : isPreview ? p.host : p.edge);
+        tv.ringMat.emissive.setHex(p.alarm);
+        tv.ringMat.emissiveIntensity = damaged ? 0.52 : 0;
 
         const bay = revitBays.get(op.revit);
         const slotNum = Number(slotId);
@@ -1138,8 +1099,6 @@ export function createSwitchyardLayout(
                 .clone()
                 .add(new THREE.Vector3((((slotNum - 1) % 3) - 1) * 0.43, dv.topY, 0.11))
             : execPoint(bay);
-        } else if (op.stage === "held_for_human") {
-          dest = holdSeats.get(slotId)!;
         } else if (isRefused(op.stage)) {
           dest = new THREE.Vector3(
             binAnchor.x + ((slotNum % 3) - 1) * 0.42,
@@ -1151,7 +1110,6 @@ export function createSwitchyardLayout(
         }
 
         const lanePath = (to: THREE.Vector3) => {
-          if (op.stage === "held_for_human") return [to];
           if (!bay) return [to];
           if (op.stage === "in_revit" || op.stage === "committed")
             return [rampFoot(bay), entryPoint(bay), execPoint(bay), to];
@@ -1279,7 +1237,6 @@ export function createSwitchyardLayout(
       const s = latestState;
       const ops = Object.values(s.ops);
       const refusedCount = ops.filter((o) => isRefused(o.stage)).length;
-      const heldCount = ops.filter((o) => o.stage === "held_for_human").length;
       const landed = Object.values(s.receipts).filter((r) => r === "landed").length;
       const runningJobs = Object.entries(s.offThread)
         .filter(([, v]) => v === "running")
@@ -1326,15 +1283,6 @@ export function createSwitchyardLayout(
           tone: runningJobs.length ? "host" : "",
           priority: 3,
           worldPos: partAnchors.get("offthread-bay")!.toArray(),
-        },
-        {
-          id: holdId,
-          kind: "hold",
-          label: "Human Hold",
-          sublabel: heldCount ? `${heldCount} awaiting you` : "Clear",
-          tone: heldCount ? "caution" : "",
-          priority: heldCount ? 1 : 4,
-          worldPos: partAnchors.get(holdId)!.toArray(),
         },
         {
           id: sourceRailId,
