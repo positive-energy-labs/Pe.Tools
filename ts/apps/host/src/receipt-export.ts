@@ -65,6 +65,15 @@ const snakeKeys = (obj: Record<string, unknown>, mapValue?: (v: unknown) => unkn
 const defined = (obj: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 
+const maskReceiptText = (text: string, known: readonly string[]) =>
+  redactTokens(
+    maskLiterals(text, known).replace(pair, (match, name, quote) =>
+      !quote && name && /^(?:[\w-]*(?:key|token|secret|password)|credential)$/i.test(name)
+        ? redacted
+        : match,
+    ),
+  );
+
 /** Mask a serialized outbound JSON payload without cutting escapes or producing invalid JSON. */
 export function maskSerializedSecrets(json: string): string {
   const known = orderedSecrets(diagnosticSecrets.current());
@@ -73,13 +82,7 @@ export function maskSerializedSecrets(json: string): string {
       return known.includes(number) ? prefix + JSON.stringify(redacted) : literal;
     const decoded: unknown = literal.includes("\\") ? JSON.parse(literal) : literal.slice(1, -1);
     if (typeof decoded !== "string") return literal;
-    const masked = redactTokens(
-      maskLiterals(decoded, known).replace(pair, (match, name, quote) =>
-        !quote && name && /^(?:[\w-]*(?:key|token|secret|password)|credential)$/i.test(name)
-          ? redacted
-          : match,
-      ),
-    );
+    const masked = maskReceiptText(decoded, known);
     return masked === decoded ? literal : JSON.stringify(masked);
   });
 }
@@ -397,18 +400,39 @@ const feedbackSchema = peRoutes["feedback.submit"].body;
 const feedbackRef = (id: string) => `pe.db#feedback/${id}`;
 const diagnosticsSchema = peRoutes["diagnostics.submit"].body;
 const agentFeedbackSchema = peRoutes["agent-feedback.submit"].body;
+
+// A restart loses the writer's credentials. Mask only exportable text here, before adding
+// local join keys and stamps. The sender still checks for credentials learned after enqueue.
+function maskFeedback<T>(schema: z.ZodType<T>, content: T) {
+  const known = orderedSecrets(diagnosticSecrets.current());
+  const json = JSON.stringify(content, (key, value) => {
+    if (typeof value !== "string") return value;
+    const masked = maskReceiptText(value, known);
+    if (key === "picture" && masked !== value) return null;
+    // Even a full field of short tokens must fit the original bound without losing its suffix.
+    return masked.length > value.length ? masked.replaceAll(redacted, "*") : masked;
+  });
+  return { ...schema.parse(JSON.parse(json)), masked: true as const };
+}
+
+// Only pre-masking rows can lack the marker. Leave those originals unacknowledged on disk.
+const feedbackMarker = { masked: z.literal(true).optional() };
+const feedbackRowSchema = feedbackSchema.extend(feedbackMarker);
 const nullableText = z.string().nullable();
-const agentFeedbackRowSchema = agentFeedbackSchema.extend({
+const agentFeedbackContent = agentFeedbackSchema.extend({
+  callerKind: z.string(),
+  harnessProvider: nullableText,
+  harnessModel: nullableText,
+});
+const agentFeedbackRowSchema = agentFeedbackContent.extend({
+  ...feedbackMarker,
   feedbackId: z.uuid(),
   at: z.iso.datetime(),
   commit: nullableText,
   version: nullableText,
   installId: nullableText,
-  callerKind: z.string(),
   threadId: nullableText,
   turnId: nullableText,
-  harnessProvider: nullableText,
-  harnessModel: nullableText,
 });
 type AgentFeedbackRow = z.infer<typeof agentFeedbackRowSchema>;
 type ProducerStamps = { host: ReceiptStamp | null; web: ReceiptStamp | null };
@@ -701,6 +725,7 @@ export function createReceiptExport(
   // and undelivered `agent-feedback`. Rows commit locally first, page fairly by key, preserve
   // their original UUID across lost acks and restarts, and retry after 60 s on failure.
   let drainingDurable = false;
+  let warnedLegacyFeedback = false;
   let drainAgain = false;
   let retryDurable: ReturnType<typeof setTimeout> | undefined;
   function wakeUpdateDelivery() {
@@ -804,6 +829,15 @@ export function createReceiptExport(
           return "skip";
         }
         if (!row || (row.installId && row.installId !== host.installId)) return "skip";
+        if (!row.masked) {
+          if (!warnedLegacyFeedback) {
+            console.warn(
+              "Older pending agent feedback kept locally. Review and resubmit to send safely.",
+            );
+            warnedLegacyFeedback = true;
+          }
+          return "skip";
+        }
         const { threadId, turnId } = await run(
           db.tx("feedback.join", (tx) => threadTurnJoin(tx, row.threadId, row.turnId)),
         );
@@ -882,7 +916,16 @@ export function createReceiptExport(
       if (saved.delivered) return { feedbackId: id, delivery: "accepted" };
       if (saved.receipt.body.localRef.path !== feedbackRef(id) || saved.value === undefined)
         throw Error("The saved feedback is missing or disagrees with its receipt");
-      const { component: ui_component, ...content } = feedbackSchema.parse(JSON.parse(saved.value));
+      const {
+        masked,
+        component: ui_component,
+        ...content
+      } = feedbackRowSchema.parse(JSON.parse(saved.value));
+      if (!masked)
+        return fail(
+          "failed",
+          "This older note is kept locally. Review and submit a new note to send safely.",
+        );
       const projected = projectReceipt(saved.receipt, { ...content, ui_component });
       if (!projected || !send || closing)
         throw Error("Telemetry export is not configured with verified web identity");
@@ -954,6 +997,8 @@ export function createReceiptExport(
         ? run(db.tx("receipt.caller-join", (tx) => callerJoin(tx, caller)))
         : Promise.resolve({}),
     async submitFeedback(feedback: z.infer<typeof feedbackSchema>, browserBuild?: string | null) {
+      const note = maskFeedback(feedbackSchema, feedback);
+      if (feedback.picture && !note.picture) note.picture_error ??= "Picture omitted for privacy.";
       const id = randomUUID();
       const body: ReceiptFact = {
         kind: "feedback",
@@ -963,7 +1008,7 @@ export function createReceiptExport(
       await run(
         Effect.flatMap(Clock.currentTimeMillis, (at) =>
           db.tx("feedback.save", (tx) => {
-            insertKv(tx, "feedback", id, JSON.stringify(feedback));
+            insertKv(tx, "feedback", id, JSON.stringify(note));
             storeReceipt(
               tx,
               makeReceipt(body, { requestId: randomUUID() }, webStamp(browserBuild), at, { id }),
@@ -983,17 +1028,19 @@ export function createReceiptExport(
       const feedbackId = randomUUID();
       const { commit = null, version = null, installId = null } = stamps.host ?? {};
       const row: AgentFeedbackRow = {
-        ...report,
+        ...maskFeedback(agentFeedbackContent, {
+          ...report,
+          callerKind,
+          harnessProvider: context?.provider ?? null,
+          harnessModel: context?.model ?? null,
+        }),
         feedbackId,
         at: new Date().toISOString(),
         commit,
         version,
         installId,
-        callerKind,
         threadId: thread,
         turnId: context?.turnId ?? null,
-        harnessProvider: context?.provider ?? null,
-        harnessModel: context?.model ?? null,
       };
       await run(
         db.tx("agent-feedback.save", (tx) =>
