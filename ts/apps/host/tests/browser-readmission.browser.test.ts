@@ -3,6 +3,7 @@ import { openBrowser } from "@pe/browser";
 import {
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
+  hostProcessIdentity,
 } from "@pe/host-contracts/contracts";
 import { Deferred, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -11,7 +12,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "vite-plus/test";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import {
+  type ServiceHostHandle,
+  serviceCredentials,
+} from "@pe/host-contracts/node/service-credentials";
 
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { RequestIdentity, RunRegistry } from "@pe/host-core";
@@ -225,6 +229,24 @@ effectTest(
           ),
         ),
       );
+
+      // Machine's first census waits for the listening host's SDK claim.
+      const claimed = yield* Effect.promise(() =>
+        serviceCredentials.claimServiceHost(isolatedDir, {
+          name: hostOwnership.serviceName,
+          port: port(),
+          version: "0.0.0-test",
+          lane: hostOwnership.lane,
+          sourceRoot: hostOwnership.sourceRoot ?? undefined,
+          executablePath: process.execPath,
+          shutdown: hostProcessIdentity.shutdownPath,
+          health: hostProcessIdentity.healthPath,
+          policy: { evicts: [] },
+        }),
+      );
+      if (!claimed.claimed) throw Error("Failed to claim isolated test service host");
+      yield* Effect.addFinalizer(() => Effect.promise(() => claimed.handle.release()));
+      yield* Deferred.succeed(handle, claimed.handle);
 
       yield* Effect.promise(async () => {
         const base = `http://127.0.0.1:${port()}`;

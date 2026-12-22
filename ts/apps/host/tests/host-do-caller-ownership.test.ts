@@ -70,6 +70,7 @@ import {
   RevitTransport,
   RunRegistry,
   sha256Hex,
+  workAuthor,
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
@@ -89,7 +90,7 @@ import {
   toDesktopCapabilities,
   type DesktopHostConfigValue,
 } from "../src/desktop-config.ts";
-import type { T3McpSession } from "../src/local/plugin-types.ts";
+import type { T3McpSession, T3PluginAuthResult } from "../src/local/plugin-types.ts";
 import {
   mintContext,
   mintPageLoad,
@@ -170,6 +171,8 @@ const makeSessionRef = (): RevitSessionRef => ({
 });
 
 async function bootHost(options: {
+  readonly isolatedRoot?: string;
+  readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
   readonly exchange: ExchangeFn;
   readonly mcpSessions?: ReadonlyMap<string, T3McpSession>;
   readonly setupHomes?: (homes: {
@@ -184,7 +187,8 @@ async function bootHost(options: {
     stateDir: string;
   }) => DesktopHostConfigValue["revitState"];
 }) {
-  const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-b1-host-do-"));
+  const isolatedRoot =
+    options.isolatedRoot ?? makeIsolatedTempDir(join(tmpdir(), "pe-b1-host-do-"));
   const stateDir = join(isolatedRoot, "state");
   const userHome = join(isolatedRoot, "user-home");
   const firmHome = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools");
@@ -268,6 +272,7 @@ async function bootHost(options: {
       blobs: { rootDir: join(stateDir, "blobs") },
       revitTransportLayer: transportLayer,
       principalVerifier: {
+        authenticateRequest: options.authenticateRequest,
         port: () => port,
         resolveMcpSession: options.mcpSessions
           ? async (bearer: string) => options.mcpSessions!.get(bearer)
@@ -747,6 +752,165 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const readRes = await mcp.callTool("pe_read", { key: "op:host.status" });
       expect(readRes.isError, readRes.text).toBe(false);
       expect(readRes.parsed.ok).toBe(true);
+    } finally {
+      await host.close();
+    }
+  });
+
+  test("paired owners discover Work and undo their own HTTP and MCP edits over HTTP after SQLite reopen", async () => {
+    const target = { documentKey: DOC_KEY, session: SESSION_ID };
+    const devices = { first: "a".repeat(64), second: "b".repeat(64) };
+    const start = (isolatedRoot?: string) =>
+      bootHost({
+        isolatedRoot,
+        exchange: defaultScriptExchange([]),
+        authenticateRequest: async (req) => {
+          const profile = req.headers["x-test-auth"];
+          const sessionKind = "dpop-access-token";
+          if (profile === "first" || profile === "second")
+            return {
+              kind: "authenticated",
+              role: "owner",
+              sessionKind,
+              pairingId: devices[profile],
+            };
+          if (profile === "guest" || profile === "client")
+            return { kind: "authenticated", role: profile, sessionKind, pairingId: "c".repeat(64) };
+          return { kind: "absent" };
+        },
+      });
+    let host = await start();
+    const headers = (profile: string) => ({
+      "x-test-auth": profile,
+      "content-type": "application/json",
+    });
+    const route = (suffix = "") => `/pe/route-state/takeoffs${suffix}?target=${DOC_KEY}`;
+    const direct = (profile: string, path: string, body?: unknown) =>
+      rawHttp(host.baseUrl + path, {
+        headers: headers(profile),
+        ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }),
+      });
+    const patches = (room: string) => [{ path: ["edits", room, "edit"], value: { value: room } }];
+    const read = async () => {
+      const result = await direct("second", route());
+      expect(result.status, result.text).toBe(200);
+      return JSON.parse(result.text);
+    };
+    const edit = (room: string, expectedRevision: number) => ({
+      patches: patches(room),
+      expectedRevision,
+      press: randomUUID(),
+    });
+    const viaMcp = (
+      owner: Awaited<ReturnType<typeof openMcpSession>>,
+      room: string,
+      expectedRevision: number,
+    ) =>
+      owner.callTool("pe_do", {
+        key: "route:takeoffs.edit",
+        ...target,
+        expectedRevision,
+        input: { patches: patches(room) },
+      });
+    const workRows = (route: string) =>
+      expect.arrayContaining(
+        ["", ".edit", ".history"].map((suffix) =>
+          expect.objectContaining({ key: "route:" + route + suffix }),
+        ),
+      );
+    try {
+      expect((await direct("guest", route())).status).toBe(403);
+      expect((await direct("client", route())).status).toBe(200);
+      expect((await direct("client", route("/apply"), edit("one", 0))).status).toBe(403);
+      const unpaired = await openMcpSession(host.baseUrl, {});
+      const denied = await viaMcp(unpaired, "one", 0);
+      expect(denied.parsed, denied.text).toMatchObject({
+        ok: false,
+        result: { isError: true, refusal: { code: "auth.read-only" } },
+      });
+      expect((await read()).revision).toBe(0);
+      const first = await openMcpSession(host.baseUrl, headers("first"));
+      const second = await openMcpSession(host.baseUrl, headers("second"));
+      // pe_find has no target, so document Work appears on the scoped catalog only.
+      for (const owner of [first, second]) {
+        const found = await owner.callTool("pe_find", { query: "settings", kind: "route-doc" });
+        expect(found.parsed.matches, found.text).toEqual(workRows("settings"));
+      }
+      const catalog = await direct(
+        "first",
+        `/pe/capabilities?target=${DOC_KEY}&session=${SESSION_ID}`,
+      );
+      expect(catalog.status).toBe(200);
+      expect(JSON.parse(catalog.text).capabilities).toEqual(workRows("takeoffs"));
+      const applied = await direct("first", route("/apply"), edit("one", 0));
+      expect(applied.status, applied.text).toBe(200);
+      expect(await read()).toMatchObject({
+        revision: 1,
+        doc: { edits: { one: { edit: { by: "device", value: "one" } } } },
+      });
+      const written = await viaMcp(second, "two", 1);
+      expect(written.parsed, written.text).toMatchObject({ ok: true });
+      const third = await viaMcp(first, "three", 2);
+      expect(third.parsed, third.text).toMatchObject({ ok: true });
+    } finally {
+      await host.close();
+    }
+    const db = new DatabaseSync(host.dbPath, { readOnly: true });
+    try {
+      const by = db
+        .prepare("SELECT by FROM work_edit ORDER BY ord")
+        .all()
+        .map((row) => row.by);
+      expect(new Set(by).size).toBe(2);
+      expect(by).toEqual(
+        [devices.first, devices.second, devices.first].map(
+          (device) => workAuthor({ kind: "human", via: "tailnet", device })!.key,
+        ),
+      );
+    } finally {
+      db.close();
+    }
+    host = await start(host.isolatedRoot);
+    try {
+      const restored = await read();
+      expect(restored).toMatchObject({
+        revision: 3,
+        doc: {
+          edits: {
+            one: { edit: { by: "device", value: "one" } },
+            two: { edit: { by: "device", value: "two" } },
+            three: { edit: { by: "device", value: "three" } },
+          },
+        },
+      });
+      const works = [restored.handle.key];
+      const step = async (profile: string) => {
+        const timeline = await direct(profile, "/pe/reads/value", {
+          read: "work.timeline",
+          args: { works },
+        });
+        expect(timeline.status, timeline.text).toBe(200);
+        const undo = await direct(profile, route("/history"), {
+          direction: "undo",
+          works,
+          expected: JSON.parse(timeline.text).value.undo,
+        });
+        expect(undo.status, undo.text).toBe(200);
+        return read();
+      };
+      // The second pairing undoes its own edit even though the first pairing wrote last.
+      const after = await step("second");
+      expect(after.revision).toBe(4);
+      expect(after.doc.edits.two?.edit).toBeUndefined();
+      expect(after.doc.edits.one.edit.value).toBe("one");
+      expect(after.doc.edits.three.edit.value).toBe("three");
+      const next = await step("first");
+      expect(next.revision).toBe(5);
+      expect(next.doc.edits.three?.edit).toBeUndefined();
+      expect(next.doc.edits.one.edit.value).toBe("one");
+      const final = await step("first");
+      expect(final.revision).toBe(6);
+      expect(final.doc.edits.one?.edit).toBeUndefined();
     } finally {
       await host.close();
     }
