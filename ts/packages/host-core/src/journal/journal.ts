@@ -1340,7 +1340,12 @@ export const makeJournal = () =>
           const err = yield* db
             .tx("journal.retire", (tx) => {
               const row = load(tx, id);
-              if (!row || !executing.has(id) || row.draft.state !== "running")
+              // A resumed recovery owns its parked row before opState resolves the unknown step.
+              if (
+                !row ||
+                !executing.has(id) ||
+                (row.draft.state !== "running" && row.draft.state !== "unknown")
+              )
                 return refuse("action.settled", `Action ${id} is no longer running`);
               const br = row.draft.boundRetirement;
               if (!br) return refuse("retirement.unbound", "No Work cells were bound");

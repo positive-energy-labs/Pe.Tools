@@ -478,6 +478,42 @@ describe("ActionJournal.execute on in-process hosts", () => {
       }),
   );
 
+  effectTest("Only active recovery can retire a proven step before resolving a parked step", () =>
+    Effect.gen(function* () {
+      const host = yield* bootHost("host-a");
+      const journal = Context.get(host.ctx, ActionJournal);
+      yield* seedWork(host);
+      const { command } = makeCommand("resume", { retire: true });
+      const held = yield* host.controls.revit.holdOp("known");
+      let retire: Effect.Effect<void, Refused> | undefined;
+      const recovering: Command<Input, Prepared> = {
+        ...command,
+        recover: ({ edits }, recovery) =>
+          Effect.gen(function* () {
+            if (!retire) {
+              retire = recovery.retire([edits[0]!], { kind: "op-attempt", stepId: "known" });
+              return {};
+            }
+            yield* retire;
+            yield* recovery.opState(SESSION, "lost");
+            return {};
+          }),
+      };
+      const id = "resume";
+      yield* execute(host, recovering, { rids: ["known", "lost"] }, { id, wait: false });
+      yield* Deferred.await(held.started);
+      host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
+      yield* held.release();
+      expect((yield* journal.wait(id)).state).toBe("unknown");
+      expect((yield* refused(retire!)).problem).toBe("action.settled");
+      yield* journal.reconcile();
+      expect(host.reads).toEqual(["lost"]);
+      expect((yield* journal.wait(id)).state).toBe("succeeded");
+      expect(yield* workDoc(host)).toEqual({ cells: { b: 2, c: 3 } });
+      expect((yield* refused(retire!)).problem).toBe("action.settled");
+    }),
+  );
+
   effectTest("Historical plan metadata grants no retirement authority after reconcile", () =>
     Effect.gen(function* () {
       const host = yield* bootHost("host-a");
