@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { modelCheckInputHash, modelCheckInputs } from "./model-check-inputs.ts";
+import { catalogStage, gateStages } from "./gate.ts";
+import { modelCheckInputHash, modelCheckRecord } from "./model-check-inputs.ts";
+import { runStages, type Stage } from "./stages.ts";
 
 if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
   const wrapped = spawnSync(
@@ -22,7 +24,6 @@ const TS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = resolve(TS, "..");
 const shell = process.platform === "win32";
 const noRestore = process.argv.includes("--no-restore");
-const stopAtFirstRed = Boolean(process.env.CI);
 const sdkSource: [string, ...string[]] = [
   "python",
   resolve(ROOT, "tools/workstation.py"),
@@ -49,70 +50,46 @@ const tested = z
   .map(({ name }) => name);
 if (!tested.length) throw new Error("no @pe/* package declares a test script");
 
-const git = (...args: string[]) => {
-  const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
-  return r.status === 0 ? r.stdout.trim() : undefined;
-};
+const testCommand = (name: string): Stage["command"] => [
+  "vp",
+  "run",
+  "--concurrency-limit",
+  "1",
+  "--no-cache",
+  "--filter",
+  name,
+  "--fail-if-no-match",
+  "test",
+];
 
-function modelChecksReason(): string | undefined {
-  if (process.argv.includes("--model-checks")) return "--model-checks";
-  const branch = process.env.GITHUB_REF_NAME ?? git("rev-parse", "--abbrev-ref", "HEAD");
-  if (branch?.startsWith("candidate/")) return `candidate branch ${branch}`;
-  if (process.env.CI) {
-    const hash = modelCheckInputHash();
-    if (process.env.PE_MODEL_CHECKS_PASSED !== hash)
-      return "CI, and no cache record that these inputs passed";
-    console.log(
-      `== verify: TLA+ skipped: the cache records a pass for input hash ${hash.slice(0, 12)} (force with --model-checks)`,
-    );
-    return undefined;
-  }
-  const head = git("rev-parse", "HEAD");
-  const base = git("merge-base", "HEAD", "origin/main");
-  if (!base || base === head) return "no comparison base (HEAD is the merge-base with origin/main)";
-  const changed = git("diff", "--name-only", base, "--", ...modelCheckInputs);
-  const untracked = git("ls-files", "--others", "--exclude-standard", "--", ...modelCheckInputs);
-  if (changed === undefined || untracked === undefined) return "git diff failed";
-  const files = [...changed.split("\n"), ...untracked.split("\n")].filter(Boolean);
-  if (files.length) return `${files.length} input(s) changed since ${base.slice(0, 12)}`;
-  console.log(
-    `== verify: TLA+ skipped: no model-check input changed since ${base.slice(0, 12)} (force with --model-checks)`,
-  );
-  return undefined;
-}
-const modelChecks = modelChecksReason();
-if (modelChecks) console.log(`== verify: TLA+ runs: ${modelChecks}`);
+const modelStage = "TLA+";
+const modelHash = modelCheckInputHash();
+const modelRecord = modelCheckRecord(modelHash);
+const modelsPassed =
+  !process.argv.includes("--model-checks") &&
+  (process.env.PE_MODEL_CHECKS_PASSED === modelHash ||
+    (!process.env.CI && existsSync(modelRecord)));
+console.log(
+  modelsPassed
+    ? `== verify: TLA+ skipped: these inputs passed before, hash ${modelHash.slice(0, 12)} (force with --model-checks)`
+    : `== verify: TLA+ runs: no recorded pass for input hash ${modelHash.slice(0, 12)}`,
+);
 
-type Step = [name: string, cwd: string, cmd: [string, ...string[]]];
-const steps: Step[] = [
-  ["source gate", TS, [process.execPath, "scripts/gate.ts"]],
-  ...(modelChecks
-    ? [["TLA+", TS, [process.execPath, "tools/kernel-tla/run-tlc.ts"]] satisfies Step]
-    : []),
-  ...tested.map(
-    (name): Step => [
-      `test ${name}`,
-      TS,
-      [
-        "vp",
-        "run",
-        "--concurrency-limit",
-        "1",
-        "--no-cache",
-        "--filter",
-        name,
-        "--fail-if-no-match",
-        "test",
-      ],
-    ],
-  ),
-  ["SDK wire projection", TS, ["pnpm", "codegen:check"]],
-  ["browser", TS, ["pnpm", "test:browser:product"]],
-  [
-    "r24",
-    ROOT,
-    [
-      ...(noRestore ? [] : sdkSource),
+const stages: Stage[] = [
+  { name: "test @pe/host", cwd: TS, command: testCommand("@pe/host"), cpus: 8 },
+  { name: "test @pe/browser", cwd: TS, command: testCommand("@pe/browser"), cpus: 2 },
+  { name: "browser", cwd: TS, command: ["pnpm", "test:browser:product"], cpus: 2 },
+  { name: "test @pe/host-core", cwd: TS, command: testCommand("@pe/host-core"), cpus: 4 },
+  ...gateStages(false),
+  ...tested
+    .filter((name) => !["@pe/host", "@pe/browser", "@pe/host-core"].includes(name))
+    .map((name): Stage => ({ name: `test ${name}`, cwd: TS, command: testCommand(name), cpus: 2 })),
+  { name: "SDK wire projection", cwd: TS, command: ["pnpm", "codegen:check"] },
+  {
+    name: "r24",
+    cwd: ROOT,
+    command: [
+      ...(noRestore ? ([] as const) : sdkSource),
       "dotnet",
       "build",
       "dotnet/Pe.App/Pe.App.csproj",
@@ -122,32 +99,28 @@ const steps: Step[] = [
       "-v:q",
       "-nologo",
     ],
-  ],
+  },
 ];
-
-const failures: string[] = [];
-for (const [index, [name, cwd, [bin, ...args]]] of steps.entries()) {
-  if (stopAtFirstRed && failures.length) {
-    const rest = steps.slice(index).map(([skipped]) => skipped);
-    console.log(`\n== verify: CI stops at the first red; not run: ${rest.join(", ")}`);
-    break;
-  }
-  const started = Date.now();
-  console.log(`\n== verify: ${name}  (${[bin, ...args].join(" ")})`);
-  const r = spawnSync(bin, args, {
-    cwd,
-    stdio: "inherit",
-    shell: shell && bin !== "python" && bin !== process.execPath,
-    env: { ...process.env, PE_VERIFY: "1" },
+if (!modelsPassed)
+  stages.push({
+    name: modelStage,
+    cwd: TS,
+    command: [process.execPath, "tools/kernel-tla/run-tlc.ts"],
+    cpus: 8,
   });
-  if (r.error) console.error(r.error);
-  const seconds = ((Date.now() - started) / 1000).toFixed(0);
-  if (r.status !== 0) failures.push(name);
-  console.log(
-    r.status === 0
-      ? `== verify: ${name} green in ${seconds}s`
-      : `== verify: ${name} RED after ${seconds}s (exit ${r.status})`,
-  );
+
+const results = await runStages(
+  "verify",
+  stages.map((stage) => ({
+    ...stage,
+    env: { PE_VERIFY: "1", ...stage.env },
+    after: stage.name === catalogStage ? [] : [catalogStage],
+  })),
+);
+if (results.some(({ name, green }) => name === modelStage && green)) {
+  mkdirSync(dirname(modelRecord), { recursive: true });
+  writeFileSync(modelRecord, `${new Date().toISOString()}\n`);
 }
-console.log(failures.length ? `\n== verify: RED: ${failures.join(", ")}` : "\n== verify: green");
-process.exitCode = failures.length ? 1 : 0;
+const red = results.filter(({ green }) => !green).map(({ name }) => name);
+console.log(red.length ? `\n== verify: RED: ${red.join(", ")}` : "\n== verify: green");
+process.exitCode = red.length ? 1 : 0;
