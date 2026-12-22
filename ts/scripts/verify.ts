@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -63,6 +64,7 @@ const testCommand = (name: string): Stage["command"] => [
 ];
 
 const modelStage = "TLA+";
+const modelWorkers = Math.max(1, Math.floor(availableParallelism() / 2));
 const modelHash = modelCheckInputHash();
 const modelRecord = modelCheckRecord(modelHash);
 const modelsPassed =
@@ -106,7 +108,8 @@ if (!modelsPassed)
     name: modelStage,
     cwd: TS,
     command: [process.execPath, "tools/kernel-tla/run-tlc.ts"],
-    cpus: 8,
+    env: { PE_TLA_WORKERS: String(modelWorkers) },
+    cpus: modelWorkers,
   });
 
 const results = await runStages(
