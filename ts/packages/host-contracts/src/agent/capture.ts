@@ -15,9 +15,6 @@ export type ViewImageKey = typeof VIEW_IMAGE_KEY | typeof FOCUSED_VIEW_IMAGE_KEY
 
 const shaSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
-/** The one URL a capture's PNG is served at, by any host, for any surface. */
-export const captureUrl = (sha: string) => `/captures/${sha}.png`;
-
 export const revitWindowCapturePath = "/captures/revit-window";
 
 export const revitWindowFrameSchema = z.object({

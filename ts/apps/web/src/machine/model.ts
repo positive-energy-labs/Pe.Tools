@@ -67,7 +67,7 @@ export function updateProgressWords(state: UpdateProgress) {
   }
 }
 
-export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
+export function runtimeIdentity(reading: Reading<Machine>) {
   const host = machineOf(reading)?.host;
   // Before the first reading there is nothing to say, so the chip is omitted; "unknown" was not a
   // runtime. A reading without a host identity keeps the door open and says why in its detail.
@@ -81,11 +81,6 @@ export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
               ? reading.message
               : "Tools build information is unavailable.",
         };
-  if (fixture)
-    return {
-      text: `Fixture · ${host.version}`,
-      detail: "This example shows a simulated build.",
-    };
   const checkout = host.sourceRoot
     ?.replace(/[\\/]+$/, "")
     .split(/[\\/]/)
@@ -119,8 +114,8 @@ export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
   };
 }
 
-export function chipText(reading: Reading<Machine>, fixture = false): string {
-  const identity = runtimeIdentity(reading, fixture);
+export function chipText(reading: Reading<Machine>): string {
+  const identity = runtimeIdentity(reading);
   const waiting = reading.state === "ready" && planWaits(reading.observation);
   const lifecycle = reading.state === "ready" ? reading.observation.update.lifecycle : null;
   const status = lifecycle && "outcome" in lifecycle ? lifecycle.outcome.status : null;

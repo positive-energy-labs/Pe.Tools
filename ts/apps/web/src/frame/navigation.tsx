@@ -11,7 +11,6 @@ import {
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
 import {
-  applyPlaceIntent,
   documentKeySchema,
   focusSelectionSchema,
   jsonValue,
@@ -42,7 +41,6 @@ import {
 } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { compareBasis } from "@pe/runtime/basis";
-import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { peClient } from "#/host/pe-client";
 import { useShellCut } from "#/navigation/notice-feed";
 import {
@@ -283,13 +281,10 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const [echo, setEcho] = useState<Readonly<Record<string, Echo>>>({});
   const [unanswered, setUnanswered] = useState<readonly Unanswered[]>([]);
   const patches = useRef(0);
-  /** A `?fixture=` window has no host: it applies the same acts to its own Places (ADR 0063). */
-  const [local, setLocal] = useState<readonly Place[]>([]);
 
   const manifestEntry = routeManifest.find((entry) => entry.path === location.pathname);
   const route = manifestEntry?.key ?? null;
   const search = useMemo(() => new URLSearchParams(location.searchStr), [location.searchStr]);
-  const fixture = fixtureName(Object.fromEntries(search));
   const placeParam = search.get("place");
   const historyPoint = search.get("at");
 
@@ -304,7 +299,6 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const reached = frame?.basis;
   const tabs = useMemo<readonly Place[]>(() => {
     const answered = () => {
-      if (fixture !== null) return local;
       const held = Object.values(echo).filter(
         (entry) => !reached || compareBasis(reached, entry.basis) < 0,
       );
@@ -315,7 +309,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       return [...rows, ...added.map((entry) => entry.place)];
     };
     return unanswered.length ? answered().map((row) => withChanges(row, unanswered)) : answered();
-  }, [fixture, local, echo, stream, reached, unanswered]);
+  }, [echo, stream, reached, unanswered]);
   const rows = useRef(tabs);
   rows.current = tabs;
   const shown =
@@ -333,34 +327,16 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       saveAsJournal.safeParse(inventory.value).data?.saveAs.length ?? seenSaveAs.current;
 
   const acts = useMemo(() => {
-    const zero = { incarnation: 0, epoch: 0, rev: 0 };
     return placeActs({
       rows: () => rows.current,
       seenSaveAs: () => seenSaveAs.current,
       ticket: async () => {
-        if (fixture !== null) return { hostStart: crypto.randomUUID(), ticket: 1 };
         const { hostStart, ticket } = await peClient.call("places.get", {});
         return { hostStart, ticket };
       },
-      send: async (act) => {
-        if (fixture === null) return peClient.call("places.put", { body: act });
-        // A fixture window admits whichever document its link names.
-        const named =
-          act.kind === "retarget-place"
-            ? act.document
-            : act.kind === "open-place" && "document" in act.destination
-              ? act.destination.document
-              : null;
-        const applied = applyPlaceIntent(rows.current, act, [], named ? [named] : []);
-        if (applied.kind === "refused") return applied;
-        rows.current = applied.places;
-        setLocal(applied.places);
-        return applied.kind === "place-saved"
-          ? { kind: "place-saved", place: applied.place, bases: zero }
-          : { kind: "place-closed", bases: zero };
-      },
+      send: (act) => peClient.call("places.put", { body: act }),
     });
-  }, [fixture]);
+  }, []);
 
   /** Settle one act: its refusal is the frame's failure, its saved row shows before the stream. */
   const settled = useCallback(async (acting: Promise<Acted>): Promise<Acted> => {
@@ -417,7 +393,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   // address still naming the Place this entry showed is no opener: another window closed it, so
   // the address moves to its neighbour as a close here would, instead of seeding a new Place.
   const followed = useRef<string | undefined>(undefined);
-  const reading = fixture === null && stream === null;
+  const reading = stream === null;
   useEffect(() => {
     if (
       !route ||
@@ -630,14 +606,13 @@ type Held<T> = T extends object ? { readonly [K in keyof T]: Held<T[K]> } : T;
 /**
  * The Place a route shows, as its declared page: every field its stored value or its default. The
  * route reads its fields here and changes them through `patch`; nothing else holds them. The
- * recorded point (`at`) and the fixture are the window's, read from the address.
+ * recorded point (`at`) is the window's, read from the address.
  */
 export function usePlace<R extends RouteKey>(route: R) {
   const nav = useShellNavigation();
   const router = useRouter();
-  const { fixture, at, queryTarget } = useRouterState({
+  const { at, queryTarget } = useRouterState({
     select: ({ location: { search } }) => ({
-      fixture: fixtureName(search),
       at: typeof search.at === "string" ? search.at : null,
       queryTarget: typeof search.target === "string" ? search.target : null,
     }),
@@ -703,7 +678,6 @@ export function usePlace<R extends RouteKey>(route: R) {
     [send],
   );
   return {
-    fixture,
     page,
     patch,
     selected,

@@ -9,17 +9,14 @@ import { hostAdmin } from "#/host/machine";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { PidChip } from "./lifecycle";
 import { uptimeWords } from "./model";
-import { SEED_REFUSAL } from "./use-machine";
 
 export function HostGroup({
   machine,
   surface,
-  fixture,
   stale,
 }: {
   machine: Machine;
   surface: AppSurface;
-  fixture: boolean;
   stale: boolean;
 }) {
   const capability = useSurfaceHost();
@@ -33,13 +30,11 @@ export function HostGroup({
         detail={machine.legs.host?.error ?? undefined}
       />
     );
-  const refusal = fixture
-    ? SEED_REFUSAL
-    : stale
-      ? "Settings are out of date. This action is unavailable."
-      : surface !== "tray" || !capability.native
-        ? "Use the Tools tray to open a window or quit Tools."
-        : null;
+  const refusal = stale
+    ? "Settings are out of date. This action is unavailable."
+    : surface !== "tray" || !capability.native
+      ? "Use the Tools tray to open a window or quit Tools."
+      : null;
   const run = (verb: "window" | "shutdown") =>
     void hostAdmin(verb).then(
       (detail) =>

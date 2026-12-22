@@ -85,7 +85,6 @@ export {
 export * from "./notice-feed.ts";
 export * from "./subject-ref.ts";
 
-export * from "./place-acts.ts";
 export * from "./places.ts";
 export * from "./shell-state.ts";
 export * from "./shell-timeline.ts";
@@ -101,7 +100,6 @@ export { CALLER_META, ONE_WRITE, deletableRung, oneWrite } from "./draft.ts";
 export { type Safety } from "./handle.ts";
 export { updateEvidence } from "./machine.ts";
 export { inventoryKnown, type MentionMachine } from "./mention.ts";
-export { sameFields } from "./place-acts.ts";
 export { type Emitting, type OwnRead } from "./product-bodies.ts";
 export {
   retainedConsumedSchema,

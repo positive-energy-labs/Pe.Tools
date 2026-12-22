@@ -6,7 +6,7 @@ import { PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { Empty } from "@pe/ui/write";
 import { useScheme } from "@pe/ui/ground";
-import { readShellCut, subscribeShellCut, useEnvironmentAccess } from "#/host/environment-state";
+import { readShellCut, subscribeShellCut } from "#/host/environment-state";
 import { currentRegister } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
 import { browserAddress, useAddressVisit } from "#/route/url";
@@ -57,7 +57,6 @@ function parseThreadAddress(raw: string): { environmentId: string | null; thread
 
 /** Pea's pane: T3's conversation in a same-origin frame. */
 export function T3Embed() {
-  const { remote } = useEnvironmentAccess();
   const frame = useRef<HTMLIFrameElement>(null);
   /** T3 announces itself once its listener is up; nothing is posted before that. */
   const ready = useRef(false);
@@ -84,7 +83,6 @@ export function T3Embed() {
   // 503 refuses framing, so wait for that response to clear before opening the sign-in door.
   // A host without T3 still gets its normal absent/pairing page.
   useEffect(() => {
-    if (!remote) return;
     const controller = new AbortController();
     const { signal } = controller;
     let retry: number | undefined;
@@ -104,7 +102,7 @@ export function T3Embed() {
       controller.abort();
       window.clearTimeout(retry);
     };
-  }, [remote]);
+  }, []);
   const sendThread = useEffectEvent((rawThread: string) => {
     const { environmentId, threadId } = parseThreadAddress(rawThread);
     const target = environmentId ?? environment;
@@ -117,7 +115,7 @@ export function T3Embed() {
     following.current.open = open;
     void navigation?.showPlace(visit(), open.place, "pea");
   });
-  useEffect(() => (remote ? subscribeShellCut(() => follow()) : undefined), [remote]);
+  useEffect(() => subscribeShellCut(() => follow()), []);
   const receive = useEffectEvent((event: MessageEvent) => {
     if (event.origin !== browserAddress().origin) return;
     if (event.source !== frame.current?.contentWindow) return;
@@ -139,13 +137,12 @@ export function T3Embed() {
     else line.chord(message.shift ? "find" : "subject");
   });
   useEffect(() => {
-    if (!remote) return;
     window.addEventListener("message", receive);
     return () => {
       window.removeEventListener("message", receive);
       ready.current = false;
     };
-  }, [remote]);
+  }, []);
   useEffect(() => {
     if (thread) sendThread(thread);
   }, [thread]);
@@ -179,17 +176,8 @@ export function T3Embed() {
     window.addEventListener("blur", entered, { signal });
     document.addEventListener("focusout", leaving, { signal });
     return release;
-  }, [remote, environment]);
+  }, [environment]);
 
-  // A fixture window asks the host nothing, so it has no conversation to embed.
-  if (!remote)
-    return (
-      <div className="grid flex-1 place-content-center p-gutter">
-        <Empty story="scope" exit="open Tools without ?fixture to talk to Pea">
-          No conversation in this example
-        </Empty>
-      </div>
-    );
   if (environment === undefined)
     return (
       <div role="status" className="grid flex-1 place-content-center">

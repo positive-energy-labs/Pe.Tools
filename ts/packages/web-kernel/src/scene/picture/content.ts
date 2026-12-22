@@ -51,8 +51,8 @@ export interface PictureContent<L extends string = string, F extends string = st
   hoverGroups?: (group: SubjectKey) => boolean;
   /** A picked element's selection, widened (E: its leg). Absent = the single element. */
   widen?: (key: SubjectKey) => readonly SubjectKey[];
-  /** Capture limits and clipping; `meshes` substitutes a dev fixture for the capture. */
-  capture?: { maxTriangles?: number; cuts?: SceneMeshes["cuts"]; meshes?: SceneMeshes | null };
+  /** Capture limits and clipping. */
+  capture?: { maxTriangles?: number; cuts?: SceneMeshes["cuts"] };
   /** Centrelines: bounds before meshes arrive, the jump fallback, and the globe's lines. */
   lines: readonly PictureLine[];
   /** Ordered paths drawn over the centrelines, side by side where they share an element. The

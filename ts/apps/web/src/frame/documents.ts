@@ -101,8 +101,8 @@ function documentsOf(sessions: readonly SessionDocuments[] | undefined, ready: b
  * The single opening and document binding of the window: the sentence line, the shown Place and
  * the frame all read this one answer. `titleOf` remembers a document's name after it closes.
  */
-export function useDocuments(enabled = true) {
-  const inventory = useInventory(enabled);
+export function useDocuments() {
+  const inventory = useInventory();
   const sessions = previousOf(inventory)?.sessions;
   const ready = inventory.state === "ready";
   const documents = useMemo(() => documentsOf(sessions, ready), [sessions, ready]);

@@ -5,12 +5,11 @@ import { appRouteByKey } from "@pe/host-contracts/agent";
 import { Pane, Split } from "@pe/ui/pane";
 import { Tutorial } from "@pe/ui/teach";
 import { Button, OutcomeDetails, useKeys } from "@pe/ui/write";
-import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { useShellNavigation } from "#/frame/navigation";
 import { ShellLineScope, useShellLine } from "./line-scope";
 import { noRunningRevit } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
-import { useEnvironmentReading } from "#/host/environment-state";
+import { useResourceReading } from "#/host/environment-state";
 import { BandDestination } from "#/navigation/route-controls";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { SHELL_REGIONS } from "#/route/teaching";
@@ -203,13 +202,12 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   const [peaHead, setPeaHead] = useState<HTMLDivElement | null>(null);
   const [toolHead, setToolHead] = useState<HTMLDivElement | null>(null);
   const standalone = useRouterState({
-    select: (state) =>
-      fixtureName(state.location.search) !== null || state.location.search.at != null,
+    select: (state) => state.location.search.at != null,
   });
   const { allDocuments } = useShellLine();
   const desk = useDeskDoor();
-  // Keep the host’s Work discovery diagnostics live. Fixture windows stay local.
-  useEnvironmentReading({ kind: "thread-work" }, "threadWork");
+  // Keep the host’s Work discovery diagnostics live.
+  useResourceReading({ kind: "thread-work" });
   const needs = tabs.route ? appRouteByKey(tabs.route)?.needs : undefined;
   const noRevit = useMachineSlice(noRunningRevit);
   const missingDocument =

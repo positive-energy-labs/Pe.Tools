@@ -1,5 +1,6 @@
 import {
   placeOpenIdentitySchema,
+  placesFileSchema,
   shellDomains,
   type DocumentLineageEvent,
   type OpenPlaceAct,
@@ -13,7 +14,7 @@ import {
 import { z } from "zod";
 import type { PlacesFile } from "./places.ts";
 
-import { applyPlaceIntent, placesFileSchema } from "@pe/host-contracts/agent";
+import { applyPlaceIntent } from "./place-acts.ts";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import { basis, compareBasis } from "@pe/runtime/basis";
 import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";

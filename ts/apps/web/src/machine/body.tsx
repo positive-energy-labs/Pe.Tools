@@ -15,7 +15,6 @@ import { OsNoticeSettings } from "./os-notices";
 import { StartupSettings } from "./startup";
 import { UpdateGroup } from "./update";
 import { updateSaid } from "./update-state";
-import { SEED_REFUSAL } from "./use-machine";
 
 type Group = {
   key: GroupKey;
@@ -51,7 +50,6 @@ function Diagnostics() {
 
 export function SettingsBody({
   reading,
-  fixture,
   shell,
   group,
   session,
@@ -59,7 +57,6 @@ export function SettingsBody({
   appearance = true,
 }: {
   reading: Reading<Machine>;
-  fixture: boolean;
   shell: AppSurface;
   /** The addressed group; `null` is every group folded, absent is no address (the tray). */
   group?: GroupKey | null;
@@ -70,11 +67,7 @@ export function SettingsBody({
   const machine = machineOf(reading);
   const gap = reading.state !== "ready";
   const waits = machine ? attention(machine) : [];
-  const refusal = fixture
-    ? SEED_REFUSAL
-    : gap
-      ? "Settings are out of date. This action is unavailable."
-      : null;
+  const refusal = gap ? "Settings are out of date. This action is unavailable." : null;
   const unread = (key: GroupKey, label: string): Group => ({
     key,
     label,
@@ -109,7 +102,7 @@ export function SettingsBody({
           label: "Update",
           state: updateSaid(machine).text,
           tone: updateSaid(machine).tone,
-          body: <UpdateGroup reading={reading} fixture={fixture} />,
+          body: <UpdateGroup reading={reading} />,
         },
         {
           key: "host",
@@ -119,10 +112,10 @@ export function SettingsBody({
             : "Unknown version",
           body: (
             <div className="flex flex-col gap-3">
-              <HostGroup machine={machine} surface={shell} fixture={fixture} stale={gap} />
+              <HostGroup machine={machine} surface={shell} stale={gap} />
               <HomesSettings refusal={refusal} />
               <ApertureCard refusal={refusal} />
-              <StartupSettings machine={machine} fixture={fixture} />
+              <StartupSettings machine={machine} />
             </div>
           ),
         },

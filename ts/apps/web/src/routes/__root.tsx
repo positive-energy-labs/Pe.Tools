@@ -39,7 +39,6 @@ interface RootSearch {
   thread?: string;
   target?: string;
   work?: string;
-  fixture?: string;
   at?: string;
   atInstance?: string;
   /** The design alternative revision every Space read shows (`#/scene/design`); none is observed. */
@@ -51,7 +50,6 @@ const routeSearch = (search: Record<string, unknown>): RootSearch => ({
   ...(typeof search.thread === "string" ? { thread: search.thread } : {}),
   ...(typeof search.target === "string" ? { target: search.target } : {}),
   ...(typeof search.work === "string" ? { work: search.work } : {}),
-  ...(typeof search.fixture === "string" ? { fixture: search.fixture } : {}),
   ...(typeof search.at === "string" ? { at: search.at } : {}),
   ...(typeof search.atInstance === "string" ? { atInstance: search.atInstance } : {}),
   ...(typeof search.design === "string" ? { design: search.design } : {}),
@@ -74,9 +72,7 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
   }),
   // Resource identity crosses links; shell presentation belongs to the local surface adapter.
   search: {
-    middlewares: [
-      retainSearchParams(["thread", "target", "work", "fixture", "at", "atInstance", "design"]),
-    ],
+    middlewares: [retainSearchParams(["thread", "target", "work", "at", "atInstance", "design"])],
   },
   head: () => ({
     meta: [

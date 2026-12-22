@@ -17,8 +17,8 @@ export function withoutWindowKeys(search: URLSearchParams): URLSearchParams {
   return query;
 }
 
-/** The window's conversation and its fixture: root keys every move inside the window keeps. */
-export const windowHeldKeys = ["thread", "fixture"] as const;
+/** The window's conversation: the root key every move inside the window keeps. */
+export const windowHeldKeys = ["thread"] as const;
 
 /**
  * The address of Place `id` (ADR 0063 rule 2): `?place=<id>` and the window's keys, no field. A
@@ -35,7 +35,7 @@ export function placeQuery(current: URLSearchParams, id: string, point = false):
 }
 
 /** Root keys a link carries beside any route's fields; no route declares one. */
-export const carryKeys = ["thread", "target", "work", "fixture", "open"] as const;
+export const carryKeys = ["thread", "target", "work", "open"] as const;
 export type Carry = Partial<Record<(typeof carryKeys)[number], string>>;
 
 export function serializeRouteQuery(query: URLSearchParams): string {

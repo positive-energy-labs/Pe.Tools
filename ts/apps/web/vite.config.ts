@@ -39,9 +39,6 @@ const config = defineConfig(({ mode, command }) => {
     if (rootEnv[key] && !process.env[key]) process.env[key] = rootEnv[key];
   }
 
-  // Dev-only reading source for /ducts: a saved `ducts.snapshot` (`src/ducts/route.tsx`).
-  const ductsFixture = mode === "development" ? process.env.PE_DUCTS_FIXTURE : undefined;
-
   // The app names the one host it belongs to, frozen into its module graph. A build is for the
   // installed host unless it is made for this checkout's own host: `PE_WEB_CHECKOUT_HOST=1` (what
   // `apps/host/scripts/run-t3-pe.ts` serves), or a read-only view of another checkout's host.
@@ -52,9 +49,6 @@ const config = defineConfig(({ mode, command }) => {
 
   return {
     define: {
-      "import.meta.env.VITE_DUCTS_FIXTURE": JSON.stringify(
-        ductsFixture ? `/@fs/${ductsFixture.replaceAll("\\", "/")}` : "",
-      ),
       __PE_WEB_RECEIPT_BUILD__: receiptBuildDefines(command === "build" ? "release" : "dev")
         .__PE_WEB_RECEIPT_BUILD__,
       "import.meta.env.PE_RUNTIME_SERVICE": JSON.stringify(runtimeService),
@@ -75,34 +69,6 @@ const config = defineConfig(({ mode, command }) => {
         },
       },
       devIcons(),
-      // proto: with a saved ducts fixture and no host, answer the shell's one
-      // required host call so /ducts opens in a plain browser. Throwaway.
-      !!ductsFixture && {
-        name: "proto-fixture-environment",
-        configureServer(server: {
-          middlewares: {
-            use: (
-              fn: (
-                req: { url?: string },
-                res: { setHeader: (k: string, v: string) => void; end: (b: string) => void },
-                next: () => void,
-              ) => void,
-            ) => void;
-          };
-        }) {
-          server.middlewares.use((req, res, next) => {
-            if (!req.url?.startsWith("/pe/environment")) return next();
-            res.setHeader("content-type", "application/json");
-            res.end(
-              JSON.stringify({
-                environmentId: "00000000-0000-4000-8000-000000000001",
-                paired: true,
-                local: true,
-              }),
-            );
-          });
-        },
-      },
       checkoutIngress(),
       {
         // Says beside the built app which host it names, so whoever serves it can check first.
@@ -159,9 +125,7 @@ const config = defineConfig(({ mode, command }) => {
       fs: {
         allow: [
           searchForWorkspaceRoot(import.meta.dirname),
-
           resolve(checkoutRoot, "examples/pods"),
-          ...(ductsFixture ? [dirname(ductsFixture)] : []),
         ],
       },
       proxy: process.env.PE_TOOLS_HOST_BASE_URL

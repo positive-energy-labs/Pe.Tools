@@ -122,7 +122,7 @@ export function useLifecycle({
   hr = true,
 }: {
   session: MachineSession;
-  /** Present, every verb refuses with it (a fixture). */
+  /** Present, every verb refuses with it. */
   refusal?: string | null;
   /** False where hr is not offered (the drawer and the tray keep it on the Running list). */
   hr?: boolean;

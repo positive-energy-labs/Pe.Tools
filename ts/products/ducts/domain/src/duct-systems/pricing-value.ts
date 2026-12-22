@@ -2,7 +2,7 @@
  * What the `ducts.pricing` read computes, pure over what it acquired: every roster fan's calc on
  * this network (the only pricing, MAP invariant 6), the survey beside them (flows, roles, findings,
  * staged Work values; it prices nothing), and the network-health analysis. The host body encodes
- * it to the wire; a fixture that stands in for the read calls this same function.
+ * it to the wire.
  */
 import {
   ductsPricingData,

@@ -7,7 +7,7 @@ import {
   type Place,
 } from "@pe/host-contracts/agent";
 import { useSubjects } from "@pe/web-kernel/shell/subject";
-import { previousOf, useEnvironmentReading } from "#/host/environment-state";
+import { previousOf, useResourceReading } from "#/host/environment-state";
 import { outcomeOf, useOpenOwner } from "#/machine/context";
 import { machineOf } from "#/machine/model";
 import { modelRows, type Recents } from "#/machine/open-model";
@@ -17,8 +17,8 @@ import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { useShellLine, type ShellLine } from "../line-scope";
 
 export function useDeskReadings() {
-  const machine = machineOf(useMachine().reading);
-  const { reading } = useEnvironmentReading<Recents>({ kind: "sdk", read: "recents" });
+  const machine = machineOf(useMachine());
+  const reading = useResourceReading<Recents>({ kind: "sdk", read: "recents" });
   const sessions = machine?.revit.sessions ?? [];
   const recents = modelRows(sessions, previousOf(reading)?.result?.recents ?? []).filter(
     (row) => row.openIn === null,

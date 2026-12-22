@@ -5,7 +5,6 @@ import {
 import { z } from "zod";
 import { webBuildStamp } from "./build-stamp.ts";
 import { browserAddress, browserHasWindow, reloadSystemAddress } from "../shell/browser-address.ts";
-import { currentFixture } from "../shell/fixture-name.ts";
 import { createReadFetch } from "./read-fetch.ts";
 
 const readFetch = createReadFetch((...args) => fetch(...args));
@@ -108,7 +107,6 @@ export const hostFetch = (url: string, init?: RequestInit) => sendToHost(url, in
 export const explicitHostFetch = (url: string, init?: RequestInit) => sendToHost(url, init, false);
 
 async function sendToHost(url: string, init: RequestInit | undefined, viewed: boolean) {
-  if (currentFixture() !== null) throw Error("Requests are unavailable in this example.");
   if (!serviceName) throw new Error("This page has no runtime owner.");
   const headers = new Headers(init?.headers);
   const point = viewed && browserHasWindow() ? browserAddress().searchParams.get("at") : null;
@@ -139,7 +137,7 @@ async function sendToHost(url: string, init: RequestInit | undefined, viewed: bo
  * owner and the History selection this Page is viewing.
  */
 export function runtimeFrameUrl(address: string): string {
-  if (currentFixture() !== null || !serviceName) return address;
+  if (!serviceName) return address;
   const bound = new URL(address, browserAddress().href);
   const point = browserAddress().searchParams.get("at");
   if (point) bound.searchParams.set("at", point);
@@ -148,7 +146,6 @@ export function runtimeFrameUrl(address: string): string {
 }
 
 export function runtimeStreamUrl(url: string): string {
-  if (currentFixture() !== null) throw Error("Updates are unavailable in this example.");
   if (!serviceName) throw new Error("This page has no runtime owner.");
   const bound = new URL(url, browserAddress().href);
   bound.searchParams.set(HOST_RUNTIME_SERVICE_QUERY, serviceName);

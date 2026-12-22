@@ -13,7 +13,6 @@ import { usePlace } from "#/frame/navigation";
 import { submitCommand, useCommand } from "#/work/use-command";
 import * as contracts from "@pe/host-contracts/agent/reads/ops";
 import { Operation } from "./workspace";
-import { outputRenderers } from "./renderers";
 
 /** The original receipt's controls: each takes the receipt in view and runs on the host. */
 const receiptControls = ["action.read", "action.cancel"] as const;
@@ -57,7 +56,6 @@ export function OpsRoute() {
     },
   });
   const receipt = data?.receipt.find((row) => row.id === actionId);
-  const Output = receipt ? outputRenderers[receipt.key] : undefined;
   const loading = reading.status === "loading";
   const node = data ? (
     <div className="grid min-h-0 flex-1 grid-cols-1 gap-gutter min-[1100px]:grid-cols-2">
@@ -91,9 +89,6 @@ export function OpsRoute() {
             <p className="text-title">
               {receipt.key} / {receipt.state}
             </p>
-            {Output && "result" in receipt ? (
-              <Output data={receipt.result} opKey={receipt.key} request={receipt.input} />
-            ) : null}
             <ArtifactFrame>
               <Code code={stringify(receipt)} lang="json" title="receipt" />
             </ArtifactFrame>
