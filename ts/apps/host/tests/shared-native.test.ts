@@ -88,14 +88,19 @@ test(
 );
 
 test.skipIf(process.platform !== "linux")(
-  "an installed browser launch leaves through the Host's breakaway door and records the browser's own PID",
+  "an installed browser launch leaves through the Host's breakaway door, records the browser's own PID and stops a browser that never opens its port",
   () =>
     withInstall(async ({ root, host, runApp }) => {
       const executable = realpathSync(await findBrowserExecutable());
+      const silent = join(root, "silent.sh");
+      const silentPid = join(root, "silent.pid");
+      writeFileSync(silent, `#!/bin/sh\necho $$ > '${silentPid}'\nexec sleep 300\n`, {
+        mode: 0o755,
+      });
       const log = join(root, "breakaway.log");
       writeFileSync(
         join(host, "Pe.Host.exe"),
-        `#!/bin/sh\n[ "$1" = --breakaway ] || exit 64\necho "$1" >> '${log}'\nshift\n"$@" &\nwait $!\n`,
+        `#!/bin/sh\n[ "$1 $2" = "--breakaway --pid-file" ] || exit 64\necho "$1" >> '${log}'\npid_file=$3\nshift 3\n"$@" &\necho $! > "$pid_file"\nwait $!\n`,
         { mode: 0o755 },
       );
       for (const script of apps)
@@ -103,20 +108,27 @@ test.skipIf(process.platform !== "linux")(
           script,
           `
           import assert from "node:assert/strict";
-          import { readlinkSync } from "node:fs";
+          import { readFileSync, readlinkSync } from "node:fs";
           import { openBrowser } from ${source("browser/src/index.ts")};
-          const [home, executablePath] = process.argv.slice(2);
+          const [home, executablePath, silent, silentPid] = process.argv.slice(2);
           const session = await openBrowser({ direct: true, home, executablePath, lifetime: "session" });
           try {
             assert.equal(readlinkSync("/proc/" + session.info.pid + "/exe"), executablePath);
           } finally {
             await session.close();
           }
+          await assert.rejects(
+            openBrowser({ direct: true, home, executablePath: silent, lifetime: "session", timeoutMs: 1000 }),
+            { code: "Timeout", message: /already be open/ },
+          );
+          assert.throws(() => process.kill(Number(readFileSync(silentPid, "utf8")), 0), { code: "ESRCH" });
         `,
           join(root, "browser-home"),
           executable,
+          silent,
+          silentPid,
         );
-      expect(readFileSync(log, "utf8")).toBe("--breakaway\n".repeat(apps.length));
+      expect(readFileSync(log, "utf8")).toBe("--breakaway\n".repeat(2 * apps.length));
     }),
   60_000,
 );

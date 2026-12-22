@@ -34,7 +34,12 @@ import {
   toDesktopCapabilities,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
-import { acquireHostServiceClaim, HostLifecycle, startCheckoutFrontend } from "./host-lifecycle.ts";
+import {
+  acquireHostServiceClaim,
+  claimedServiceAuthority,
+  HostLifecycle,
+  startCheckoutFrontend,
+} from "./host-lifecycle.ts";
 import { startInstalledTray } from "./installed-tray.ts";
 import {
   isDirectLoopback,
@@ -520,7 +525,11 @@ export default async function registerPePlugin(
     throw error;
   }
 
-  const browserRelay = createBrowserRelay();
+  const browserRelay = createBrowserRelay(
+    (headers) =>
+      // effect-edge: process-main
+      Effect.runSync(claimedServiceAuthority(runtime.lifecycle))?.(headers) ?? false,
+  );
 
   host.registerHttpHandler((req, res) => {
     if (!claimsPeHttpPath(req.url)) return false;

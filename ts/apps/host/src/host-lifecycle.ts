@@ -43,6 +43,17 @@ export class HostLifecycle extends Context.Service<
   }
 >()("pe/HostLifecycle") {}
 
+export const claimedServiceAuthority = Effect.fnUntraced(function* ({
+  handle,
+}: Pick<HostLifecycle["Service"], "handle">) {
+  const polled = yield* Deferred.poll(handle);
+  if (Option.isNone(polled)) return undefined;
+  const claimed = yield* Effect.exit(polled.value);
+  if (Exit.isFailure(claimed)) return undefined;
+  const authorize = serviceCredentials.authorizeShutdownFor(claimed.value);
+  return (headers: Readonly<Record<string, string | undefined>>) => authorize(headers, undefined);
+});
+
 export function resolveHostVersion(
   ownership: Pick<DesktopHostConfigValue, "lane" | "rootPath"> = resolveDesktopHostConfig(),
 ): string {

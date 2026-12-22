@@ -1,34 +1,58 @@
+import { reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
+import { connectCdp, type CdpClient } from "./cdp.ts";
 import { BrowserError } from "./errors.ts";
 import type { SessionInfo } from "./session.ts";
 
-export function discoverRelayBaseUrl(): string | null {
-  const override = process.env.PE_BROWSER_RELAY_URL?.trim();
-  if (override) return override.replace(/\/+$/, "");
+export interface Relay {
+  readonly port: number;
+  readonly token: Secret;
+}
+
+export function discoverRelay(): Relay | null {
   try {
     const owner = resolveRuntimeOwner();
     const live = serviceCredentials.discoverServiceSync(owner.rootPath, owner.serviceName);
-    if (!live?.port) return null;
-    return `http://127.0.0.1:${live.port}`;
+    return live?.port ? { port: live.port, token: live.token } : null;
   } catch {
     return null;
   }
 }
 
+function serviceHeaders({ port, token }: Relay): Record<string, string> {
+  const live = discoverRelay();
+  if (live?.port !== port || live.token !== token)
+    throw new BrowserError(
+      "HostUnavailable",
+      "The Pe.Host that held this browser session has stopped or restarted. List sessions to find the browser again.",
+      { outcome: "not-sent" },
+    );
+  return { "x-pe-service-token": reveal(token) };
+}
+
+export function relayConnect(relay: Relay, id: string, timeoutMs: number): Promise<CdpClient> {
+  return connectCdp(`ws://127.0.0.1:${relay.port}/pe/browser/ws/${encodeURIComponent(id)}`, {
+    timeoutMs,
+    headers: serviceHeaders(relay),
+  });
+}
+
 async function relayFetch<T>(
-  baseUrl: string,
+  relay: Relay,
   path: string,
-  init?: RequestInit & { timeoutMs?: number },
+  { timeoutMs = 30_000, ...init }: Pick<RequestInit, "method" | "body"> & { timeoutMs?: number },
 ): Promise<T> {
-  const timeoutMs = init?.timeoutMs ?? 30_000;
-  const headers = new Headers(init?.headers);
-  headers.set("accept", "application/json");
-  if (init?.body) headers.set("content-type", "application/json");
-  const response = await fetch(`${baseUrl}${path}`, {
+  const endpoint = `http://127.0.0.1:${relay.port}${path}`;
+  const response = await fetch(endpoint, {
     ...init,
+    redirect: "error",
     signal: AbortSignal.timeout(timeoutMs),
-    headers,
+    headers: {
+      ...serviceHeaders(relay),
+      accept: "application/json",
+      ...(init.body ? { "content-type": "application/json" } : {}),
+    },
   });
   const text = await response.text();
   let parsed: unknown;
@@ -43,7 +67,7 @@ async function relayFetch<T>(
       err?.code ?? "RelayError",
       err?.message ?? `Pe.Host browser relay returned HTTP ${response.status}`,
       {
-        endpoint: `${baseUrl}${path}`,
+        endpoint,
         outcome: "rejected",
         data: { status: response.status, ...(typeof err?.data === "object" ? err.data : {}) },
       },
@@ -52,9 +76,9 @@ async function relayFetch<T>(
   return parsed as T;
 }
 
-export async function relayListSessions(baseUrl: string): Promise<SessionInfo[]> {
+export async function relayListSessions(relay: Relay): Promise<SessionInfo[]> {
   try {
-    const result = await relayFetch<{ sessions: SessionInfo[] }>(baseUrl, "/pe/browser/sessions", {
+    const result = await relayFetch<{ sessions: SessionInfo[] }>(relay, "/pe/browser/sessions", {
       timeoutMs: 3_000,
     });
     return Array.isArray(result?.sessions) ? result.sessions : [];
@@ -64,11 +88,11 @@ export async function relayListSessions(baseUrl: string): Promise<SessionInfo[]>
 }
 
 export async function relayLaunch(
-  baseUrl: string,
+  relay: Relay,
   body: Record<string, unknown>,
   timeoutMs?: number,
 ): Promise<SessionInfo> {
-  return relayFetch<SessionInfo>(baseUrl, "/pe/browser/launch", {
+  return relayFetch<SessionInfo>(relay, "/pe/browser/launch", {
     method: "POST",
     body: JSON.stringify(body),
     timeoutMs: timeoutMs ?? 30_000,
@@ -76,19 +100,19 @@ export async function relayLaunch(
 }
 
 export async function relayAttach(
-  baseUrl: string,
+  relay: Relay,
   body: Record<string, unknown>,
   timeoutMs?: number,
 ): Promise<SessionInfo> {
-  return relayFetch<SessionInfo>(baseUrl, "/pe/browser/attach", {
+  return relayFetch<SessionInfo>(relay, "/pe/browser/attach", {
     method: "POST",
     body: JSON.stringify(body),
     timeoutMs: timeoutMs ?? 60_000,
   });
 }
 
-export async function relayClose(baseUrl: string, id: string): Promise<void> {
-  await relayFetch<unknown>(baseUrl, `/pe/browser/sessions/${encodeURIComponent(id)}`, {
+export async function relayClose(relay: Relay, id: string): Promise<void> {
+  await relayFetch<unknown>(relay, `/pe/browser/sessions/${encodeURIComponent(id)}`, {
     method: "DELETE",
     timeoutMs: 15_000,
   });
@@ -111,7 +135,7 @@ function errorCodeOf(error: unknown): string | undefined {
 }
 
 export function isHostUnavailableError(error: unknown): boolean {
-  if (error instanceof BrowserError) return false;
+  if (error instanceof BrowserError) return error.code === "HostUnavailable";
   const code = errorCodeOf(error);
   return code !== undefined && PRE_DISPATCH_CODES.has(code);
 }

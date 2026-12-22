@@ -1,7 +1,6 @@
 import { NodeHttpClient, NodeHttpServerRequest, NodeServices } from "@effect/platform-node";
 import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
 import { catalogWorkSpecs } from "./catalog-work-actions.ts";
-import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 
 import {
   HOST_CONTEXT_HEADER,
@@ -70,6 +69,7 @@ import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {
   adminShutdownRoute,
   adminWindowRoute,
+  claimedServiceAuthority,
   HostLifecycle,
   resolveHostVersion,
 } from "./host-lifecycle.ts";
@@ -348,24 +348,14 @@ export const coreRequestIdentityMiddleware = (
 
         if (serviceAdmin) {
           const presentedServiceToken = flatHeaders["x-pe-service-token"];
-          const polled = yield* Deferred.poll(lifecycle.handle);
-          const claimed =
-            polled._tag === "Some"
-              ? yield* Effect.exit(polled.value).pipe(
-                  Effect.map((e) => (e._tag === "Success" ? e.value : undefined)),
-                )
-              : undefined;
-          const tokenMatches =
-            presentedServiceToken !== undefined &&
-            claimed !== undefined &&
-            serviceCredentials.authorizeShutdownFor(claimed)(flatHeaders, undefined);
+          const authorizes = yield* claimedServiceAuthority(lifecycle);
           const preClaimShutdown =
             pathname === "/admin/shutdown" &&
             presentedServiceToken === undefined &&
-            claimed === undefined &&
+            authorizes === undefined &&
             (verified.kind === "absent" ||
               (verified.kind === "person" && verified.role === "owner"));
-          if (tokenMatches || preClaimShutdown) {
+          if (authorizes?.(flatHeaders) || preClaimShutdown) {
             const serviceId: RequestIdentityValue = {
               requestId: randomUUID(),
               caller: { kind: "service", service: config.serviceName },

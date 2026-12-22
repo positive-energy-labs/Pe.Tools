@@ -228,9 +228,11 @@ test(
         probe.breakawayCommandLine,
         '"C:\\Program Files\\pe-revit.exe" "update" "apply" "a\\"b" "C:\\dir with space\\\\"',
       );
-      const badBreakaway = spawn(host, ["--breakaway"], { stdio: ["ignore", "pipe", "pipe"] });
-      const [badCode] = await once(badBreakaway, "exit");
-      assert.equal(badCode, 1, "--breakaway without an executable must exit 1");
+      for (const args of [["--breakaway"], ["--breakaway", "--pid-file", join(root, "none.pid")]]) {
+        const badBreakaway = spawn(host, args, { stdio: ["ignore", "pipe", "pipe"] });
+        const [badCode] = await once(badBreakaway, "exit");
+        assert.equal(badCode, 1, "--breakaway without an executable must exit 1");
+      }
       assert.equal((await fetch(url)).ok, true);
       assert.equal(await ownerExit, 0);
       assert.equal(
@@ -550,7 +552,7 @@ test(
       // children on exit on Windows, independently of the Pe.Host job.
       const escaped = spawn(
         ${JSON.stringify(host)},
-        ["--breakaway", process.execPath, "-e", "console.log(process.pid); setInterval(() => {}, 60000)"],
+        ["--breakaway", "--pid-file", ${JSON.stringify(join(root, "escaped.pid"))}, process.execPath, "-e", "console.log(process.pid); setInterval(() => {}, 60000)"],
         { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
       );
       const { createInterface } = await import("node:readline");
@@ -578,6 +580,7 @@ test(
       const { serverPid, grandchildPid, escapedPid: detachedPid } = JSON.parse(pidsLine);
       escapedPid = detachedPid;
       assert.ok(escapedPid > 0, pidsLine);
+      assert.equal(await readFile(join(root, "escaped.pid"), "utf8"), String(escapedPid));
       assert.doesNotThrow(() => process.kill(grandchildPid, 0));
       assert.doesNotThrow(() => process.kill(escapedPid, 0));
       killChild.kill();

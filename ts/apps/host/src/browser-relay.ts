@@ -65,14 +65,6 @@ const flatHeaders = (req: IncomingMessage): Record<string, string | undefined> =
     ]),
   );
 
-function isAuthorizedLoopback(req: IncomingMessage, port: number): boolean {
-  const headers = flatHeaders(req);
-  if (!isDirectLoopback(headers, req.socket.remoteAddress, port)) return false;
-  const origin = headers.origin;
-  if (origin !== undefined && origin !== `http://127.0.0.1:${port}`) return false;
-  return true;
-}
-
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   if (res.headersSent) return;
   res.writeHead(status, {
@@ -200,7 +192,9 @@ export interface BrowserRelay {
   closeAll(): Promise<void>;
 }
 
-export function createBrowserRelay(): BrowserRelay {
+export function createBrowserRelay(
+  holdsServiceToken: (headers: Readonly<Record<string, string | undefined>>) => boolean,
+): BrowserRelay {
   const entries = new Map<string, RelaySession>();
   const reservedIds = new Set<string>();
   const upstreams = new Map<string, UpstreamConnection>();
@@ -210,6 +204,15 @@ export function createBrowserRelay(): BrowserRelay {
     maxPayload: MAX_CDP_FRAME,
     WebSocket: BrowserRelaySocket,
   });
+
+  function isAuthorized(req: IncomingMessage, port: number): boolean {
+    const headers = flatHeaders(req);
+    return (
+      isDirectLoopback(headers, req.socket.remoteAddress, port) &&
+      (headers.origin === undefined || headers.origin === `http://127.0.0.1:${port}`) &&
+      holdsServiceToken(headers)
+    );
+  }
 
   function sendDetachUpstream(conn: UpstreamConnection, cdpSessionId: string) {
     if (conn.upstream.readyState !== 1) return;
@@ -491,8 +494,11 @@ export function createBrowserRelay(): BrowserRelay {
   }
 
   async function routeHttp(req: IncomingMessage, res: ServerResponse, port: number): Promise<void> {
-    if (!isAuthorizedLoopback(req, port)) {
-      sendJson(res, 403, { code: "Forbidden", message: "Browser relay is loopback-only." });
+    if (!isAuthorized(req, port)) {
+      sendJson(res, 403, {
+        code: "Forbidden",
+        message: "The browser relay needs a local caller that holds this Host's service token.",
+      });
       return;
     }
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
@@ -709,7 +715,7 @@ export function createBrowserRelay(): BrowserRelay {
     },
 
     handleUpgrade(req, socket, head, port) {
-      if (!isAuthorizedLoopback(req, port)) {
+      if (!isAuthorized(req, port)) {
         socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n", () => socket.destroy());
         return;
       }

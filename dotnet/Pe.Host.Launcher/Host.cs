@@ -16,8 +16,10 @@ namespace Pe.Launcher;
 internal static class Host {
     internal static int Main(string[] args) => Launcher.Run(() => {
         if (args.Length >= 1 && args[0] == "--breakaway") {
-            if (args.Length < 2) throw new InvalidOperationException("Expected an executable after --breakaway.");
-            return Launcher.RunBreakaway(args[1], args.Skip(2).ToArray());
+            var recordsPid = args.Length >= 3 && args[1] == "--pid-file";
+            var command = args.Skip(recordsPid ? 3 : 1).ToArray();
+            if (command.Length == 0) throw new InvalidOperationException("Expected an executable after --breakaway.");
+            return Launcher.RunBreakaway(command[0], command.Skip(1).ToArray(), recordsPid ? args[2] : null);
         }
         var showTray = args.Length == 1 && args[0] == "--show-tray";
         var open = args.Length == 1 && args[0] == "--open";

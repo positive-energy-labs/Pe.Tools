@@ -1,9 +1,13 @@
-import { createServer, type Server } from "node:http";
+import { createServer, request, type IncomingHttpHeaders } from "node:http";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, expect, test } from "vite-plus/test";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
+import WebSocket from "ws";
 import {
   attachBrowser,
   connectBrowser,
@@ -12,28 +16,27 @@ import {
   openBrowser,
   type BrowserSession,
 } from "@pe/browser";
-import { createBrowserRelay, type BrowserRelay } from "../src/browser-relay.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import registerPePlugin from "../src/plugin.ts";
+import { createMockPluginServer } from "./plugin-harness.ts";
 
-let relay: BrowserRelay;
-let server: Server;
+const harness = createMockPluginServer(() => ({ kind: "absent" }));
 let port: number;
-let relayUrl: string;
-const prevEnv = process.env.PE_BROWSER_RELAY_URL;
+let token: string;
 const ownedToClose: BrowserSession[] = [];
 const tempDirs: string[] = [];
 
 beforeAll(async () => {
-  relay = createBrowserRelay();
-  server = createServer((req, res) => relay.handleHttp(req, res, port));
-  server.on("upgrade", (req, socket, head) => relay.handleUpgrade(req, socket, head, port));
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const addr = server.address();
-  if (!addr || typeof addr === "string") throw new Error("Relay failed to bind");
-  port = addr.port;
-  relayUrl = `http://127.0.0.1:${port}`;
-  process.env.PE_BROWSER_RELAY_URL = relayUrl;
-});
+  await registerPePlugin(harness.host);
+  ({ port } = await harness.listen());
+  harness.fireListening(port);
+  const { rootPath, serviceName } = resolveDesktopHostConfig();
+  token = await vi.waitFor(async () => {
+    const receipt = await serviceCredentials.discoverService(rootPath, serviceName);
+    if (receipt?.port !== port) throw Error("The Host has not published its receipt");
+    return reveal(receipt.token);
+  }, 10_000);
+}, 60_000);
 
 afterEach(async () => {
   for (const s of ownedToClose.splice(0)) await s.close().catch(() => undefined);
@@ -42,19 +45,122 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  if (prevEnv === undefined) delete process.env.PE_BROWSER_RELAY_URL;
-  else process.env.PE_BROWSER_RELAY_URL = prevEnv;
-  await relay.closeAll();
-  server.closeAllConnections();
-  await new Promise<void>((r) => server.close(() => r()));
+  await harness.closeAll();
 });
 
-test("relay rejects cross-origin browser requests", async () => {
-  const res = await fetch(`${relayUrl}/pe/browser/sessions`, {
-    headers: { origin: "https://evil.example" },
+type Reply = { status: number; headers: IncomingHttpHeaders; body: string };
+
+const call = (
+  method: string,
+  path: string,
+  headers: Record<string, string>,
+  body?: unknown,
+  finish = true,
+) =>
+  new Promise<Reply>((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, method, path, headers }, async (res) => {
+      let text = "";
+      for await (const chunk of res) text += chunk;
+      resolve({ status: res.statusCode!, headers: res.headers, body: text });
+      req.destroy();
+    });
+    req.once("error", reject);
+    if (body) req.write(JSON.stringify(body));
+    if (finish) req.end();
+    else req.flushHeaders();
   });
-  expect(res.status).toBe(403);
-});
+
+const upgradeStatus = (path: string, headers: Record<string, string>) =>
+  new Promise<number>((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers });
+    ws.once("open", () => {
+      resolve(101);
+      ws.close();
+    });
+    ws.once("unexpected-response", (_req, res) => {
+      resolve(res.statusCode!);
+      res.resume();
+    });
+    ws.once("error", reject);
+  });
+
+test.skipIf(process.platform === "win32")(
+  "the relay refuses every route before acting unless a local caller holds the Host's service token",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pe-relay-auth-"));
+    tempDirs.push(dir);
+    const marker = join(dir, "ran");
+    const executablePath = join(dir, "marker.sh");
+    await writeFile(executablePath, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+    let upstreamHits = 0;
+    const upstream = createServer((_req, res) => {
+      upstreamHits++;
+      res.writeHead(500).end();
+    });
+    upstream.on("connection", () => upstreamHits++);
+    upstream.listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    const endpoint = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
+
+    const session = await openBrowser({ id: "guarded", mode: "headless", lifetime: "session" });
+    ownedToClose.push(session);
+    expect(session.info.viaRelay).toBe(true);
+    const good = { "x-pe-service-token": token };
+    const refusedCallers = {
+      "no token": {},
+      "wrong token": { "x-pe-service-token": "00000000-0000-4000-8000-000000000000" },
+      "foreign origin": { ...good, origin: "https://evil.example" },
+      "foreign host name": { ...good, host: `evil.example:${port}` },
+      "token in another header": { authorization: `Bearer ${token}` },
+    };
+    try {
+      for (const [caller, headers] of Object.entries(refusedCallers)) {
+        const replies = [
+          await call("POST", "/pe/browser/launch", headers, { executablePath }),
+          await call("POST", "/pe/browser/attach", headers, { endpoint }),
+          await call("GET", "/pe/browser/sessions", headers),
+          await call("DELETE", "/pe/browser/sessions/guarded", headers),
+          await call("GET", "/pe/browser", headers),
+          await call("POST", "/pe/browser/launch", headers, undefined, false),
+        ];
+        for (const reply of replies) {
+          expect.soft(reply.status, caller).toBe(403);
+          expect.soft(JSON.parse(reply.body).code, caller).toBe("Forbidden");
+          expect.soft(reply.body + JSON.stringify(reply.headers), caller).not.toContain(token);
+          expect.soft(reply.body, caller).not.toContain("guarded");
+        }
+        for (const id of ["guarded", "missing"])
+          expect
+            .soft(await upgradeStatus(`/pe/browser/ws/${id}`, headers), `${caller} ${id}`)
+            .toBe(403);
+      }
+      expect(
+        (await call("GET", `/pe/browser/sessions?x-pe-service-token=${token}&token=${token}`, {}))
+          .status,
+      ).toBe(403);
+      expect(existsSync(marker)).toBe(false);
+      expect(upstreamHits).toBe(0);
+
+      const listed = await call("GET", "/pe/browser/sessions", good);
+      expect(listed.status).toBe(200);
+      expect(listed.body).toContain('"guarded"');
+      expect(listed.body + JSON.stringify(session.info)).not.toContain(token);
+      expect(await upgradeStatus("/pe/browser/ws/guarded", good)).toBe(101);
+      const launched = await call("POST", "/pe/browser/launch", good, { executablePath });
+      expect(launched.status).toBe(502);
+      expect(JSON.parse(launched.body)).toMatchObject({
+        code: "LaunchFailed",
+        message: expect.stringContaining("already be open"),
+      });
+      expect(launched.body).not.toContain(token);
+      expect(existsSync(marker)).toBe(true);
+    } finally {
+      upstream.closeAllConnections();
+      await new Promise<void>((done) => upstream.close(() => done()));
+    }
+  },
+  60_000,
+);
 
 test("relay holds ONE upstream WebSocket, deduplicates attaches, multiplexes two clients, and evicts on browser exit", async () => {
   const upstreamHome = await mkdtemp(join(tmpdir(), "pe-relay-upstream-"));
@@ -159,5 +265,28 @@ test("relay isolates attached custody from owned browsers and preserves persiste
   } finally {
     dlServer.closeAllConnections();
     await new Promise<void>((r) => dlServer.close(() => r()));
+  }
+});
+
+test("a client keeps the token from whatever takes the port after its Host stops", async () => {
+  const session = await openBrowser({ mode: "headless", lifetime: "session" });
+  expect(session.info.viaRelay).toBe(true);
+  await harness.closeAll();
+  const seen: string[] = [];
+  const squatter = createServer((req, res) => {
+    seen.push(req.url ?? "");
+    res.writeHead(200).end("{}");
+  });
+  squatter.listen(port, "127.0.0.1");
+  await once(squatter, "listening");
+  process.env.PE_BROWSER_RELAY_URL = `http://127.0.0.1:${port}`;
+  try {
+    await expect(session.close()).rejects.toMatchObject({ code: "HostUnavailable" });
+    expect(await listBrowsers()).toEqual([]);
+    expect(seen).toEqual([]);
+  } finally {
+    delete process.env.PE_BROWSER_RELAY_URL;
+    squatter.closeAllConnections();
+    await new Promise<void>((done) => squatter.close(() => done()));
   }
 });

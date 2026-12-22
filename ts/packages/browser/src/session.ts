@@ -38,12 +38,14 @@ import { BrowserError } from "./errors.ts";
 import { evaluator, type Evaluation } from "./evaluate.ts";
 import { getBrowserEndpoint } from "./protocol.ts";
 import {
-  discoverRelayBaseUrl,
+  discoverRelay,
   isHostUnavailableError,
   relayAttach,
   relayClose,
+  relayConnect,
   relayLaunch,
   relayListSessions,
+  type Relay,
 } from "./relay-client.ts";
 import { resolveRevitBrowserEndpoint } from "./revit-session.ts";
 import {
@@ -292,16 +294,28 @@ async function removeOwnedEphemeralProfile(
   }
 }
 
-// FOOTGUN: Pe.Host.exe and pea.exe kill their job's children on exit. Node's Windows spawn cannot request breakaway.
-function launchOutsideJob(executable: string, args: string[]): [string, string[]] {
-  const app = installedNodeApp();
-  return app
-    ? [
-        join(app.root, productInstallLayout["VersionedApp:host"]),
-        ["--breakaway", executable, ...args],
-      ]
-    : [executable, args];
+interface LaunchedProcess {
+  child: ChildProcess;
+  pidFile?: string;
 }
+
+// FOOTGUN: Pe.Host.exe and pea.exe kill their job's children on exit. Node's Windows spawn cannot request breakaway.
+function breakawayLauncher(): string | undefined {
+  const app = installedNodeApp();
+  return app ? join(app.root, productInstallLayout["VersionedApp:host"]) : undefined;
+}
+
+// FOOTGUN: The OS reuses PIDs. The recorded one stays the browser's only while its launcher runs and holds the handle.
+async function killLaunched({ child, pidFile }: LaunchedProcess): Promise<void> {
+  const recorded = pidFile ? Number(await readFile(pidFile, "utf8").catch(() => "")) : 0;
+  if (hasExited(child)) return;
+  try {
+    if (recorded > 0) process.kill(recorded, "SIGKILL");
+    else child.kill("SIGKILL");
+  } catch {}
+}
+
+const hasExited = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
 
 async function browserPid(client: CdpClient): Promise<number | undefined> {
   const { processInfo } = await client.send("SystemInfo.getProcessInfo");
@@ -366,6 +380,9 @@ async function withProfileLaunchLock<T>(
   }
 }
 
+const NO_PORT_CAUSES =
+  "The profile may already be open in a browser without remote debugging; close that browser or choose another profile. Otherwise check whether enterprise policy RemoteDebuggingAllowed=false disables debugging on this machine.";
+
 async function waitForDevToolsActivePort(
   userDataDir: string,
   child: ChildProcess,
@@ -394,7 +411,7 @@ async function waitForDevToolsActivePort(
       if (exited) {
         throw new BrowserError(
           "LaunchFailed",
-          `Browser exited before opening DevToolsActivePort (code=${exited.code}, signal=${exited.signal}). Check if enterprise policy RemoteDebuggingAllowed=false is blocking debugging.`,
+          `Browser exited before opening DevToolsActivePort (code=${exited.code}, signal=${exited.signal}). ${NO_PORT_CAUSES}`,
           { outcome: "not-sent", data: exited },
         );
       }
@@ -406,7 +423,7 @@ async function waitForDevToolsActivePort(
     }
     throw new BrowserError(
       "Timeout",
-      `Browser did not write DevToolsActivePort within ${timeoutMs}ms (if Chrome/Edge is restricted by RemoteDebuggingAllowed policy, remote debugging is disabled on this machine).`,
+      `Browser did not write DevToolsActivePort within ${timeoutMs}ms. ${NO_PORT_CAUSES}`,
       { outcome: "unknown" },
     );
   } finally {
@@ -491,7 +508,7 @@ async function ensureWindowViewport(
 
 async function stopOwnedProcess(
   client: CdpClient | undefined,
-  child: ChildProcess | undefined,
+  launched: LaunchedProcess | undefined,
   pid: number | undefined,
   ephemeralProfile: string | undefined,
   ownerId: string,
@@ -503,18 +520,15 @@ async function stopOwnedProcess(
   const waitExit = async (budgetMs: number) => {
     const end = Date.now() + budgetMs;
     while (Date.now() < end) {
-      if (child && child.exitCode !== null) return true;
-      if (!child && !pidAlive(pid)) return true;
+      if (launched ? hasExited(launched.child) : !pidAlive(pid)) return true;
       await sleep(40);
     }
     return false;
   };
-  if (child) {
+  if (launched) {
     const exited = await waitExit(3_000);
     if (!exited) {
-      try {
-        child.kill("SIGKILL");
-      } catch {}
+      await killLaunched(launched);
       await waitExit(2_000);
     }
   } else if (pid) {
@@ -546,10 +560,10 @@ function makeSession(params: {
   homeDir: string;
   child?: ChildProcess;
   ephemeralProfile?: string;
-  relayBaseUrl?: string;
+  relay?: Relay;
   persistReceipt: boolean;
 }): BrowserSession {
-  const { info, client, homeDir, child, ephemeralProfile, relayBaseUrl, persistReceipt } = params;
+  const { info, client, homeDir, child, ephemeralProfile, relay, persistReceipt } = params;
   const createdTargets = new Set<string>(info.createdTargets);
   const openPages = new Set<{ release: () => Promise<void> }>();
 
@@ -853,10 +867,10 @@ function makeSession(params: {
     },
     close: async () => {
       for (const page of Array.from(openPages)) await page.release();
-      if (relayBaseUrl) {
+      if (relay) {
         await client.close().catch(() => undefined);
         try {
-          await relayClose(relayBaseUrl, info.id);
+          await relayClose(relay, info.id);
         } catch (error) {
           if (!(error instanceof BrowserError && error.code === "SessionNotFound")) {
             throw error;
@@ -877,7 +891,7 @@ function makeSession(params: {
         info.status = "closed";
         return;
       }
-      await stopOwnedProcess(client, child, info.pid, ephemeralProfile, info.id);
+      await stopOwnedProcess(client, child && { child }, info.pid, ephemeralProfile, info.id);
       await removeSessionMetadata(homeDir, info.id);
       info.status = "closed";
     },
@@ -908,7 +922,7 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
   }
 
   if (lifetime === "session" && !options.direct && !options.home) {
-    const relay = discoverRelayBaseUrl();
+    const relay = discoverRelay();
     if (relay) {
       try {
         const info = await relayLaunch(
@@ -925,12 +939,12 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
           },
           timeoutMs,
         );
-        const client = await connectCdp(info.endpoint, { timeoutMs });
+        const client = await relayConnect(relay, info.id, timeoutMs);
         return makeSession({
           info,
           client,
           homeDir,
-          relayBaseUrl: relay,
+          relay,
           persistReceipt: false,
         });
       } catch (error) {
@@ -987,9 +1001,13 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
     ];
 
     const detached = lifetime === "session";
-    const [command, args] = detached
-      ? launchOutsideJob(executablePath, chromeArgs)
-      : [executablePath, chromeArgs];
+    const launcher = detached ? breakawayLauncher() : undefined;
+    const pidFile = launcher && join(userDataDir, ".pe-launch.pid");
+    if (pidFile) await unlink(pidFile).catch(() => undefined);
+    const [command, args] =
+      launcher && pidFile
+        ? [launcher, ["--breakaway", "--pid-file", pidFile, executablePath, ...chromeArgs]]
+        : [executablePath, chromeArgs];
     const child = spawn(command, args, {
       detached,
       stdio: "ignore",
@@ -1042,7 +1060,7 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
         persistReceipt: true,
       });
     } catch (error) {
-      await stopOwnedProcess(client, child, child.pid, ephemeralProfile, id);
+      await stopOwnedProcess(client, { child, pidFile }, child.pid, ephemeralProfile, id);
       await removeSessionMetadata(homeDir, id);
       throw error;
     }
@@ -1072,7 +1090,7 @@ export async function attachBrowser(options: AttachBrowserOptions = {}): Promise
   const resolvedProfile = options.profile ? resolve(options.profile) : undefined;
 
   if (!options.direct && !options.home) {
-    const relay = discoverRelayBaseUrl();
+    const relay = discoverRelay();
     if (relay) {
       try {
         const info = await relayAttach(
@@ -1088,12 +1106,12 @@ export async function attachBrowser(options: AttachBrowserOptions = {}): Promise
           },
           timeoutMs,
         );
-        const client = await connectCdp(info.endpoint, { timeoutMs });
+        const client = await relayConnect(relay, info.id, timeoutMs);
         return makeSession({
           info,
           client,
           homeDir,
-          relayBaseUrl: relay,
+          relay,
           persistReceipt: false,
         });
       } catch (error) {
@@ -1159,7 +1177,7 @@ export async function listBrowsers(
   const found = new Map<string, SessionInfo>();
 
   if (!options.direct && !options.home) {
-    const relay = discoverRelayBaseUrl();
+    const relay = discoverRelay();
     if (relay) {
       for (const s of await relayListSessions(relay)) found.set(s.id, s);
     }
@@ -1197,17 +1215,17 @@ export async function connectBrowser(
   const timeoutMs = options.timeoutMs ?? 15_000;
 
   if (!options.direct && !options.home) {
-    const relay = discoverRelayBaseUrl();
+    const relay = discoverRelay();
     if (relay) {
       const sessions = await relayListSessions(relay);
       const match = sessions.find((s) => s.id === id);
       if (match) {
-        const client = await connectCdp(match.endpoint, { timeoutMs });
+        const client = await relayConnect(relay, match.id, timeoutMs);
         return makeSession({
           info: match,
           client,
           homeDir,
-          relayBaseUrl: relay,
+          relay,
           persistReceipt: false,
         });
       }

@@ -24,6 +24,7 @@ export interface CdpTarget {
 }
 
 export interface ConnectOptions {
+  headers?: Record<string, string>;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -399,6 +400,7 @@ export function connectCdp(endpoint: string, options: ConnectOptions = {}): Prom
     }
     const CdpSocket = url.pathname.startsWith("/devtools/page/") ? PageCdpSocket : BrowserCdpSocket;
     const socket = new CdpSocket(url, {
+      headers: options.headers,
       handshakeTimeout: timeoutMs,
       maxPayload: MAX_FRAME,
       perMessageDeflate: false,
