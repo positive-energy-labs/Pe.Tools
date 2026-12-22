@@ -32,6 +32,7 @@ import {
   type ReadR,
   type RegisteredRead,
 } from "@pe/host-core/reads";
+import { routeGraphReads } from "../catalog/routes.ts";
 import { commandTool } from "@pe/product-catalog/actions";
 import { latestTakeoff } from "@pe/rooms-host";
 import type { RouteWorkspace } from "@pe/runtime";
@@ -322,6 +323,7 @@ export function makeDesktopReadDefinitions(
     );
   return [
     ...productReads,
+    ...routeGraphReads,
     designLayers,
     latestTakeoff,
     resource,

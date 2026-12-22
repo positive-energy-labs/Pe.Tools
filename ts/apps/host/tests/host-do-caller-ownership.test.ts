@@ -757,7 +757,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     }
   });
 
-  test("paired owners discover Work and undo their own HTTP and MCP edits over HTTP after SQLite reopen", async () => {
+  test("paired owners discover Work, read its graph and undo and redo their own edits across HTTP, MCP and SQLite reopen", async () => {
     const target = { documentKey: DOC_KEY, session: SESSION_ID };
     const devices = { first: "a".repeat(64), second: "b".repeat(64) };
     const start = (isolatedRoot?: string) =>
@@ -848,6 +848,33 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         revision: 1,
         doc: { edits: { one: { edit: { by: "device", value: "one" } } } },
       });
+      const view = await second.callTool("pe_read", { key: "route:takeoffs", ...target });
+      expect(view.parsed, view.text).toMatchObject({
+        ok: true,
+        result: {
+          revision: 1,
+          doc: { edits: { one: { edit: { value: "one" } } } },
+          graph: {
+            key: "takeoffs",
+            fields: { views: { schema: { type: "array", items: { type: "string" } } } },
+            verbs: { "takeoffs.adopt": { key: "op:takeoffs.adopt", input: { type: "object" } } },
+          },
+        },
+      });
+      const workInput = [
+        "result",
+        "graph",
+        "verbs",
+        "takeoffs.adopt",
+        "input",
+        "properties",
+        "work",
+      ];
+      expect(view.parsed).toHaveProperty([...workInput, "required"], ["key", "revision"]);
+      expect(view.parsed).toHaveProperty(
+        [...workInput, "properties", "key", "properties", "route", "const"],
+        "takeoffs",
+      );
       const written = await viaMcp(second, "two", 1);
       expect(written.parsed, written.text).toMatchObject({ ok: true });
       const third = await viaMcp(first, "three", 2);
@@ -884,6 +911,42 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         },
       });
       const works = [restored.handle.key];
+      const first = await openMcpSession(host.baseUrl, headers("first"));
+      const second = await openMcpSession(host.baseUrl, headers("second"));
+      const reopened = await first.callTool("pe_read", { key: "route:takeoffs", ...target });
+      expect(reopened.parsed, reopened.text).toMatchObject({
+        ok: true,
+        result: { revision: 3, doc: restored.doc, graph: { key: "takeoffs" } },
+      });
+      const history = async (
+        owner: typeof first,
+        direction: "undo" | "redo",
+        expectedRevision: number,
+      ) => {
+        const response = await owner.callTool("pe_do", {
+          key: "route:takeoffs.history",
+          ...target,
+          expectedRevision,
+          input: { direction },
+        });
+        expect(response.parsed, response.text).toMatchObject({ ok: true });
+        const current = await read();
+        expect(current.revision).toBe(expectedRevision + 1);
+        return current.doc.edits;
+      };
+      // Each pairing gets its own undo stack, even with the same MCP client name.
+      const undone = await history(second, "undo", 3);
+      expect(undone.two?.edit).toBeUndefined();
+      expect(undone.one.edit.value).toBe("one");
+      expect(undone.three.edit.value).toBe("three");
+      const next = await history(first, "undo", 4);
+      expect(next.three?.edit).toBeUndefined();
+      expect(next.one.edit.value).toBe("one");
+      const redone = await history(second, "redo", 5);
+      expect(redone.two.edit.value).toBe("two");
+      expect(redone.three?.edit).toBeUndefined();
+      expect(await history(first, "redo", 6)).toEqual(restored.doc.edits);
+
       const step = async (profile: string) => {
         const timeline = await direct(profile, "/pe/reads/value", {
           read: "work.timeline",
@@ -898,18 +961,15 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
         expect(undo.status, undo.text).toBe(200);
         return read();
       };
-      // The second pairing undoes its own edit even though the first pairing wrote last.
+      // Direct undo for those pairings must restore the same cells as MCP.
       const after = await step("second");
-      expect(after.revision).toBe(4);
-      expect(after.doc.edits.two?.edit).toBeUndefined();
-      expect(after.doc.edits.one.edit.value).toBe("one");
-      expect(after.doc.edits.three.edit.value).toBe("three");
-      const next = await step("first");
-      expect(next.revision).toBe(5);
-      expect(next.doc.edits.three?.edit).toBeUndefined();
-      expect(next.doc.edits.one.edit.value).toBe("one");
+      expect(after.revision).toBe(8);
+      expect(after.doc.edits).toEqual(undone);
+      const beforeFirst = await step("first");
+      expect(beforeFirst.revision).toBe(9);
+      expect(beforeFirst.doc.edits).toEqual(next);
       const final = await step("first");
-      expect(final.revision).toBe(6);
+      expect(final.revision).toBe(10);
       expect(final.doc.edits.one?.edit).toBeUndefined();
     } finally {
       await host.close();
