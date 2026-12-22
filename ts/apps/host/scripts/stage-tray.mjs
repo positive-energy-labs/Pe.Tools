@@ -12,6 +12,7 @@ const result = spawnSync(
   "dotnet",
   [
     "publish",
+    ...(process.env.GITHUB_ACTIONS === "true" ? ["--no-restore"] : []),
     resolve(root, "dotnet/Pe.Host.Tray/Pe.Host.Tray.csproj"),
     "-c",
     "Release",
