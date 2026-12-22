@@ -184,6 +184,7 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
         ),
       ),
     );
+    yield* Deferred.succeed(handleDeferred, handle);
     const claim = yield* measuredClaim;
     yield* Effect.acquireRelease(
       Effect.sync(() => writeTerminalContext(ownership.rootPath, ownership.serviceName)),
@@ -206,7 +207,6 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
         Effect.promise(() => startTray(handle)),
         (dispose) => Effect.promise(dispose),
       );
-    yield* Deferred.succeed(handleDeferred, handle);
     return { handle, claim };
   });
 
