@@ -129,27 +129,15 @@ test("first edit undoes to valid defaults and another writer's sibling survives"
     const first = await h.put(me, [cell("left", 1)]);
     await h.put(await h.mint(other), [cell("right", 2)]);
     expect(first.write.inverse).toEqual([{ path: ["rows", "a", "left", "edit"] }]);
+    const foreign = await settle(Effect.result(h.workWrite.undo(key, me, { restoreOf: 2 })));
+    expect(foreign._tag).toBe("Failure");
+    expect((await h.view()).revision).toBe(2);
     const result = await settle(h.workWrite.undo(key, me));
     expect(result.doc).toEqual({
       units: "mm",
       values: {},
       rows: { a: { right: { edit: expect.objectContaining({ value: 2 }) } } },
     });
-  } finally {
-    await h.close();
-  }
-});
-test("explicit restore cannot claim another person's revision", async () => {
-  const h = await open();
-  try {
-    const me = await h.mint(person);
-    await h.put(me, [cell("left", 1)]);
-    await h.put(me, [cell("right", 2)]);
-    const result = await settle(
-      Effect.result(h.workWrite.undo(key, await h.mint(other), { restoreOf: 2 })),
-    );
-    expect(result._tag).toBe("Failure");
-    expect((await h.view()).revision).toBe(2);
   } finally {
     await h.close();
   }

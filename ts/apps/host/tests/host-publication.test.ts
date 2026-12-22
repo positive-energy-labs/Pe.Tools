@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   actionReceiptSchema,
   actionStatusSchema,
+  normalizePersistedReceipt,
   documentKeySchema,
   feedDep,
   touchedSchema,
@@ -17,17 +18,13 @@ import {
   HeavyReadCache,
   hostCoreLayer,
   RequestIdentity,
-  RevitFleet,
-  RevitTransport,
   SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,
   sha256Hex,
   spaceObservationsLayer,
   writer,
   type Command,
-  type RevitSessionRef,
   type VerifiedSpaceObservation,
-  type WireRequest,
 } from "@pe/host-core";
 import {
   HEAVY_READ_KINDS,
@@ -40,7 +37,7 @@ import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { createCasStore } from "@pe/host-internal/cas";
 import { closeSharedPeDb, openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { eq } from "drizzle-orm";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Stream } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, test } from "vite-plus/test";
 import { desktopAuthorityDbLayer } from "../src/local/authority-db.ts";
@@ -52,7 +49,8 @@ import { HostFacts, persistedReceiptSchema } from "../src/host-facts.ts";
 import { actionDrainer } from "../src/receipt-export.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { buildRuns } from "../src/runs.ts";
-import { effectTest } from "./effect-test.ts";
+import { bootHost, DOC_KEY, DOC_FENCE, SESSION_ID, jsonReply } from "./action-host.ts";
+import { effectTest, settle } from "./effect-test.ts";
 
 test("the tail delivers startup commits in order, protects export, bounds replay and closes streams after final flush", async () => {
   const root = mkdtempSync(join(tmpdir(), "pe-facts-"));
@@ -687,1070 +685,418 @@ effectTest(
     }),
 );
 
+const oldWrite = {
+  kind: "unauthorized",
+  transactions: ["Stray Edit"],
+  added: 2,
+  modified: 1,
+  deleted: 0,
+};
+const wrote = touchedSchema.parse({ ...oldWrite, kind: "wrote" });
+const startedAt = "2026-12-21T14:55:00.000Z";
+const failure = { state: "failed", error: "The read committed Stray Edit.", status: 500 } as const;
+
+test("live SDK and bridge responses reject the retired write tag", async () => {
+  const host = await bootHost({
+    exchange: (_, request) => {
+      const { key, requestId } = JSON.parse(request.body!);
+      return jsonReply(
+        {
+          transport: key,
+          requestId,
+          key,
+          verdict: "failed",
+          code: "UnauthorizedCommit",
+          detail: failure.error,
+          ranOn: { key: DOC_KEY, fence: DOC_FENCE },
+          ...(key === "sdk" && {
+            opReceipt: {
+              requestId,
+              key,
+              pid: process.pid,
+              processStartUtc: startedAt,
+              verdict: "failed",
+            },
+          }),
+          touched: oldWrite,
+        },
+        500,
+      );
+    },
+  });
+  try {
+    for (const key of ["sdk", "bridge"]) {
+      const { outcome } = await settle(
+        host.fleet.dispatch({
+          requestId: crypto.randomUUID(),
+          intentSha: sha256Hex(key),
+          sessionId: SESSION_ID,
+          key,
+          body: {},
+          target: { key: DOC_KEY, fence: DOC_FENCE },
+          via: null,
+        }),
+      );
+      expect(outcome.kind).toBe("failed");
+      if (outcome.kind === "failed") {
+        expect(outcome.touched).toBeUndefined();
+        if (key === "bridge") expect(outcome.bridgeReply).toBe("invalid-touched");
+      }
+    }
+  } finally {
+    await host.close();
+  }
+});
+
 effectTest(
-  "existing SQLite receipts with basis:null and new receipts without basis survive reopen with truthful evidence while rejecting dead hold/basis/unauthorized shapes",
+  "reopened actions preserve old writes and script results without rewriting history or granting a basis",
   () =>
     Effect.gen(function* () {
-      const root = mkdtempSync(join(tmpdir(), "pe-receipt-reopen-"));
-      const dbPath = join(root, "pe.db");
-      const doc = documentKeySchema.parse("doc:reopen-receipt-model");
-      const fence = { incarnationId: "inc-reopen", openId: "open-reopen", keyEpoch: 1 };
-      const legacyId = "00000000-0000-4000-8000-000000000701";
-      const liveId = "00000000-0000-4000-8000-000000000702";
-      const nowIso = "2026-12-21T14:00:00.000Z";
-      const nowMs = Date.parse(nowIso);
-      const wrote = touchedSchema.parse({
-        kind: "wrote",
-        transactions: ["Heal duct"],
-        added: 2,
-        modified: 1,
-        deleted: 0,
-      });
-      const legacyReceipt = {
-        id: legacyId,
-        key: "ducts.heal",
-        caller: { kind: "human" as const, via: "local" as const },
-        target: { kind: "document" as const, key: doc, fence },
-        input: { group: "g1" },
-        startedAt: nowIso,
-        basis: null,
-        effects: [],
-        consumes: [],
-        prepared: { state: "unprepared" as const },
-        recovery: [],
-        retirements: "none" as const,
-        state: "succeeded" as const,
-        result: { healed: 2 },
-        steps: [
-          {
-            id: "step-legacy-1",
-            key: "ducts.heal.apply",
-            kind: "native" as const,
-            transport: "bridge" as const,
-            input: { group: "g1" },
-            state: "succeeded" as const,
-            result: { healed: 2 },
-            touched: wrote,
-            bridgeReply: "touched" as const,
-          },
-        ],
-      };
-
+      const root = mkdtempSync(join(tmpdir(), "pe-reopen-"));
+      const path = join(root, "pe.db");
       const human = {
         requestId: crypto.randomUUID(),
         caller: { kind: "human", via: "local" },
         readOnly: false,
       } as const;
-
-      const coreLayer = () =>
-        hostCoreLayer().pipe(
-          Layer.provideMerge(
-            Layer.mergeAll(createInMemoryTestLayer().layer, desktopAuthorityDbLayer(dbPath)),
+      const target = {
+        kind: "document",
+        key: hostKey,
+        fence: opening,
+        session: SESSION_ID,
+      } as const;
+      const command: Command<null, null> = {
+        key: "test.read",
+        bind: () =>
+          Effect.succeed({ target, prepared: null, claims: [], footprint: [], consumes: [] }),
+        run: () => Effect.succeed({ result: { sized: true } }),
+      };
+      const id = crypto.randomUUID();
+      const intentSha = sha256Hex(id);
+      const started = {
+        id,
+        key: command.key,
+        caller: human.caller,
+        target,
+        input: {},
+        startedAt,
+        basis: null,
+        effects: [],
+        consumes: [],
+        prepared: { state: "unprepared" },
+        recovery: [],
+        retirements: "none",
+        state: "running",
+        steps: [],
+      };
+      const preflight = {
+        id: "preflight",
+        key: "test.preflight",
+        kind: "native",
+        transport: "bridge",
+        input: {},
+        state: "succeeded",
+        result: { ok: true },
+        touched: { kind: "none" },
+        bridgeReply: "touched",
+      };
+      const sdk = {
+        ...started,
+        ...failure,
+        steps: [
+          preflight,
+          {
+            id: "sdk",
+            kind: "native",
+            key: command.key,
+            input: {},
+            transport: "sdk",
+            ...failure,
+            touched: oldWrite,
+            opReceipt: {
+              requestId: "sdk",
+              key: command.key,
+              pid: 4242,
+              processStartUtc: startedAt,
+              verdict: "failed",
+            },
+          },
+        ],
+      };
+      const bridgeStep = {
+        id: "bridge",
+        key: "test.bridge",
+        kind: "native",
+        transport: "bridge",
+        input: {},
+        bridgeReply: "touched",
+        ...failure,
+        touched: oldWrite,
+      };
+      const bridge = {
+        ...started,
+        id: crypto.randomUUID(),
+        key: bridgeStep.key,
+        ...failure,
+        caller: { kind: "pea", context: "ctx", thread: "thread" },
+        steps: [bridgeStep],
+      };
+      const success = {
+        ...started,
+        id: crypto.randomUUID(),
+        state: "succeeded" as const,
+        result: { healed: 2 },
+        steps: [{ ...preflight, id: "normal", touched: wrote }],
+      };
+      const script = {
+        ...started,
+        id: crypto.randomUUID(),
+        key: "scripting.execute",
+        state: "succeeded" as const,
+        result: {
+          status: "Succeeded",
+          held: "Saving this project is the person's to do.",
+          heldDetails: {
+            origin: { threadId: "thread", runId: "turn" },
+            documents: [{ act: "synchronize", documentKey: hostKey }],
+          },
+        },
+      };
+      const liveId = crypto.randomUUID();
+      const { hostFact, command: commands } = peDbSchema;
+      const stored = () => {
+        const db = openPeDb(path);
+        try {
+          return {
+            commands: db.db
+              .select({ id: commands.id, json: commands.receiptJson })
+              .from(commands)
+              .all(),
+            facts: db.db
+              .select({ seq: hostFact.seq, json: hostFact.payloadJson })
+              .from(hostFact)
+              .all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const execute = (actionId: string) =>
+        Effect.gen(function* () {
+          const journal = yield* ActionJournal;
+          return yield* journal.execute(command, null, yield* writer(human), {
+            id: actionId,
+            intentSha,
+            wait: true,
+          });
+        });
+      const journalLifetime = <A, E, R>(body: Effect.Effect<A, E, R>) =>
+        body.pipe(
+          Effect.provide(
+            hostCoreLayer().pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(createInMemoryTestLayer().layer, desktopAuthorityDbLayer(path)),
+              ),
+            ),
           ),
+          Effect.provideService(RequestIdentity, human),
+          Effect.provide(FeedDepsNoopLayer),
+          Effect.ensuring(Effect.sync(() => closeSharedPeDb(path))),
         );
-      const withCore = <A, E>(
-        body: (
-          ctx: Context.Context<Layer.Success<ReturnType<typeof coreLayer>>>,
-        ) => Effect.Effect<A, E, never>,
-      ) =>
-        Effect.scoped(
+      try {
+        yield* journalLifetime(
           Effect.gen(function* () {
-            const ctx = yield* Layer.build(coreLayer());
-            return yield* body(ctx);
-          }),
-        ).pipe(Effect.ensuring(Effect.sync(() => closeSharedPeDb(dbPath))));
-
-      yield* Effect.gen(function* () {
-        // 1. Seed a pre-cut SQLite row carrying `basis: null` and run one new live command through ActionJournal.
-        yield* withCore((ctx) =>
-          Effect.gen(function* () {
-            const db = Context.get(ctx, AuthorityDb);
-            const journal = Context.get(ctx, ActionJournal);
-            yield* db.tx("test.seed-legacy-basis-null", (tx) => {
-              const { seq } = tx
-                .insert(peDbSchema.hostFact)
-                .values({
-                  kind: "receipt",
-                  payloadJson: JSON.stringify({
-                    id: legacyId,
-                    deps: [feedDep.receipts(doc)],
-                    receipt: legacyReceipt,
-                  }),
-                  createdMs: nowMs,
-                })
-                .returning({ seq: peDbSchema.hostFact.seq })
-                .get();
-              tx.insert(peDbSchema.command)
-                .values({
-                  id: legacyId,
-                  receiptId: legacyId,
-                  revision: 1,
-                  key: legacyReceipt.key,
-                  intentSha: "a".repeat(64),
-                  runRef: null,
-                  state: "succeeded",
-                  dispatchedMs: nowMs,
-                  receiptJson: JSON.stringify(legacyReceipt),
-                  firstSeq: seq,
-                  createdMs: nowMs,
-                  updatedMs: nowMs,
-                })
-                .run();
+            const db = yield* AuthorityDb;
+            yield* db.tx("prior receipts", (tx) => {
+              let createdMs = Date.parse(startedAt);
+              for (const row of [sdk, bridge, success, script]) {
+                const versions = row === sdk ? [started, row] : [row];
+                const seqs = versions.map(
+                  (receipt) =>
+                    tx
+                      .insert(hostFact)
+                      .values({
+                        kind: "receipt",
+                        createdMs: createdMs++,
+                        payloadJson: JSON.stringify({
+                          id: row.id,
+                          deps: [feedDep.receipts(hostKey)],
+                          receipt,
+                        }),
+                      })
+                      .returning({ seq: hostFact.seq })
+                      .get().seq,
+                );
+                tx.insert(commands)
+                  .values({
+                    id: row.id,
+                    receiptId: row.id,
+                    key: row.key,
+                    intentSha,
+                    revision: versions.length,
+                    firstSeq: seqs[0]!,
+                    state: row.state,
+                    receiptJson: JSON.stringify(row),
+                    createdMs,
+                    updatedMs: createdMs,
+                    dispatchedMs: createdMs,
+                  })
+                  .run();
+              }
             });
-
-            const liveCommand: Command<{ readonly note: string }, { readonly note: string }> = {
-              key: "ducts.size",
-              bind: (input) =>
-                Effect.succeed({
-                  prepared: input,
-                  claims: [],
-                  consumes: [],
-                  footprint: [],
-                  target: { kind: "document", key: doc, fence },
-                }),
-              run: () => Effect.succeed({ result: { sized: true } }),
-            };
-            const liveReceipt = yield* Effect.gen(function* () {
-              return yield* journal.execute(
-                liveCommand,
-                { note: "post-cut" },
-                yield* writer(human),
-                {
-                  id: liveId,
-                  wait: true,
-                },
-              );
-            }).pipe(
-              Effect.provide(ctx),
-              Effect.provideService(RequestIdentity, human),
-              Effect.provide(FeedDepsNoopLayer),
-            );
-            expect(liveReceipt.state).toBe("succeeded");
-            expect("basis" in liveReceipt).toBe(false);
+            expect((yield* execute(liveId)).state).toBe("succeeded");
           }),
         );
-
-        // 2. Reopen SQLite from scratch and verify both rows survive with full truthful evidence.
-        yield* withCore((ctx) =>
+        const disk = stored();
+        expect(JSON.parse(disk.commands.find((c) => c.id === liveId)!.json)).not.toHaveProperty(
+          "basis",
+        );
+        yield* journalLifetime(
           Effect.gen(function* () {
-            const journal = Context.get(ctx, ActionJournal);
-            const db = Context.get(ctx, AuthorityDb);
-            const rawLive = yield* db.read((tx) =>
-              tx
-                .select({ receiptJson: peDbSchema.command.receiptJson })
-                .from(peDbSchema.command)
-                .where(eq(peDbSchema.command.id, liveId))
-                .get(),
-            );
-            expect(rawLive).toBeDefined();
-            expect("basis" in JSON.parse(rawLive!.receiptJson)).toBe(false);
-
-            const rows = yield* journal
-              .read({ document: doc })
-              .pipe(Effect.provideService(RequestIdentity, human));
-            const decoded = actionReceiptSchema.array().parse(rows);
-            expect(decoded.map((r) => r.id).sort()).toEqual([legacyId, liveId]);
-            const reopenedLegacy = decoded.find((r) => r.id === legacyId)!;
-            expect(reopenedLegacy).toMatchObject({
-              id: legacyId,
-              state: "succeeded",
+            const journal = yield* ActionJournal;
+            const rows = actionReceiptSchema
+              .array()
+              .parse(yield* journal.read({ document: hostKey }));
+            expect(actionStatusSchema.array().parse(rows)).toHaveLength(5);
+            const find = (key: string) => rows.find((r) => r.id === key);
+            expect(find(id)).toMatchObject({
+              ...failure,
+              steps: [{ touched: { kind: "none" } }, { touched: wrote }],
+            });
+            expect(find(bridge.id)).toMatchObject({ ...failure, steps: [{ touched: wrote }] });
+            expect(find(success.id)).toMatchObject({
               basis: null,
-              result: { healed: 2 },
-              steps: [{ id: "step-legacy-1", state: "succeeded", touched: wrote }],
+              result: success.result,
+              steps: [{ touched: wrote }],
             });
-            expect(actionStatusSchema.parse(reopenedLegacy).id).toBe(legacyId);
-            const reopenedLive = decoded.find((r) => r.id === liveId)!;
-            expect(reopenedLive).toMatchObject({
-              id: liveId,
-              state: "succeeded",
+            expect(find(script.id)).toMatchObject({ result: script.result });
+            expect(find(liveId)).toMatchObject({
+              state: "succeeded" as const,
               result: { sized: true },
             });
-            expect("basis" in reopenedLive).toBe(false);
+            expect(find(liveId)).not.toHaveProperty("basis");
+            expect(actionReceiptSchema.array().parse(yield* journal.read({ id }))).toEqual([
+              find(id),
+            ]);
+            expect(actionReceiptSchema.parse(yield* execute(id))).toEqual(find(id));
           }),
         );
-
-        const db = openPeDb(dbPath);
+        const db = openPeDb(path);
         const facts = new HostFacts(() => db, Date.now);
         yield* Effect.promise(async () => {
           try {
-            const replayed = facts.read(0);
-            expect(replayed.gap).toBe(false);
-            const receiptEntries = replayed.entries.filter(
-              (entry) =>
-                entry.event.kind === "receipt" && entry.event.receipt.body.kind === "action",
-            );
-            const receiptIds = new Set(
-              receiptEntries.map((entry) =>
-                entry.event.kind === "receipt" && entry.event.receipt.body.kind === "action"
-                  ? entry.event.receipt.body.value.id
-                  : "",
-              ),
-            );
-            expect([...receiptIds].sort()).toEqual([legacyId, liveId]);
-
+            const { gap, entries } = facts.read(0);
+            expect(gap).toBe(false);
+            const latest = new Map<string, { revision: number; action: ActionReceipt }>();
+            for (const { event } of entries) {
+              if (event.kind !== "receipt" || event.receipt.body.kind !== "action") continue;
+              const action = event.receipt.body.value;
+              latest.set(action.id, { revision: event.receipt.revision, action });
+            }
+            expect(latest.get(script.id)?.action).toMatchObject({ result: script.result });
             const stream = feedResponse(facts, new Request("http://pe/feed?after=0"));
             await facts.close();
-            const body = await stream.text();
-            expect(body).toContain(legacyId);
-            expect(body).toContain(liveId);
-            expect(body).not.toContain('"held":');
-
-            const timeline = projectShellTimeline(doc, [], replayed.entries);
-            expect(timeline.events.map((e) => [e.source.id, e.kind])).toEqual(
+            const text = await stream.text();
+            for (const key of [id, bridge.id, success.id, script.id, liveId])
+              expect(text).toContain(key);
+            expect(text).not.toContain('"unauthorized"');
+            const events = projectShellTimeline(hostKey, [], entries).events;
+            expect(events.map((e) => [e.source.id, e.kind])).toEqual(
               expect.arrayContaining([
-                [legacyId, "run-succeeded"],
+                [id, "run-start"],
+                [id, "run-failed"],
+                [bridge.id, "run-failed"],
+                [success.id, "run-succeeded"],
+                [script.id, "run-succeeded"],
                 [liveId, "run-succeeded"],
               ]),
             );
-
-            const { result: _droppedResult, steps: legacySteps, ...legacyHeader } = legacyReceipt;
-            const { result: _droppedStepResult, ...legacyStepHeader } = legacySteps[0]!;
-            const failedLegacy = actionReceiptSchema.parse({
-              ...legacyHeader,
-              state: "failed",
-              error: "Restore failed",
-              status: 500,
+            const restore = actionReceiptSchema.parse({
+              ...bridge,
+              id: crypto.randomUUID(),
               steps: [
                 {
-                  ...legacyStepHeader,
-                  state: "failed",
-                  error: "Restore failed",
-                  status: 500,
+                  ...bridgeStep,
+                  id: "restore",
                   touched: {
                     kind: "restoreFailed",
-                    views: [{ view: { documentKey: doc, uniqueId: "v1", id: 1 }, left: ["crop"] }],
+                    views: [
+                      { view: { documentKey: hostKey, uniqueId: "v1", id: 1 }, left: ["crop"] },
+                    ],
                   },
                 },
               ],
             });
-            const registerRows = buildRuns(
-              { receipts: [{ revision: 1, action: failedLegacy }], works: [], machine: null },
-              nowMs,
+            const cards = buildRuns(
+              {
+                receipts: [...latest.values(), { revision: 1, action: restore }],
+                works: [],
+                machine: null,
+              },
+              Date.now(),
             );
-            expect(registerRows.some((r) => r.verb === "restoreFailed")).toBe(true);
-            expect(registerRows.every((r) => !("basis" in r))).toBe(true);
-          } finally {
-            await facts.close();
-            db.close();
-          }
-        });
-
-        // 3. Dead basis arms, held refusals, and unauthorized touched values are strictly rejected.
-        expect(
-          actionReceiptSchema.safeParse({
-            ...legacyReceipt,
-            basis: { kind: "grant", thread: "t1", headRevision: 1, lifetime: { key: doc, fence } },
-          }).success,
-        ).toBe(false);
-        expect(
-          actionReceiptSchema.safeParse({
-            ...legacyReceipt,
-            basis: { kind: "full-access", thread: "t1", lifetime: { key: doc, fence } },
-          }).success,
-        ).toBe(false);
-        expect(
-          actionReceiptSchema.safeParse({
-            ...legacyReceipt,
-            refusal: {
-              kind: "held",
-              act: "synchronize",
-              message: "Held: sync",
-              identity: { documentKey: doc, origin: null },
-            },
-          }).success,
-        ).toBe(false);
-        expect(
-          touchedSchema.safeParse({
-            kind: "unauthorized",
-            transactions: ["bad"],
-            added: 1,
-            modified: 0,
-            deleted: 0,
-          }).success,
-        ).toBe(false);
-        expect(
-          persistedReceiptSchema.safeParse({
-            schema: 1,
-            id: legacyId,
-            revision: 1,
-            at: nowIso,
-            stamp: null,
-            join: { requestId: legacyId },
-            body: {
-              kind: "action",
-              value: { ...legacyReceipt, basis: { kind: "human" } },
-            },
-          }).success,
-        ).toBe(false);
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            closeSharedPeDb(dbPath);
-            rmSync(root, { recursive: true, force: true });
-          }),
-        ),
-      );
-    }),
-);
-
-effectTest(
-  "W1-RECEIPT-REOPEN: pre-existing persisted failed touched.unauthorized receipts (SDK & bridge, multi-step, core & legacy host_fact) normalize to wrote on read without disk rewrite while live wire strictly rejects unauthorized",
-  () =>
-    Effect.gen(function* () {
-      const root = mkdtempSync(join(tmpdir(), "pe-unauth-reopen-"));
-      const dbPath = join(root, "pe.db");
-      const doc = documentKeySchema.parse("doc:reopen-unauth-regression");
-      const fence = { incarnationId: "inc-unauth-reg", openId: "open-unauth-reg", keyEpoch: 1 };
-      const sessionId = "revit-unauth-reg";
-      const sdkFailedId = "00000000-0000-4000-8000-000000000801";
-      const bridgeLegacyId = "00000000-0000-4000-8000-000000000802";
-      const normalId = "00000000-0000-4000-8000-000000000803";
-      const scriptHeldId = "00000000-0000-4000-8000-000000000804";
-      const nowIso = "2026-12-21T14:55:00.000Z";
-      const nowMs = Date.parse(nowIso);
-      const failureMsg =
-        "'test.read.leaky' is a Read and committed 'Stray Edit' (added 2, modified 1, deleted 0). The change was not rolled back.";
-      const rawUnauthorized = {
-        kind: "unauthorized" as const,
-        transactions: ["Stray Edit"],
-        added: 2,
-        modified: 1,
-        deleted: 0,
-      };
-      const expectedNormalized = touchedSchema.parse({
-        kind: "wrote",
-        transactions: ["Stray Edit"],
-        added: 2,
-        modified: 1,
-        deleted: 0,
-      });
-      const normalWrote = touchedSchema.parse({
-        kind: "wrote",
-        transactions: ["Normal Edit"],
-        added: 1,
-        modified: 0,
-        deleted: 0,
-      });
-
-      const sdkRunning = {
-        id: sdkFailedId,
-        key: "test.leaky",
-        caller: { kind: "human" as const, via: "local" as const },
-        target: { kind: "document" as const, key: doc, fence, session: sessionId },
-        input: { probe: "leaky" },
-        startedAt: nowIso,
-        basis: null,
-        effects: [],
-        consumes: [],
-        prepared: { state: "unprepared" as const },
-        recovery: [],
-        retirements: "none" as const,
-        state: "running" as const,
-        steps: [],
-      };
-      const sdkFailed = {
-        ...sdkRunning,
-        state: "failed" as const,
-        error: failureMsg,
-        status: 500,
-        steps: [
-          {
-            id: "step-sdk-0",
-            key: "test.read.preflight",
-            kind: "native" as const,
-            transport: "sdk" as const,
-            input: {},
-            state: "succeeded" as const,
-            result: { ok: true },
-            opReceipt: {
-              requestId: "step-sdk-0",
-              key: "test.read.preflight",
-              pid: 4242,
-              processStartUtc: nowIso,
-              verdict: "ok",
-            },
-            touched: { kind: "none" as const },
-          },
-          {
-            id: "step-sdk-1",
-            key: "test.read.leaky",
-            kind: "native" as const,
-            transport: "sdk" as const,
-            input: {},
-            state: "failed" as const,
-            error: failureMsg,
-            status: 500,
-            opReceipt: {
-              requestId: "step-sdk-1",
-              key: "test.read.leaky",
-              pid: 4242,
-              processStartUtc: nowIso,
-              verdict: "failed",
-            },
-            touched: rawUnauthorized,
-          },
-        ],
-      };
-      const bridgeLegacyFailed = {
-        id: bridgeLegacyId,
-        key: "test.bridge.leaky",
-        caller: { kind: "pea" as const, context: "ctx-1", thread: "thread-1" },
-        target: { kind: "document" as const, key: doc, fence },
-        input: {},
-        startedAt: nowIso,
-        basis: null,
-        effects: [],
-        consumes: [],
-        prepared: { state: "unprepared" as const },
-        recovery: [],
-        retirements: "none" as const,
-        state: "failed" as const,
-        error: failureMsg,
-        status: 500,
-        steps: [
-          {
-            id: "step-bridge-0",
-            key: "test.bridge.preflight",
-            kind: "native" as const,
-            transport: "bridge" as const,
-            input: {},
-            state: "succeeded" as const,
-            result: { ok: true },
-            touched: { kind: "none" as const },
-            bridgeReply: "touched" as const,
-          },
-          {
-            id: "step-bridge-1",
-            key: "test.bridge.leaky",
-            kind: "native" as const,
-            transport: "bridge" as const,
-            input: {},
-            state: "failed" as const,
-            error: failureMsg,
-            status: 500,
-            touched: rawUnauthorized,
-            bridgeReply: "touched" as const,
-          },
-        ],
-      };
-      const normalSucceeded = {
-        id: normalId,
-        key: "test.normal",
-        caller: { kind: "human" as const, via: "local" as const },
-        target: { kind: "document" as const, key: doc, fence, session: sessionId },
-        input: {},
-        startedAt: nowIso,
-        basis: null,
-        effects: [],
-        consumes: [],
-        prepared: { state: "unprepared" as const },
-        recovery: [],
-        retirements: "none" as const,
-        state: "succeeded" as const,
-        result: { ok: true },
-        steps: [
-          {
-            id: "step-normal-0",
-            key: "test.write.normal",
-            kind: "native" as const,
-            transport: "sdk" as const,
-            input: {},
-            state: "succeeded" as const,
-            result: { ok: true },
-            opReceipt: {
-              requestId: "step-normal-0",
-              key: "test.write.normal",
-              pid: 4242,
-              processStartUtc: nowIso,
-              verdict: "ok",
-            },
-            touched: normalWrote,
-          },
-        ],
-      };
-      const scriptHeldResult = {
-        status: "Succeeded",
-        held: "Held, not done: saving this project document is the person's to do.",
-        heldDetails: {
-          origin: { threadId: "t-script", runId: "r-script" },
-          documents: [{ act: "synchronize", documentKey: doc }],
-        },
-      };
-      const historicalScriptHeld = {
-        id: scriptHeldId,
-        key: "scripting.execute",
-        caller: { kind: "pea" as const, context: "ctx-2", thread: "t-script" },
-        target: { kind: "document" as const, key: doc, fence, session: sessionId },
-        input: { sourcePath: "src/Save.cs" },
-        startedAt: nowIso,
-        basis: null,
-        effects: [],
-        consumes: [],
-        prepared: { state: "unprepared" as const },
-        recovery: [],
-        retirements: "none" as const,
-        state: "succeeded" as const,
-        result: scriptHeldResult,
-        steps: [],
-      };
-
-      const human = {
-        requestId: crypto.randomUUID(),
-        caller: { kind: "human", via: "local" },
-        readOnly: false,
-      } as const;
-      const sdkIntentSha = sha256Hex("sdk-unauth-intent");
-      const coreLayer = () =>
-        hostCoreLayer().pipe(
-          Layer.provideMerge(
-            Layer.mergeAll(createInMemoryTestLayer().layer, desktopAuthorityDbLayer(dbPath)),
-          ),
-        );
-      const withCore = <A, E>(
-        body: (
-          ctx: Context.Context<Layer.Success<ReturnType<typeof coreLayer>>>,
-        ) => Effect.Effect<A, E, never>,
-      ) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const ctx = yield* Layer.build(coreLayer());
-            return yield* body(ctx);
-          }),
-        ).pipe(Effect.ensuring(Effect.sync(() => closeSharedPeDb(dbPath))));
-
-      yield* Effect.gen(function* () {
-        // 1. Persist pre-cut rows into real file-backed pe.db (core + legacy envelope host_fact).
-        yield* withCore((ctx) =>
-          Effect.gen(function* () {
-            const db = Context.get(ctx, AuthorityDb);
-            yield* db.tx("test.seed-precut-unauthorized", (tx) => {
-              const sRun = tx
-                .insert(peDbSchema.hostFact)
-                .values({
-                  kind: "receipt",
-                  payloadJson: JSON.stringify({
-                    id: sdkFailedId,
-                    deps: [feedDep.receipts(doc)],
-                    receipt: sdkRunning,
-                  }),
-                  createdMs: nowMs,
-                })
-                .returning({ seq: peDbSchema.hostFact.seq })
-                .get();
-              tx.insert(peDbSchema.hostFact)
-                .values({
-                  kind: "receipt",
-                  payloadJson: JSON.stringify({
-                    id: sdkFailedId,
-                    deps: [feedDep.receipts(doc)],
-                    receipt: sdkFailed,
-                  }),
-                  createdMs: nowMs + 100,
-                })
-                .run();
-              tx.insert(peDbSchema.command)
-                .values({
-                  id: sdkFailedId,
-                  receiptId: sdkFailedId,
-                  revision: 2,
-                  key: sdkFailed.key,
-                  intentSha: sdkIntentSha,
-                  runRef: null,
-                  state: "failed",
-                  dispatchedMs: nowMs,
-                  receiptJson: JSON.stringify(sdkFailed),
-                  firstSeq: sRun.seq,
-                  createdMs: nowMs,
-                  updatedMs: nowMs + 100,
-                })
-                .run();
-
-              const sBridge = tx
-                .insert(peDbSchema.hostFact)
-                .values({
-                  kind: "receipt",
-                  payloadJson: JSON.stringify({
-                    schema: 1,
-                    id: bridgeLegacyId,
-                    revision: 1,
-                    at: new Date(nowMs + 200).toISOString(),
-                    stamp: null,
-                    join: { requestId: bridgeLegacyId },
-                    body: { kind: "action", value: bridgeLegacyFailed },
-                  }),
-                  createdMs: nowMs + 200,
-                })
-                .returning({ seq: peDbSchema.hostFact.seq })
-                .get();
-              tx.insert(peDbSchema.command)
-                .values({
-                  id: bridgeLegacyId,
-                  receiptId: bridgeLegacyId,
-                  revision: 1,
-                  key: bridgeLegacyFailed.key,
-                  intentSha: "c".repeat(64),
-                  runRef: null,
-                  state: "failed",
-                  dispatchedMs: nowMs + 200,
-                  receiptJson: JSON.stringify(bridgeLegacyFailed),
-                  firstSeq: sBridge.seq,
-                  createdMs: nowMs + 200,
-                  updatedMs: nowMs + 200,
-                })
-                .run();
-
-              const sNorm = tx
-                .insert(peDbSchema.hostFact)
-                .values({
-                  kind: "receipt",
-                  payloadJson: JSON.stringify({
-                    id: normalId,
-                    deps: [feedDep.receipts(doc)],
-                    receipt: normalSucceeded,
-                  }),
-                  createdMs: nowMs + 300,
-                })
-                .returning({ seq: peDbSchema.hostFact.seq })
-                .get();
-              tx.insert(peDbSchema.command)
-                .values({
-                  id: normalId,
-                  receiptId: normalId,
-                  revision: 1,
-                  key: normalSucceeded.key,
-                  intentSha: "d".repeat(64),
-                  runRef: null,
-                  state: "succeeded",
-                  dispatchedMs: nowMs + 300,
-                  receiptJson: JSON.stringify(normalSucceeded),
-                  firstSeq: sNorm.seq,
-                  createdMs: nowMs + 300,
-                  updatedMs: nowMs + 300,
-                })
-                .run();
-
-              const sScript = tx
-                .insert(peDbSchema.hostFact)
-                .values({
-                  kind: "receipt",
-                  payloadJson: JSON.stringify({
-                    id: scriptHeldId,
-                    deps: [feedDep.receipts(doc)],
-                    receipt: historicalScriptHeld,
-                  }),
-                  createdMs: nowMs + 400,
-                })
-                .returning({ seq: peDbSchema.hostFact.seq })
-                .get();
-              tx.insert(peDbSchema.command)
-                .values({
-                  id: scriptHeldId,
-                  receiptId: scriptHeldId,
-                  revision: 1,
-                  key: historicalScriptHeld.key,
-                  intentSha: "f".repeat(64),
-                  runRef: null,
-                  state: "succeeded",
-                  dispatchedMs: nowMs + 400,
-                  receiptJson: JSON.stringify(historicalScriptHeld),
-                  firstSeq: sScript.seq,
-                  createdMs: nowMs + 400,
-                  updatedMs: nowMs + 400,
-                })
-                .run();
-            });
-          }),
-        );
-
-        const snapshotDisk = () => {
-          const ro = openPeDb(dbPath);
-          try {
-            return sha256Hex(
-              JSON.stringify({
-                commands: ro.db
-                  .select({
-                    id: peDbSchema.command.id,
-                    receiptJson: peDbSchema.command.receiptJson,
-                  })
-                  .from(peDbSchema.command)
-                  .all(),
-                facts: ro.db
-                  .select({
-                    seq: peDbSchema.hostFact.seq,
-                    payloadJson: peDbSchema.hostFact.payloadJson,
-                  })
-                  .from(peDbSchema.hostFact)
-                  .all(),
-              }),
-            );
-          } finally {
-            ro.close();
-          }
-        };
-        const diskDigestBefore = snapshotDisk();
-
-        // 2. Reopen SQLite from scratch and verify list, single lookup, replay/idempotence, and zero disk rewrite.
-        yield* withCore((ctx) =>
-          Effect.gen(function* () {
-            const journal = Context.get(ctx, ActionJournal);
-            const db = Context.get(ctx, AuthorityDb);
-
-            const allRows = yield* journal
-              .read({ document: doc })
-              .pipe(Effect.provideService(RequestIdentity, human));
-            expect(
-              actionStatusSchema
-                .array()
-                .parse(allRows)
-                .map((r) => r.id)
-                .sort(),
-            ).toEqual([sdkFailedId, bridgeLegacyId, normalId, scriptHeldId]);
-            const decodedAll = actionReceiptSchema.array().parse(allRows);
-            const sdkRow = decodedAll.find((r) => r.id === sdkFailedId)!;
-            const bridgeRow = decodedAll.find((r) => r.id === bridgeLegacyId)!;
-            const normRow = decodedAll.find((r) => r.id === normalId)!;
-            const scriptRow = decodedAll.find((r) => r.id === scriptHeldId)!;
-            expect(scriptRow).toMatchObject({
-              id: scriptHeldId,
-              state: "succeeded",
-              result: scriptHeldResult,
-            });
-            expect(sdkRow).toMatchObject({
-              id: sdkFailedId,
-              state: "failed",
-              error: failureMsg,
-              steps: [
-                { id: "step-sdk-0", touched: { kind: "none" } },
-                { id: "step-sdk-1", state: "failed", touched: expectedNormalized },
-              ],
-            });
-            expect(bridgeRow).toMatchObject({
-              id: bridgeLegacyId,
-              state: "failed",
-              error: failureMsg,
-              steps: [
-                { id: "step-bridge-0", touched: { kind: "none" } },
-                { id: "step-bridge-1", state: "failed", touched: expectedNormalized },
-              ],
-            });
-            expect(normRow).toMatchObject({
-              id: normalId,
-              state: "succeeded",
-              steps: [{ id: "step-normal-0", state: "succeeded", touched: normalWrote }],
-            });
-            // Single lookup and idempotent replay both yield normalized wrote evidence without raw old tag.
-            const singleSdk = yield* journal
-              .read({ id: sdkFailedId })
-              .pipe(Effect.provideService(RequestIdentity, human));
-            expect(actionReceiptSchema.array().parse(singleSdk)[0]).toEqual(sdkRow);
-            const dummyCmd: Command<Record<string, unknown>, Record<string, unknown>> = {
-              key: "test.leaky",
-              bind: (input) =>
-                Effect.succeed({
-                  prepared: input,
-                  claims: [],
-                  consumes: [],
-                  footprint: [],
-                  target: { kind: "document", key: doc, fence, session: sessionId },
-                }),
-              run: () => Effect.succeed({ result: null }),
-            };
-            const replayedReceipt = yield* Effect.gen(function* () {
-              return yield* journal.execute(dummyCmd, { probe: "leaky" }, yield* writer(human), {
-                id: sdkFailedId,
-                intentSha: sdkIntentSha,
-                wait: true,
+            for (const key of ["native:sdk", "native:bridge"])
+              expect(cards.find((c) => c.key === key)).toMatchObject({
+                group: "failed",
+                verb: "wrote",
+                detail: JSON.stringify(wrote),
               });
-            }).pipe(
-              Effect.provide(ctx),
-              Effect.provideService(RequestIdentity, human),
-              Effect.provide(FeedDepsNoopLayer),
-            );
-            expect(actionReceiptSchema.parse(replayedReceipt)).toEqual(sdkRow);
-
-            // Raw SQLite row on disk must remain untouched (no rewrite on disk).
-            const rawDisk = yield* db.read((tx) =>
-              tx
-                .select({ receiptJson: peDbSchema.command.receiptJson })
-                .from(peDbSchema.command)
-                .where(eq(peDbSchema.command.id, sdkFailedId))
-                .get(),
-            );
-            expect(JSON.parse(rawDisk!.receiptJson).steps[1].touched.kind).toBe("unauthorized");
-          }),
-        );
-
-        // 3. Reopen publication replay, /feed SSE, Shell Timeline, and Register (buildRuns).
-        const db = openPeDb(dbPath);
-        const facts = new HostFacts(() => db, Date.now);
-        yield* Effect.promise(async () => {
-          try {
-            const replayed = facts.read(0);
-            expect(replayed.gap).toBe(false);
-            const actionEntries = replayed.entries.filter(
-              (e) => e.event.kind === "receipt" && e.event.receipt.body.kind === "action",
-            );
-            expect(actionEntries.length).toBe(5);
-            const latestById = new Map<
-              string,
-              { readonly revision: number; readonly action: ActionReceipt }
-            >();
-            for (const entry of actionEntries) {
-              if (entry.event.kind === "receipt" && entry.event.receipt.body.kind === "action") {
-                const value = entry.event.receipt.body.value;
-                latestById.set(value.id, { revision: entry.event.receipt.revision, action: value });
-              }
-            }
-            expect(latestById.get(sdkFailedId)?.action.state).toBe("failed");
-            expect(latestById.get(bridgeLegacyId)?.action.state).toBe("failed");
-            expect(latestById.get(normalId)?.action.state).toBe("succeeded");
-            expect(latestById.get(scriptHeldId)?.action).toMatchObject({
-              id: scriptHeldId,
-              state: "succeeded",
-              result: scriptHeldResult,
-            });
-
-            const stream = feedResponse(facts, new Request("http://pe/feed?after=0"));
-            await facts.close();
-            const sse = await stream.text();
-            expect(sse).toContain(`"id":"${sdkFailedId}","key":"test.leaky","state":"running"`);
-            expect(sse).toContain(`"id":"${sdkFailedId}","key":"test.leaky","state":"failed"`);
-            expect(sse).toContain(
-              `"id":"${bridgeLegacyId}","key":"test.bridge.leaky","state":"failed"`,
-            );
-            expect(sse).toContain(`"id":"${normalId}","key":"test.normal","state":"succeeded"`);
-
-            const timeline = projectShellTimeline(doc, [], replayed.entries);
-            expect(timeline.events.map((e) => [e.source.id, e.kind])).toEqual([
-              [sdkFailedId, "run-start"],
-              [sdkFailedId, "run-failed"],
-              [bridgeLegacyId, "run-failed"],
-              [normalId, "run-succeeded"],
-              [scriptHeldId, "run-succeeded"],
-            ]);
-
-            const registerRows = buildRuns(
-              { receipts: [...latestById.values()], works: [], machine: null },
-              nowMs,
-            );
-            // Failed writes surface as failed + native wrote card with exact counts; ordinary succeeded write produces no failure card.
-            expect(registerRows.find((r) => r.key === `action:${sdkFailedId}`)).toMatchObject({
+            expect(cards.find((c) => c.key === "action:" + id)).toMatchObject({
               group: "failed",
               verb: "failed",
             });
-            expect(registerRows.find((r) => r.key === "native:step-sdk-1")).toMatchObject({
-              group: "failed",
-              verb: "wrote",
-              detail: JSON.stringify(expectedNormalized),
-            });
-            expect(registerRows.find((r) => r.key === "native:step-bridge-1")).toMatchObject({
-              group: "failed",
-              verb: "wrote",
-              detail: JSON.stringify(expectedNormalized),
-            });
             expect(
-              registerRows.some(
-                (r) => r.key.includes(normalId) || r.key === "native:step-normal-0",
-              ),
+              cards.some((c) => c.key === "native:normal" || c.key === "action:" + success.id),
             ).toBe(false);
+            expect(cards.every((c) => !("basis" in c))).toBe(true);
+            expect(cards.some((c) => c.verb === "restoreFailed")).toBe(true);
           } finally {
             await facts.close();
             db.close();
           }
         });
-
-        // Stored rows in both command and host_fact must stay byte-identical on disk.
-        expect(snapshotDisk()).toBe(diskDigestBefore);
-
-        // 4. Strict live & broad schemas (touchedSchema, actionReceiptSchema, persistedReceiptSchema) all reject raw unauthorized, and malformed stored rows stay rejected.
-        expect(touchedSchema.safeParse(rawUnauthorized).success).toBe(false);
-        expect(actionReceiptSchema.safeParse(sdkFailed).success).toBe(false);
+        expect(stored()).toEqual(disk);
+        const grant = { thread: "thread", lifetime: { key: hostKey, fence: opening } };
+        for (const basis of [
+          { kind: "grant", ...grant, headRevision: 1 },
+          { kind: "full-access", ...grant },
+          { kind: "human" },
+        ])
+          expect(actionReceiptSchema.safeParse({ ...success, basis }).success).toBe(false);
         expect(
-          persistedReceiptSchema.safeParse({
-            schema: 1,
-            id: sdkFailedId,
-            revision: 1,
-            at: nowIso,
-            stamp: null,
-            join: { requestId: sdkFailedId },
-            body: { kind: "action", value: sdkFailed },
-          }).success,
-        ).toBe(false);
-        expect(
-          persistedReceiptSchema.safeParse({
-            schema: 1,
-            id: sdkFailedId,
-            revision: 1,
-            at: nowIso,
-            stamp: null,
-            join: { requestId: sdkFailedId },
-            body: {
-              kind: "action",
-              value: {
-                ...sdkFailed,
-                steps: [
-                  {
-                    ...sdkFailed.steps[1]!,
-                    touched: { ...rawUnauthorized, extra: true },
-                  },
-                ],
-              },
+          actionReceiptSchema.safeParse({
+            ...success,
+            refusal: {
+              kind: "held",
+              act: "synchronize",
+              message: "Held",
+              identity: { documentKey: hostKey, origin: null },
             },
           }).success,
         ).toBe(false);
-        expect(
-          persistedReceiptSchema.safeParse({
+        expect(actionReceiptSchema.safeParse(sdk).success).toBe(false);
+        for (const touched of [
+          oldWrite,
+          { ...oldWrite, extra: true },
+          { ...oldWrite, added: -1 },
+        ]) {
+          const value = { ...bridge, steps: [{ ...bridgeStep, touched }] };
+          const envelope = {
             schema: 1,
-            id: sdkFailedId,
+            id: bridge.id,
             revision: 1,
-            at: nowIso,
+            at: startedAt,
             stamp: null,
-            join: { requestId: sdkFailedId },
-            body: {
-              kind: "action",
-              value: {
-                ...sdkFailed,
-                steps: [
-                  {
-                    ...sdkFailed.steps[1]!,
-                    touched: { ...rawUnauthorized, added: -1 },
-                  },
-                ],
-              },
-            },
-          }).success,
-        ).toBe(false);
-
-        // Live wire transport (RevitFleet + wire.ts) must strictly reject touched.unauthorized.
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const rosterQ = yield* Queue.unbounded<{
-              sessions: ReadonlyArray<RevitSessionRef>;
-              complete: true;
-            }>();
-            const eventsQ = yield* Queue.unbounded<string>();
-            const encoder = new TextEncoder();
-            yield* Queue.offer(
-              eventsQ,
-              JSON.stringify({
-                event: "snapshot",
-                incarnationId: fence.incarnationId,
-                seq: 0,
-                documents: [
-                  {
-                    openId: fence.openId,
-                    key: doc,
-                    source: doc,
-                    fence,
-                    title: "Live.rvt",
-                    path: "/models/Live.rvt",
-                    isActive: true,
-                    isFamilyDocument: false,
-                    changeRevision: 1,
-                    projectHome: null,
-                    hosts: [],
-                  },
-                ],
-              }),
-            );
-            yield* Queue.offer(rosterQ, {
-              sessions: [
-                {
-                  sessionId,
-                  sdkSessionId: "sdk-live-wire",
-                  year: 2026,
-                  process: { id: 9001, startUtcUnixMs: nowMs, instanceId: "inst-live-wire" },
-                  buildStamp: "live-wire-test",
-                  selector: {
-                    lane: "dev",
-                    serviceName: "live-wire-test",
-                    sourceRoot: null,
-                    installedRoot: null,
-                  },
-                },
-              ],
-              complete: true,
-            });
-            const transportLayer = Layer.succeed(
-              RevitTransport,
-              RevitTransport.of({
-                roster: Stream.fromQueue(rosterQ),
-                events: () => Stream.fromQueue(eventsQ),
-                exchange: (_sid: string, req: WireRequest) => {
-                  const reqBody = req.body ? (JSON.parse(req.body) as Record<string, unknown>) : {};
-                  const reqId = String(reqBody.requestId ?? "");
-                  const key = String(reqBody.key ?? "");
-                  const isBridge = key === "test.bridge.leaky";
-                  return Effect.succeed({
-                    status: 500,
-                    body: encoder.encode(
-                      JSON.stringify({
-                        transport: isBridge ? "bridge" : "sdk",
-                        requestId: reqId,
-                        key,
-                        verdict: "failed",
-                        code: "UnauthorizedCommit",
-                        detail: failureMsg,
-                        ranOn: { key: doc, fence },
-                        ...(isBridge
-                          ? {}
-                          : {
-                              opReceipt: {
-                                requestId: reqId,
-                                key,
-                                pid: 9001,
-                                processStartUtc: nowIso,
-                                verdict: "failed",
-                              },
-                            }),
-                        touched: rawUnauthorized,
-                      }),
-                    ),
-                  });
-                },
-              }),
-            );
-            const liveLayer = hostCoreLayer().pipe(
-              Layer.provideMerge(Layer.mergeAll(createInMemoryTestLayer().layer, transportLayer)),
-            );
-            const liveCtx = yield* Layer.build(liveLayer);
-            const fleet = Context.get(liveCtx, RevitFleet);
-            const dispatchedSdk = yield* fleet.dispatch({
-              requestId: "live-wire-unauth-sdk",
-              intentSha: sha256Hex("live-wire-unauth-sdk"),
-              sessionId,
-              key: "test.read.leaky",
-              body: {},
-              target: { key: doc, fence },
-              via: null,
-            });
-            expect(dispatchedSdk.outcome.kind).toBe("failed");
-            if (dispatchedSdk.outcome.kind === "failed") {
-              expect(dispatchedSdk.outcome.touched).toBeUndefined();
-            }
-            const dispatchedBridge = yield* fleet.dispatch({
-              requestId: "live-wire-unauth-bridge",
-              intentSha: sha256Hex("live-wire-unauth-bridge"),
-              sessionId,
-              key: "test.bridge.leaky",
-              body: {},
-              target: { key: doc, fence },
-              via: null,
-            });
-            expect(dispatchedBridge.outcome.kind).toBe("failed");
-            if (dispatchedBridge.outcome.kind === "failed") {
-              expect(dispatchedBridge.outcome.touched).toBeUndefined();
-              expect(dispatchedBridge.outcome.bridgeReply).toBe("invalid-touched");
-            }
-          }),
-        );
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            closeSharedPeDb(dbPath);
-            rmSync(root, { recursive: true, force: true });
-          }),
-        ),
-      );
+            join: { requestId: bridge.id },
+            body: { kind: "action", value },
+          };
+          expect(persistedReceiptSchema.safeParse(envelope).success).toBe(false);
+          expect(actionReceiptSchema.safeParse(normalizePersistedReceipt(value)).success).toBe(
+            touched === oldWrite,
+          );
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     }),
 );

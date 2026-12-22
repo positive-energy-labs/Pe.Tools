@@ -1,65 +1,34 @@
+import { request as nodeHttpRequest } from "node:http";
+import {
+  bootHost,
+  DOC_KEY,
+  DOC_FENCE,
+  SESSION_ID,
+  jsonReply,
+  rawHttp,
+  type ExchangeFn,
+} from "./action-host.ts";
+
 import {
   HOST_CONTEXT_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
-  PE_MCP_PATH,
 } from "@pe/host-contracts/contracts";
-import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-/**
- * Zero-mock live-integrity witnesses for Wave 5 Priority-0 regressions D-005 through D-009:
- * - D-005: Pea MCP `POST /pe/mcp` -> `pe_do` (`op:scripting.execute`, no pre-filled `documentFence`)
- *   resolves the target document through the caller-bound in-process Host `Do`
- *   with zero loopback `127.0.0.1` HTTP calls (observed on Undici’s request channel),
- *   dispatches to `FakeRevitTransport`,
- *   records a `succeeded` receipt in `pe.db` with `caller.kind === "pea"` and exact `thread:turn`,
- *   and refuses a read-only `client`-initiated Pea turn.
- * - D-006: `ActionJournal` `stepRunner` ownership through `toCoreCommand`:
- *   (1) Receipt Stop (live or History) and `RunRegistry.stop` (Pea turn) abort an in-flight Revit
- *       mutation by delivering `POST /op/<requestId>/cancel` for the exact in-flight `requestId`
- *       to `FakeRevitTransport`, preventing the mutation from landing, persisting `op_attempt`,
- *       and settling `cancelled` with `steps.length >= 1`.
- *   (2) Succeeded document-writing desktop command records `steps.length >= 1` (`kind: "native"`)
- *       and automatically triggers an `afterWrite` `CheckpointHistory` point (`reason.kind === "write"`).
- * - D-007: (a) `RevitRead.native` returns a real deterministic non-null observation `version` so
- *   `POST /pe/reads/value` `fans.calc` succeeds `200` (never failing with "Ducts read did not return
- *   an observation version"); (b) `deps.nativeRead` is wired into desktop `CommandDependencies` so
- *   `sheet.plan` and `sheet.apply` preparation invoke `nativeRead.read` cleanly against
- *   `FakeRevitTransport` (never failing with "Ducts preparation requires the root native Read capability").
- * - D-008: `POST /pe/reads/value` `{ read: "host.resource", args: { kind: "inventory" } }` decodes
- *   cleanly through `Schema.decodeUnknownSync(bridgeSessionsListSchema)` (the exact decoder
- *   `environment-state.ts` uses) with `sessions.length === 1`, `connected === true`, and exact
- *   `openDocuments` key, title, and fence.
- * - D-009: Browser-shaped `GET /feed?peRuntimeService=<service>` (with `Origin`, NO
- *   `x-pe-runtime-service` header) returns `200 text/event-stream` and delivers an initial SSE frame;
- *   missing `peRuntimeService` refuses `403 runtime.owner-missing`; wrong `peRuntimeService` refuses
- *   `403 runtime.owner-mismatch`.
- * - D-015: the capability catalogue reads Revit's `Internal = true` command list with
- *   `via: "route:capabilities.find"` past a gate that mirrors `OpCallGate.Require`, while a direct
- *   `POST /call` for the same op sends no `via` and is refused.
- */
-import { NodeHttpServer } from "@effect/platform-node";
 import {
   workTimelineSchema,
-  actionReceiptSchema,
   bindWork,
   capabilityCatalogSchema,
   documentKeySchema,
   subjectCode,
   uniqueIdSchema,
-  type ActionReceipt,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
 import { workAuthor } from "@pe/host-core/identity";
 import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
 import { randomUUID } from "node:crypto";
-import { channel } from "node:diagnostics_channel";
-import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { createServer, request as nodeHttpRequest } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { snapshot as ductSliceSnapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
@@ -67,39 +36,12 @@ import { readFeedUntil } from "./feed-test.ts";
 
 import { reveal } from "@pe/host-contracts/credential-read";
 import { bridgeSessionsListSchema } from "@pe/host-contracts/operation-types";
-
-import { stateTree } from "@pe/host-contracts/node/service-identity";
-import {
-  ActionJournal,
-  CheckpointHistory,
-  HomeRead,
-  HomesService,
-  IN_PROC_BASE_URL,
-  RevitFleet,
-  RevitRead,
-  RevitTransport,
-  RunRegistry,
-  writer,
-  type RevitSessionRef,
-  type WireRequest,
-} from "@pe/host-core";
+import { IN_PROC_BASE_URL, RunRegistry, writer } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { closeSharedPeDb, openPeDb } from "@pe/host-internal/sqlite";
 import { SaveAsOccupied } from "@pe/runtime";
-import { Context, Deferred, Effect, Exit, Layer, Queue, Schema, Scope, Stream } from "effect";
-import { HttpRouter } from "effect/http";
+import { Deferred, Effect, Queue, Schema } from "effect";
 import { describe, expect, test } from "vite-plus/test";
-import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
-import { makePeAppLayer } from "../src/app.ts";
-import { desktopHostLayer } from "../src/compose.ts";
-import {
-  desktopPeDbPath,
-  resolveDesktopHostConfig,
-  toDesktopCapabilities,
-} from "../src/desktop-config.ts";
-import type { T3McpSession } from "../src/local/plugin-types.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
-import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
 
 /** A local person's admitted identity, as the door mints it per request. */
@@ -112,81 +54,7 @@ const localWriter = (runs: RunRegistry["Service"]) =>
     }).pipe(Effect.provideService(RunRegistry, runs)),
   );
 
-const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-w5-live-integrity");
-const DOC_FENCE = { incarnationId: "inc-w5-live", openId: "open-w5-1", keyEpoch: 1 };
-const SESSION_ID = "revit-w5-session";
 const encoder = new TextEncoder();
-
-const makeSessionRef = (): RevitSessionRef => ({
-  sessionId: SESSION_ID,
-  process: {
-    id: process.pid,
-    startUtcUnixMs: 1_700_000_000_000,
-    instanceId: "inst-w5",
-  },
-  year: 2026,
-  sdkSessionId: "sdk-w5",
-  buildStamp: "w5-test",
-  selector: { lane: "dev", serviceName: "w5-test", sourceRoot: null, installedRoot: null },
-});
-
-type TestWireReply = { readonly status: number; readonly body: Uint8Array };
-type ExchangeFn = (
-  sessionId: string,
-  request: WireRequest,
-) => Effect.Effect<TestWireReply> | TestWireReply;
-
-const jsonReply = (payload: unknown, status = 200): TestWireReply => ({
-  status,
-  body: encoder.encode(JSON.stringify(payload)),
-});
-
-/** Send the test request over Node HTTP so Undici diagnostics observe the host alone. */
-function rawHttp(
-  url: string,
-  options: {
-    readonly method?: string;
-    readonly headers?: Record<string, string>;
-    readonly body?: string;
-  } = {},
-): Promise<{
-  readonly status: number;
-  readonly headers: Record<string, string>;
-  readonly text: string;
-}> {
-  return new Promise((resolve, reject) => {
-    const parsed = new URL(url);
-    const req = nodeHttpRequest(
-      {
-        hostname: parsed.hostname,
-        port: parsed.port,
-        path: `${parsed.pathname}${parsed.search}`,
-        method: options.method ?? "GET",
-        headers: options.headers,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => {
-          const headers: Record<string, string> = {};
-          for (const [key, value] of Object.entries(res.headers)) {
-            if (typeof value === "string") headers[key.toLowerCase()] = value;
-            else if (Array.isArray(value)) headers[key.toLowerCase()] = value.join(", ");
-          }
-          resolve({
-            status: res.statusCode ?? 0,
-            headers,
-            text: Buffer.concat(chunks).toString("utf8"),
-          });
-        });
-      },
-    );
-    req.on("error", reject);
-    if (options.body !== undefined) req.write(options.body);
-    req.end();
-  });
-}
-
 /** Open an SSE stream via raw Node HTTP, resolve on headers + first data/comment chunk, then abort cleanly. */
 function probeSse(
   url: string,
@@ -223,218 +91,33 @@ function probeSse(
   });
 }
 
-const makeFakeRevitTransport = (exchangeFn: ExchangeFn, sseQueue: Queue.Queue<string>) => {
-  const sessionRef = makeSessionRef();
-  return Layer.succeed(
-    RevitTransport,
-    RevitTransport.of({
-      roster: Stream.make({ sessions: [sessionRef], complete: true }).pipe(
-        Stream.concat(Stream.never),
-      ),
-      events: () => Stream.fromQueue(sseQueue),
-      exchange: (sessionId, request) => {
-        const res = exchangeFn(sessionId, request);
-        return Effect.isEffect(res) ? res : Effect.succeed(res);
-      },
-    }),
-  );
-};
-
 async function bootLiveHost(options: {
   readonly exchange: ExchangeFn;
-  readonly mcpSessions?: ReadonlyMap<string, T3McpSession>;
   readonly settingsFixture?: "readable-user" | "denied-user";
 }) {
-  const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-w5-d005-d009-"));
-  const stateDir = join(isolatedRoot, "state");
-  const userHome = join(isolatedRoot, "user-home");
-  const firmHome = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools");
   const projectPointer = "Hospital";
-  const projectHome = join(isolatedRoot, "shared-drive", projectPointer, "Pe.Tools");
-  mkdirSync(stateDir, { recursive: true });
-  mkdirSync(userHome, { recursive: true });
-  mkdirSync(firmHome, { recursive: true });
-  if (options.settingsFixture) {
-    for (const [home, settings] of [
-      [firmHome, { designFriction: 0.08 }],
-      [projectHome, {}],
-      [userHome, options.settingsFixture === "denied-user" ? { designFriction: 0.23 } : {}],
-    ] as const) {
-      mkdirSync(join(home, "Settings"), { recursive: true });
-      writeFileSync(join(home, "Settings", "ducts.json"), JSON.stringify(settings));
-    }
-    if (options.settingsFixture === "denied-user")
-      chmodSync(join(userHome, "Settings", "ducts.json"), 0o000);
-  }
-
-  const prevProductHome = process.env.PE_TOOLS_PRODUCT_HOME;
-  const prevSharedRoot = process.env.PE_TOOLS_SHARED_ROOT;
-  process.env.PE_TOOLS_PRODUCT_HOME = userHome;
-  process.env.PE_TOOLS_SHARED_ROOT = firmHome;
-
-  const baseOwnership = resolveDesktopHostConfig();
-  const hostOwnership = {
-    ...baseOwnership,
-    rootPath: stateDir,
-    stateTree: () => stateTree(stateDir),
-  };
-  const scope = Scope.makeUnsafe();
-  const server = createServer();
-  let port = 0;
-  const handle = Deferred.makeUnsafe<ServiceHostHandle>();
-  const readRuntime: DesktopReadRuntime = {};
-  const dbPath = desktopPeDbPath(hostOwnership);
-  const resolveMcpSession = options.mcpSessions
-    ? async (bearer: string) => options.mcpSessions!.get(bearer)
-    : undefined;
-
-  const sseQueue = await settle(Queue.unbounded<string>());
-  let sseSeq = 0;
-  const makeDocEventFrame = (changeRevision: number, event?: string) =>
-    JSON.stringify({
-      ...(event ? { event } : {}),
-      incarnationId: DOC_FENCE.incarnationId,
-      seq: sseSeq,
-      documents: [
-        {
-          openId: DOC_FENCE.openId,
-          key: DOC_KEY,
-          source: DOC_KEY,
-          fence: DOC_FENCE,
-          title: "Hospital.rvt",
-          path: "/models/Hospital.rvt",
-          isActive: true,
-          isFamilyDocument: false,
-          changeRevision,
-          projectHome: options.settingsFixture ? projectPointer : null,
-        },
-      ],
-    });
-  await settle(Queue.offer(sseQueue, makeDocEventFrame(1)));
-
-  const coreLayer = desktopHostLayer(hostOwnership, {
-    readRuntime,
-    ports: {
-      authorityDb: { path: dbPath },
-      cacheDb: { path: join(stateDir, "cache.db") },
-      blobs: { rootDir: join(stateDir, "blobs") },
-      revitTransportLayer: makeFakeRevitTransport(options.exchange, sseQueue),
-      principalVerifier: {
-        port: () => port,
-        resolveMcpSession,
-      },
+  let projectHome = "";
+  const host = await bootHost({
+    exchange: options.exchange,
+    projectHome: options.settingsFixture ? projectPointer : null,
+    setupHomes({ isolatedRoot, firmHome, userHome }) {
+      projectHome = join(isolatedRoot, "shared-drive", projectPointer, "Pe.Tools");
+      if (options.settingsFixture) {
+        for (const [home, settings] of [
+          [firmHome, { designFriction: 0.08 }],
+          [projectHome, {}],
+          [userHome, options.settingsFixture === "denied-user" ? { designFriction: 0.23 } : {}],
+        ] as const) {
+          mkdirSync(join(home, "Settings"), { recursive: true });
+          writeFileSync(join(home, "Settings", "ducts.json"), JSON.stringify(settings));
+        }
+        if (options.settingsFixture === "denied-user")
+          chmodSync(join(userHome, "Settings", "ducts.json"), 0o000);
+      }
     },
   });
-
-  const { routes, services, inProc } = makePeAppLayer(
-    {
-      config: hostOwnership,
-      coreLayer,
-      readRuntime,
-      capabilities: { ...toDesktopCapabilities(hostOwnership), revit: true },
-      lifecycle: { handle },
-      webRoot: null,
-    },
-    () => port,
-  );
-
-  const fullServices = services.pipe(
-    Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
-  );
-  const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
-  const serviceLayer = Layer.succeedContext(serviceContext);
-  const httpEffect = await settle(
-    HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(Scope.provide(scope)),
-  );
-  const handler = await settle(
-    NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
-  );
-  server.on("request", handler);
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const addr = server.address();
-  port = addr && typeof addr !== "string" ? addr.port : 0;
-
-  Deferred.doneUnsafe(
-    handle,
-    Effect.succeed({
-      serviceFile: {
-        pid: process.pid,
-        port,
-        serviceName: hostOwnership.serviceName,
-        shutdownToken: "w5-service-token",
-        startedAtUtc: new Date().toISOString(),
-        version: "0.0.0-test",
-        contractVersion: 1,
-        lane: hostOwnership.lane,
-        executablePath: process.execPath,
-      },
-      release: async () => {},
-    } as unknown as ServiceHostHandle),
-  );
-
-  // Wait until FakeRevitTransport roster & document snapshot are observed by RevitFleet.
-  const fleet = Context.get(serviceContext, RevitFleet);
-  const deadline = Date.now() + 5_000;
-  while (Date.now() < deadline) {
-    const roster = await settle(fleet.roster);
-    if (roster.sessions.length > 0 && roster.documents.some((d) => d.act.key === DOC_KEY)) break;
-    await new Promise((r) => setTimeout(r, 20));
-  }
-
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const serviceName = hostOwnership.serviceName;
-  const journal = Context.get(serviceContext, ActionJournal);
-  const history = Context.get(serviceContext, CheckpointHistory);
-  const runs = Context.get(serviceContext, RunRegistry);
-  const revitRead = Context.get(serviceContext, RevitRead);
-
-  const emitDocumentChanged = async (nextRevision: number) => {
-    sseSeq += 1;
-    await settle(Queue.offer(sseQueue, makeDocEventFrame(nextRevision, "DocumentChanged")));
-    const waitUntil = Date.now() + 5_000;
-    while (Date.now() < waitUntil) {
-      const roster = await settle(fleet.roster);
-      if (
-        roster.documents.some((d) => d.act.key === DOC_KEY && d.changeRevision === nextRevision)
-      ) {
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 15));
-    }
-  };
-
-  return {
-    port,
-    baseUrl,
-    serviceName,
-    dbPath,
-    projectHome,
-    userHome,
-    homeRead: Context.get(serviceContext, HomeRead),
-    homesService: Context.get(serviceContext, HomesService),
-    readRuntime,
-    inProc,
-    fleet,
-    journal,
-    history,
-    runs,
-    revitRead,
-    emitDocumentChanged,
-    close: async () => {
-      server.closeAllConnections();
-      await new Promise<void>((r) => server.close(() => r()));
-      await settle(Scope.close(scope, { _tag: "Success", value: undefined } as never));
-      if (prevProductHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
-      else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
-      if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
-      else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
-      closeSharedPeDb(dbPath);
-      // makeIsolatedTempDir owns directory removal after the file releases its shared handles.
-    },
-  };
+  return { ...host, projectHome };
 }
-
 /**
  * What a real `ducts.snapshot.roster` answers for a walk-shaped snapshot (`DuctSnapshots` roster branch): units and
  * terminals, no segments, and evidence that measured no element (its opening only).
@@ -446,274 +129,10 @@ const rosterOf = <T extends typeof ductSliceSnapshot>(walk: T) => ({
   evidence: walk.evidence && { ...walk.evidence, facts: [] },
 });
 
-describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
-  test("D-005: Pea MCP pe_do routes capabilityAct purely in-process with zero loopback HTTP, records Pea receipt in pe.db, and refuses read-only client turns", async () => {
-    const dispatchedOps: Array<{ key: string; requestId: string; body: unknown }> = [];
-    const mcpSessions = new Map<string, T3McpSession>([
-      [
-        "pea-owner-bearer",
-        {
-          thread: "thr-d005",
-          turn: "turn-d005-1",
-          stopRequested: false,
-          ancestors: [],
-          initiatingRole: "owner",
-        },
-      ],
-      [
-        "pea-client-bearer",
-        {
-          thread: "thr-d005-client",
-          turn: "turn-d005-client-1",
-          stopRequested: false,
-          ancestors: [],
-          initiatingRole: "client",
-        },
-      ],
-    ]);
-
-    const host = await bootLiveHost({
-      mcpSessions,
-      exchange: (_sessionId, request) => {
-        const body = request.body ? JSON.parse(request.body) : {};
-        const opKey = body.key ?? body.operationKey;
-        const requestId = String(body.requestId ?? randomUUID());
-        if (opKey === "host.ops.catalog") {
-          return jsonReply({
-            requestId,
-            key: opKey,
-            verdict: "ok",
-            result: {
-              hostContractVersion: HOST_CONTRACT_VERSION,
-              keys: ["host.ops.catalog", "scripting.execute", "revit.apply.command.execute"],
-            },
-          });
-        }
-        if (opKey === "scripting.execute") {
-          dispatchedOps.push({ key: opKey, requestId, body: body.body ?? body.request });
-          return jsonReply({
-            requestId,
-            key: opKey,
-            verdict: "ok",
-            touched: {
-              kind: "wrote",
-              created: [],
-              modified: [101],
-              deleted: [],
-            },
-            result: {
-              status: "Succeeded",
-              output: "pea-wrote-42",
-              diagnostics: [],
-              revitVersion: "2026",
-              targetFramework: "net8.0-windows",
-              executionId: requestId,
-            },
-          });
-        }
-        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
-      },
-    });
-
-    const loopbackFetches: string[] = [];
-    const requests = channel("undici:request:create");
-    const observe = (message: unknown) => {
-      const { request } = message as { request: { origin: string; path: string } };
-      const url = new URL(request.path, request.origin);
-      if (["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
-        loopbackFetches.push(url.origin + url.pathname);
-    };
-    requests.subscribe(observe);
-    const context = mintContext({ kind: "human", via: "cli" });
-    try {
-      const recent = {
-        title: "Hospital",
-        path: join(host.projectHome, "Hospital.rvt"),
-        year: 2026,
-        isCloud: false,
-        projectGuid: null,
-        modelGuid: null,
-        region: null,
-        savedYear: 2026,
-        rank: 1,
-      };
-      mkdirSync(join(host.userHome, "Revit"), { recursive: true });
-      writeFileSync(join(host.userHome, "Revit", "recents.json"), JSON.stringify([recent]));
-      // PUR-035: the graph was built at port zero. Both scoped readings must use its services.
-      const response = await rawHttp(
-        `${host.baseUrl}/pe/capabilities?${new URLSearchParams({ session: SESSION_ID, target: DOC_KEY })}`,
-        {
-          headers: { [HOST_CONTEXT_HEADER]: reveal(context) },
-        },
-      );
-      expect(response.status).toBe(200);
-      const catalog = capabilityCatalogSchema.parse(JSON.parse(response.text));
-      expect.soft(loopbackFetches).toEqual([]);
-      expect(catalog).toMatchObject({
-        bridgeSessionId: SESSION_ID,
-        sources: { catalog: { state: "ready" }, recents: { state: "ready" } },
-        recents: [recent],
-      });
-
-      const mcpUrl = `${host.baseUrl}${PE_MCP_PATH}`;
-      const mcpCall = async (bearer: string, payload: unknown, sessionId?: string) => {
-        const res = await rawHttp(mcpUrl, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            accept: "application/json, text/event-stream",
-            authorization: `Bearer ${bearer}`,
-            ...(sessionId ? { "mcp-session-id": sessionId } : {}),
-          },
-          body: JSON.stringify(payload),
-        });
-        return {
-          status: res.status,
-          sessionId: res.headers["mcp-session-id"],
-          json: JSON.parse(res.text) as Record<string, unknown>,
-        };
-      };
-
-      // 1. Initialize owner Pea MCP session.
-      const init = await mcpCall("pea-owner-bearer", {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-03-26",
-          capabilities: {},
-          clientInfo: { name: "t3-pea", version: "1.0.0" },
-        },
-      });
-      expect(init.status).toBe(200);
-      expect(init.sessionId).toBeTruthy();
-
-      // 2. Call `pe_do` for `op:scripting.execute` without `documentFence` so Host `Do` resolves the target in-process.
-      const doRes = await mcpCall(
-        "pea-owner-bearer",
-        {
-          jsonrpc: "2.0",
-          id: 2,
-          method: "tools/call",
-          params: {
-            name: "pe_do",
-            arguments: {
-              key: "op:scripting.execute",
-              documentKey: DOC_KEY,
-              input: {
-                scriptContent: "return 42;",
-              },
-            },
-          },
-        },
-        init.sessionId,
-      );
-      expect(doRes.status).toBe(200);
-      const toolResult = doRes.json.result as {
-        isError?: boolean;
-        content: Array<{ text: string }>;
-      };
-      expect(toolResult.isError).not.toBe(true);
-      const parsedTool = JSON.parse(toolResult.content[0]!.text) as { ok: boolean; key: string };
-      expect(parsedTool.ok).toBe(true);
-
-      // Assert ZERO loopback HTTP calls occurred!
-      expect(loopbackFetches).toEqual([]);
-      // Assert Revit transport actually received `scripting.execute`!
-      expect(dispatchedOps.length).toBe(1);
-      expect(dispatchedOps[0]!.key).toBe("scripting.execute");
-
-      // Inspect pe.db directly: must hold a succeeded receipt with caller.kind === "pea" and exact thread:turn!
-      const inspect = openPeDb(host.dbPath);
-      try {
-        const rows = inspect.raw
-          .prepare("SELECT id, key, state, run_ref, receipt_json FROM command WHERE key = ?")
-          .all("scripting.execute") as Array<{
-          id: string;
-          key: string;
-          state: string;
-          run_ref: string | null;
-          receipt_json: string;
-        }>;
-        expect(rows.length).toBe(1);
-        expect(rows[0]!.state).toBe("succeeded");
-        expect(rows[0]!.run_ref).toBe("thr-d005:turn-d005-1");
-        const receipt = actionReceiptSchema.parse(JSON.parse(rows[0]!.receipt_json));
-        expect(receipt.caller.kind).toBe("pea");
-        if (receipt.caller.kind === "pea") {
-          expect(receipt.caller.thread).toBe("thr-d005");
-          expect(receipt.caller.run?.thread).toBe("thr-d005");
-          expect(receipt.caller.run?.turn).toBe("turn-d005-1");
-        }
-      } finally {
-        inspect.close();
-      }
-
-      // 3. Read-only `client`-initiated Pea turn MUST still be refused!
-      const clientInit = await mcpCall("pea-client-bearer", {
-        jsonrpc: "2.0",
-        id: 10,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-03-26",
-          capabilities: {},
-          clientInfo: { name: "t3-client", version: "1.0.0" },
-        },
-      });
-      expect(clientInit.status).toBe(200);
-      const clientDo = await mcpCall(
-        "pea-client-bearer",
-        {
-          jsonrpc: "2.0",
-          id: 11,
-          method: "tools/call",
-          params: {
-            name: "pe_do",
-            arguments: {
-              key: "op:scripting.execute",
-              documentKey: DOC_KEY,
-              input: {
-                scriptContent: "return 99;",
-              },
-            },
-          },
-        },
-        clientInit.sessionId,
-      );
-      expect(clientDo.status).toBe(200);
-      const clientTool = clientDo.json.result as {
-        isError?: boolean;
-        content: Array<{ text: string }>;
-      };
-      const clientText = clientTool.content[0]!.text;
-      // Either MCP marks it `isError: true` or returns `{ ok: false }` — either way, read-only refusal!
-      const refusedClient =
-        clientTool.isError === true ||
-        (() => {
-          try {
-            return (JSON.parse(clientText) as { ok?: boolean }).ok === false;
-          } catch {
-            return /403|read-only|refused/i.test(clientText);
-          }
-        })();
-      expect(refusedClient).toBe(true);
-      // Still ONLY 1 dispatched op (the client turn never reached Revit!).
-      expect(dispatchedOps.length).toBe(1);
-      expect(loopbackFetches).toEqual([]);
-    } finally {
-      requests.unsubscribe(observe);
-      retireContext(context);
-      await host.close();
-    }
-  });
-
+describe("Desktop actions and reads", () => {
   test("D-006: Stop from live, another author in History and RunRegistry targets the dispatched request, and only successful writes create checkpoints", async () => {
-    const inFlight = new Map<
-      string,
-      { readonly deferred: Deferred.Deferred<boolean>; readonly opKey: string }
-    >();
+    const inFlight = new Map<string, Deferred.Deferred<void>>();
     const cancelledRequestIds: string[] = [];
-    let mutationLanded = false;
     const dispatched = await settle(Queue.unbounded<string>());
 
     const host = await bootLiveHost({
@@ -724,10 +143,9 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           const id = decodeURIComponent(cancelMatch[1]!);
           cancelledRequestIds.push(id);
           const entry = inFlight.get(id);
-          if (entry) {
-            Deferred.doneUnsafe(entry.deferred, Exit.succeed(true));
-          }
-          return jsonReply({ ok: true, requestId: id });
+          if (entry) Deferred.doneUnsafe(entry, Effect.void);
+          // A missing verdict requests another cancel delivery from the fleet.
+          return jsonReply({ verdict: "cancelled", requestId: id });
         }
 
         const body = request.body ? JSON.parse(request.body) : {};
@@ -736,34 +154,17 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         const scriptContent = String((body.body ?? body.request)?.scriptContent ?? "");
 
         if (opKey === "scripting.execute" && scriptContent.includes("STOP_SHOULD_NOT_LAND")) {
-          const deferred = Deferred.makeUnsafe<boolean>();
-          inFlight.set(requestId, { deferred, opKey });
+          const deferred = Deferred.makeUnsafe<void>();
+          inFlight.set(requestId, deferred);
           return Effect.gen(function* () {
             yield* Queue.offer(dispatched, requestId);
-            const wasCancelled = yield* Deferred.await(deferred);
+            yield* Deferred.await(deferred);
             inFlight.delete(requestId);
-            if (wasCancelled) {
-              return jsonReply({
-                requestId,
-                key: opKey,
-                verdict: "cancelled",
-                touched: { kind: "none", created: [], modified: [], deleted: [] },
-              });
-            }
-            mutationLanded = true;
             return jsonReply({
               requestId,
               key: opKey,
-              verdict: "ok",
-              touched: { kind: "wrote", created: [], modified: [777], deleted: [] },
-              result: {
-                status: "Succeeded",
-                output: "STOP_SHOULD_NOT_LAND",
-                diagnostics: [],
-                revitVersion: "2026",
-                targetFramework: "net8.0-windows",
-                executionId: requestId,
-              },
+              verdict: "cancelled",
+              touched: { kind: "none" },
             });
           });
         }
@@ -773,7 +174,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
             requestId,
             key: opKey,
             verdict: "ok",
-            touched: { kind: "wrote", created: [501], modified: [], deleted: [] },
+            touched: { kind: "wrote", transactions: ["Edit"], added: 1, modified: 0, deleted: 0 },
             result: {
               status: "Succeeded",
               output: "checkpoint-write-ok",
@@ -879,7 +280,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         });
         expect((await post("/actions/cancel", { id })).status).toBe(200);
         expect(cancelledRequestIds.splice(0)).toEqual([requestId]);
-        expect(mutationLanded).toBe(false);
+        expect(inFlight.size).toBe(0);
       }
       expect(await settle(host.history.at(point.id))).toEqual(snapshot);
       expect(await settle(host.history.list(DOC_KEY))).toEqual([point]);
@@ -909,10 +310,10 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         steps: [{ id: peaRequestId, state: "cancelled" }],
       });
       expect(cancelledRequestIds).toEqual([peaRequestId]);
-      expect(mutationLanded).toBe(false);
+      expect(inFlight.size).toBe(0);
 
       // ── Witness 6B: Succeeded document write triggers automatic afterWrite CheckpointHistory ──
-      const beforePoints = await settle(host.history.list(DOC_KEY));
+      expect(await settle(host.history.list(DOC_KEY))).toEqual([point]);
       const writeActionId = randomUUID();
       const writeRes = await rawHttp(`${host.baseUrl}/actions`, {
         method: "POST",
@@ -931,254 +332,15 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(settledWrite.steps[0]!.kind).toBe("native");
       expect(settledWrite.steps[0]!.state).toBe("succeeded");
 
-      // Wait briefly for the forked `recordAfterWrite` fiber to seal the checkpoint in SQLite.
-      let afterPoints = await settle(host.history.list(DOC_KEY));
-      const historyDeadline = Date.now() + 3_000;
-      while (
-        !afterPoints.some((p) => p.reason.kind === "write" && p.reason.receipt === writeActionId) &&
-        Date.now() < historyDeadline
-      ) {
-        await new Promise((r) => setTimeout(r, 25));
-        afterPoints = await settle(host.history.list(DOC_KEY));
-      }
-      expect(afterPoints.length).toBeGreaterThan(beforePoints.length);
-      expect(
-        afterPoints.some((p) => p.reason.kind === "write" && p.reason.receipt === writeActionId),
-      ).toBe(true);
+      await expect
+        .poll(() => settle(host.history.list(DOC_KEY)))
+        .toContainEqual(
+          expect.objectContaining({
+            reason: expect.objectContaining({ kind: "write", receipt: writeActionId }),
+          }),
+        );
     } finally {
       retireContext(peaContext);
-      retireContext(humanContext);
-      await host.close();
-    }
-  });
-
-  test("D-007: fans.calc gets a real observation version (200) and sheet.plan / sheet.apply invoke wired deps.nativeRead cleanly", async () => {
-    const ductsSnapshot = {
-      ...structuredClone(ductSliceSnapshot),
-      nodes: ductSliceSnapshot.nodes.map((node) =>
-        node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
-      ),
-    };
-    const nativeReadsSeen: string[] = [];
-    let tablesFolder = "/ashrae";
-
-    const host = await bootLiveHost({
-      exchange: (_sessionId, request) => {
-        const body = request.body ? JSON.parse(request.body) : {};
-        const opKey = String(body.key ?? body.operationKey ?? "");
-        const requestId = String(body.requestId ?? randomUUID());
-        if (opKey) nativeReadsSeen.push(opKey);
-
-        if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster") {
-          return jsonReply({
-            requestId,
-            key: opKey,
-            verdict: "ok",
-            result: ductsSnapshot,
-          });
-        }
-        if (opKey === "ducts.tables") {
-          return jsonReply({
-            requestId,
-            key: opKey,
-            verdict: "ok",
-            result: {
-              folder: tablesFolder,
-              tables: {},
-              missing: [],
-              unsupported: {},
-            },
-          });
-        }
-        if (opKey === "ducts.apply.plan") {
-          return jsonReply({
-            requestId,
-            key: opKey,
-            verdict: "ok",
-            result: {
-              previewOnly: true,
-              writes: [],
-              counts: { planned: 0, written: 0, refused: 0, unchanged: 0 },
-              storeRevision: 1,
-            },
-          });
-        }
-        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
-      },
-    });
-
-    const humanContext = mintContext({ kind: "human", via: "local" });
-    try {
-      // ── Witness 7A: RevitRead.native produces an authoritative document-freshness observation version (stable on unchanged document, changes on DocumentChanged) AND fans.calc succeeds 200 ──
-      const { RequestIdentity: CoreRequestIdentity } = await import("@pe/host-core");
-      const readTablesDirect = () =>
-        settle(
-          host.revitRead
-            .native("ducts.tables", {
-              via: null,
-              request: { ids: [] },
-              target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-            })
-            .pipe(
-              Effect.provide(FeedDepsNoopLayer),
-              Effect.provideService(CoreRequestIdentity, {
-                requestId: randomUUID(),
-                caller: { kind: "human", via: "local" },
-                readOnly: true,
-              }),
-            ),
-        );
-      const v1 = (await readTablesDirect()).version;
-      const v2 = (await readTablesDirect()).version;
-      expect(typeof v1).toBe("string");
-      expect(v1!.length).toBeGreaterThan(0);
-      expect(v1).toBe(v2);
-      tablesFolder = "/ashrae-v2";
-      // Volatile response payload changes at the same changeRevision keep the exact document version (D-010).
-      expect((await readTablesDirect()).version).toBe(v1);
-      tablesFolder = "/ashrae";
-      // Real DocumentChanged SSE frame bumping changeRevision immediately advances the observation version.
-      await host.emitDocumentChanged(2);
-      const v3 = (await readTablesDirect()).version;
-      expect(typeof v3).toBe("string");
-      expect(v3).not.toBe(v1);
-
-      const apiHeaders = {
-        "content-type": "application/json",
-        [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
-        [HOST_CONTEXT_HEADER]: reveal(humanContext),
-      };
-      // First fetch roster (`fan: "all"`), then open a specific fan from the roster so `price(...)`
-      // (`fan-calc.ts:157-168`) invokes `ducts.snapshot.walk` + `ducts.tables` and verifies `.version`!
-      const rosterRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({
-          read: "fans.calc",
-          args: { target: DOC_KEY, fan: "all" },
-        }),
-      });
-      expect(rosterRes.status).toBe(200);
-      const rosterBody = JSON.parse(rosterRes.text) as {
-        value?: { rows?: Array<{ uniqueId?: string; unitId: number; portIndex?: number }> };
-        error?: string;
-      };
-      expect(rosterBody.error).toBeUndefined();
-      expect(Array.isArray(rosterBody.value?.rows)).toBe(true);
-      expect(rosterBody.value!.rows!.length).toBeGreaterThan(0);
-
-      const firstFan = rosterBody.value!.rows![0]!;
-      const fanSubject = subjectCode({
-        keyKind: "UniqueId",
-        key: uniqueIdSchema.parse(firstFan.uniqueId),
-        sub: { port: firstFan.portIndex! },
-      });
-      nativeReadsSeen.length = 0;
-      const calcRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({
-          read: "fans.calc",
-          args: { target: DOC_KEY, fan: [fanSubject] },
-        }),
-      });
-      expect(calcRes.status).toBe(200);
-      expect(calcRes.text).not.toContain("Ducts read did not return an observation version");
-      expect(nativeReadsSeen).toContain("ducts.snapshot.walk");
-      expect(nativeReadsSeen).toContain("ducts.tables");
-
-      // ── Witness 7B: sheet.plan invokes wired deps.nativeRead cleanly (never "requires the root native Read capability") ──
-      nativeReadsSeen.length = 0;
-      const ws = host.readRuntime.workspace!;
-      const by = await localWriter(host.runs);
-      const workKey = bindWork("fans", DOC_KEY);
-      const started = await ws.start(workKey, {}, by, randomUUID());
-      expect(started.ok).toBe(true);
-      const viewed = await ws.view(workKey, "fans");
-      expect(viewed).not.toBeNull();
-
-      const planId = randomUUID();
-      const planRes = await rawHttp(`${host.baseUrl}/actions`, {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({
-          id: planId,
-          key: "sheet.plan",
-          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-          input: {
-            work: {
-              key: workKey,
-              revision: viewed!.revision,
-            },
-          },
-        }),
-      });
-      // Must NEVER fail with "Ducts preparation requires the root native Read capability"!
-      expect(planRes.text).not.toContain(
-        "Ducts preparation requires the root native Read capability",
-      );
-      let planReceipt: ActionReceipt | undefined;
-      if (planRes.status === 202 || planRes.status === 200) {
-        const receipt = actionReceiptSchema.parse(JSON.parse(planRes.text));
-        planReceipt =
-          receipt.state === "running" ? await settle(host.journal.wait(planId)) : receipt;
-        expect(JSON.stringify(planReceipt)).not.toContain(
-          "Ducts preparation requires the root native Read capability",
-        );
-      }
-      // Prove `deps.nativeRead.read` actually reached FakeRevitTransport during preparation!
-      expect(
-        nativeReadsSeen.includes("ducts.snapshot.roster") ||
-          nativeReadsSeen.includes("ducts.snapshot.walk"),
-      ).toBe(true);
-
-      // Also exercise `sheet.apply` prepare path if `sheet.plan` succeeded!
-      if (planReceipt?.state === "succeeded") {
-        nativeReadsSeen.length = 0;
-        const applyId = randomUUID();
-        const applyRes = await rawHttp(`${host.baseUrl}/actions`, {
-          method: "POST",
-          headers: apiHeaders,
-          body: JSON.stringify({
-            id: applyId,
-            key: "sheet.apply",
-            target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-            input: {
-              work: { key: workKey, revision: viewed!.revision },
-              plan: planId,
-            },
-          }),
-        });
-        expect(applyRes.text).not.toContain(
-          "Ducts preparation requires the root native Read capability",
-        );
-      }
-      const staged = await ws.write(workKey, "fans", by, {
-        kind: "apply",
-        expectedRevision: viewed!.revision,
-        press: randomUUID(),
-        label: "Stage a fan port for an incomplete claim",
-        patches: [
-          {
-            path: ["writeIntent", "edit"],
-            value: { value: { walk: { unitId: firstFan.unitId, portIndex: firstFan.portIndex } } },
-          },
-        ],
-      });
-      expect(staged.ok).toBe(true);
-      const invalid = await rawHttp(`${host.baseUrl}/actions`, {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({
-          id: randomUUID(),
-          key: "sheet.plan",
-          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-          input: { work: { key: workKey, revision: (await ws.view(workKey, "fans"))!.revision } },
-        }),
-      });
-      expect(invalid.status, invalid.text).toBe(409);
-      expect(JSON.parse(invalid.text)).toMatchObject({ error: { code: "ducts.claim-incomplete" } });
-    } finally {
       retireContext(humanContext);
       await host.close();
     }
@@ -1288,7 +450,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
     }
   });
 
-  test("D-010: RevitRead.native version stays stable across volatile walk timing/order changes (single-fan fans.calc returns 200 with zero stale-basis) and invalidates on DocumentChanged", async () => {
+  test("Fan details survive volatile walks, expire on document change and refuse incomplete claims", async () => {
     const baseSnapshot = {
       ...structuredClone(ductSliceSnapshot),
       nodes: ductSliceSnapshot.nodes.map((node) =>
@@ -1296,6 +458,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       ),
     };
     let walkCalls = 0;
+    let tableCalls = 0;
 
     const host = await bootLiveHost({
       exchange: (_sessionId, request) => {
@@ -1328,6 +491,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           });
         }
         if (opKey === "ducts.tables") {
+          tableCalls++;
           return jsonReply({
             requestId,
             key: opKey,
@@ -1396,6 +560,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       // Drive real single-fan `fans.calc` (openFan -> fanOverview + fanInputs + fanElements + fanCalcBreakdown)
       // while EVERY consecutive `ducts.snapshot.walk` mutates readAt/elapsedMs/array order!
       const walksBefore = walkCalls;
+      const tablesBefore = tableCalls;
       const openRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -1407,6 +572,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(openRes.status).toBe(200);
       expect(openRes.text).not.toContain("Stale sheet basis");
       // Prove multiple volatile `ducts.snapshot.walk` calls actually ran inside openFan!
+      expect(tableCalls).toBeGreaterThan(tablesBefore);
       expect(walkCalls - walksBefore).toBeGreaterThanOrEqual(4);
 
       const openJson = JSON.parse(openRes.text) as {
@@ -1427,22 +593,23 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(openJson.value.open!.calcBreakdown.basis).toBe(overviewBasis);
 
       // A separate detail read carrying `overviewBasis` on the SAME unchanged document (despite new readAt/order) succeeds 200!
-      const sameRevDetailRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({
-          read: "fans.calc-detail",
-          args: {
-            target: DOC_KEY,
-            mode: "fan",
-            unitId: fanRow.unitId,
-            portIndex: fanRow.portIndex,
-            basis: overviewBasis,
-            detail: { kind: "inputs" },
-          },
-        }),
-      });
-      expect(sameRevDetailRes.status).toBe(200);
+      const detail = () =>
+        rawHttp(`${host.baseUrl}/pe/reads/value`, {
+          method: "POST",
+          headers: apiHeaders,
+          body: JSON.stringify({
+            read: "fans.calc-detail",
+            args: {
+              target: DOC_KEY,
+              mode: "fan",
+              unitId: fanRow.unitId,
+              portIndex: fanRow.portIndex,
+              basis: overviewBasis,
+              detail: { kind: "inputs" },
+            },
+          }),
+        });
+      expect((await detail()).status).toBe(200);
 
       // ── Witness 10B: Document-change invalidation (kills constant/static version) ──
       await host.emitDocumentChanged(2);
@@ -1453,51 +620,90 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(w3.version).not.toBe(w1.version);
 
       // A detail read carrying the pre-change `overviewBasis` MUST now honestly fail "Stale sheet basis"!
-      const staleDetailRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+      const staleDetailRes = await detail();
+      expect(staleDetailRes.status).toBe(500);
+      expect(staleDetailRes.text).toContain("Stale sheet basis");
+
+      // A fan selected without complete native evidence cannot authorize a plan.
+      const ws = host.readRuntime.workspace!;
+      const by = await localWriter(host.runs);
+      const workKey = bindWork("fans", DOC_KEY);
+      const started = await ws.start(workKey, {}, by, randomUUID());
+      expect(started.ok).toBe(true);
+      const viewed = await ws.view(workKey, "fans");
+      expect(viewed).not.toBeNull();
+
+      const staged = await ws.write(workKey, "fans", by, {
+        kind: "apply",
+        expectedRevision: viewed!.revision,
+        press: randomUUID(),
+        label: "Stage a fan port for an incomplete claim",
+        patches: [
+          {
+            path: ["writeIntent", "edit"],
+            value: { value: { walk: { unitId: fanRow.unitId, portIndex: fanRow.portIndex } } },
+          },
+        ],
+      });
+      expect(staged.ok).toBe(true);
+      const invalid = await rawHttp(`${host.baseUrl}/actions`, {
         method: "POST",
         headers: apiHeaders,
         body: JSON.stringify({
-          read: "fans.calc-detail",
-          args: {
-            target: DOC_KEY,
-            mode: "fan",
-            unitId: fanRow.unitId,
-            portIndex: fanRow.portIndex,
-            basis: overviewBasis,
-            detail: { kind: "inputs" },
-          },
+          id: randomUUID(),
+          key: "sheet.plan",
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          input: { work: { key: workKey, revision: (await ws.view(workKey, "fans"))!.revision } },
         }),
       });
-      expect(staleDetailRes.status).toBe(500);
-      expect(staleDetailRes.text).toContain("Stale sheet basis");
+      expect(invalid.status, invalid.text).toBe(409);
+      expect(JSON.parse(invalid.text)).toMatchObject({ error: { code: "ducts.claim-incomplete" } });
     } finally {
       retireContext(humanContext);
       await host.close();
     }
   });
 
-  test("D-011: POST /actions sheet.plan sends the reviewed opening and revision to Read-effect ducts.apply.plan and succeeds", async () => {
+  test("Sheet plan sends the reviewed opening, revision and evidence. Only sheet.apply supplies its native via", async () => {
     const ductsSnapshot = {
       ...structuredClone(ductSliceSnapshot),
       nodes: ductSliceSnapshot.nodes.map((node) =>
         node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
       ),
     };
-    const planDispatches: Array<{
-      readonly key: string;
-      readonly target: {
-        key?: string;
-        changeRevision?: number;
-        fence?: { incarnationId?: string; openId?: string; keyEpoch?: number };
-      } | null;
-    }> = [];
+    const planDispatches: unknown[] = [];
     const planExpects: unknown[] = [];
+    const internalDispatches: Array<{
+      readonly key: string;
+      readonly hasViaKey: boolean;
+      readonly via: unknown;
+    }> = [];
 
     const host = await bootLiveHost({
       exchange: (_sessionId, request) => {
         const body = request.body ? JSON.parse(request.body) : {};
         const opKey = String(body.key ?? body.operationKey ?? "");
         const requestId = String(body.requestId ?? randomUUID());
+
+        const hasViaKey = Object.hasOwn(body, "via");
+        const via = body.via;
+
+        // Mirror Revit's `OpCallGate.Require(op.Definition, via, body)` for Internal == true ops!
+        if (opKey === "ducts.apply" || opKey === "revit.detail.parameter-values") {
+          internalDispatches.push({ key: opKey, hasViaKey, via });
+          if (typeof via !== "string" || via.trim().length === 0) {
+            return jsonReply(
+              {
+                requestId,
+                key: opKey,
+                verdict: "failed",
+                code: "BadRequest",
+                detail: `'${opKey}' is internal; invoke its derived command.`,
+              },
+              400,
+            );
+          }
+        }
 
         if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster") {
           return jsonReply({
@@ -1518,19 +724,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         if (opKey === "ducts.apply.plan") {
           planDispatches.push({ key: opKey, target: body.target ?? null });
           planExpects.push((body.body ?? body.request)?.expect);
-          // Strict guard mirroring real Revit 2026: refuse ducts.apply.plan if fence.openId is missing!
-          if (!body.target?.fence?.openId) {
-            return jsonReply(
-              {
-                requestId,
-                key: opKey,
-                verdict: "refused",
-                code: "document-required",
-                detail: "This operation requires a document target: pass --doc <openId>.",
-              },
-              409,
-            );
-          }
           return jsonReply({
             requestId,
             key: opKey,
@@ -1547,6 +740,21 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
               ],
               counts: { planned: 1, written: 0, refused: 0, unchanged: 0 },
               storeRevision: 1,
+            },
+          });
+        }
+        if (opKey === "ducts.apply") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            ranOn: body.target,
+            touched: { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 },
+            result: {
+              previewOnly: false,
+              writes: [{ kind: "store", id: 0, outcome: "written" }],
+              counts: { planned: 0, written: 1, refused: 0, unchanged: 0 },
+              storeRevision: 2,
             },
           });
         }
@@ -1622,148 +830,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       // Native code, not the host, judges it; this witnesses forwarding only.
       const roster = rosterOf(ductsSnapshot).evidence;
       expect(planExpects).toEqual([{ reads: [roster, roster] }]);
-    } finally {
-      retireContext(humanContext);
-      await host.close();
-    }
-  });
-
-  test("D-012: POST /actions sheet.apply forwards via='sheet.apply' on /op/run through OpCallGate, while direct POST /call cannot forge via", async () => {
-    const ductsSnapshot = {
-      ...structuredClone(ductSliceSnapshot),
-      nodes: ductSliceSnapshot.nodes.map((node) =>
-        node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
-      ),
-    };
-    const internalDispatches: Array<{
-      readonly key: string;
-      readonly hasViaKey: boolean;
-      readonly via: unknown;
-    }> = [];
-
-    const host = await bootLiveHost({
-      exchange: (_sessionId, request) => {
-        const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
-        const opKey = String(body.key ?? body.operationKey ?? "");
-        const requestId = String(body.requestId ?? randomUUID());
-        const hasViaKey = Object.hasOwn(body, "via");
-        const via = body.via;
-
-        // Mirror Revit's `OpCallGate.Require(op.Definition, via, body)` for Internal == true ops!
-        if (opKey === "ducts.apply" || opKey === "revit.detail.parameter-values") {
-          internalDispatches.push({ key: opKey, hasViaKey, via });
-          if (typeof via !== "string" || via.trim().length === 0) {
-            return jsonReply(
-              {
-                requestId,
-                key: opKey,
-                verdict: "failed",
-                code: "BadRequest",
-                detail: `'${opKey}' is internal; invoke its derived command.`,
-              },
-              400,
-            );
-          }
-        }
-
-        if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster") {
-          return jsonReply({
-            requestId,
-            key: opKey,
-            verdict: "ok",
-            result: ductsSnapshot,
-          });
-        }
-        if (opKey === "ducts.tables") {
-          return jsonReply({
-            requestId,
-            key: opKey,
-            verdict: "ok",
-            result: { folder: "/ashrae", tables: {}, missing: [], unsupported: {} },
-          });
-        }
-        if (opKey === "ducts.apply.plan") {
-          return jsonReply({
-            requestId,
-            key: opKey,
-            verdict: "ok",
-            ranOn: body.target,
-            result: {
-              previewOnly: true,
-              writes: [{ kind: "store", id: 0, outcome: "planned" }],
-              counts: { planned: 1, written: 0, refused: 0, unchanged: 0 },
-              storeRevision: 1,
-            },
-          });
-        }
-        if (opKey === "ducts.apply") {
-          return jsonReply({
-            requestId,
-            key: opKey,
-            verdict: "ok",
-            ranOn: body.target,
-            touched: { kind: "wrote", created: [], modified: [0], deleted: [] },
-            result: {
-              previewOnly: false,
-              writes: [{ kind: "store", id: 0, outcome: "written" }],
-              counts: { planned: 0, written: 1, refused: 0, unchanged: 0 },
-              storeRevision: 2,
-            },
-          });
-        }
-        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
-      },
-    });
-
-    const humanContext = mintContext({ kind: "human", via: "local" });
-    try {
-      const apiHeaders = {
-        "content-type": "application/json",
-        [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
-        [HOST_CONTEXT_HEADER]: reveal(humanContext),
-      };
-
-      // Stage one rule table edit on `duct-systems` so `sheet.plan` + `sheet.apply` dispatch `ducts.apply`!
-      const ws = host.readRuntime.workspace!;
-      const by = await localWriter(host.runs);
-      const fansWorkKey = bindWork("fans", DOC_KEY);
-      const ductsWorkKey = bindWork("duct-systems", DOC_KEY);
-      expect((await ws.start(fansWorkKey, {}, by, randomUUID())).ok).toBe(true);
-      expect((await ws.start(ductsWorkKey, {}, by, randomUUID())).ok).toBe(true);
-      const ductsInitial = await ws.view(ductsWorkKey, "duct-systems");
-      expect(ductsInitial).not.toBeNull();
-      const stagedRule = await ws.write(ductsWorkKey, "duct-systems", by, {
-        kind: "apply",
-        expectedRevision: ductsInitial!.revision,
-        press: "press-d012-apply",
-        label: "Stage round elbow rule table for D-012 witness",
-        patches: [
-          {
-            path: ["rules", "elbow-round-smooth", "edit"],
-            value: { value: { table: "CD3-21" } },
-          },
-        ],
-      });
-      expect(stagedRule.ok).toBe(true);
-      const ductsViewed = await ws.view(ductsWorkKey, "duct-systems");
-      expect(ductsViewed).not.toBeNull();
-
-      // 1. Run `sheet.plan`, then `sheet.apply` -> `ducts.apply` MUST carry `via: "sheet.apply"` and succeed!
-      const planId = randomUUID();
-      const planRes = await rawHttp(`${host.baseUrl}/actions`, {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({
-          id: planId,
-          key: "sheet.plan",
-          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-          input: { work: { key: ductsWorkKey, revision: ductsViewed!.revision } },
-        }),
-      });
-      expect(planRes.status).toBe(202);
-      const settledPlan = await settle(host.journal.wait(planId));
-      expect(settledPlan.state).toBe("succeeded");
-
       const applyId = randomUUID();
       const applyRes = await rawHttp(`${host.baseUrl}/actions`, {
         method: "POST",

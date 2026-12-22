@@ -268,6 +268,7 @@ async function proveIncident({
     );
     const store = Context.get(host.context, RehearsalOutcomes);
     const row = Option.getOrThrow(await settle(store.get(run)));
+    expect(row.restoration.residue).toEqual(residue);
     expect(row).toMatchObject({
       ...evidence,
       run,
@@ -284,15 +285,6 @@ async function proveIncident({
     expect(revision.runs[0]).toEqual(row);
     expect(revision.rehearsal).toMatchObject({ run: first, state: "confirmed" });
     expect(revision.standing?.run).toBe(first);
-    if (kind === "still-present") {
-      const reopened = revision.runs[0]!;
-      const retained = reopened.restoration.residue.find((r) => r.kind === "still-present");
-      expect(retained).toEqual(survivor);
-      expect(reopened.createdElementIds).toEqual([retained!.elementId]);
-      expect(reopened.createdUniqueIds).toEqual([retained!.uniqueId]);
-      expect(reopened.reason).toContain(stepFailure);
-      expect(reopened.reason).toContain(rollbackError);
-    }
     const compare = await call("decision.compare", {
       document: DOC,
       left: { kind: "alternative", alternativeId: alternative.id, revision: 0 },

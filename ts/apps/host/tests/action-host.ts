@@ -1,0 +1,348 @@
+import { hostProcessIdentity } from "@pe/host-contracts/contracts";
+import {
+  type ServiceHostHandle,
+  serviceCredentials,
+} from "@pe/host-contracts/node/service-credentials";
+import { NodeHttpServer } from "@effect/platform-node";
+import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
+import { once } from "node:events";
+import { mkdirSync } from "node:fs";
+import {
+  createServer,
+  request as nodeHttpRequest,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
+import {
+  ActionJournal,
+  CheckpointHistory,
+  HomeRead,
+  HomesService,
+  RevitRead,
+  AuthorityDb,
+  RevitFleet,
+  RevitTransport,
+  RunRegistry,
+  type RevitSessionRef,
+  type WireRequest,
+} from "@pe/host-core";
+import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "effect";
+import { HttpRouter } from "effect/http";
+import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
+import { makePeAppLayer } from "../src/app.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import {
+  desktopPeDbPath,
+  resolveDesktopHostConfig,
+  toDesktopCapabilities,
+  type DesktopHostConfigValue,
+} from "../src/desktop-config.ts";
+import type { T3McpSession, T3PluginAuthResult } from "../src/local/plugin-types.ts";
+import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { expect } from "vite-plus/test";
+import { settle } from "./effect-test.ts";
+
+export const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-b1-caller-ownership");
+export const SESSION_ID = "revit-b1-session";
+export const SDK_SESSION_ID = "sdk-b1-session";
+export const DOC_FENCE = { incarnationId: "inc-b1", openId: "open-b1-1", keyEpoch: 1 };
+const encoder = new TextEncoder();
+
+export type TestWireReply = { readonly status: number; readonly body: Uint8Array };
+export type ExchangeFn = (
+  sessionId: string,
+  request: WireRequest,
+) => Effect.Effect<TestWireReply> | TestWireReply;
+
+export const jsonReply = (payload: unknown, status = 200): TestWireReply => ({
+  status,
+  body: encoder.encode(JSON.stringify(payload)),
+});
+
+// Node HTTP leaves Undici diagnostics free to observe only requests from the host.
+export function rawHttp(
+  url: string,
+  options: {
+    readonly method?: string;
+    readonly headers?: Record<string, string>;
+    readonly body?: string;
+  } = {},
+): Promise<{
+  readonly status: number;
+  readonly headers: Record<string, string>;
+  readonly text: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const req = nodeHttpRequest(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: options.method ?? "GET",
+        headers: options.headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          const headers: Record<string, string> = {};
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (typeof v === "string") headers[k.toLowerCase()] = v;
+            else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
+          }
+          resolve({
+            status: res.statusCode ?? 0,
+            headers,
+            text: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    if (options.body !== undefined) req.write(options.body);
+    req.end();
+  });
+}
+
+export const makeSessionRef = (): RevitSessionRef => ({
+  sessionId: SESSION_ID,
+  process: { id: process.pid, startUtcUnixMs: 1_700_000_000_000, instanceId: "inst-b1" },
+  year: 2026,
+  sdkSessionId: SDK_SESSION_ID,
+  buildStamp: "b1-test",
+  selector: { lane: "dev", serviceName: "b1-test", sourceRoot: null, installedRoot: null },
+});
+
+export async function bootHost(options: {
+  readonly isolatedRoot?: string;
+  readonly webRoot?: string;
+  readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
+  readonly exchange: ExchangeFn;
+  readonly mcpSessions?: ReadonlyMap<string, T3McpSession>;
+  readonly setupHomes?: (homes: {
+    userHome: string;
+    firmHome: string;
+    stateDir: string;
+    isolatedRoot: string;
+  }) => void;
+  readonly onRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
+  readonly projectHome?: string | null;
+  readonly revitState?: (homes: {
+    isolatedRoot: string;
+    stateDir: string;
+  }) => DesktopHostConfigValue["revitState"];
+}) {
+  const isolatedRoot =
+    options.isolatedRoot ?? makeIsolatedTempDir(join(tmpdir(), "pe-b1-host-do-"));
+  const stateDir = join(isolatedRoot, "state");
+  const userHome = join(isolatedRoot, "user-home");
+  const firmHome = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools");
+  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(userHome, { recursive: true });
+  mkdirSync(firmHome, { recursive: true });
+  options.setupHomes?.({ userHome, firmHome, stateDir, isolatedRoot });
+
+  const prevProductHome = process.env.PE_TOOLS_PRODUCT_HOME;
+  const prevSharedRoot = process.env.PE_TOOLS_SHARED_ROOT;
+  const prevRuntimeRoot = process.env.PE_HOST_RUNTIME_ROOT;
+  process.env.PE_TOOLS_PRODUCT_HOME = userHome;
+  process.env.PE_TOOLS_SHARED_ROOT = firmHome;
+  process.env.PE_HOST_RUNTIME_ROOT = stateDir;
+
+  const baseOwnership = resolveDesktopHostConfig();
+  const hostOwnership: DesktopHostConfigValue = {
+    ...baseOwnership,
+    rootPath: stateDir,
+    stateTree: () => stateTree(stateDir),
+    ...(options.revitState ? { revitState: options.revitState({ isolatedRoot, stateDir }) } : {}),
+  };
+  const scope = Scope.makeUnsafe();
+  const server = createServer();
+  let port = 0;
+  const handle = Deferred.makeUnsafe<ServiceHostHandle>();
+  const readRuntime: DesktopReadRuntime = {};
+  const dbPath = desktopPeDbPath(hostOwnership);
+  const sseQueue = await settle(Queue.unbounded<string>());
+
+  let sseSeq = 0;
+  let currentFence = DOC_FENCE;
+  const makeDocFrame = (fence = currentFence, changeRevision = 1, event?: string, empty = false) =>
+    JSON.stringify({
+      ...(event ? { event } : {}),
+      incarnationId: fence.incarnationId,
+      seq: sseSeq,
+      documents: empty
+        ? []
+        : [
+            {
+              openId: fence.openId,
+              key: DOC_KEY,
+              source: DOC_KEY,
+              fence,
+              title: "Hospital.rvt",
+              path: "/models/Hospital.rvt",
+              isActive: true,
+              isFamilyDocument: false,
+              changeRevision,
+              projectHome: options.projectHome ?? null,
+            },
+          ],
+    });
+  await settle(Queue.offer(sseQueue, makeDocFrame()));
+
+  const rosterQueue = await settle(
+    Queue.unbounded<{
+      readonly sessions: ReadonlyArray<RevitSessionRef>;
+      readonly complete: true;
+    }>(),
+  );
+  await settle(Queue.offer(rosterQueue, { sessions: [makeSessionRef()], complete: true }));
+  const transportLayer = Layer.succeed(
+    RevitTransport,
+    RevitTransport.of({
+      roster: Stream.fromQueue(rosterQueue),
+      events: () => Stream.fromQueue(sseQueue),
+      exchange: (sessionId, request) => {
+        const res = options.exchange(sessionId, request);
+        return Effect.isEffect(res) ? res : Effect.succeed(res);
+      },
+    }),
+  );
+
+  const coreLayer = desktopHostLayer(hostOwnership, {
+    readRuntime,
+    ports: {
+      authorityDb: { path: dbPath },
+      cacheDb: { path: join(stateDir, "cache.db") },
+      blobs: { rootDir: join(stateDir, "blobs") },
+      revitTransportLayer: transportLayer,
+      principalVerifier: {
+        authenticateRequest: options.authenticateRequest,
+        port: () => port,
+        resolveMcpSession: options.mcpSessions
+          ? async (bearer: string) => options.mcpSessions!.get(bearer)
+          : undefined,
+      },
+    },
+  });
+
+  const { routes, services, inProc } = makePeAppLayer(
+    {
+      config: hostOwnership,
+      coreLayer,
+      readRuntime,
+      capabilities: { ...toDesktopCapabilities(hostOwnership), revit: true },
+      lifecycle: { handle },
+      webRoot: options.webRoot ?? null,
+    },
+    () => port,
+  );
+
+  const fullServices = services.pipe(
+    Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
+  );
+  const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
+  const serviceLayer = Layer.succeedContext(serviceContext);
+  const httpEffect = await settle(
+    HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(Scope.provide(scope)),
+  );
+  const handler = await settle(
+    NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
+  );
+  server.on("request", (req, res) => {
+    if (options.onRequest?.(req, res)) return;
+    handler(req, res);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  port = addr && typeof addr !== "string" ? addr.port : 0;
+
+  const claimed = await serviceCredentials.claimServiceHost(productRoot(baseOwnership), {
+    name: hostOwnership.serviceName,
+    port,
+    version: "0.0.0-test",
+    lane: hostOwnership.lane,
+    sourceRoot: hostOwnership.sourceRoot ?? undefined,
+    executablePath: process.execPath,
+    shutdown: hostProcessIdentity.shutdownPath,
+    health: hostProcessIdentity.healthPath,
+    policy: { evicts: [] },
+  });
+  if (!claimed.claimed) throw new Error("Failed to claim isolated test service host");
+  Deferred.doneUnsafe(handle, Effect.succeed(claimed.handle));
+
+  const fleet = Context.get(serviceContext, RevitFleet);
+  const documents = async () => (await settle(fleet.roster)).documents;
+  const waitForOpening = async (changeRevision: number) =>
+    expect
+      .poll(documents, { timeout: 5000 })
+      .toMatchObject([{ act: { key: DOC_KEY, fence: currentFence }, changeRevision }]);
+  await waitForOpening(1);
+
+  const updateDocument = async (event: string, revision: number) => {
+    sseSeq++;
+    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, revision, event)));
+    await waitForOpening(revision);
+  };
+  const reopenDocument = async (openId: string, keyEpoch: number, revision = 1) => {
+    currentFence = { ...currentFence, openId, keyEpoch };
+    await updateDocument("snapshot", revision);
+    return currentFence;
+  };
+  const closeDocuments = async () => {
+    sseSeq++;
+    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, 1, "snapshot", true)));
+    await expect.poll(documents, { timeout: 5000 }).toEqual([]);
+  };
+  const setSessions = async (sessions: ReadonlyArray<RevitSessionRef>) => {
+    await settle(Queue.offer(rosterQueue, { sessions, complete: true }));
+    await expect
+      .poll(async () => (await settle(fleet.roster)).sessions.map((s) => s.sessionId).sort(), {
+        timeout: 5000,
+      })
+      .toEqual(sessions.map((s) => s.sessionId).sort());
+  };
+
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    serviceName: hostOwnership.serviceName,
+    isolatedRoot,
+    stateDir,
+    userHome,
+    dbPath,
+    fleet,
+    inProc,
+    readRuntime,
+    history: Context.get(serviceContext, CheckpointHistory),
+    revitRead: Context.get(serviceContext, RevitRead),
+    homeRead: Context.get(serviceContext, HomeRead),
+    homesService: Context.get(serviceContext, HomesService),
+    emitDocumentChanged: (revision: number) => updateDocument("DocumentChanged", revision),
+    journal: Context.get(serviceContext, ActionJournal),
+    runs: Context.get(serviceContext, RunRegistry),
+    authorityDb: Context.get(serviceContext, AuthorityDb),
+    currentFence: () => currentFence,
+    reopenDocument,
+    closeDocuments,
+    setSessions,
+    close: async () => {
+      await claimed.handle.release();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+      await settle(Scope.close(scope, Exit.void));
+      if (prevProductHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
+      else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
+      if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
+      else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
+      if (prevRuntimeRoot === undefined) delete process.env.PE_HOST_RUNTIME_ROOT;
+      else process.env.PE_HOST_RUNTIME_ROOT = prevRuntimeRoot;
+      closeSharedPeDb(dbPath);
+    },
+  };
+}

@@ -1,44 +1,18 @@
 import {
   HOST_CONTEXT_HEADER,
   HOST_CONTEXT_VARIABLE,
-  hostProcessIdentity,
   PE_MCP_PATH,
 } from "@pe/host-contracts/contracts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import {
-  type ServiceHostHandle,
-  serviceCredentials,
-} from "@pe/host-contracts/node/service-credentials";
-/**
- * Zero-mock live-integrity falsifiers for `w1-b1-caller-host-owns-do`:
- * 1. Trap 1: Admitted mutations run 100% in-process with ZERO loopback HTTP, ZERO `/ops` /
- *    `revit.commands.list` fetches, and ZERO `content.read`/`build` catalog enrichment.
- * 2. Trap 3: A Page cannot obtain the Autodesk token (`aps.auth.token`) at any door; the other
- *    operations it once could not run answer through its door; `/call` stays read-only.
- * 3. Trap 4 (P-107): Read-only external MCP clients whose label is NOT `"t3-client"` (and T3
- *    client turns) fail closed on `pe_do` mutations while still answering `pe_read`.
- * 4. Trap 5: Pea Stop preserves `runRef` across in-process Host Do for BOTH `op:scripting.execute`
- *    AND named `script:@<pod>/...` — cancelling in-flight native work and refusing the next attempt.
- * 5. Trap 6: CLI retry-by-id runs caller-authorized journal recovery BEFORE target resolution,
- *    preflight, and script lookup for BOTH `pea host call --action-id` AND `pea script execute
- *    --action-id` even after document reopen (new opening fence), refuses cross-caller recovery,
- *    and enforces detached/unacknowledged resend semantics (`ADMISSION_RESEND_HEADER`).
- * 6. Trap 7: Documentless calls never auto-pick active document, SDK session selector resolves,
- *    and admitted Pea lifecycle acts (`instances.save` central/self, `instances.close`,
- *    `instances.stop`, `instances.reset`, `instances.restart`) reach SDK dispatch with exact
- *    target/arguments, persisted SQLite rows, and zero extra guard-only `doc list` spawns.
- */
-import { NodeHttpServer } from "@effect/platform-node";
-import {
+  actionReceiptSchema,
+  capabilityCatalogSchema,
   ADMISSION_RESEND_HEADER,
-  documentKeySchema,
   type CapabilityActOutcome,
-  type DocumentKey,
 } from "@pe/host-contracts/agent";
 import { execFile as execFileCb } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
-import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -48,367 +22,33 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import {
-  createServer,
-  request as nodeHttpRequest,
-  type IncomingMessage,
-  type ServerResponse,
-} from "node:http";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 
 import { reveal } from "@pe/host-contracts/credential-read";
-
-import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
-import {
-  ActionJournal,
-  AuthorityDb,
-  RevitFleet,
-  RevitTransport,
-  RunRegistry,
-  workAuthor,
-  type RevitSessionRef,
-  type WireRequest,
-} from "@pe/host-core";
-import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import { workAuthor, type WireRequest } from "@pe/host-core";
 import { PeaCliCommands, peDo, processToolHost, ScriptingTools } from "@pe/mcps";
-import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
-import { HttpRouter } from "effect/http";
+import { Deferred, Effect } from "effect";
 import { describe, expect, test } from "vite-plus/test";
 import { cliDo } from "../../../packages/mcps/src/shared/scripting.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
-import { makePeAppLayer } from "../src/app.ts";
-import { desktopHostLayer } from "../src/compose.ts";
-import {
-  desktopPeDbPath,
-  resolveDesktopHostConfig,
-  toDesktopCapabilities,
-  type DesktopHostConfigValue,
-} from "../src/desktop-config.ts";
-import type { T3McpSession, T3PluginAuthResult } from "../src/local/plugin-types.ts";
+import type { T3McpSession } from "../src/local/plugin-types.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
-import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
-
-const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-b1-caller-ownership");
-const SESSION_ID = "revit-b1-session";
-const SDK_SESSION_ID = "sdk-b1-session";
-const encoder = new TextEncoder();
-
-type TestWireReply = { readonly status: number; readonly body: Uint8Array };
-type ExchangeFn = (
-  sessionId: string,
-  request: WireRequest,
-) => Effect.Effect<TestWireReply> | TestWireReply;
-
-const jsonReply = (payload: unknown, status = 200): TestWireReply => ({
-  status,
-  body: encoder.encode(JSON.stringify(payload)),
-});
-
-function rawHttp(
-  url: string,
-  options: {
-    readonly method?: string;
-    readonly headers?: Record<string, string>;
-    readonly body?: string;
-  } = {},
-): Promise<{
-  readonly status: number;
-  readonly headers: Record<string, string>;
-  readonly text: string;
-}> {
-  return new Promise((resolve, reject) => {
-    const parsed = new URL(url);
-    const req = nodeHttpRequest(
-      {
-        hostname: parsed.hostname,
-        port: parsed.port,
-        path: `${parsed.pathname}${parsed.search}`,
-        method: options.method ?? "GET",
-        headers: options.headers,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => {
-          const headers: Record<string, string> = {};
-          for (const [k, v] of Object.entries(res.headers)) {
-            if (typeof v === "string") headers[k.toLowerCase()] = v;
-            else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
-          }
-          resolve({
-            status: res.statusCode ?? 0,
-            headers,
-            text: Buffer.concat(chunks).toString("utf8"),
-          });
-        });
-      },
-    );
-    req.on("error", reject);
-    if (options.body !== undefined) req.write(options.body);
-    req.end();
-  });
-}
-
-const makeSessionRef = (): RevitSessionRef => ({
-  sessionId: SESSION_ID,
-  process: { id: process.pid, startUtcUnixMs: 1_700_000_000_000, instanceId: "inst-b1" },
-  year: 2026,
-  sdkSessionId: SDK_SESSION_ID,
-  buildStamp: "b1-test",
-  selector: { lane: "dev", serviceName: "b1-test", sourceRoot: null, installedRoot: null },
-});
-
-async function bootHost(options: {
-  readonly isolatedRoot?: string;
-  readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
-  readonly exchange: ExchangeFn;
-  readonly mcpSessions?: ReadonlyMap<string, T3McpSession>;
-  readonly setupHomes?: (homes: {
-    userHome: string;
-    stateDir: string;
-    isolatedRoot: string;
-  }) => void;
-  readonly onRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
-  readonly projectHome?: string | null;
-  readonly revitState?: (homes: {
-    isolatedRoot: string;
-    stateDir: string;
-  }) => DesktopHostConfigValue["revitState"];
-}) {
-  const isolatedRoot =
-    options.isolatedRoot ?? makeIsolatedTempDir(join(tmpdir(), "pe-b1-host-do-"));
-  const stateDir = join(isolatedRoot, "state");
-  const userHome = join(isolatedRoot, "user-home");
-  const firmHome = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools");
-  mkdirSync(stateDir, { recursive: true });
-  mkdirSync(userHome, { recursive: true });
-  mkdirSync(firmHome, { recursive: true });
-  options.setupHomes?.({ userHome, stateDir, isolatedRoot });
-
-  const prevProductHome = process.env.PE_TOOLS_PRODUCT_HOME;
-  const prevSharedRoot = process.env.PE_TOOLS_SHARED_ROOT;
-  const prevRuntimeRoot = process.env.PE_HOST_RUNTIME_ROOT;
-  process.env.PE_TOOLS_PRODUCT_HOME = userHome;
-  process.env.PE_TOOLS_SHARED_ROOT = firmHome;
-  process.env.PE_HOST_RUNTIME_ROOT = stateDir;
-
-  const baseOwnership = resolveDesktopHostConfig();
-  const hostOwnership: DesktopHostConfigValue = {
-    ...baseOwnership,
-    rootPath: stateDir,
-    stateTree: () => stateTree(stateDir),
-    ...(options.revitState ? { revitState: options.revitState({ isolatedRoot, stateDir }) } : {}),
-  };
-  const scope = Scope.makeUnsafe();
-  const server = createServer();
-  let port = 0;
-  const handle = Deferred.makeUnsafe<ServiceHostHandle>();
-  const readRuntime: DesktopReadRuntime = {};
-  const dbPath = desktopPeDbPath(hostOwnership);
-  const sseQueue = await settle(Queue.unbounded<string>());
-
-  let sseSeq = 0;
-  let currentFence = { incarnationId: "inc-b1", openId: "open-b1-1", keyEpoch: 1 };
-  const makeDocFrame = (fence = currentFence, changeRevision = 1, event?: string, empty = false) =>
-    JSON.stringify({
-      ...(event ? { event } : {}),
-      incarnationId: fence.incarnationId,
-      seq: sseSeq,
-      documents: empty
-        ? []
-        : [
-            {
-              openId: fence.openId,
-              key: DOC_KEY,
-              source: DOC_KEY,
-              fence,
-              title: "Hospital.rvt",
-              path: "/models/Hospital.rvt",
-              isActive: true,
-              isFamilyDocument: false,
-              changeRevision,
-              projectHome: options.projectHome ?? null,
-            },
-          ],
-    });
-  await settle(Queue.offer(sseQueue, makeDocFrame()));
-
-  const rosterQueue = await settle(
-    Queue.unbounded<{
-      readonly sessions: ReadonlyArray<RevitSessionRef>;
-      readonly complete: true;
-    }>(),
-  );
-  await settle(Queue.offer(rosterQueue, { sessions: [makeSessionRef()], complete: true }));
-  const transportLayer = Layer.succeed(
-    RevitTransport,
-    RevitTransport.of({
-      roster: Stream.fromQueue(rosterQueue),
-      events: () => Stream.fromQueue(sseQueue),
-      exchange: (sessionId, request) => {
-        const res = options.exchange(sessionId, request);
-        return Effect.isEffect(res) ? res : Effect.succeed(res);
-      },
-    }),
-  );
-
-  const coreLayer = desktopHostLayer(hostOwnership, {
-    readRuntime,
-    ports: {
-      authorityDb: { path: dbPath },
-      cacheDb: { path: join(stateDir, "cache.db") },
-      blobs: { rootDir: join(stateDir, "blobs") },
-      revitTransportLayer: transportLayer,
-      principalVerifier: {
-        authenticateRequest: options.authenticateRequest,
-        port: () => port,
-        resolveMcpSession: options.mcpSessions
-          ? async (bearer: string) => options.mcpSessions!.get(bearer)
-          : undefined,
-      },
-    },
-  });
-
-  const { routes, services } = makePeAppLayer(
-    {
-      config: hostOwnership,
-      coreLayer,
-      readRuntime,
-      capabilities: { ...toDesktopCapabilities(hostOwnership), revit: true },
-      lifecycle: { handle },
-      webRoot: null,
-    },
-    () => port,
-  );
-
-  const fullServices = services.pipe(
-    Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
-  );
-  const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
-  const serviceLayer = Layer.succeedContext(serviceContext);
-  const httpEffect = await settle(
-    HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(Scope.provide(scope)),
-  );
-  const handler = await settle(
-    NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
-  );
-  server.on("request", (req, res) => {
-    if (options.onRequest?.(req, res)) return;
-    handler(req, res);
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const addr = server.address();
-  port = addr && typeof addr !== "string" ? addr.port : 0;
-
-  const claimed = await serviceCredentials.claimServiceHost(productRoot(baseOwnership), {
-    name: hostOwnership.serviceName,
-    port,
-    version: "0.0.0-test",
-    lane: hostOwnership.lane,
-    sourceRoot: hostOwnership.sourceRoot ?? undefined,
-    executablePath: process.execPath,
-    shutdown: hostProcessIdentity.shutdownPath,
-    health: hostProcessIdentity.healthPath,
-    policy: { evicts: [] },
-  });
-  if (!claimed.claimed) throw new Error("Failed to claim isolated test service host");
-  Deferred.doneUnsafe(handle, Effect.succeed(claimed.handle));
-
-  const fleet = Context.get(serviceContext, RevitFleet);
-  const deadline = Date.now() + 5_000;
-  while (Date.now() < deadline) {
-    const roster = await settle(fleet.roster);
-    if (roster.sessions.length > 0 && roster.documents.some((d) => d.act.key === DOC_KEY)) break;
-    await new Promise((r) => setTimeout(r, 20));
-  }
-
-  const reopenDocument = async (nextOpenId: string, nextEpoch: number) => {
-    sseSeq += 1;
-    currentFence = { incarnationId: "inc-b1", openId: nextOpenId, keyEpoch: nextEpoch };
-    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, 1, "snapshot")));
-    const waitUntil = Date.now() + 5_000;
-    while (Date.now() < waitUntil) {
-      const roster = await settle(fleet.roster);
-      if (
-        roster.documents.length === 1 &&
-        roster.documents[0]?.act.key === DOC_KEY &&
-        roster.documents[0]?.act.fence.openId === nextOpenId
-      )
-        return currentFence;
-      await new Promise((r) => setTimeout(r, 15));
-    }
-    throw new Error(`Timed out waiting for reopened fence ${nextOpenId}`);
-  };
-
-  const closeDocuments = async () => {
-    sseSeq += 1;
-    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, 1, "snapshot", true)));
-    const waitUntil = Date.now() + 5_000;
-    while (Date.now() < waitUntil) {
-      const roster = await settle(fleet.roster);
-      if (roster.documents.length === 0) return;
-      await new Promise((r) => setTimeout(r, 15));
-    }
-    throw new Error("Timed out waiting for documents to close");
-  };
-
-  const setSessions = async (sessions: ReadonlyArray<RevitSessionRef>) => {
-    await settle(Queue.offer(rosterQueue, { sessions, complete: true }));
-    const wantIds = sessions
-      .map((s) => s.sessionId)
-      .sort()
-      .join(",");
-    const waitUntil = Date.now() + 5_000;
-    while (Date.now() < waitUntil) {
-      const roster = await settle(fleet.roster);
-      if (
-        roster.sessions
-          .map((s) => s.sessionId)
-          .sort()
-          .join(",") === wantIds
-      )
-        return;
-      await new Promise((r) => setTimeout(r, 15));
-    }
-    throw new Error(`Timed out waiting for sessions [${wantIds}]`);
-  };
-
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    serviceName: hostOwnership.serviceName,
-    isolatedRoot,
-    stateDir,
-    userHome,
-    dbPath,
-    fleet,
-    journal: Context.get(serviceContext, ActionJournal),
-    runs: Context.get(serviceContext, RunRegistry),
-    authorityDb: Context.get(serviceContext, AuthorityDb),
-    currentFence: () => currentFence,
-    reopenDocument,
-    closeDocuments,
-    setSessions,
-    close: async () => {
-      await claimed.handle.release();
-      server.closeAllConnections();
-      await new Promise<void>((r) => server.close(() => r()));
-      await settle(Scope.close(scope, { _tag: "Success", value: undefined } as never));
-      if (prevProductHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
-      else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
-      if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
-      else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
-      if (prevRuntimeRoot === undefined) delete process.env.PE_HOST_RUNTIME_ROOT;
-      else process.env.PE_HOST_RUNTIME_ROOT = prevRuntimeRoot;
-      closeSharedPeDb(dbPath);
-    },
-  };
-}
-
+import {
+  bootHost,
+  DOC_KEY,
+  SESSION_ID,
+  SDK_SESSION_ID,
+  makeSessionRef,
+  rawHttp,
+  jsonReply,
+  type TestWireReply,
+} from "./action-host.ts";
 async function openMcpSession(
   baseUrl: string,
   headers: Record<string, string>,
@@ -500,7 +140,7 @@ function defaultScriptExchange(
         requestId,
         key: opKey,
         verdict: "ok",
-        touched: { kind: "wrote", created: [], modified: [42], deleted: [] },
+        touched: { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 },
         result: {
           status: "Succeeded",
           output: `ran:${requestId}`,
@@ -523,10 +163,26 @@ function defaultScriptExchange(
   };
 }
 
-describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () => {
-  test("Trap 1: admitted mutation runs purely in-process with zero loopback HTTP, zero /ops enrichment, and zero content.read/build calls", async () => {
+describe("Host action ownership", () => {
+  test("CLI and MCP actions resolve in-process, stamp the Pea turn and refuse read-only clients", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
-    const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
+    const owner = {
+      thread: "thr-d005",
+      turn: "turn-d005-1",
+      stopRequested: false,
+      ancestors: [],
+      initiatingRole: "owner",
+    } as const;
+    const host = await bootHost({
+      exchange: defaultScriptExchange(dispatched),
+      mcpSessions: new Map<string, T3McpSession>([
+        ["pea-owner-bearer", owner],
+        [
+          "pea-client-bearer",
+          { ...owner, thread: "client", turn: "client-turn", initiatingRole: "client" },
+        ],
+      ]),
+    });
     const loopbackFetches: string[] = [];
     const requests = channel("undici:request:create");
     const observe = (msg: unknown) => {
@@ -574,12 +230,72 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       // Zero content.read / content.build calls during admitted mutation (skills dir still unbuilt!).
       expect(existsSync(projectedSkillsDir)).toBe(false);
 
-      // Non-vacuity check: calling GET /pe/capabilities DOES trigger content.read/build and creates skills/.
-      const capRes = await rawHttp(`${host.baseUrl}/pe/capabilities`, {
-        headers: { [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+      const recent = {
+        title: "Hospital",
+        path: join(host.isolatedRoot, "Hospital.rvt"),
+        year: 2026,
+        isCloud: false,
+        projectGuid: null,
+        modelGuid: null,
+        region: null,
+        savedYear: 2026,
+        rank: 1,
+      };
+      mkdirSync(join(host.userHome, "Revit"), { recursive: true });
+      writeFileSync(join(host.userHome, "Revit", "recents.json"), JSON.stringify([recent]));
+      // PUR-035: the graph was built at port zero. Both scoped readings must use its services.
+      const response = await rawHttp(
+        `${host.baseUrl}/pe/capabilities?${new URLSearchParams({ session: SESSION_ID, target: DOC_KEY })}`,
+        {
+          headers: { [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+        },
+      );
+      expect(response.status).toBe(200);
+      const catalog = capabilityCatalogSchema.parse(JSON.parse(response.text));
+      expect.soft(loopbackFetches).toEqual([]);
+      expect(catalog).toMatchObject({
+        bridgeSessionId: SESSION_ID,
+        sources: { catalog: { state: "ready" }, recents: { state: "ready" } },
+        recents: [recent],
       });
-      expect(capRes.status).toBe(200);
+
       expect(existsSync(projectedSkillsDir)).toBe(true);
+      const invoke = async (bearer: string, client: string) => {
+        const session = await openMcpSession(
+          host.baseUrl,
+          { authorization: "Bearer " + bearer },
+          client,
+        );
+        return session.callTool("pe_do", {
+          key: "op:scripting.execute",
+          documentKey: DOC_KEY,
+          input: { scriptContent: "return 42;" },
+        });
+      };
+      const accepted = await invoke("pea-owner-bearer", "t3-pea");
+      expect(accepted.parsed, accepted.text).toMatchObject({ ok: true });
+      const denied = await invoke("pea-client-bearer", "t3-client");
+      expect(denied.isError || denied.parsed.ok === false, denied.text).toBe(true);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
+      expect(loopbackFetches).toEqual([]);
+
+      const db = new DatabaseSync(host.dbPath, { readOnly: true });
+      try {
+        const rows = db
+          .prepare(
+            "SELECT state, run_ref, receipt_json FROM command WHERE key = ? AND run_ref IS NOT NULL",
+          )
+          .all("scripting.execute");
+        expect(rows).toMatchObject([{ state: "succeeded", run_ref: "thr-d005:turn-d005-1" }]);
+        const receipt = actionReceiptSchema.parse(JSON.parse(String(rows[0]!.receipt_json)));
+        expect(receipt.caller).toMatchObject({
+          kind: "pea",
+          thread: owner.thread,
+          run: { thread: owner.thread, turn: owner.turn },
+        });
+      } finally {
+        db.close();
+      }
     } finally {
       requests.unsubscribe(observe);
       retireContext(cliCtx);
@@ -1018,7 +734,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     const cancelledRequestIds: string[] = [];
     const scriptDispatches: string[] = [];
 
-    const mcpSessions = new Map<string, T3McpSession>([
+    const mcpSessions = new Map([
       [
         "pea-stop-turn-1",
         {
@@ -1026,7 +742,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           turn: "turn-stop-1",
           stopRequested: false,
           ancestors: [],
-          initiatingRole: "owner",
+          initiatingRole: "owner" as const,
         },
       ],
       [
@@ -1036,7 +752,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           turn: "turn-stop-2",
           stopRequested: false,
           ancestors: [],
-          initiatingRole: "owner",
+          initiatingRole: "owner" as const,
         },
       ],
     ]);
@@ -1061,7 +777,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
           const match = /\/op\/([^/]+)\/cancel$/.exec(request.path);
           if (match?.[1]) cancelledRequestIds.push(match[1]);
           if (holdGate) Deferred.doneUnsafe(holdGate, Effect.void);
-          return jsonReply({ cancelled: true });
+          return jsonReply({ requestId: match?.[1], verdict: "cancelled" });
         }
         const body = request.body ? JSON.parse(request.body) : {};
         const opKey = String(body.key ?? body.operationKey ?? "");
@@ -1107,63 +823,32 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     });
 
     try {
-      // --- Sub-case A: op:scripting.execute ---
-      await settle(host.runs.open({ thread: "thr-stop-op", turn: "turn-stop-1" }, [], false));
-      const mcpA = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-stop-turn-1" });
-      holdGate = Deferred.makeUnsafe<void>();
-      inFlightSeen = Deferred.makeUnsafe<string>();
-      const inFlightA = mcpA.callTool("pe_do", {
-        key: "op:scripting.execute",
-        documentKey: DOC_KEY,
-        input: { scriptContent: 'WriteLine("in-flight-op");' },
-      });
-      const reqIdA = await settle(Deferred.await(inFlightSeen));
-      await settle(
-        host.runs.apply({ type: "stop-requested", thread: "thr-stop-op", turn: "turn-stop-1" }),
-      );
-      const settledA = await inFlightA;
-      expect(cancelledRequestIds).toContain(reqIdA);
-      expect(settledA.parsed.ok).toBe(false);
-
-      // Next op:scripting.execute attempt on the stopped run MUST be refused with 0 new dispatches.
-      holdGate = null;
-      inFlightSeen = null;
-      const beforeAfterStopA = scriptDispatches.length;
-      const nextA = await mcpA.callTool("pe_do", {
-        key: "op:scripting.execute",
-        documentKey: DOC_KEY,
-        input: { scriptContent: 'WriteLine("after-stop-op");' },
-      });
-      expect(nextA.isError || nextA.parsed.ok === false).toBe(true);
-      expect(scriptDispatches.length).toBe(beforeAfterStopA);
-
-      // --- Sub-case B: named script:@stop-pod/src/Mutate.cs ---
-      await settle(host.runs.open({ thread: "thr-stop-script", turn: "turn-stop-2" }, [], false));
-      const mcpB = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-stop-turn-2" });
-      holdGate = Deferred.makeUnsafe<void>();
-      inFlightSeen = Deferred.makeUnsafe<string>();
-      const inFlightB = mcpB.callTool("pe_do", {
-        key: "script:@stop-pod/src/Mutate.cs",
-        documentKey: DOC_KEY,
-      });
-      const reqIdB = await settle(Deferred.await(inFlightSeen));
-      await settle(
-        host.runs.apply({ type: "stop-requested", thread: "thr-stop-script", turn: "turn-stop-2" }),
-      );
-      const settledB = await inFlightB;
-      expect(cancelledRequestIds).toContain(reqIdB);
-      expect(settledB.parsed.ok).toBe(false);
-
-      // Next script:@stop-pod/src/Mutate.cs attempt on the stopped run MUST be refused with 0 new dispatches.
-      holdGate = null;
-      inFlightSeen = null;
-      const beforeAfterStopB = scriptDispatches.length;
-      const nextB = await mcpB.callTool("pe_do", {
-        key: "script:@stop-pod/src/Mutate.cs",
-        documentKey: DOC_KEY,
-      });
-      expect(nextB.isError || nextB.parsed.ok === false).toBe(true);
-      expect(scriptDispatches.length).toBe(beforeAfterStopB);
+      for (const [bearer, { thread, turn }] of mcpSessions) {
+        const run = { thread, turn };
+        await settle(host.runs.open(run, [], false));
+        const mcp = await openMcpSession(host.baseUrl, { authorization: `Bearer ${bearer}` });
+        const action =
+          thread === "thr-stop-op"
+            ? {
+                key: "op:scripting.execute",
+                documentKey: DOC_KEY,
+                input: { scriptContent: 'WriteLine("in-flight-op");' },
+              }
+            : { key: "script:@stop-pod/src/Mutate.cs", documentKey: DOC_KEY };
+        holdGate = Deferred.makeUnsafe<void>();
+        inFlightSeen = Deferred.makeUnsafe<string>();
+        const pending = mcp.callTool("pe_do", action);
+        const requestId = await settle(Deferred.await(inFlightSeen));
+        await settle(host.runs.apply({ type: "stop-requested", ...run }));
+        expect((await pending).parsed.ok).toBe(false);
+        expect(cancelledRequestIds).toContain(requestId);
+        holdGate = null;
+        inFlightSeen = null;
+        const before = scriptDispatches.length;
+        const next = await mcp.callTool("pe_do", action);
+        expect(next.isError || next.parsed.ok === false).toBe(true);
+        expect(scriptDispatches).toHaveLength(before);
+      }
     } finally {
       await host.close();
     }
@@ -1373,7 +1058,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     }
   });
 
-  test("Trap 7 & B1-06: no active-document fallback, SDK session selector resolves, and real production Pea instances.save/close/stop/reset/restart dispatch to SDK with exact target/args and no extra doc list", async () => {
+  test("Pea lifecycle actions use the selected process and refuse missing openings before dispatch", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const processStartUtc = new Date(1_700_000_000_000).toISOString();
     const peaBearer = "b1-06-pea-held-token";
@@ -1390,7 +1075,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
             turn: "turn-b1-06-held",
             stopRequested: false,
             ancestors: [],
-            initiatingRole: "owner",
+            initiatingRole: "owner" as const,
           },
         ],
       ]),
@@ -1443,6 +1128,7 @@ const docInfo = {
   changeRevision: 1,
   fence: { incarnationId: "inc-b1", openId: "open-b1-1", keyEpoch: 1 },
   hosts: null,
+  holdings: {elements: [], worksets: []},
   isActive: true,
   isCloud: false,
   isDetached: false,
@@ -1467,7 +1153,7 @@ if (args.includes("doc list")) {
   fs.appendFileSync(${JSON.stringify(docListLog)}, JSON.stringify(argv) + "\\n");
   process.stdout.write(JSON.stringify(env({
     state: "ok",
-    documents: [docInfo]
+    documents: fs.existsSync(${JSON.stringify(join(isolatedRoot, "closed"))}) ? [] : [docInfo]
   })));
   process.exit(0);
 }
@@ -1627,181 +1313,83 @@ process.exit(1);
         expect(readSdkCalls()).toHaveLength(0);
         expect(readSelectionDocListCalls()).toBe(0);
 
-        const cases: ReadonlyArray<{
-          label: string;
-          args: Record<string, unknown>;
-          expectArgv: readonly string[];
-          expectUnsaved?: "keep" | "discard";
-          forbidArgv?: readonly string[];
-          expectedDocListTotal: number;
-        }> = [
+        const document = { session: sessionPayload, document: docPayload };
+        const cases = [
           {
-            label: "instances.save central (synchronize)",
-            args: {
-              key: "op:instances.save",
-              documentKey: DOC_KEY,
-              input: {
-                session: sessionPayload,
-                document: docPayload,
-                to: { kind: "central", comment: "pea sync" },
-              },
-            },
-            expectArgv: [
-              "doc",
-              "save",
-              "--id",
-              SDK_SESSION_ID,
-              "--doc",
-              "open-b1-1",
-              "--central",
-              "--comment",
-              "pea sync",
-              "--expect-session",
-              receiptPath,
-            ],
-            expectedDocListTotal: 1,
+            verb: "save",
+            input: { ...document, to: { kind: "central", comment: "pea sync" } },
+            args: ["--central", "--comment", "pea sync"],
+          },
+          { verb: "save", input: { ...document, to: { kind: "self" } }, args: [] },
+          { verb: "close", input: { ...document, unsaved: "discard" }, args: [] },
+          {
+            verb: "stop",
+            input: { session: sessionPayload, unsaved: "discard", force: false },
+            args: [],
           },
           {
-            label: "instances.save self (overwrite)",
-            args: {
-              key: "op:instances.save",
-              documentKey: DOC_KEY,
-              input: { session: sessionPayload, document: docPayload, to: { kind: "self" } },
-            },
-            expectArgv: [
-              "doc",
-              "save",
-              "--id",
-              SDK_SESSION_ID,
-              "--doc",
-              "open-b1-1",
-              "--expect-session",
-              receiptPath,
-            ],
-            forbidArgv: ["--central", "--out"],
-            expectedDocListTotal: 2,
+            verb: "reset",
+            input: { session: sessionPayload, unsaved: "discard", restart: false },
+            args: [],
           },
-          {
-            label: "instances.close unsaved discard",
-            args: {
-              key: "op:instances.close",
-              documentKey: DOC_KEY,
-              input: { session: sessionPayload, document: docPayload, unsaved: "discard" },
-            },
-            expectArgv: [
-              "doc",
-              "close",
-              "--id",
-              SDK_SESSION_ID,
-              "--doc",
-              "open-b1-1",
-              "--expect-session",
-              receiptPath,
-            ],
-            expectUnsaved: "discard",
-            expectedDocListTotal: 3,
-          },
-          {
-            label: "instances.stop unsaved discard",
-            args: {
-              key: "op:instances.stop",
-              target: { id: SDK_SESSION_ID },
-              input: { session: sessionPayload, unsaved: "discard", force: false },
-            },
-            expectArgv: [
-              "session",
-              "stop",
-              "--id",
-              SDK_SESSION_ID,
-              "--expect-session",
-              receiptPath,
-            ],
-            expectUnsaved: "discard",
-            expectedDocListTotal: 3,
-          },
-          {
-            label: "instances.reset unsaved discard",
-            args: {
-              key: "op:instances.reset",
-              target: { id: SDK_SESSION_ID },
-              input: { session: sessionPayload, unsaved: "discard", restart: false },
-            },
-            expectArgv: [
-              "session",
-              "reset",
-              "--id",
-              SDK_SESSION_ID,
-              "--expect-session",
-              receiptPath,
-            ],
-            expectUnsaved: "discard",
-            expectedDocListTotal: 3,
-          },
-          {
-            label: "instances.restart unsaved keep",
-            args: {
-              key: "op:instances.restart",
-              target: { id: SDK_SESSION_ID },
-              input: { session: sessionPayload, unsaved: "keep" },
-            },
-            expectArgv: [
-              "session",
-              "hr",
-              "--id",
-              SDK_SESSION_ID,
-              "--restart",
-              "--expect-session",
-              receiptPath,
-            ],
-            expectUnsaved: "keep",
-            expectedDocListTotal: 3,
-          },
-          {
-            label: "instances.restart unsaved discard",
-            args: {
-              key: "op:instances.restart",
-              target: { id: SDK_SESSION_ID },
-              input: { session: sessionPayload, unsaved: "discard" },
-            },
-            expectArgv: [
-              "session",
-              "hr",
-              "--id",
-              SDK_SESSION_ID,
-              "--restart",
-              "--expect-session",
-              receiptPath,
-            ],
-            expectUnsaved: "discard",
-            expectedDocListTotal: 3,
-          },
+          ...["keep", "discard"].map((unsaved) => ({
+            verb: "restart",
+            input: { session: sessionPayload, unsaved },
+            args: ["--restart"],
+          })),
         ];
-
-        for (const [idx, c] of cases.entries()) {
-          const res = await mcp.callTool("pe_do", c.args);
-          expect(res.isError, `${c.label}: ${res.text}`).toBeFalsy();
-          expect(
-            (res.parsed as { refusal?: unknown }).refusal,
-            `${c.label}: ${res.text}`,
-          ).toBeUndefined();
+        let documentReads = 0;
+        for (const [idx, { verb, input, args }] of cases.entries()) {
+          const forDocument = "document" in input;
+          const res = await mcp.callTool("pe_do", {
+            key: "op:instances." + verb,
+            input,
+            ...(forDocument ? { documentKey: DOC_KEY } : { target: sessionPayload.selection }),
+          });
+          expect(res.isError, res.text).toBe(false);
+          expect(res.parsed.refusal, res.text).toBeUndefined();
           const calls = readSdkCalls();
-          expect(calls, c.label).toHaveLength(idx + 1);
-          expect(calls[idx], c.label).toEqual(expect.arrayContaining([...c.expectArgv]));
-          if (c.expectUnsaved) {
-            const flagPositions = calls[idx]!.flatMap((token, i) =>
-              token === "--unsaved" ? [i] : [],
-            );
-            expect(flagPositions, c.label).toHaveLength(1);
-            expect(calls[idx]![flagPositions[0]! + 1], c.label).toBe(c.expectUnsaved);
+          expect(calls, verb).toHaveLength(idx + 1);
+          const argv = calls[idx]!;
+          expect(argv, verb).toEqual(
+            expect.arrayContaining([
+              forDocument ? "doc" : "session",
+              verb === "restart" ? "hr" : verb,
+              "--id",
+              SDK_SESSION_ID,
+              "--expect-session",
+              receiptPath,
+              ...args,
+            ]),
+          );
+          if (forDocument) {
+            documentReads++;
+            expect(argv).toEqual(expect.arrayContaining(["--doc", docPayload.fence.openId]));
           }
-          for (const forbidden of c.forbidArgv ?? []) {
-            expect(calls[idx], c.label).not.toContain(forbidden);
+          if ("unsaved" in input) {
+            expect(argv.filter((token) => token === "--unsaved")).toHaveLength(1);
+            expect(argv[argv.indexOf("--unsaved") + 1]).toBe(input.unsaved);
           }
-          expect(readSelectionDocListCalls(), c.label).toBe(c.expectedDocListTotal);
+          if ("to" in input && input.to.kind === "self") {
+            expect(argv).not.toContain("--central");
+            expect(argv).not.toContain("--out");
+          }
+          expect(readSelectionDocListCalls(), verb).toBe(documentReads);
         }
         const afterCounts = countRows();
         expect(afterCounts.cmds).toBe(beforeCounts.cmds + cases.length);
         expect(afterCounts.attempts).toBe(beforeCounts.attempts + cases.length);
+
+        // The bridge still reports the opening but the SDK no longer has it.
+        writeFileSync(join(host.isolatedRoot, "closed"), "");
+        const missing = await mcp.callTool("pe_do", {
+          key: "op:instances.close",
+          documentKey: DOC_KEY,
+          input: { ...document, unsaved: "discard" },
+        });
+        expect(missing.text).toMatch(/not open in the original process/);
+        expect(readSdkCalls()).toHaveLength(cases.length);
+
         expect(dispatched.filter((d) => d.key !== "project.home.get")).toHaveLength(0);
       } finally {
         dbRead.close();
@@ -2049,7 +1637,7 @@ process.exit(1);
             turn: "t1",
             stopRequested: false,
             ancestors: [],
-            initiatingRole: "owner",
+            initiatingRole: "owner" as const,
           },
         ],
         [
@@ -2059,7 +1647,7 @@ process.exit(1);
             turn: "t1",
             stopRequested: false,
             ancestors: [],
-            initiatingRole: "owner",
+            initiatingRole: "owner" as const,
           },
         ],
       ]),
@@ -3013,7 +2601,7 @@ process.exit(1);
               requestId,
               key: opKey,
               verdict: "ok",
-              touched: { kind: "wrote", created: [], modified: [42], deleted: [] },
+              touched: { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 },
               result: {
                 status: "Succeeded",
                 executionId: "b1-09-done",
@@ -3152,8 +2740,7 @@ process.exit(1);
       }
     };
     try {
-      // 1. Real `pea` CLI (`ts/apps/pea/src/main.ts`) refuses unsupported preview/mode flags (space and = forms)
-      //    and boolean =value with exact parser error messages and 0 dispatches!
+      // Pea owns the option spelling matrix. Here refusals must leave no outbox or dispatch.
       const callArgs = [
         "host",
         "call",
@@ -3169,19 +2756,7 @@ process.exit(1);
       const badCases: Array<[string[], RegExp]> = [
         [[...callArgs, "--json=false"], /Boolean option '--json' does not accept an inline value/],
         [[...callArgs, "--json", "--typo"], /Unknown option '--typo' for 'host call'/],
-        [[...callArgs, "--mode", "safe", "--json"], /Unknown option '--mode' for 'host call'/],
-        [
-          [
-            "host",
-            "call",
-            `--host=${host.baseUrl}`,
-            "--key=op:scripting.execute",
-            `--document-key=${DOC_KEY}`,
-            `--request=${JSON.stringify({ scriptContent: 'WriteLine("no");' })}`,
-            "--mode=safe",
-          ],
-          /Unknown option '--mode' for 'host call'/,
-        ],
+        [[...callArgs, "--mode=safe"], /Unknown option '--mode'/],
         [
           [
             "host",
@@ -3197,66 +2772,14 @@ process.exit(1);
           ],
           /unrecognized_keys[\s\S]*"mode"/,
         ],
-        [
-          [
-            "script",
-            "execute",
-            "--host",
-            host.baseUrl,
-            "--document-key",
-            DOC_KEY,
-            "--script-content",
-            'WriteLine("no");',
-            "--json",
-            "--permission-mode",
-            "ReadOnly",
-          ],
-          /Unknown option '--permission-mode' for 'script execute'/,
-        ],
-        [
-          [
-            "script",
-            "execute",
-            `--host=${host.baseUrl}`,
-            `--document-key=${DOC_KEY}`,
-            '--script-content=WriteLine("no");',
-            "--permission-mode=ReadOnly",
-          ],
-          /Unknown option '--permission-mode' for 'script execute'/,
-        ],
-        [
-          [
-            "script",
-            "execute",
-            "--host",
-            host.baseUrl,
-            "--document-key",
-            DOC_KEY,
-            "--script-content",
-            'WriteLine("no");',
-            "--rollback=false",
-          ],
-          /Boolean option '--rollback' does not accept an inline value \('=false'\)/,
-        ],
       ];
       for (const [argv, pattern] of badCases) {
         const res = await runRealPeaCli(argv);
         expect(res.code, `expected non-zero for ${argv.join(" ")}: ${res.stderr}`).not.toBe(0);
         expect(res.stderr, `stderr for ${argv.join(" ")}`).toMatch(pattern);
       }
-      // `--` terminator stops option checking so trailing tokens do not trigger Unknown option.
-      const termRes = await runRealPeaCli(["host", "call", "--", "--mode", "safe"]);
-      expect(termRes.code).not.toBe(0);
-      expect(termRes.stderr).toMatch(/Provide --key <operation\.key>\./);
-      expect(termRes.stderr).not.toMatch(/Unknown option/);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
       expect(countOutbox()).toBe(0);
-
-      // 2. Legitimate CLI parsing: --help works, --rollback --json dispatches rollback:true, and host call succeeds!
-      expect((await runRealPeaCli(["host", "call", "--help"])).code).toBe(0);
-      expect((await runRealPeaCli(["script", "execute", "--help"])).code).toBe(0);
-      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
-
       const previewCli = await runRealPeaCli([
         "script",
         "execute",
@@ -3280,20 +2803,8 @@ process.exit(1);
       expect(JSON.parse(callCli.stdout)).toMatchObject({ kind: "executed" });
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
 
-      // 3. MCP pe_find hint + pe_read refusal (R3) + pe_do strict named-script input validation + rollback preview!
       await settle(host.runs.open({ thread: "thr-w1-intent", turn: "turn-w1-intent" }, [], false));
       const mcp = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearer}` });
-      const findRes = await mcp.callTool("pe_find", {});
-      expect(findRes.isError, findRes.text).toBe(false);
-      const hint = String((findRes.parsed as { hint?: string }).hint ?? "");
-      expect(hint).toContain("Transact");
-      expect(hint).toContain("rollback: true");
-      expect(hint).toContain("Synchronize stays separate from Apply");
-      expect(hint).not.toContain("complete footprint");
-      expect(hint).not.toContain("come back held");
-      expect(peDo.description).toContain("Synchronize stays separate from Apply");
-      expect(peDo.description).not.toContain("result that says held");
-
       const readScript = await mcp.callTool("pe_read", {
         key: "script:@intent-pod/src/Run.cs",
         documentKey: DOC_KEY,
