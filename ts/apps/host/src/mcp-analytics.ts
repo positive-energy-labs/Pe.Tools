@@ -2,7 +2,7 @@ import { safeMcpMetadataSchema } from "@pe/host-contracts/agent";
 import { peaProductTools } from "@pe/mcps";
 import { getToolInputProperties, instrument, type BeforeSendFn } from "@posthog/mcp";
 import { randomUUID } from "node:crypto";
-import { receiptJoinSchema, type ReceiptFact, type ReceiptJoin } from "./host-facts.ts";
+import { receiptJoinSchema, type ReceiptJoin } from "./host-facts.ts";
 
 import type { Caller } from "@pe/host-contracts/agent";
 import type { ReceiptExporter } from "./receipt-export.ts";
@@ -24,35 +24,6 @@ const clientNames = new Set([
 
 /** SDK payloads never leave this hook. Only rebuilt, schema-valid facts enter the receipt owner. */
 function mcpBeforeSend(exporter: ReceiptExporter, sessionId = randomUUID()): BeforeSendFn {
-  const queue: Array<{ body: ReceiptFact; join: ReceiptJoin; at: string }> = [];
-  let draining = false;
-  let dropped = 0;
-  const drain = async () => {
-    try {
-      while (queue.length) {
-        const fact = queue.shift()!;
-        try {
-          await exporter.record(fact.body, fact.join, exporter.stamps.host, {
-            id: randomUUID(),
-            at: fact.at,
-          });
-        } catch (error) {
-          console.warn("MCP receipt persistence failed", error);
-        }
-      }
-      if (dropped) {
-        const count = dropped;
-        dropped = 0;
-        await exporter.record({
-          kind: "usage",
-          event: "telemetry_dropped",
-          counters: { producer: "host", count },
-        });
-      }
-    } finally {
-      draining = false;
-    }
-  };
   return (event) => {
     if (!["$mcp_initialize", "$mcp_tool_call", "$exception"].includes(event.event)) return null;
     const p = event.properties;
@@ -64,7 +35,7 @@ function mcpBeforeSend(exporter: ReceiptExporter, sessionId = randomUUID()): Bef
     delete p.$mcp_intent;
     delete p.$mcp_error_message;
     delete p.$exception_stack_trace_raw;
-    // The SDK adds prefixed session ids. Keep a separate opaque transport mapping, never export it.
+    // Use one host-generated ID for this MCP connection. Ignore the SDK’s prefixed ID.
     const stamp = exporter.stamps.host;
     const joined = receiptJoinSchema.safeParse(carried);
     if (!stamp || !joined.success) return null;
@@ -100,23 +71,18 @@ function mcpBeforeSend(exporter: ReceiptExporter, sessionId = randomUUID()): Bef
       ...(event.event === "$exception" ? { faultCode: "mcp.failed" } : {}),
     });
     if (!metadata.success) return null;
-    if (queue.length === 64) {
-      queue.shift();
-      dropped++;
-    }
-    queue.push({
-      body: {
-        kind: "mcp",
-        event: event.event as "$mcp_tool_call" | "$mcp_initialize" | "$exception",
-        metadata: metadata.data,
-      },
-      join: joined.data,
-      at: new Date(event.timestamp).toISOString(),
-    });
-    if (!draining) {
-      draining = true;
-      exporter.track(drain());
-    }
+    exporter.track(
+      exporter.record(
+        {
+          kind: "mcp",
+          event: event.event as "$mcp_tool_call" | "$mcp_initialize" | "$exception",
+          metadata: metadata.data,
+        },
+        joined.data,
+        stamp,
+        { id: randomUUID(), at: new Date(event.timestamp).toISOString() },
+      ),
+    );
     return null;
   };
 }
@@ -156,7 +122,7 @@ export function instrumentHostMcp(server: unknown, exporter: ReceiptExporter) {
       if (rpcId === undefined) return work();
       joins.set(rpcId, {
         requestId: randomUUID(),
-        ...(await exporter.callerReceiptJoin(caller)),
+        ...exporter.callerReceiptJoin(caller),
       });
       try {
         return await work();

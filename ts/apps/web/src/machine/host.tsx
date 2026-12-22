@@ -57,12 +57,6 @@ export function HostGroup({
       <p className="break-all text-ink-2">
         {host.sourceRoot ?? host.installedRoot ?? "Runtime root is unverified."}
       </p>
-      {host.redirectionTrust === "enforced" && (
-        <p data-tone="caution">
-          Windows RedirectionGuard is active. Command-line tools that Pea starts cannot follow
-          folder junctions created by users.
-        </p>
-      )}
       {host.runtimeRefusal && (
         <OutcomeLine
           kind="advisory"

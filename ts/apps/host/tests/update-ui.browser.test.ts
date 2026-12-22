@@ -1,14 +1,12 @@
 import { NodeHttpServer } from "@effect/platform-node";
-import { openBrowser } from "@pe/browser";
+import { gestures, openBrowser } from "@pe/browser";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
-import { stateKind } from "@pe/host-contracts/node/kinds";
 import {
   serviceCredentials,
   serviceFilePath,
   type ServiceHostHandle,
 } from "@pe/host-contracts/node/service-credentials";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import type { Envelope } from "@pe/host-contracts/pe-revit-contract";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Deferred, Effect, Layer, Scope } from "effect";
 import { HttpRouter } from "effect/http";
@@ -19,7 +17,6 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { z } from "zod";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { resolveHostVersion } from "../src/host-lifecycle.ts";
@@ -31,99 +28,13 @@ import {
 } from "../src/desktop-config.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { createUpdateReader, type UpdateRunner } from "../src/update-reader.ts";
-import { updateAdmissionKind, validateReceipt } from "../src/update-record.ts";
+import { updateAdmissionKind } from "../src/update-record.ts";
 import { settle } from "./effect-test.ts";
 
 const webRoot = process.env.PE_UPDATE_WEB_ROOT ?? "";
 
-const automaticOffKind = stateKind({
-  schema: z.string(),
-  place: () => "Automatic update pause",
-  segments: () => ["host-update-automatic-off"],
-});
-
-const env = <T>(result: T, exitCode = 0): Envelope<T> =>
-  ({
-    result,
-    resolved: null,
-    diagnostics: [],
-    binary: {
-      origin: "installed-global",
-      assembly: "Pe.Revit.Cli.dll",
-      sha256: "0".repeat(64),
-      informationalVersion: "0.1.0-beta.249",
-      hostExecutable: "pe-revit.exe",
-    },
-    command: {
-      cwd: ".",
-      commandRoot: ".",
-      commandRule: "installed-executable",
-      commandManifest: "product.payloads.json",
-    },
-    nextSteps: [],
-    guide: "install",
-    related: [],
-    exitCode,
-    contract: { hash: "0".repeat(64), sdkVersion: "0.1.0-beta.249" },
-    effect: { state: "read", name: "update" },
-  }) as unknown as Envelope<T>;
-
-const makePlan = (planId: string, blockedByRevit: boolean) => {
-  const now = new Date().toISOString();
-  return {
-    installedRoot: "/installed/pe",
-    available: true,
-    // Intentionally empty global blockers when blockedByRevit=true to prove per-Revit blocker refusal.
-    blockers: [],
-    current: "0.7.42",
-    effects: {
-      close: [{ pid: 4242, processStartUtc: now }],
-      reopen: ["C:\\Hospital.rvt"],
-      restartYears: [2026],
-    },
-    feed: "https://feed.invalid",
-    latest: "0.7.43",
-    msi: {
-      digest: "sha256:abc",
-      name: "Pe.Tools-0.7.43.msi",
-      size: 12 * 1_048_576,
-      url: "https://msi.invalid",
-    },
-    observedAtUtc: now,
-    planId,
-    product: "Pe.Tools",
-    quiet: true,
-    revits: [
-      {
-        kind: "identified",
-        answering: true,
-        blockers: blockedByRevit
-          ? [{ code: "revit.unsaved", detail: "Save Hospital.rvt before updating." }]
-          : [],
-        custody: "controlled",
-        documents: [
-          {
-            central: null,
-            isModified: blockedByRevit,
-            openId: "open-1",
-            path: "C:\\Hospital.rvt",
-            persistence: "file",
-            reopenSource: "C:\\Hospital.rvt",
-            title: "Hospital.rvt",
-          },
-        ],
-        idle: !blockedByRevit,
-        modal: null,
-        pid: 4242,
-        processStartUtc: now,
-        queue: null,
-        sessionId: "sess-1",
-        unknown: false,
-        year: 2026,
-      },
-    ],
-  };
-};
+import { automaticOffKind } from "../src/update-route.ts";
+import { env, makePlan, leg, makeReceipt, opResultEnvelope } from "./update-fixture.ts";
 
 async function startHostServer(options: {
   readonly isolatedDir: string;
@@ -229,7 +140,7 @@ async function startHostServer(options: {
 }
 
 test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
-  "B6 Settings UpdateGroup and app-wide InstallScrim handle per-Revit blockers, automatic toggle, disconnect outside Settings, same-version PID recovery and double-rAF shown",
+  "Settings blocks unsafe updates, saves consent, and follows a restart outside Settings",
   async () => {
     const isolatedDir = mkdtempSync(join(tmpdir(), "pe-update-browser-"));
     let blockedByRevit = true;
@@ -268,54 +179,17 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
       const page = await browser.page();
       await page.send("Page.enable");
 
-      const navigate = async (url: string) => {
-        const loaded = new Promise<void>((resolve) => {
-          const stop = page.subscribe((event) => {
-            if (event.method === "Page.loadEventFired") {
-              stop();
-              resolve();
-            }
-          });
-        });
-        await page.send("Page.navigate", { url });
-        await loaded;
-      };
-
       const bodyText = () => page.evaluate(() => document.body.innerText);
-      const clickAt = async (point: { x: number; y: number }) => {
-        for (const type of ["mousePressed", "mouseReleased"] as const)
-          await page.send("Input.dispatchMouseEvent", {
-            type,
-            x: point.x,
-            y: point.y,
-            button: "left",
-            clickCount: 1,
-          });
-      };
-      const clickButton = async (match: string) => {
-        const point = await page.evaluate((needle: string) => {
-          const btn = [...document.querySelectorAll("button")].find((el) =>
-            el.textContent?.toLowerCase().includes(needle),
-          );
-          if (!btn) throw Error(`Missing button matching: ${needle}`);
-          btn.scrollIntoView({ block: "center" });
-          const box = btn.getBoundingClientRect();
-          return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-        }, match);
-        await clickAt(point);
-      };
-      const clickSwitch = async () => {
-        const point = await page.evaluate(() => {
-          const sw = document.querySelector<HTMLElement>('input[role="switch"]');
-          if (!sw) throw Error("Missing automatic updates switch");
-          sw.scrollIntoView({ block: "center" });
-          const box = sw.getBoundingClientRect();
-          return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      const input = gestures(page);
+      const clickButton = async (name: string) =>
+        expect(await input.click({ role: "button", name: new RegExp(name, "i") })).toMatchObject({
+          outcome: "done",
         });
-        await clickAt(point);
-      };
+      // A blocked gesture sends no input. Wait for the switch to be actionable after refresh.
+      const clickSwitch = () =>
+        expect.poll(() => input.click('input[role="switch"]')).toMatchObject({ outcome: "done" });
+      const navigate = async (url: string) => page.send("Page.navigate", { url });
 
-      // 1. Settings UpdateGroup renders per-Revit blocker and refuses consent even with empty global plan.blockers
       await navigate(`${base}/settings?section=update`);
       await expect.poll(bodyText).toContain("Blocked by");
       await expect.poll(bodyText).toContain("Hospital.rvt");
@@ -331,14 +205,12 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
       });
       expect(blockedBtn).toEqual({ disabled: true });
 
-      // 2. Recheck clears blocker -> shows close/reopen consequences and enabled commit button
       blockedByRevit = false;
       await clickButton("recheck");
       await expect
         .poll(bodyText)
         .toContain("Closes 1 Revit keeping their work, installs, then reopens 1 document.");
 
-      // 3. Toggle automatic updates off -> marker file written on disk -> wait for UI roundtrip -> toggle back on
       const switchState = () =>
         page.evaluate(() => {
           const el = document.querySelector<HTMLInputElement>('input[role="switch"]');
@@ -351,16 +223,13 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
       await expect.poll(() => existsSync(host1.automaticOff.path)).toBe(false);
       await expect.poll(switchState).toEqual({ checked: true, busy: null });
 
-      // 4. Press commit button -> persists admission on disk and shows InstallScrim dialog
       await clickButton("close 1 revit and update");
       await expect.poll(() => admittedRequestId).toBeTruthy();
       await expect.poll(bodyText).toContain("Updating to 0.7.43");
 
-      // 5. Navigate OUTSIDE Settings (to `/`) -> app-wide InstallScrim survives
       await navigate(`${base}/`);
       await expect.poll(bodyText).toContain("Updating to 0.7.43");
 
-      // 6. Stop origin host -> InstallScrim detects disconnect and displays recovery notice
       const port = host1.port;
       applyGate.resolve();
       await host1.close();
@@ -368,82 +237,21 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
         .poll(bodyText, { timeout: 15_000 })
         .toContain("This window lost its connection. The update may still be running.");
 
-      // 7. Start successor host on SAME port, SAME version, NEW PID (process.pid), with terminal ok receipt
       const doneAt = new Date().toISOString();
-      const terminalReceipt = validateReceipt(
-        {
-          state: "ok",
-          requestId: admittedRequestId!,
-          planId: admittedPlanId!,
-          readerPath: null,
-          receiptPath: join(isolatedDir, `${admittedRequestId!}.${process.pid}-1.started.json`),
-          reopen: ["C:\\Hospital.rvt"],
-          restartYears: [2026],
-          legs: [
-            {
-              name: "download",
-              status: "ok",
-              observedAtUtc: doneAt,
-              argument: null,
-              detail: null,
-              exitCode: null,
-            },
-            {
-              name: "handoff",
-              status: "ok",
-              observedAtUtc: doneAt,
-              argument: null,
-              detail: null,
-              exitCode: null,
-            },
-            {
-              name: "install",
-              status: "ok",
-              observedAtUtc: doneAt,
-              argument: null,
-              detail: null,
-              exitCode: null,
-            },
-            {
-              name: "relaunch",
-              status: "ok",
-              observedAtUtc: doneAt,
-              argument: null,
-              detail: null,
-              exitCode: null,
-            },
-            {
-              name: "reopen",
-              status: "ok",
-              observedAtUtc: doneAt,
-              argument: "C:\\Hospital.rvt",
-              detail: null,
-              exitCode: null,
-            },
-            {
-              name: "successor",
-              status: "ok",
-              observedAtUtc: doneAt,
-              argument: null,
-              detail: null,
-              exitCode: null,
-            },
-            {
-              name: "done",
-              status: "ok",
-              observedAtUtc: doneAt,
-              argument: null,
-              detail: null,
-              exitCode: null,
-            },
-          ],
-          stub: { pid: 9999, processStartUtc: doneAt },
-          outcome: { installation: "ok", restoration: "ok", successor: "ok" },
-          timings: null,
-          timingsStatus: "none",
-        },
+      const terminalReceipt = makeReceipt(
         admittedRequestId!,
         admittedPlanId!,
+        "ok",
+        [
+          leg("download", "ok", doneAt),
+          leg("handoff", "ok", doneAt),
+          leg("install", "ok", doneAt),
+          leg("relaunch", "ok", doneAt),
+          leg("reopen", "ok", doneAt, { argument: "C:\\Hospital.rvt" }),
+          leg("successor", "ok", doneAt),
+          leg("done", "ok", doneAt),
+        ],
+        { outcome: { installation: "ok", restoration: "ok", successor: "ok" } },
       );
 
       const reloaded = new Promise<void>((resolve) => {
@@ -460,27 +268,17 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
         port,
         processId: process.pid,
         run: async (args) => {
-          if (args.includes("result"))
-            return env({
-              requestId: admittedRequestId!,
-              response: {
-                requestId: admittedRequestId!,
-                key: "update.apply",
-                result: terminalReceipt,
-              },
-            });
+          if (args.includes("result")) return opResultEnvelope(admittedRequestId!, terminalReceipt);
           return env({ ...makePlan(randomUUID(), false), available: false, latest: null });
         },
       });
 
-      // 8. 2-second probeSuccessor detects same-version PID change and reloads
       await reloaded;
       await expect.poll(bodyText, { timeout: 15_000 }).toContain("Updated to 0.7.43.");
       await expect.poll(bodyText).toContain("Revit started.");
       await expect.poll(bodyText).toContain("Revit documents reopened.");
       await expect.poll(bodyText).toContain("Pe.Tools restarted.");
 
-      // 9. Double-rAF ResultBanner sends `shown` -> persisted to host-update.json on disk
       await expect
         .poll(() => {
           const persisted = JSON.parse(readFileSync(host2!.updateFile.path, "utf8")) as {

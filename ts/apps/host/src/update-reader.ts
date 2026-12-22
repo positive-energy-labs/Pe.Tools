@@ -41,7 +41,6 @@ import {
   settledState,
   shortenWait,
 } from "./update-status.ts";
-import { readUpdateTimings } from "./update-timings.ts";
 export {
   isUpdatePlanId,
   UpdateAbandoned,
@@ -574,7 +573,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     },
     announce: (fact: UpdateFact) => options.fact?.(fact),
     current,
-    timings: () => readUpdateTimings(current().receipt, options.serviceFile),
     observe(accept: (update: MachineUpdate) => void) {
       listeners.add(accept);
       return () => void listeners.delete(accept);

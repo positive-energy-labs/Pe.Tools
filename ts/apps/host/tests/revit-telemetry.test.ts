@@ -49,7 +49,6 @@ effectTest("a native open and a Windows exit join across a lost Revit connection
         },
         web: null,
       },
-      0,
       new PostHog("local-test", {
         host: `http://127.0.0.1:${addr.port}`,
         flushAt: 1,
@@ -72,7 +71,7 @@ effectTest("a native open and a Windows exit join across a lost Revit connection
     );
     observeRevitExits(commands, replies, "host", { fleet, telemetry, run });
     const session = {
-      sessionId: "bridge",
+      sessionId: "session-1111111111111111",
       sdkSessionId: null,
       year: 2025,
       buildStamp: null,
@@ -87,8 +86,7 @@ effectTest("a native open and a Windows exit join across a lost Revit connection
     yield* waitForWatch("revit 321 1234567890123\n");
     const requestId = randomUUID();
     const connection = {
-      processId: 321,
-      processStartUtcUnixMs: 1234567890123,
+      sessionId: session.sessionId,
       lane: "installed" as const,
       buildStamp: emitter.build,
     };
@@ -127,7 +125,7 @@ effectTest("a native open and a Windows exit join across a lost Revit connection
 
     yield* ports.controls.revit.addSession({
       ...session,
-      sessionId: "unobserved",
+      sessionId: "session-2222222222222222",
       process: { id: 322, startUtcUnixMs: 1234567890125, instanceId: "second" },
     });
     yield* waitForWatch("revit 322 1234567890125\n");
@@ -184,7 +182,7 @@ effectTest("a native open and a Windows exit join across a lost Revit connection
     });
     expect(failed).toMatchObject({
       component: "host",
-      revit_process_session_id: yield* telemetry.opaqueId("process", "322:1234567890125"),
+      revit_process_session_id: "session-2222222222222222",
     });
     expect(failed).not.toHaveProperty("exit_code");
     expect(JSON.stringify(received)).not.toMatch(/123456789012[3567]/);

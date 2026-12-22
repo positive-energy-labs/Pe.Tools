@@ -244,19 +244,12 @@ function settledFact(record: Admission, state: FinalUpdateOutcome["status"]): Up
       : record.receipt?.legs.find(
           ({ status }) => status === "failed" || status === "refused" || status === "warning",
         );
-  const ms = Date.parse(finishedAt(record)) - Date.parse(record.admittedAtUtc);
   return {
     kind: "settled",
     requestId: record.requestId,
     state,
     version: record.candidate,
     fromVersion: record.fromVersion,
-    elapsedMs:
-      record.sdkOnly || record.receipt?.state === "abandoned" || !Number.isFinite(ms) || ms < 0
-        ? null
-        : Math.round(ms),
-    receipt: record.receipt,
-    detail: record.receipt?.legs.at(-1)?.detail ?? null,
     automatic: record.sdkOnly ? null : record.source === "automatic",
     failedLeg: failed?.name ?? null,
     exitCode: failed?.exitCode ?? null,

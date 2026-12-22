@@ -828,7 +828,8 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
 
   const AppRoutes = Layer.unwrap(
     Effect.gen(function* () {
-      const facts = yield* openHostFacts((yield* ReceiptExport).actionCursor);
+      const facts = yield* openHostFacts();
+      facts.subscribe((yield* ReceiptExport).onFact);
       readRuntime.shellActivity = activityReader(yield* AuthorityDb, facts, options.activity);
       const observations = new RevitObservations(facts, options.activity);
       if (revit) yield* observeDocuments(observations);

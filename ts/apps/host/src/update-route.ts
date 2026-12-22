@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { stateKind } from "@pe/host-contracts/node/kinds";
 import { recordUpdateFact, type ReceiptExporter } from "./receipt-export.ts";
-import { readUpdateTimings } from "./update-timings.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { join } from "node:path";
@@ -9,7 +8,6 @@ import { Deferred, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { updateFailure, updateSurfaceSchema } from "@pe/host-contracts/agent";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { parsePeRevitEnvelope, peRevitLauncher, withStderr } from "./pe-revit-launch.ts";
 import {
   createUpdateReader,
@@ -155,7 +153,7 @@ export function createUpdateRunner(
 
 const updateVerb = createUpdateRunner();
 
-const automaticOffKind = stateKind({
+export const automaticOffKind = stateKind({
   schema: z.string(),
   place: () => "Automatic update pause",
   segments: () => ["host-update-automatic-off"],
@@ -177,7 +175,6 @@ export const makeInstalledUpdateReader = (
     pid: config.processId,
     boundPort,
     manifest: join(config.rootPath, "product.payloads.json"),
-    serviceFile: serviceFilePath(config.rootPath, config.serviceName),
   });
 
 const readJson = (request: { readonly json: Effect.Effect<unknown, unknown> }) =>
@@ -206,15 +203,13 @@ export const updateRoutes = Layer.mergeAll(
     Effect.gen(function* () {
       const reader = yield* UpdateReader;
       const query = new URL(request.url, "http://host").searchParams;
-      if (query.has("timings"))
-        return json({ updateTimings: yield* Effect.promise(() => reader.timings()) });
       // Ordinary readers share Machine's clock; Recheck explicitly reads the feed and plan.
       const current = reader.current();
       const status =
         !query.has("recheck") && current.planLeg.attemptedAtUtc
           ? current
           : yield* Effect.promise(() => reader.refresh());
-      return json({ ...status, updateTimings: yield* Effect.promise(() => reader.timings()) });
+      return json(status);
     }),
   ),
   HttpRouter.add(...requireHostMount("POST", "/host/update/automatic", "Act").address, (request) =>
@@ -295,17 +290,14 @@ export const updateRoutes = Layer.mergeAll(
 
 /** Let the SDK handoff outlive the serving process, while the Tray records its resume route. */
 export const hostUpdateLifecycle = Effect.fn("HostUpdates.lifecycle")(function* (
-  config: Pick<DesktopHostConfigValue, "rootPath" | "serviceName">,
   telemetry: ReceiptExporter,
   boundPort: () => number | null,
   shutdown: () => void,
 ) {
   const handoff = yield* Deferred.make<{ requestId: string; warningMs: number }>();
   let requestId: string | null = null;
-  const serviceFile = serviceFilePath(config.rootPath, config.serviceName);
   const reader = makeInstalledUpdateReader(
-    (fact) =>
-      recordUpdateFact(telemetry, fact, (receipt) => readUpdateTimings(receipt, serviceFile)),
+    (fact) => recordUpdateFact(telemetry, fact),
     (requestId, warningMs) =>
       void Deferred.doneUnsafe(handoff, Effect.succeed({ requestId, warningMs })),
     boundPort,

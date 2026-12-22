@@ -693,61 +693,29 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     // Agent feedback (owner ruling 2026-10-14): any admitted caller may file; the host stamps it.
     "agent-feedback.submit": async ({ body, caller }) => {
-      const run = caller.kind === "pea" ? caller.run : undefined;
-      try {
-        return json(
-          await options.telemetry.submitAgentFeedback(
-            body,
-            caller.kind,
-            callerThread(caller),
-            run ? { turnId: run.turn, provider: null, model: null } : null,
-          ),
-        );
-      } catch {
-        return json({ error: "Agent feedback could not be kept locally" }, 503);
-      }
+      const result = await options.telemetry.submitAgentFeedback(body, caller);
+      return result.delivery === "accepted"
+        ? json({ feedbackId: result.feedbackId })
+        : json({ error: result.error }, 503);
     },
 
     "diagnostics.submit": async ({ body, request, invocation }) => {
       try {
-        const { facts, browserSessionId } = body;
-        for (const { body } of facts)
-          if (body.kind === "diagnostic" && body.navigation)
-            options.navigationLog(body.navigation, {
-              browserSessionId,
-              requestId: invocation.identity.requestId,
-            });
-        await options.telemetry.diagnostics(
-          {
-            ...body,
-            facts: facts.filter(
-              ({ body }) => body.kind !== "diagnostic" || body.code !== "navigation",
-            ),
-          },
-          request.headers.get("x-pe-web-build"),
-        );
+        if (body.body.navigation)
+          options.navigationLog(body.body.navigation, {
+            browserSessionId: body.browserSessionId,
+            requestId: invocation.identity.requestId,
+          });
+        if (body.body.code !== "navigation")
+          await options.telemetry.diagnostics(body, request.headers.get("x-pe-web-build"));
         return json({ accepted: true });
       } catch {
         return json({ error: "Diagnostic receipt persistence failed" }, 503);
       }
     },
 
-    "feedback.deliver": async ({ params }) => {
-      const id = z.uuid().safeParse(params.id);
-      if (!id.success) return json({ error: "invalid feedback id" }, 400);
-      const result = await options.telemetry.deliverFeedback(id.data);
-      return result ? json(result) : json({ error: "Feedback receipt unavailable" }, 404);
-    },
-
-    "feedback.submit": async ({ body, request }) => {
-      try {
-        return json(
-          await options.telemetry.submitFeedback(body, request.headers.get("x-pe-web-build")),
-        );
-      } catch {
-        return json({ error: "Feedback could not be kept locally" }, 503);
-      }
-    },
+    "feedback.submit": async ({ body, request }) =>
+      json(await options.telemetry.submitFeedback(body, request.headers.get("x-pe-web-build"))),
 
     "view.open": leasedView(async ({ body: open, caller }, route, conversation) => {
       const thread = conversation(open.thread);

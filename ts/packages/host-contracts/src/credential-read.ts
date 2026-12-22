@@ -1,9 +1,6 @@
 const construction = Symbol("registered credential");
 export const minimumKnownCredentialLength = 8;
 const slots = new Map<string, Secret>();
-// Delayed diagnostics and receipt retries can outlive a rotation or a terminal context.
-const retired = new Set<string>();
-
 class Secret {
   readonly #slot: string;
   readonly #value: string;
@@ -17,16 +14,9 @@ class Secret {
   static register(slot: string, value: string): Secret {
     const previous = slots.get(slot);
     if (previous && previous.#value === value) return previous;
-    if (previous) Secret.retire(slot, previous);
     const secret = new Secret(slot, value, construction);
     slots.set(slot, secret);
     return secret;
-  }
-
-  static retire(this: void, slot: string, expected: Secret) {
-    if (slots.get(slot) !== expected) return;
-    if (expected.#value.length >= minimumKnownCredentialLength) retired.add(expected.#value);
-    slots.delete(slot);
   }
 
   /** Only live slots participate. Looking up presented bytes never registers them. */
@@ -73,12 +63,11 @@ export const credentialRegistry = {
   read: readCredential,
   find: Secret.find,
   release: releaseCredential,
-  retire: Secret.retire,
 };
 
 export const diagnosticSecrets = {
   current() {
-    const known = new Set(retired);
+    const known = new Set<string>();
     for (const secret of slots.values()) {
       const value = Secret.unwrap(secret);
       if (value.length >= minimumKnownCredentialLength) known.add(value);

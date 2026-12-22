@@ -202,13 +202,7 @@ const open = Effect.fn("ActivityTest.open")(function* () {
     runtime.shellActivity = activityReader(authority, facts, history);
   };
   const recordPeaRead = Effect.gen(function* () {
-    const receipts = createReceiptExport(
-      authority,
-      { host: null, web: null },
-      0,
-      undefined,
-      settle,
-    );
+    const receipts = createReceiptExport(authority, { host: null, web: null }, undefined, settle);
     yield* Effect.addFinalizer(() => Effect.promise(receipts.close));
     const run = { thread: "test-thread", turn: "test-run" };
     // Retain reader proof for pre-existing `document-read` receipts after retiring the unused writer.

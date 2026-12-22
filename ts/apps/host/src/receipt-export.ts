@@ -4,25 +4,18 @@ import {
   receiptReasonCodeSchema,
   safeMcpMetadataSchema,
   type Caller,
+  type ActionReceipt,
 } from "@pe/host-contracts/agent";
-import {
-  jsonAtom,
-  maskLiterals,
-  orderedSecrets,
-  pair,
-  redacted,
-  redactTokens,
-} from "@pe/host-contracts/agent/diagnostic-redaction";
+import { redactDiagnosticText } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { diagnosticSecrets, reveal } from "@pe/host-contracts/credential-read";
+import { reveal } from "@pe/host-contracts/credential-read";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
-import { AuthorityDb, HostConfig, HostFactStart, type CoreDb } from "@pe/host-core";
+import { AuthorityDb, HostConfig, type CoreDb } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { peRoutes } from "@pe/product-catalog/catalog";
 import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/product-catalog/operations";
 import { analyticsConfig, readOrCreateInstallId } from "@pe/runtime/analytics";
-import { and, asc, eq, gt, lte, max, notExists, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/sqlite-core";
+import { and, eq, sql } from "drizzle-orm";
 import { Clock, Context, Effect, FiberSet, Layer, Schedule } from "effect";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
@@ -39,8 +32,10 @@ import {
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
 import {
+  persistedReceiptSchema,
   receiptSchema,
   receiptStampSchema,
+  type HostFactEntry,
   type Receipt,
   type ReceiptFact,
   type ReceiptJoin,
@@ -49,43 +44,10 @@ import {
 } from "./host-facts.ts";
 import type { Lane } from "./local-ops.ts";
 import type { UpdateFact } from "./update-reader-contract.ts";
-import { readUpdateStandby } from "./update-standby.ts";
-import {
-  installerCounters,
-  updateDiagnostic,
-  updateDurations,
-  updatePhaseCounters,
-  type UpdateTimingsReader,
-} from "./update-timings.ts";
-
 const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 const words = (text: string) => text.split(" ");
-const snakeKeys = (obj: Record<string, unknown>, mapValue?: (v: unknown) => unknown) =>
-  Object.fromEntries(Object.entries(obj).map(([k, v]) => [snake(k), mapValue ? mapValue(v) : v]));
-const defined = (obj: Record<string, unknown>) =>
-  Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
-
-const maskReceiptText = (text: string, known: readonly string[]) =>
-  redactTokens(
-    maskLiterals(text, known).replace(pair, (match, name, quote) =>
-      !quote && name && /^(?:[\w-]*(?:key|token|secret|password)|credential)$/i.test(name)
-        ? redacted
-        : match,
-    ),
-  );
-
-/** Mask a serialized outbound JSON payload without cutting escapes or producing invalid JSON. */
-export function maskSerializedSecrets(json: string): string {
-  const known = orderedSecrets(diagnosticSecrets.current());
-  return json.replace(jsonAtom, (literal, prefix?: string, number?: string) => {
-    if (number !== undefined)
-      return known.includes(number) ? prefix + JSON.stringify(redacted) : literal;
-    const decoded: unknown = literal.includes("\\") ? JSON.parse(literal) : literal.slice(1, -1);
-    if (typeof decoded !== "string") return literal;
-    const masked = maskReceiptText(decoded, known);
-    return masked === decoded ? literal : JSON.stringify(masked);
-  });
-}
+const snakeKeys = (obj: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(obj).map(([k, v]) => [snake(k), v]));
 
 const mcpFields = Object.keys(safeMcpMetadataSchema.shape)
   .filter((k) => k !== "faultCode")
@@ -111,13 +73,9 @@ const eventFields = {
   host_fault: words("route_code fault_code status claim_ms claim_attempts"),
   telemetry_dropped: words("producer count"),
   refusal_count: words("reason_code count"),
-  update_outcome: [
-    ...words(
-      "phase outcome fault_code duration_ms standby_ms outside_standby_ms candidate_version from_version update_diagnostic update_over_budget mode failed_leg exit_code failed_host_start_ms failed_install_ms files_copied files_removed journal_span_ms download_to_handoff_ms handoff_to_install_ms handoff_to_host_ready_ms install_wall_ms install_result_to_done_ms revit_start_before_install_result",
-    ),
-    ...Object.values(updatePhaseCounters).map(snake),
-    ...Object.values(installerCounters).map(snake),
-  ],
+  update_outcome: words(
+    "phase outcome fault_code candidate_version from_version mode failed_leg exit_code",
+  ),
   $exception: [...words("fault_code $exception_fingerprint $exception_list"), ...mcpFields],
   $mcp_tool_call: mcpFields,
   $mcp_initialize: mcpFields,
@@ -127,7 +85,7 @@ const eventFields = {
   // Owner ruling 2026-10-14: Pea's own report on its tooling leaves the machine automatically while
   // users are coworkers. It rides beside the ui_feedback exception in ADR 0018.
   agent_feedback: words(
-    "feedback_id surface expected observed workaround refs caller_kind thread_id turn_id harness_provider harness_model",
+    "feedback_id surface expected observed workaround refs caller_kind thread_id turn_id",
   ),
 } as const;
 
@@ -137,8 +95,6 @@ type ExportEvent = {
   distinctId: string;
   timestamp: Date;
   properties: Record<string, unknown>;
-  /** A fixed event id, so a replayed send is the same PostHog event. */
-  uuid?: string;
 };
 
 // Compiled Pe.App command types, never ribbon labels or authored task/Pod ids. C# emits the list.
@@ -180,26 +136,10 @@ const exception = (code: string, component: string, handled: boolean) => ({
   $exception_list: [{ type: code, value: code, mechanism: { handled, synthetic: true } }],
 });
 
-// The journal publishes each action transition to host_fact. Export only the fields this event owns.
-const actionTelemetry = z.object({
-  id: z.string().min(1),
-  key: z.string(),
-  startedAt: z.string(),
-  state: z.enum(["running", "succeeded", "failed", "cancelled", "incomplete", "unknown"]),
-  caller: callerSchema,
-  status: z.number().optional(),
-  error: z.string().optional(),
-});
-const actionPublication = z.object({ receipt: actionTelemetry });
-
-function projectAction(
-  action: z.infer<typeof actionTelemetry>,
-  at: Date,
-  stamp: ReceiptStamp,
-  join: ReceiptJoin,
-): ExportEvent | null {
+function projectAction(action: ActionReceipt, at: Date, stamp: ReceiptStamp): ExportEvent | null {
   if (!isAnyOperationKey(action.key) || action.state === "running") return null;
   const k = action.caller.kind;
+  const actionId = uuid(action.id);
   return stamped(
     "host_op",
     {
@@ -221,19 +161,15 @@ function projectAction(
     },
     at,
     stamp,
-    join,
+    { ...callerReceiptJoin(action.caller), actionId, requestId: actionId ?? randomUUID() },
   );
 }
 
 /** Construct, rather than redact, the only remote event shape. Unknown identity stays local. */
-function projectReceipt(receipt: Receipt, feedback?: Record<string, unknown>): ExportEvent | null {
-  const parsed = receiptSchema.safeParse(receipt);
-  if (!parsed.success || !parsed.data.stamp) return null;
-  const { at, body, join, stamp } = parsed.data;
+function projectReceipt({ at, body, join, stamp }: Receipt): ExportEvent | null {
+  if (!stamp) return null;
   const ts = new Date(at);
   switch (body.kind) {
-    case "action":
-      return projectAction(body.value, ts, stamp, join);
     case "queue":
       return isAnyOperationKey(body.op)
         ? stamped(
@@ -301,16 +237,6 @@ function projectReceipt(receipt: Receipt, feedback?: Record<string, unknown>): E
         stamp,
         join,
       );
-    case "feedback":
-      return body.explicitHumanSubmit && feedback && stamp.component === "web"
-        ? stamped(
-            "ui_feedback",
-            { ...feedback, feedback_id: body.localRef.feedbackId },
-            ts,
-            stamp,
-            join,
-          )
-        : null;
     default:
       // Includes retired `turn` receipts: retained locally, never exported.
       return null;
@@ -394,141 +320,23 @@ export function withPerson(properties: Record<string, unknown>, person: Installe
   };
 }
 
-type AgentReportContext = { turnId: string | null; provider: string | null; model: string | null };
-
 const feedbackSchema = peRoutes["feedback.submit"].body;
-const feedbackRef = (id: string) => `pe.db#feedback/${id}`;
 const diagnosticsSchema = peRoutes["diagnostics.submit"].body;
 const agentFeedbackSchema = peRoutes["agent-feedback.submit"].body;
 
-// A restart loses the writer's credentials. Mask only exportable text here, before adding
-// local join keys and stamps. The sender still checks for credentials learned after enqueue.
-function maskFeedback<T>(schema: z.ZodType<T>, content: T) {
-  const known = orderedSecrets(diagnosticSecrets.current());
-  const json = JSON.stringify(content, (key, value) => {
-    if (typeof value !== "string") return value;
-    const masked = maskReceiptText(value, known);
-    if (key === "picture" && masked !== value) return null;
-    // Even a full field of short tokens must fit the original bound without losing its suffix.
-    return masked.length > value.length ? masked.replaceAll(redacted, "*") : masked;
-  });
-  return { ...schema.parse(JSON.parse(json)), masked: true as const };
-}
-
-// Only pre-masking rows can lack the marker. Leave those originals unacknowledged on disk.
-const feedbackMarker = { masked: z.literal(true).optional() };
-const feedbackRowSchema = feedbackSchema.extend(feedbackMarker);
-const nullableText = z.string().nullable();
-const agentFeedbackContent = agentFeedbackSchema.extend({
-  callerKind: z.string(),
-  harnessProvider: nullableText,
-  harnessModel: nullableText,
-});
-const agentFeedbackRowSchema = agentFeedbackContent.extend({
-  ...feedbackMarker,
-  feedbackId: z.uuid(),
-  at: z.iso.datetime(),
-  commit: nullableText,
-  version: nullableText,
-  installId: nullableText,
-  threadId: nullableText,
-  turnId: nullableText,
-});
-type AgentFeedbackRow = z.infer<typeof agentFeedbackRowSchema>;
 type ProducerStamps = { host: ReceiptStamp | null; web: ReceiptStamp | null };
 
 const DEADLINE_MS = 2000;
-function withTimeout<T>(work: Promise<T>, ms: number, onTimeout: () => T): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([
-    work,
-    new Promise<T>((resolve, reject) => {
-      timer = setTimeout(() => void Promise.resolve().then(onTimeout).then(resolve, reject), ms);
-    }),
-  ]).finally(() => clearTimeout(timer));
-}
-const bounded = <T>(work: Promise<T>, ms = DEADLINE_MS) =>
-  withTimeout(work, ms, () => {
-    throw Error("Telemetry deadline exceeded");
-  });
-
-type FeedbackDelivery =
-  | { feedbackId: string; delivery: "accepted" }
-  | { feedbackId: string; delivery: "failed" | "uncertain"; error: string };
-
-const { command, hostFact, kv, opAttempt } = peDbSchema;
+const { command, hostFact, opAttempt } = peDbSchema;
 const receiptId = sql<string>`json_extract(${hostFact.payloadJson}, '$.id')`;
-const receiptKind = sql<string>`json_extract(${hostFact.payloadJson}, '$.body.kind')`;
-const feedbackReceiptId = sql<string>`json_extract(${hostFact.payloadJson}, '$.body.localRef.feedbackId')`;
-const pendingUpdate = "update.pending";
 
-const isDurableUpdate = (body: Receipt["body"]) =>
-  body.kind === "usage" &&
-  body.event === "update_outcome" &&
-  Boolean(body.counters.updateDiagnostic);
-const decodeReceipt = (json: string) => receiptSchema.safeParse(JSON.parse(json)).data;
-const lookupKv = (db: CoreDb, ns: string, key: string) =>
-  db
-    .select({ value: kv.value })
-    .from(kv)
-    .where(and(eq(kv.ns, ns), eq(kv.key, key)))
-    .get()?.value;
-const insertKv = (db: CoreDb, ns: string, key: string, value: string) =>
-  db.insert(kv).values({ ns, key, value }).onConflictDoNothing().returning({ key: kv.key }).get();
-const readKvPage = (db: CoreDb, ns: string, cursor: string, excludeNs?: string) => {
-  const done = excludeNs ? alias(kv, "done") : undefined;
-  const exclude =
-    done && excludeNs
-      ? [
-          notExists(
-            db
-              .select({ key: done.key })
-              .from(done)
-              .where(and(eq(done.ns, excludeNs), eq(done.key, kv.key))),
-          ),
-        ]
-      : [];
-  return db
-    .select({ key: kv.key, value: kv.value })
-    .from(kv)
-    .where(and(eq(kv.ns, ns), gt(kv.key, cursor), ...exclude))
-    .orderBy(asc(kv.key))
-    .limit(16)
-    .all();
-};
-
-type OpaqueKind = "thread" | "turn" | "process" | "request" | "action" | "action-request";
-const opaqueId = (db: CoreDb, kind: OpaqueKind, localId: string): string => {
-  const key = JSON.stringify([kind, localId]);
-  const existing = lookupKv(db, "opaque", key);
-  if (existing !== undefined) return z.uuid().parse(existing);
-  const id = randomUUID();
-  insertKv(db, "opaque", key, id);
-  return id;
-};
-
-const threadTurnJoin = (
-  db: CoreDb,
-  thread: string | null | undefined,
-  turn?: string | null,
-): Partial<ReceiptJoin> =>
-  thread
-    ? {
-        threadId: opaqueId(db, "thread", thread),
-        ...(turn ? { turnId: opaqueId(db, "turn", `${thread}:${turn}`) } : {}),
-      }
+// IDs may be authored strings. Only forward UUIDs already present on the request.
+const uuid = (id: unknown) => z.uuid().safeParse(id).data;
+function callerReceiptJoin(caller: Caller) {
+  return caller.kind === "pea"
+    ? { threadId: uuid(caller.run?.thread ?? caller.thread), turnId: uuid(caller.run?.turn) }
     : {};
-
-const callerJoin = (db: CoreDb, caller: Caller): Partial<ReceiptJoin> =>
-  caller.kind === "pea"
-    ? threadTurnJoin(db, caller.run?.thread ?? caller.thread, caller.run?.turn)
-    : {};
-
-const actionJoin = (db: CoreDb, id: string, caller: Caller): ReceiptJoin => ({
-  ...callerJoin(db, caller),
-  actionId: opaqueId(db, "action", id),
-  requestId: opaqueId(db, "action-request", id),
-});
+}
 
 const findReceipt = (db: CoreDb, id: string) =>
   db
@@ -558,7 +366,7 @@ function storeReceipt(db: CoreDb, receipt: Receipt, at: number, keepFirstUpdate 
   const payloadJson = JSON.stringify(receipt);
   const saved = findReceipt(db, receipt.id);
   if (saved) {
-    const previous = decodeReceipt(saved.payloadJson);
+    const previous = persistedReceiptSchema.safeParse(JSON.parse(saved.payloadJson)).data;
     if (
       keepFirstUpdate &&
       previous?.body.kind === "usage" &&
@@ -581,116 +389,86 @@ function storeReceipt(db: CoreDb, receipt: Receipt, at: number, keepFirstUpdate 
   return true;
 }
 
-export function actionDrainer(
-  db: AuthorityDb["Service"],
-  after: number,
-  stamp: ReceiptStamp | null,
-  enqueue: ((event: ExportEvent) => void) | undefined,
-) {
-  // The exporter owns its cursor independently of browser delivery. Only advance after
-  // processing each receipt, so retention cannot overtake the transactional join.
-  let cursor = after;
-  const drainActions = Effect.fn("ReceiptExport.drainActions")(
-    function* () {
-      if (!stamp || !enqueue) return;
-      const head = yield* db.read(
-        (tx) =>
-          tx
-            .select({ head: max(hostFact.seq) })
-            .from(hostFact)
-            .get()?.head ?? 0,
-      );
-      while (cursor < head) {
-        const rows = yield* db.read((tx) =>
-          tx
-            .select({
-              seq: hostFact.seq,
-              json: hostFact.payloadJson,
-              at: hostFact.createdMs,
-              admitted: command.firstSeq,
-            })
-            .from(hostFact)
-            .leftJoin(command, eq(command.id, receiptId))
-            .where(
-              and(eq(hostFact.kind, "receipt"), gt(hostFact.seq, cursor), lte(hostFact.seq, head)),
-            )
-            .orderBy(asc(hostFact.seq))
-            .limit(128)
-            .all(),
-        );
-        for (const row of rows) {
-          const action = actionPublication.safeParse(JSON.parse(row.json)).data?.receipt;
-          if (
-            row.admitted !== null &&
-            row.admitted > after &&
-            action &&
-            action.state !== "running" &&
-            isAnyOperationKey(action.key)
-          ) {
-            const join = yield* db.tx("receipt.action-join", (tx) =>
-              actionJoin(tx, action.id, action.caller),
-            );
-            const event = projectAction(action, new Date(row.at), stamp, join);
-            if (event) enqueue(event);
-          }
-          cursor = row.seq;
-        }
-        if (rows.length < 128) cursor = head;
-      }
-    },
-    Effect.catch((error) => Effect.logWarning("Receipt action export unavailable", error)),
-  );
-  return { drainActions, actionCursor: () => (enqueue && stamp ? cursor : Infinity) };
+/** HostFacts already tails committed journal transitions from this boot's starting sequence. */
+export function actionSubscriber(stamp: ReceiptStamp | null, send?: (event: ExportEvent) => void) {
+  return ({ event, at }: HostFactEntry) => {
+    if (!stamp || !send || event.kind !== "receipt" || event.receipt.body.kind !== "action") return;
+    const projected = projectAction(event.receipt.body.value, new Date(at), stamp);
+    if (projected) send(projected);
+  };
 }
 
 export function createReceiptExport(
   db: AuthorityDb["Service"],
   stamps: ProducerStamps,
-  after: number,
   client: PostHog | undefined,
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>,
 ) {
   const person = client && stamps.host ? installedPerson(stamps.host.lane) : null;
   const webStamp = (build: string | null | undefined) =>
     stamps.web && build === stamps.web.build ? stamps.web : null;
-  const outboundProperties = z.record(z.string(), z.unknown());
-  // The client has a per-request timeout and zero retries. Serialize captureImmediate because its
-  // error listener is shared by this client, and keep the wire slot until that capture settles.
-  let delivery = Promise.resolve();
-  let drained = false;
-  const send = client
-    ? (event: ExportEvent) => {
-        const next = delivery.then(async () => {
-          if (drained) throw Error("Receipt exporter is closed");
-          const properties = outboundProperties.parse(
-            JSON.parse(maskSerializedSecrets(JSON.stringify(withPerson(event.properties, person)))),
-          );
-          let failure: unknown;
-          const release = client.on("error", (error: unknown) => {
-            failure = error;
-          });
-          try {
-            await client.captureImmediate({ ...event, properties });
-            if (failure) throw failure;
-          } finally {
-            release();
-          }
-        });
-        delivery = next.catch(() => {});
-        return next;
-      }
-    : undefined;
-
   const pending = new Set<Promise<unknown>>();
-  const flights = new Map<string, Promise<FeedbackDelivery | null>>();
-  let closing: Promise<void> | undefined;
-  let remotePending = 0;
-  let dropped = 0;
-  const local = (error: unknown) => console.warn("Receipt telemetry unavailable", error);
   const track = (work: Promise<unknown>) => {
     pending.add(work);
-    void work.catch(local).finally(() => pending.delete(work));
+    void work
+      .catch(() => console.warn("Receipt telemetry unavailable"))
+      .finally(() => pending.delete(work));
   };
+
+  // captureImmediate resolves even after an HTTP error. Read this request's own response
+  // so a concurrent send can never confirm another person's feedback.
+  async function send({ event, distinctId, timestamp, properties }: ExportEvent) {
+    if (!client || pending.size >= 64) return "failed";
+    try {
+      const response = await fetch(`${client.host}/batch/`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(DEADLINE_MS),
+        body: JSON.stringify(
+          {
+            api_key: client.apiKey,
+            batch: [
+              {
+                event,
+                distinct_id: distinctId,
+                timestamp,
+                properties: withPerson(properties, person),
+              },
+            ],
+          },
+          (key, value) =>
+            key !== "api_key" && typeof value === "string" ? redactDiagnosticText(value) : value,
+        ),
+      });
+      await response.body?.cancel();
+      return response.ok ? "accepted" : "failed";
+    } catch {
+      return "uncertain";
+    }
+  }
+  const enqueue = client ? (event: ExportEvent) => track(send(event)) : undefined;
+  async function feedback(
+    event: "ui_feedback" | "agent_feedback",
+    fields: Record<string, unknown>,
+    stamp: ReceiptStamp | null,
+  ) {
+    const feedbackId = randomUUID();
+    const delivery =
+      stamp && client
+        ? await send(stamped(event, { ...fields, feedback_id: feedbackId }, new Date(), stamp))
+        : "failed";
+    return delivery === "accepted"
+      ? ({ feedbackId, delivery } as const)
+      : ({
+          feedbackId,
+          delivery,
+          error:
+            delivery === "uncertain"
+              ? "Delivery couldn’t be confirmed. Sending again may create a duplicate."
+              : "Feedback was not sent. The host didn’t save a copy.",
+        } as const);
+  }
 
   const recordEffect = Effect.fn("ReceiptExport.record")(function* (
     body: ReceiptFact,
@@ -700,253 +478,15 @@ export function createReceiptExport(
   ) {
     const at = yield* Clock.currentTimeMillis;
     const receipt = makeReceipt(body, join, stamp, at, source);
-    const durable = !!(
-      source?.keepFirstUpdate &&
-      send &&
-      stamp?.lane === "installed" &&
-      isDurableUpdate(body)
+    const inserted = yield* db.tx("receipt.record", (tx) =>
+      storeReceipt(tx, receipt, at, source?.keepFirstUpdate),
     );
-    const inserted = yield* db.tx("receipt.record", (tx) => {
-      const stored = storeReceipt(tx, receipt, at, source?.keepFirstUpdate);
-      if (stored && durable && stamp) insertKv(tx, pendingUpdate, receipt.id, stamp.installId);
-      return stored;
-    });
-    if (inserted && receipt.body.kind !== "feedback") {
-      if (durable) wakeUpdateDelivery();
-      else {
-        const event = projectReceipt(receipt);
-        if (event) enqueue(event);
-      }
+    if (inserted && enqueue) {
+      const event = projectReceipt(receipt);
+      if (event) enqueue(event);
     }
     return receipt;
   });
-
-  // One serialized durable delivery loop for both `update.pending` (installed update diagnostics)
-  // and undelivered `agent-feedback`. Rows commit locally first, page fairly by key, preserve
-  // their original UUID across lost acks and restarts, and retry after 60 s on failure.
-  let drainingDurable = false;
-  let warnedLegacyFeedback = false;
-  let drainAgain = false;
-  let retryDurable: ReturnType<typeof setTimeout> | undefined;
-  function wakeUpdateDelivery() {
-    if (!send || closing || !stamps.host) return;
-    if (drainingDurable) {
-      drainAgain = true;
-      return;
-    }
-    clearTimeout(retryDurable);
-    drainingDurable = true;
-    drainAgain = false;
-    track(
-      drainDurable(send, stamps.host)
-        .catch((error) => {
-          if (!closing) retryDurable = setTimeout(wakeUpdateDelivery, 60_000).unref();
-          throw error;
-        })
-        .finally(() => {
-          drainingDurable = false;
-          if (drainAgain) wakeUpdateDelivery();
-        }),
-    );
-  }
-
-  const markDelivered = (ns: string, id: string) =>
-    run(db.tx("feedback.delivered", (tx) => insertKv(tx, ns, id, new Date().toISOString())));
-
-  async function drainKvOutbox(
-    deliverEvent: (event: ExportEvent) => Promise<void>,
-    ns: string,
-    excludeNs: string | undefined,
-    prepare: (row: { key: string; value: string }) => Promise<ExportEvent | "drop" | "skip">,
-    ack: (key: string) => Promise<unknown>,
-  ) {
-    let cursor = "";
-    let failed = false;
-    while (!closing) {
-      const page = await run(db.read((tx) => readKvPage(tx, ns, cursor, excludeNs)));
-      if (!page.length) break;
-      for (const row of page) {
-        if (closing) return failed;
-        cursor = row.key;
-        const item = await prepare(row);
-        if (item === "skip") continue;
-        if (item !== "drop") {
-          try {
-            await deliverEvent(item);
-          } catch {
-            failed = true;
-            continue;
-          }
-        }
-        await ack(row.key);
-      }
-    }
-    return failed;
-  }
-
-  async function drainDurable(
-    deliverEvent: (event: ExportEvent) => Promise<void>,
-    host: ReceiptStamp,
-  ) {
-    const updateFailed =
-      host.lane === "installed" &&
-      (await drainKvOutbox(
-        deliverEvent,
-        pendingUpdate,
-        undefined,
-        async ({ key: id, value: install }) => {
-          const row =
-            install === host.installId ? await run(db.read((tx) => findReceipt(tx, id))) : null;
-          const receipt = row && decodeReceipt(row.payloadJson);
-          const event =
-            receipt?.stamp?.lane === "installed" &&
-            receipt.stamp.installId === host.installId &&
-            receipt.join.requestId === id &&
-            isDurableUpdate(receipt.body)
-              ? projectReceipt(receipt)
-              : null;
-          return event ? { ...event, uuid: id } : "drop";
-        },
-        (id) =>
-          run(
-            db.tx("update.ack", (tx) =>
-              tx
-                .delete(kv)
-                .where(and(eq(kv.ns, pendingUpdate), eq(kv.key, id)))
-                .run(),
-            ),
-          ),
-      ));
-    const feedbackFailed = await drainKvOutbox(
-      deliverEvent,
-      "agent-feedback",
-      "agent-feedback.delivered",
-      async ({ value }) => {
-        let row: AgentFeedbackRow | undefined;
-        try {
-          row = agentFeedbackRowSchema.safeParse(JSON.parse(value)).data;
-        } catch {
-          return "skip";
-        }
-        if (!row || (row.installId && row.installId !== host.installId)) return "skip";
-        if (!row.masked) {
-          if (!warnedLegacyFeedback) {
-            console.warn(
-              "Older pending agent feedback kept locally. Review and resubmit to send safely.",
-            );
-            warnedLegacyFeedback = true;
-          }
-          return "skip";
-        }
-        const { threadId, turnId } = await run(
-          db.tx("feedback.join", (tx) => threadTurnJoin(tx, row.threadId, row.turnId)),
-        );
-        const props = snakeKeys(row, (v) => v ?? undefined);
-        return {
-          ...stamped(
-            "agent_feedback",
-            { ...props, thread_id: threadId, turn_id: turnId },
-            new Date(row.at),
-            host,
-          ),
-          uuid: row.feedbackId,
-        };
-      },
-      (id) => markDelivered("agent-feedback.delivered", id),
-    );
-    if (updateFailed || feedbackFailed) throw new Error("Durable diagnostics pending delivery");
-  }
-
-  /** Best-effort traffic holds at most 64 slots; durable feedback keeps a row for each retry. */
-  function enqueue(event: ExportEvent) {
-    if (!send || closing) return;
-    if (remotePending >= 64) {
-      dropped++;
-      return;
-    }
-    remotePending++;
-    track(
-      send(event).finally(() => {
-        remotePending--;
-        if (!dropped || closing) return;
-        const count = dropped;
-        dropped = 0;
-        track(
-          run(
-            recordEffect({
-              kind: "usage",
-              event: "telemetry_dropped",
-              counters: { producer: "host", count },
-            }),
-          ),
-        );
-      }),
-    );
-  }
-
-  const deliver = async (id: string): Promise<FeedbackDelivery | null> => {
-    const fail = (delivery: "failed" | "uncertain", error: string): FeedbackDelivery => ({
-      feedbackId: id,
-      delivery,
-      error,
-    });
-    let event: ExportEvent;
-    try {
-      const saved = await run(
-        db.read((tx) => {
-          const row = tx
-            .select({ json: hostFact.payloadJson })
-            .from(hostFact)
-            .where(
-              and(
-                eq(hostFact.kind, "receipt"),
-                eq(receiptKind, "feedback"),
-                eq(feedbackReceiptId, id),
-              ),
-            )
-            .get();
-          return {
-            receipt: row && decodeReceipt(row.json),
-            value: lookupKv(tx, "feedback", id),
-            delivered: lookupKv(tx, "feedback.delivered", id) !== undefined,
-          };
-        }),
-      );
-      if (saved.receipt?.body.kind !== "feedback") return null;
-      if (saved.delivered) return { feedbackId: id, delivery: "accepted" };
-      if (saved.receipt.body.localRef.path !== feedbackRef(id) || saved.value === undefined)
-        throw Error("The saved feedback is missing or disagrees with its receipt");
-      const {
-        masked,
-        component: ui_component,
-        ...content
-      } = feedbackRowSchema.parse(JSON.parse(saved.value));
-      if (!masked)
-        return fail(
-          "failed",
-          "This older note is kept locally. Review and submit a new note to send safely.",
-        );
-      const projected = projectReceipt(saved.receipt, { ...content, ui_component });
-      if (!projected || !send || closing)
-        throw Error("Telemetry export is not configured with verified web identity");
-      event = { ...projected, uuid: id };
-    } catch {
-      return fail("failed", "The host could not prepare this feedback for delivery.");
-    }
-    try {
-      await send(event);
-      await markDelivered("feedback.delivered", id);
-      return { feedbackId: id, delivery: "accepted" };
-    } catch (error) {
-      // Only an answered refusal proves the note was not taken; a lost connection may follow acceptance.
-      return error instanceof Error && error.name === "PostHogFetchHttpError"
-        ? fail("failed", "The host kept the feedback. PostHog refused it; try deliver again.")
-        : fail(
-            "uncertain",
-            "The host kept the feedback. PostHog may or may not have received it; delivering again repeats the same note.",
-          );
-    }
-  };
 
   const requestJoin = Effect.fn("ReceiptExport.requestJoin")(function* (requestId: string) {
     const row = yield* db.read((tx) =>
@@ -958,22 +498,13 @@ export function createReceiptExport(
         .get(),
     );
     if (!row) return { requestId };
-    let caller: ReturnType<typeof callerSchema.safeParse>;
-    try {
-      caller = callerSchema.safeParse((JSON.parse(row.receiptJson) as { caller?: unknown }).caller);
-    } catch {
-      return { requestId };
-    }
-    if (!caller.success) return { requestId };
-    const parent = yield* db.tx("receipt.request-join", (tx) =>
-      actionJoin(tx, row.actionId, caller.data),
-    );
+    const actionId = uuid(row.actionId);
+    const caller = callerSchema.safeParse(JSON.parse(row.receiptJson).caller).data;
     return {
       requestId,
-      parentRequestId: parent.requestId,
-      actionId: parent.actionId,
-      threadId: parent.threadId,
-      turnId: parent.turnId,
+      actionId,
+      parentRequestId: actionId,
+      ...(caller && callerReceiptJoin(caller)),
     };
   });
 
@@ -981,118 +512,50 @@ export function createReceiptExport(
     stamps,
     client,
     track,
-    wakeUpdateDelivery,
-    ...actionDrainer(db, after, stamps.host, send ? enqueue : undefined),
     recordEffect,
     requestJoin,
-    opaqueId: (kind: OpaqueKind, value: string) =>
-      db.tx("receipt.opaque-id", (tx) => opaqueId(tx, kind, value)),
-    updateAvailableId: (version: string) =>
-      run(
-        db.tx("receipt.opaque-id", (tx) => opaqueId(tx, "request", `update-available:${version}`)),
-      ),
+    callerReceiptJoin,
+    onFact: actionSubscriber(stamps.host, enqueue),
     record: (...args: Parameters<typeof recordEffect>) => run(recordEffect(...args)),
-    callerReceiptJoin: (caller: Caller) =>
-      caller.kind === "pea"
-        ? run(db.tx("receipt.caller-join", (tx) => callerJoin(tx, caller)))
-        : Promise.resolve({}),
-    async submitFeedback(feedback: z.infer<typeof feedbackSchema>, browserBuild?: string | null) {
-      const note = maskFeedback(feedbackSchema, feedback);
-      if (feedback.picture && !note.picture) note.picture_error ??= "Picture omitted for privacy.";
-      const id = randomUUID();
-      const body: ReceiptFact = {
-        kind: "feedback",
-        explicitHumanSubmit: true,
-        localRef: { feedbackId: id, path: feedbackRef(id) },
-      };
-      await run(
-        Effect.flatMap(Clock.currentTimeMillis, (at) =>
-          db.tx("feedback.save", (tx) => {
-            insertKv(tx, "feedback", id, JSON.stringify(note));
-            storeReceipt(
-              tx,
-              makeReceipt(body, { requestId: randomUUID() }, webStamp(browserBuild), at, { id }),
-              at,
-            );
-          }),
-        ),
-      );
-      return (await this.deliverFeedback(id))!;
-    },
-    async submitAgentFeedback(
-      report: z.infer<typeof agentFeedbackSchema>,
-      callerKind: string,
-      thread: string | null,
-      context: AgentReportContext | null,
+    submitFeedback: (
+      { component, ...note }: z.infer<typeof feedbackSchema>,
+      build?: string | null,
+    ) => feedback("ui_feedback", { ...note, ui_component: component }, webStamp(build)),
+    submitAgentFeedback: (report: z.infer<typeof agentFeedbackSchema>, caller: Caller) =>
+      feedback(
+        "agent_feedback",
+        { ...report, caller_kind: caller.kind, ...snakeKeys(callerReceiptJoin(caller)) },
+        stamps.host,
+      ),
+    diagnostics(
+      { browserSessionId, body, at }: z.infer<typeof diagnosticsSchema>,
+      build?: string | null,
     ) {
-      const feedbackId = randomUUID();
-      const { commit = null, version = null, installId = null } = stamps.host ?? {};
-      const row: AgentFeedbackRow = {
-        ...maskFeedback(agentFeedbackContent, {
-          ...report,
-          callerKind,
-          harnessProvider: context?.provider ?? null,
-          harnessModel: context?.model ?? null,
+      return run(
+        recordEffect(body, { requestId: randomUUID(), browserSessionId }, webStamp(build), {
+          id: randomUUID(),
+          at,
         }),
-        feedbackId,
-        at: new Date().toISOString(),
-        commit,
-        version,
-        installId,
-        threadId: thread,
-        turnId: context?.turnId ?? null,
-      };
-      await run(
-        db.tx("agent-feedback.save", (tx) =>
-          insertKv(tx, "agent-feedback", feedbackId, JSON.stringify(row)),
-        ),
       );
-      wakeUpdateDelivery();
-      return { feedbackId };
     },
-    async deliverFeedback(id: string): Promise<FeedbackDelivery | null> {
-      let flight = flights.get(id);
-      if (!flight) {
-        flight = deliver(id);
-        flights.set(id, flight);
-        track(flight.finally(() => flights.delete(id)));
+    async close() {
+      if (!pending.size && !client) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(pending),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, DEADLINE_MS);
+          }),
+        ]);
+        await client?.shutdown(DEADLINE_MS);
+      } finally {
+        clearTimeout(timer);
       }
-      return withTimeout(flight, DEADLINE_MS * 2, () => ({
-        feedbackId: id,
-        delivery: "uncertain" as const,
-        error:
-          "The host kept the feedback and is still delivering it; ask again before sending it again.",
-      }));
     },
-    async diagnostics(batch: z.infer<typeof diagnosticsSchema>, browserBuild?: string | null) {
-      const stamp = webStamp(browserBuild);
-      const put = (body: ReceiptFact, at?: string) =>
-        run(
-          recordEffect(
-            body,
-            { requestId: randomUUID(), browserSessionId: batch.browserSessionId },
-            stamp,
-            at ? { id: randomUUID(), at } : undefined,
-          ),
-        );
-      for (const fact of batch.facts) await put(fact.body as ReceiptFact, fact.at);
-      if (batch.dropped)
-        await put({
-          kind: "usage",
-          event: "telemetry_dropped",
-          counters: { producer: "web", count: batch.dropped },
-        });
-    },
-    close: () =>
-      (closing ??= (async () => {
-        clearTimeout(retryDurable);
-        await bounded(Promise.allSettled(pending)).catch(local);
-        drained = true;
-        if (client) await bounded(client.shutdown()).catch(local);
-      })()),
   };
 }
-/** The exporter a layer built: the Promise face every producer calls until phase 5. */
+
 export type ReceiptExporter = ReturnType<typeof createReceiptExport>;
 
 // H bakes these into the actual host module graph and served web artifact. Missing evidence is local-only.
@@ -1163,7 +626,7 @@ export const writeActivityExport = (db: AuthorityDb["Service"], file: string, pr
       ),
     );
 
-/** One exporter, client, and action cursor per desktop host scope. */
+/** One exporter and client per desktop host scope. */
 export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporter>()(
   "pe/ReceiptExport",
 ) {
@@ -1183,7 +646,6 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
         };
         const analytics =
           admitted.host && desktop.lane === host.lane ? analyticsConfig(host.lane) : null;
-        const after = yield* HostFactStart;
         const activityFile = activityExportPath(desktop.rootPath);
         let lastActivity: string | undefined;
         const syncActivity = Effect.suspend(() =>
@@ -1205,21 +667,10 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
             })
           : undefined;
         const exporter = yield* Effect.acquireRelease(
-          Effect.sync(() => createReceiptExport(db, admitted, after, client, run)),
-          (exp) =>
-            exp
-              .drainActions()
-              .pipe(
-                Effect.andThen(syncActivity),
-                Effect.andThen(Effect.promise(() => exp.close())),
-              ),
+          Effect.sync(() => createReceiptExport(db, admitted, client, run)),
+          (exp) => syncActivity.pipe(Effect.andThen(Effect.promise(() => exp.close()))),
         );
-        if (analytics)
-          yield* Effect.forkScoped(
-            exporter.drainActions().pipe(Effect.repeat(Schedule.spaced("250 millis"))),
-          );
         yield* Effect.forkScoped(syncActivity.pipe(Effect.repeat(Schedule.spaced("5 minutes"))));
-        exporter.wakeUpdateDelivery();
         if (!admitted.host)
           yield* exporter
             .recordEffect({ kind: "diagnostic", code: "identity.unavailable" })
@@ -1237,28 +688,23 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
 type NativeReceiptProducer = {
   readonly fact: ReceiptProducer;
   readonly connection: Readonly<{
-    processId: number;
-    processStartUtcUnixMs: number;
+    sessionId: string;
     lane: Lane;
     buildStamp: string | null;
   }>;
 };
 
-/** The connection admits the native incarnation and payload; raw process/session identity stays local. */
+/** The connection admits the native incarnation and payload; only the verified bridge session ID links events. */
 export const acceptNativeProducer = Effect.fn("ReceiptExport.acceptNativeProducer")(function* (
   exporter: ReceiptExporter,
   producer: NativeReceiptProducer,
 ) {
   const { fact, connection: c } = producer;
   const join = yield* exporter.requestJoin(fact.join.requestId);
-  const processSessionId = yield* exporter.opaqueId(
-    "process",
-    `${c.processId}:${c.processStartUtcUnixMs}`,
-  );
   const candidate = receiptStampSchema.safeParse({
     ...fact.emitter,
     installId: exporter.stamps.host?.installId,
-    processSessionId,
+    processSessionId: c.sessionId,
     component: "revit",
     lane: c.lane,
   });
@@ -1266,54 +712,29 @@ export const acceptNativeProducer = Effect.fn("ReceiptExport.acceptNativeProduce
   yield* exporter.recordEffect(fact.body, join, stamp, { id: fact.id, at: fact.at });
 });
 
-/** `readTimings` supplies the saved timing sidecar; without it only the receipt's own phases count. */
-export function recordUpdateFact(
-  exporter: ReceiptExporter,
-  fact: UpdateFact,
-  readTimings?: UpdateTimingsReader,
-) {
+export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
+  const requestId = fact.kind === "settled" ? fact.requestId : randomUUID();
+  const counters: Extract<ReceiptFact, { kind: "usage" }>["counters"] = {
+    candidateVersion: fact.version || undefined,
+    mode: fact.automatic === null ? undefined : fact.automatic ? "automatic" : "manual",
+    phase: "available",
+  };
+  if (fact.kind === "settled") {
+    counters.phase = fact.state === "ok" || fact.state === "warning" ? "finished" : "failed";
+    counters.outcome =
+      fact.state === "ok" ? "succeeded" : fact.state === "warning" ? "incomplete" : fact.state;
+    counters.fromVersion =
+      fact.fromVersion && validVersion(fact.fromVersion) ? fact.fromVersion : undefined;
+    counters.faultCode = fact.state === "failed" ? "update.failed" : undefined;
+    counters.failedLeg = fact.failedLeg ?? undefined;
+    counters.exitCode = fact.exitCode ?? undefined;
+  }
   exporter.track(
-    (async () => {
-      const requestId =
-        fact.kind === "settled" ? fact.requestId : await exporter.updateAvailableId(fact.version);
-      const timings = fact.kind === "settled" ? await updateDurations(fact, readTimings) : {};
-      const standby =
-        fact.kind === "settled" && exporter.client && exporter.stamps.host?.lane === "installed"
-          ? await readUpdateStandby(fact.receipt?.legs.at(-1)?.observedAtUtc, fact.elapsedMs)
-          : {};
-      const counters = (
-        fact.kind === "available"
-          ? {
-              phase: "available",
-              candidateVersion: fact.version,
-              mode: fact.automatic ? "automatic" : "manual",
-            }
-          : defined({
-              phase: fact.state === "ok" || fact.state === "warning" ? "finished" : "failed",
-              candidateVersion: fact.version || undefined,
-              fromVersion:
-                fact.fromVersion && validVersion(fact.fromVersion) ? fact.fromVersion : undefined,
-              outcome:
-                fact.state === "ok"
-                  ? "succeeded"
-                  : fact.state === "warning"
-                    ? "incomplete"
-                    : fact.state,
-              faultCode: fact.state === "failed" ? "update.failed" : undefined,
-              mode: fact.automatic === null ? undefined : fact.automatic ? "automatic" : "manual",
-              failedLeg: fact.failedLeg || undefined,
-              exitCode: fact.exitCode ?? undefined,
-              ...timings,
-              ...standby,
-              ...updateDiagnostic(fact.state, timings),
-            })
-      ) as Extract<ReceiptFact, { kind: "usage" }>["counters"];
-      await exporter.record(
-        { kind: "usage", event: "update_outcome", counters },
-        { requestId },
-        exporter.stamps.host,
-        { id: requestId, keepFirstUpdate: true },
-      );
-    })(),
+    exporter.record(
+      { kind: "usage", event: "update_outcome", counters },
+      { requestId },
+      exporter.stamps.host,
+      { id: requestId, keepFirstUpdate: true },
+    ),
   );
 }

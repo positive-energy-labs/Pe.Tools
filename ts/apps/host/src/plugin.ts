@@ -455,7 +455,7 @@ export default async function registerPePlugin(
     const hasWebRoot = Boolean(webRoot && existsSync(webRoot));
     const updates =
       config.lane === "installed"
-        ? yield* hostUpdateLifecycle(config, telemetry, () => boundPort || null, requestShutdown)
+        ? yield* hostUpdateLifecycle(telemetry, () => boundPort || null, requestShutdown)
         : undefined;
     const runTray = yield* FiberSet.makeRuntimePromise();
     const activity = updates ? new ActivityHistory(sharedPeDb(peDbPath)) : undefined;

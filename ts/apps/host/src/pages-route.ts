@@ -6,7 +6,7 @@ import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { requireHostMount, requirePeMount } from "./command-registry.ts";
 import { servedWebStamp } from "./build-stamp.ts";
 import { stateScope } from "./desktop-config.ts";
-import { pageSeenCodes } from "./page-publication.ts";
+import { logPage, pageSeenCodes } from "./page-publication.ts";
 
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { targetHomes } from "@pe/host-internal/target-homes";
@@ -70,8 +70,6 @@ import {
   type PackageMember,
   type PodsRoots,
 } from "./pod-index.ts";
-
-import { logPage } from "./diagnostics/diagnostic.ts";
 
 type PageLibraryConfig = Pick<
   DesktopHostConfigValue,

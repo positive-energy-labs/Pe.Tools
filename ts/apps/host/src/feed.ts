@@ -44,7 +44,7 @@ const TAIL_MS = 200;
  * The desktop host's publication order (`host_fact` in the desktop `pe.db`), for this scope: read
  * with the runtime Clock, tailed for rows the core commits, flushed when the scope closes.
  */
-export const openHostFacts = Effect.fn("HostFacts.open")(function* (receiptCursor: () => number) {
+export const openHostFacts = Effect.fn("HostFacts.open")(function* () {
   const factClock = yield* FactClock;
   const path = desktopPeDbPath(yield* DesktopHostConfig);
   const clock = yield* Clock.clockWith(Effect.succeed);
@@ -54,7 +54,7 @@ export const openHostFacts = Effect.fn("HostFacts.open")(function* (receiptCurso
     (entries) => {
       for (const { dep, seq } of entries) factClock.commitSync(dep, seq);
     },
-    { receiptCursor },
+    undefined,
     yield* HostFactStart,
   );
   const tail = setInterval(() => facts.publish(), TAIL_MS);

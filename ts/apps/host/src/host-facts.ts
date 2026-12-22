@@ -34,7 +34,7 @@ const persistedActionReceiptSchema = Agent.receiptStates(
 export const receiptStampSchema = z
   .strictObject({
     installId: z.uuid(),
-    processSessionId: z.uuid(),
+    processSessionId: Agent.receiptProcessSchema,
     component: Agent.receiptComponentSchema,
     lane: z.enum(["dev", "installed"]),
     version: Agent.receiptLabelSchema,
@@ -96,13 +96,18 @@ export const persistedReceiptSchema = receiptEnvelope
   .extend({
     body: z.discriminatedUnion("kind", [
       actionBody.extend({ value: persistedActionReceiptSchema }),
-      ...otherBodies,
+      // Retained update receipts may carry retired timing counters. Ignore them on read only.
+      ...otherBodies.map((body) =>
+        body.shape.kind.value === "usage"
+          ? usage.extend({ counters: usage.shape.counters.strip() })
+          : body,
+      ),
     ]),
   })
   .refine(checkReceiptJoin, joinMismatch)
   .readonly();
-export type PersistedReceipt = z.infer<typeof persistedReceiptSchema>;
-export function projectReceipt(receipt: PersistedReceipt): Receipt {
+type PersistedReceipt = z.infer<typeof persistedReceiptSchema>;
+function projectReceipt(receipt: PersistedReceipt): Receipt {
   return {
     ...receipt,
     body:
@@ -332,7 +337,6 @@ export class HostFacts {
     private readonly retention: {
       readonly retainFacts?: number;
       readonly page?: number;
-      readonly receiptCursor?: () => number;
     } = {},
     start = lastSeq(open().db),
   ) {
@@ -499,12 +503,7 @@ export class HostFacts {
         let deleted = 0;
         do {
           deleted = await handle.write("host-fact.retain", (tx) => {
-            // Neither the next delivery page nor the independent receipt exporter may lose rows.
-            const cutoff = Math.min(
-              lastSeq(tx) - retainFacts,
-              this.delivered,
-              this.retention.receiptCursor?.() ?? Infinity,
-            );
+            const cutoff = Math.min(lastSeq(tx) - retainFacts, this.delivered);
             if (cutoff <= 0) return 0;
             // Telemetry facts are the journal's to expire. Bound SQLite's RETURNING buffer too.
             const stale = tx
