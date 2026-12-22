@@ -64,7 +64,6 @@ const testCommand = (name: string): Stage["command"] => [
 ];
 
 const modelStage = "TLA+";
-const modelWorkers = Math.max(1, Math.floor(availableParallelism() / 2));
 const modelHash = modelCheckInputHash();
 const modelRecord = modelCheckRecord(modelHash);
 const modelsPassed =
@@ -108,8 +107,7 @@ if (!modelsPassed)
     name: modelStage,
     cwd: TS,
     command: [process.execPath, "tools/kernel-tla/run-tlc.ts"],
-    env: { PE_TLA_WORKERS: String(modelWorkers) },
-    cpus: modelWorkers,
+    cpus: availableParallelism(),
   });
 
 const results = await runStages(

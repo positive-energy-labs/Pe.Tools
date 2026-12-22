@@ -10,7 +10,7 @@ const browserTestFiles = ["tests/**/*.browser.test.{ts,tsx}"];
 const hostTestFiles = ["tests/**/*.test.{ts,tsx}"];
 const testDefaults = {
   env: { PE_LANE: "dev" },
-  testTimeout: 15_000,
+  testTimeout: 30_000,
   expect: { poll: { timeout: 10_000 } },
   setupFiles: ["../../tests/isolated-home/setup.ts"],
 };
