@@ -1,4 +1,3 @@
-import { dirname, isAbsolute, join, relative } from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import type { AttemptOutcome } from "@pe/host-core";
 import { productIdentity } from "@pe/host-contracts/contracts";
@@ -9,8 +8,6 @@ import {
   type PeRevitLaunch,
 } from "@pe/host-contracts/node/pe-revit-cli";
 import {
-  decodeVerbEnvelope,
-  GENERATED_FROM,
   opCancelArgv,
   type Diagnostic,
   type OpReceiptResponseResult,
@@ -86,11 +83,6 @@ export const runPeRevitCliWithConfig = Effect.fn("DesktopSdkCli.runRaw")(functio
   const request = yield* Effect.tryPromise({
     try: async () => {
       if (config.revitState.kind === "machine") return { kind: "sdk" as const, args };
-      if (args[0] === "bootstrap") {
-        throw Error(
-          "Align Revit add-ins from the machine host. This home's census is scoped to its own sessions.",
-        );
-      }
       return homeSdkRequest(config.revitState.recentsFile, args);
     },
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
@@ -119,11 +111,6 @@ export const sdkEnvelope = <T, R = unknown>(
     const request = yield* Effect.tryPromise({
       try: async () => {
         if (config.revitState.kind === "machine") return { kind: "sdk" as const, args };
-        if (args[0] === "bootstrap") {
-          throw Error(
-            "Align Revit add-ins from the machine host. This home's census is scoped to its own sessions.",
-          );
-        }
         return homeSdkRequest(config.revitState.recentsFile, args);
       },
       catch: (error) => (error instanceof Error ? error : new Error(String(error))),
@@ -147,79 +134,8 @@ export const sdkEnvelope = <T, R = unknown>(
     });
   });
 
-/** A failed doctor check is usable for binding only when the SDK recommends installing.
- * beta.248 reports read errors and missing source with the same exit code but a verify fix. */
-export function bootstrapEvidence(args: readonly string[], value: unknown) {
-  const [, verb] = args;
-  const year = args[args.indexOf("--year") + 1];
-  const root = args.includes("--root") ? args[args.indexOf("--root") + 1] : undefined;
-  if (
-    args[0] !== "bootstrap" ||
-    !/^20\d{2}$/.test(year) ||
-    args.indexOf("--year") !== args.lastIndexOf("--year") ||
-    args.indexOf("--root") !== args.lastIndexOf("--root") ||
-    (args.includes("--root") && (!root || !isAbsolute(root))) ||
-    (verb !== "verify" && verb !== "install")
-  )
-    return null;
-
-  let envelope;
-  try {
-    envelope = decodeVerbEnvelope(`bootstrap ${verb}`, value);
-  } catch {
-    return null;
-  }
-  const { binary, result, diagnostics, exitCode, effect } = envelope;
-  if ("state" in result) return { kind: "rejected" as const, state: result.state };
-  if (diagnostics.length || binary.informationalVersion?.split("+")[0] !== GENERATED_FROM)
-    return null;
-
-  const base = "checks" in result ? result.repoRoot : result.addinsBase;
-  if (!isAbsolute(base) || (root !== undefined && relative(join(root, "addins"), base)))
-    return null;
-  const directory = join(base, year);
-  const years = "checks" in result ? result.revitYears : result.years;
-  if (years.length !== 1 || years[0] !== Number(year)) return null;
-
-  if ("checks" in result) {
-    const [check] = result.checks;
-    if (
-      verb !== "verify" ||
-      effect ||
-      result.partial.length ||
-      result.checks.length !== 1 ||
-      check.id !== "bootstrap" ||
-      check.year !== Number(year) ||
-      check.advisory
-    )
-      return null;
-    if (exitCode === 0 && check.ok) return { kind: "ok" as const, directory, binary };
-    if (exitCode === 3 && !check.ok && check.fix?.startsWith("pe-revit bootstrap install "))
-      return { kind: "repairable" as const, directory, binary };
-    return null;
-  }
-
-  const [action] = result.actions;
-  const noChange = effect?.state === "not-sent" && action?.status === "already-current";
-  if (
-    result.verb !== verb ||
-    exitCode !== 0 ||
-    !result.ok ||
-    effect?.name !== `bootstrap.${verb}` ||
-    (effect.state !== "effect-observed" && !noChange) ||
-    result.actions.length !== 1 ||
-    action.year !== Number(year) ||
-    !isAbsolute(action.dest) ||
-    relative(directory, dirname(action.dest)) ||
-    action.op !== "copy" ||
-    !["installed", "already-current"].includes(action.status)
-  )
-    return null;
-  return { kind: "ok" as const, directory, binary };
-}
-
 /**
- * Pure SDK reply classifier for every verb (bootstrap, doc, session).
+ * Pure SDK reply classifier for document and session verbs.
  * Single canonical owner shared across desktop CLI step dispatch and conformance tests.
  */
 export function classifyRevitCliReply(
@@ -235,20 +151,16 @@ export function classifyRevitCliReply(
     state?: string;
     requestId?: string | null;
     legs?: readonly unknown[];
-    verb?: string;
   } | null;
   const state = result?.state;
   const expectsRequestId = rawArgv.includes(SDK_REQUEST_ID);
   const reportedId =
     typeof result?.requestId === "string" && result.requestId.length > 0 ? result.requestId : null;
-  const isBootstrap = args[0] === "bootstrap";
   const isSessionList = args[0] === "session" && args[1] === "list";
 
   const identityMatches = expectsRequestId
     ? reportedId === requestId
-    : (isBootstrap || isSessionList) &&
-      (reportedId === null || reportedId === requestId) &&
-      (!isBootstrap || !result?.verb || result.verb === args[1]);
+    : isSessionList && (reportedId === null || reportedId === requestId);
 
   const sdkSaid =
     envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
@@ -258,26 +170,6 @@ export function classifyRevitCliReply(
     envelope.diagnostics.some((d) => d.code === "op.stale-expectation")
       ? `Revit${args.includes("--year") ? ` ${args[args.indexOf("--year") + 1]}` : ""} already has a session, so nothing was started. Use that session or stop it first. (${sdkSaid})`
       : sdkSaid;
-
-  if (isBootstrap) {
-    if (!identityMatches)
-      return {
-        kind: "unknown",
-        message: "Bootstrap SDK reply did not match the invoked verb",
-        dispatched: true,
-      };
-    const evidence = bootstrapEvidence(args, envelope);
-    if (evidence?.kind === "rejected" && ["refused", "bad-invocation"].includes(evidence.state))
-      return { kind: "refused", message: said };
-    if (evidence?.kind !== "ok")
-      return {
-        kind: "failed",
-        status: 502,
-        message: "Bootstrap operation failed; inspect the SDK envelope.",
-        payload: envelope,
-      };
-    return { kind: "succeeded", result: envelope };
-  }
 
   // An unresponsive queue admitted nothing. An abandoned op may still finish.
   if (envelope.diagnostics.some((d) => d.code === "op.queue-unresponsive"))

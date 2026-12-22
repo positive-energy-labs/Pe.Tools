@@ -185,7 +185,7 @@ const transportAdmission = HttpRouter.middleware(
           /^\/pe\/(?:history|alternatives|builds|targets)(?:\/|$)/.test(path))
       )
         return identityRefusal("context.missing", "This request requires a caller context.", 401);
-      // Updating the installed host is machine administration, like bootstrap alignment.
+      // Updating the installed host is machine administration.
       if (
         post &&
         (path === "/host/update" || path === "/host/update/automatic") &&

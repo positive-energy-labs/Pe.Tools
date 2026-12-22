@@ -30,7 +30,6 @@ import {
   ContentStore,
   FactClock,
   HeavyReadCache,
-  HomeRead,
   HomesService,
   ReadDoor,
   RequestIdentity,
@@ -40,7 +39,6 @@ import {
   SpaceObservations,
   SpaceRunner,
   SpaceStagingInbox,
-  WorkRead,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 
@@ -61,7 +59,6 @@ import { Context, Effect, FiberSet, Layer, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 import { unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
-import { alignBootstrap } from "./bootstrap.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
@@ -161,7 +158,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const readDoor = yield* ReadDoor;
   const history = yield* CheckpointHistory;
   const selections = yield* DesignSelectionResolver;
-  const bootstrapReads = yield* Effect.context<HomeRead | RevitRead | WorkRead>();
   const runs = yield* RunRegistry;
   const telemetry = yield* ReceiptExport;
   const homesServices = yield* Effect.context<HomesServices>().pipe(
@@ -474,13 +470,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     shell,
     timeline,
     runRouteEffect,
-    alignBootstrap: (input, by) =>
-      runRouteEffect(
-        alignBootstrap(input, by, journal, config).pipe(
-          Effect.provide(FeedDepsNoopLayer),
-          Effect.provideContext(bootstrapReads),
-        ),
-      ),
     workspace: hostWork.workspace,
     runSpace: (work) => runPort(Effect.provideContext(work, space)),
     seq: () => facts.last,

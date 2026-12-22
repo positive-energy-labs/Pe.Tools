@@ -10,7 +10,6 @@ import { homesPatchSchema, homesStatusSchema } from "../homes-config.ts";
 import { hostDescriptorSchema } from "../host-descriptor.ts";
 import { nativeResponseDefinitionSchema } from "../native-schemas.ts";
 import {
-  bootstrapAlignmentSchema,
   definePeRouteApi,
   pagePublicationResultSchema,
   pagePublicationSchema,
@@ -262,13 +261,6 @@ export const httpRoutes = {
     sessionWrite,
   ),
   "features.get": pe("GET", "/pe/features", none, hostDescriptorSchema, metadataRead),
-  "machine.bootstrap": pe(
-    "POST",
-    "/pe/machine/bootstrap",
-    bootstrapAlignmentSchema,
-    actionReceipt,
-    axes("Session", "SessionWrite", "Mutation"),
-  ),
   // Raw reads can retain captures or use transactions. Budget for scripts and the widest footprint.
   "operation.call": gateway(
     "POST",

@@ -56,11 +56,6 @@ const directorySnapshotSchema = z.strictObject({
   members: z.array(memberHash),
   diagnostics: z.array(packageDiagnosticSchema),
 });
-export const sdkInstallationSchema = z.strictObject({
-  year: z.string(),
-  directory: z.string(),
-  image: z.strictObject({ assembly: z.string(), sha256: sha, version: z.string() }),
-});
 /** A typed serializable locator plus the value observed there. No second resource identity. */
 export const consumedSchema = z.discriminatedUnion("kind", [
   observed(
@@ -103,8 +98,6 @@ export const consumedSchema = z.discriminatedUnion("kind", [
     {},
     z.array(z.strictObject({ id: z.string(), members: z.array(memberHash) })),
   ),
-  observed("sdk-installation", { year: z.string() }, sdkInstallationSchema),
-  observed("sdk-idle", {}, z.literal(true)),
 ]);
 export type Consumed = z.infer<typeof consumedSchema>;
 export const claimSchema = z.discriminatedUnion("kind", [

@@ -11,7 +11,7 @@ interface FailureSummary {
   /** The refusal code the text opened with, when it opened with one. */
   code: string | null;
   summary: string;
-  door: { label: string; section: "revit" | "update"; hash?: "align-addins" } | null;
+  door: { label: string; section: "revit" | "update" } | null;
   /** The raw text, when the summary does not already say all of it. */
   detail: string | null;
 }
@@ -19,11 +19,6 @@ interface FailureSummary {
 const REVIT_DOOR: NonNullable<FailureSummary["door"]> = {
   label: "Revit in Settings",
   section: "revit",
-};
-const ALIGN_DOOR: NonNullable<FailureSummary["door"]> = {
-  label: "Align Revit add-ins with this build",
-  section: "revit",
-  hash: "align-addins",
 };
 const UPDATE_DOOR: NonNullable<FailureSummary["door"]> = {
   label: "Update in Settings",
@@ -34,11 +29,9 @@ const LINES: Partial<Record<CoreDiagnosticCode, { line: string; door?: FailureSu
   {
     "session.kernel-selection-unavailable": {
       line: "Revit's shared dev bootstrap needs updating for this build",
-      door: ALIGN_DOOR,
     },
     "session.bootstrap-missing": {
       line: "Revit has no Pe.Revit add-ins for this year",
-      door: ALIGN_DOOR,
     },
     "session.no-revit": { line: "No Revit is installed for this year", door: REVIT_DOOR },
     "session.year-mismatch": {
