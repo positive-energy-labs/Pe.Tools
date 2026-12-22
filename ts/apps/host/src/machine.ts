@@ -41,7 +41,6 @@ import type { RevitFleet } from "@pe/host-core";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
 import type { HostLifecycle } from "./host-lifecycle.ts";
 import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
-import { hostRedirectionTrust } from "./redirection-trust.ts";
 import { unreadLeg, type UpdateReader } from "./update-reader.ts";
 
 export type UpdateSource = z.infer<typeof Agent.updateSourceSchema>;
@@ -376,7 +375,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       noRevitSince = null;
     else noRevitSince ??= tickAt;
     const offered = sources.update.current();
-    // Once per version per host boot; the spine's id/revision dedupe covers the restart repeat.
+    // Announce each offered version once per host boot.
     const latestVersion = offered.plan?.latest;
     // Automatic or not, the person hears once: with Revit always open, automatic can wait for days.
     if (policy && offered.plan?.available && latestVersion && latestVersion !== announced) {
@@ -789,7 +788,6 @@ export function machineSources(
         port: file.port,
         startedBy: null,
         autostart: yield* attempt(() => readAutostart(config.executablePath, config.lane)),
-        redirectionTrust: yield* attempt(() => hostRedirectionTrust()),
         sourceRoot: file.sourceRoot ?? null,
         installedRoot: config.installedRoot,
         uptimeSeconds: process.uptime(),

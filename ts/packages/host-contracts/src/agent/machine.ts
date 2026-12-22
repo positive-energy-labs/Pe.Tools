@@ -45,8 +45,6 @@ export const machineHostSchema = z
     /** The service record cannot distinguish login, icon and command launches. */
     startedBy: z.enum(["login", "icon", "command"]).nullable(),
     autostart: z.enum(["on", "off", "disabled-in-windows"]).nullable(),
-    /** Enforced Windows RedirectionGuard also prevents harness children traversing user junctions. */
-    redirectionTrust: z.enum(["enforced", "audit", "off"]).nullable(),
     sourceRoot: z.string().nullable(),
     uptimeSeconds: z.number(),
     canonicalUrl: z.string(),
@@ -205,21 +203,6 @@ export const machineSchema = z
   })
   .readonly();
 export type MachineSession = z.infer<typeof machineSessionSchema>;
-const durationMs = z.number().int().nonnegative();
-export const updateTimingSchema = z.object({
-  phase: z.string(),
-  status: z.enum(["measured", "failed", "skipped", "unobserved"]),
-  observedAtUtc: z.string().nullable(),
-  durationMs: durationMs.nullable(),
-  detail: z.string().nullable(),
-  fileCount: durationMs.nullable(),
-});
-export const updateTimingReportSchema = z.object({
-  requestId: z.uuid(),
-  timings: z.array(updateTimingSchema),
-  installerActions: z.array(z.object({ name: z.string(), durationMs })),
-});
-export type UpdateTimingReport = z.infer<typeof updateTimingReportSchema>;
 export type Machine = z.infer<typeof machineSchema>;
 /** The tray card's drawing input, built in the browser from a `NoticeRow`; the native adapter owns its wire contract. */
 export type MachineNotice = NativeNotice;

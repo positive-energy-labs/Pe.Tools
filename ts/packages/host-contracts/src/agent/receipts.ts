@@ -9,6 +9,7 @@ import { shellRefusalCodes } from "./shell-state.ts";
 
 const uuid = z.uuid();
 export const receiptLabelSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/);
+export const receiptProcessSchema = z.union([uuid, z.string().regex(/^session-[a-f0-9]{16}$/)]);
 const count = z.number().int().nonnegative();
 const milliseconds = z.number().finite().nonnegative();
 export const receiptComponentSchema = z.enum(["host", "web", "revit", "pea", "tray", "installer"]);
@@ -41,7 +42,6 @@ const receiptFaultCodeSchema = z.enum([
   // The SDK service claim refused this host (policy, owner, or exhausted retries) before it served.
   "claim.refused",
 ]);
-export type ReceiptFaultCode = z.infer<typeof receiptFaultCodeSchema>;
 /** Why a request was refused: every closed admission code; `refused` when a door names none. */
 export const receiptReasonCodeSchema = z.enum([
   ...refusalCodes,
@@ -104,7 +104,7 @@ const receiptCountersSchema = z.strictObject({
   tsOnly: z.boolean().optional(),
   revitVersion: receiptLabelSchema.optional(),
   openDocumentCount: count.optional(),
-  revitProcessSessionId: uuid.optional(),
+  revitProcessSessionId: receiptProcessSchema.optional(),
   hostVersion: receiptLabelSchema.optional(),
   commandCode: receiptLabelSchema.optional(),
   palette: receiptLabelSchema.optional(),
@@ -121,42 +121,6 @@ const receiptCountersSchema = z.strictObject({
   candidateVersion: receiptLabelSchema.optional(),
   /** The installed version an update replaced; the export owner validates it as a version. */
   fromVersion: receiptLabelSchema.optional(),
-  /** An update's phase timings. Every field is a bounded whole-millisecond count, never text. */
-  downloadMs: milliseconds.optional(),
-  handoffWaitMs: milliseconds.optional(),
-  installMs: milliseconds.optional(),
-  packageVerificationMs: milliseconds.optional(),
-  fileRemovalMs: milliseconds.optional(),
-  fileCopyMs: milliseconds.optional(),
-  hostStartMs: milliseconds.optional(),
-  trayReadyMs: milliseconds.optional(),
-  packageDigestMs: milliseconds.optional(),
-  firstRunUnpackMs: milliseconds.optional(),
-  revitBridgeWaitMs: milliseconds.optional(),
-  documentReopenMs: milliseconds.optional(),
-  lastRevitAddinReadyMs: milliseconds.optional(),
-  downloadToHandoffMs: milliseconds.optional(),
-  handoffToInstallMs: milliseconds.optional(),
-  installWallMs: milliseconds.optional(),
-  installResultToDoneMs: milliseconds.optional(),
-  installValidateMs: milliseconds.optional(),
-  processComponentsMs: milliseconds.optional(),
-  handoffToHostReadyMs: milliseconds.optional(),
-  journalSpanMs: milliseconds.optional(),
-  standbyMs: milliseconds.optional(),
-  outsideStandbyMs: milliseconds.optional(),
-  updateDiagnostic: z.enum(["failed", "refused", "warning", "slow"]).optional(),
-  updateOverBudget: z.boolean().optional(),
-  failedHostStartMs: milliseconds.optional(),
-  failedInstallMs: milliseconds.optional(),
-  filesCopied: count.optional(),
-  filesRemoved: count.optional(),
-  installFinalizeMs: milliseconds.optional(),
-  costFinalizeMs: milliseconds.optional(),
-  writeRegistryMs: milliseconds.optional(),
-  removeRegistryMs: milliseconds.optional(),
-  /** Positive observation only. A connected process started after handoff, before the install result. */
-  revitStartBeforeInstallResult: z.literal(true).optional(),
   /** Host boot: process start to the bound listener, the service claim, its attempts, and whether an update handoff preceded it. */
   bootToListenMs: milliseconds.optional(),
   claimMs: milliseconds.optional(),

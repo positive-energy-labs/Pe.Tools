@@ -38,7 +38,7 @@ import {
 } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { createCasStore } from "@pe/host-internal/cas";
-import { closeSharedPeDb, openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { closeSharedPeDb, openPeDb, sharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { eq } from "drizzle-orm";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -49,19 +49,17 @@ import { desktopCacheDbLayer } from "../src/local/cache-db.ts";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { feedResponse } from "../src/feed.ts";
 import { HostFacts, persistedReceiptSchema } from "../src/host-facts.ts";
-import { actionDrainer } from "../src/receipt-export.ts";
+import { actionSubscriber } from "../src/receipt-export.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { buildRuns } from "../src/runs.ts";
 import { effectTest } from "./effect-test.ts";
 
-test("the tail delivers startup commits in order, protects export, bounds replay and closes streams after final flush", async () => {
+test("the tail delivers startup commits in order, bounds replay and closes streams after final flush", async () => {
   const root = mkdtempSync(join(tmpdir(), "pe-facts-"));
   const db = openPeDb(join(root, "pe.db"));
-  let cursor = 0;
   const facts = new HostFacts(() => db, Date.now, undefined, {
     page: 2,
     retainFacts: 3,
-    receiptCursor: () => cursor,
   });
   const read = (key: string) => ({ kind: "reading", key, dep: feedDep.shell }) as const;
   const connect = (after: number) =>
@@ -86,8 +84,7 @@ test("the tail delivers startup commits in order, protects export, bounds replay
     );
     await facts.flush();
     expect(seen).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(facts.floor).toBe(1);
-    cursor = 6;
+    expect(facts.floor).toBe(4);
     await facts.appendAll([read("seven"), read("eight")]);
     await facts.flush();
     expect(facts.floor).toBe(6);
@@ -112,50 +109,59 @@ test("the tail delivers startup commits in order, protects export, bounds replay
   }
 });
 
-effectTest(
-  "export drains only terminal recognized actions admitted after boot, with the journal's durable join",
-  () =>
-    Effect.gen(function* () {
-      const ctx = yield* Layer.build(
-        hostCoreLayer().pipe(Layer.provideMerge(createInMemoryTestLayer().layer)),
+effectTest("export follows only new recognized settlements on the journal feed", () =>
+  Effect.gen(function* () {
+    const root = mkdtempSync(join(tmpdir(), "pe-actions-"));
+    const path = join(root, "pe.db");
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        closeSharedPeDb(path);
+        rmSync(root, { recursive: true, force: true });
+      }),
+    );
+    const ctx = yield* Layer.build(
+      hostCoreLayer().pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(createInMemoryTestLayer().layer, desktopAuthorityDbLayer(path)),
+        ),
+      ),
+    );
+    const db = Context.get(ctx, AuthorityDb);
+    const journal = Context.get(ctx, ActionJournal);
+    const human = {
+      requestId: crypto.randomUUID(),
+      caller: { kind: "human", via: "cli" },
+      readOnly: false,
+    } as const;
+    const run = (id: string, key = "host.ops.catalog") =>
+      Effect.gen(function* () {
+        const command: Command<null, null> = {
+          key,
+          bind: () =>
+            Effect.succeed({
+              target: { kind: "host" },
+              claims: [],
+              consumes: [],
+              footprint: [],
+              prepared: null,
+            }),
+          run: () => Effect.succeed({ result: true }),
+        };
+        const receipt = yield* journal.execute(command, null, yield* writer(human), {
+          id,
+          wait: true,
+        });
+        expect(receipt.state).toBe("succeeded");
+      }).pipe(
+        Effect.provide(ctx),
+        Effect.provideService(RequestIdentity, human),
+        Effect.provide(FeedDepsNoopLayer),
       );
-      const db = Context.get(ctx, AuthorityDb);
-      const journal = Context.get(ctx, ActionJournal);
-      const human = {
-        requestId: crypto.randomUUID(),
-        caller: { kind: "human", via: "cli" },
-        readOnly: false,
-      } as const;
-      const run = (id: string, key = "host.ops.catalog") =>
-        Effect.gen(function* () {
-          const command: Command<null, null> = {
-            key,
-            bind: () =>
-              Effect.succeed({
-                target: { kind: "host" },
-                claims: [],
-                consumes: [],
-                footprint: [],
-                prepared: null,
-              }),
-            run: () => Effect.succeed({ result: true }),
-          };
-          const receipt = yield* journal.execute(command, null, yield* writer(human), {
-            id,
-            wait: true,
-          });
-          expect(receipt.state).toBe("succeeded");
-        }).pipe(
-          Effect.provide(ctx),
-          Effect.provideService(RequestIdentity, human),
-          Effect.provide(FeedDepsNoopLayer),
-        );
-      yield* run("before");
-      const boot = yield* db.read((tx) => tx.select().from(peDbSchema.command).get()!.firstSeq);
-      const events: Record<string, unknown>[] = [];
-      const drainer = actionDrainer(
-        db,
-        boot,
+    yield* run("before");
+    const facts = new HostFacts(() => sharedPeDb(path), Date.now);
+    const events: Record<string, unknown>[] = [];
+    facts.subscribe(
+      actionSubscriber(
         {
           installId: crypto.randomUUID(),
           processSessionId: crypto.randomUUID(),
@@ -166,25 +172,23 @@ effectTest(
           commit: "a".repeat(40),
         },
         (event) => events.push(event.properties),
-      );
-      yield* run("unknown", "test.unknown");
-      yield* run("after");
-      yield* drainer.drainActions();
-      yield* drainer.drainActions();
-      const kv = yield* db.read((tx) => tx.select().from(peDbSchema.kv).all());
-      const opaque = (kind: string) =>
-        kv.find((row) => row.ns === "opaque" && row.key === JSON.stringify([kind, "after"]))?.value;
-      expect(opaque("action")).toBeTruthy();
-      expect(opaque("action-request")).toBeTruthy();
-      expect(events).toHaveLength(1);
-      expect(events[0]).toMatchObject({
-        op: "host.ops.catalog",
-        outcome: "succeeded",
-        action_id: opaque("action"),
-        request_id: opaque("action-request"),
-      });
-      expect(drainer.actionCursor()).toBeGreaterThan(boot);
-    }),
+      ),
+    );
+    yield* run("unknown", "test.unknown");
+    const id = crypto.randomUUID();
+    yield* run(id);
+    yield* Effect.promise(() => facts.flush());
+    yield* Effect.promise(() => facts.close());
+    const kv = yield* db.read((tx) => tx.select().from(peDbSchema.kv).all());
+    expect(kv.some((row) => row.ns === "opaque")).toBe(false);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      op: "host.ops.catalog",
+      outcome: "succeeded",
+      action_id: id,
+      request_id: id,
+    });
+  }),
 );
 
 /* ── Space observations: real pe.db + real CAS, restart, failure, staleness, corruption, cache ── */

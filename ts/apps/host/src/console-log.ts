@@ -1,8 +1,4 @@
-import {
-  diagnosticLineWriter,
-  redactDiagnosticLines,
-} from "@pe/host-contracts/agent/diagnostic-redaction";
-
+import { redactDiagnosticText } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { appendStateLine } from "@pe/host-contracts/node/kinds";
 import { randomUUID } from "node:crypto";
@@ -63,21 +59,29 @@ export function captureInstalledConsole(root: string) {
   const releases = [process.stdout, process.stderr].map((stream) => {
     const original = stream.write;
     const write = original.bind(stream);
-    const capture = diagnosticLineWriter((line) => {
+    let partial: string | null = "";
+    const emit = (text: string) => {
+      const line = redactDiagnosticText(text);
       try {
         appendConsoleLog(file, `${new Date().toISOString()} ${line}`);
       } catch (error) {
-        write(`Host log append failed: ${redactDiagnosticLines(String(error))}\n`);
+        write(`Host log append failed: ${redactDiagnosticText(String(error))}\n`);
       }
-    });
+      return line;
+    };
     stream.write = ((chunk: string | Uint8Array, ...rest: never[]) => {
       const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
       // eslint-disable-next-line no-control-regex -- console color escapes are not log data
-      return write(capture.push(text.replace(/\x1b\[[0-9;]*m/g, "")), ...rest);
+      const lines = text.replace(/\x1b\[[0-9;]*m/g, "").split("\n");
+      if (partial === null && lines.length === 1) return write("", ...rest);
+      lines[0] = partial === null ? "[oversized line omitted]" : partial + lines[0];
+      partial = lines.pop()!;
+      if (partial.length > 65536) partial = null;
+      return write(lines.map((line) => emit(line) + "\n").join(""), ...rest);
     }) as typeof stream.write;
     const release = () => {
       stream.write = original;
-      write(capture.flush());
+      if (partial) write(emit(partial) + "\n");
       process.off("exit", release);
     };
     process.once("exit", release);

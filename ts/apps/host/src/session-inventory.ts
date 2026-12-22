@@ -24,12 +24,10 @@ import {
 import { resolveRoster, Refused, RevitFleet, type FleetRoster } from "@pe/host-core";
 import { type TargetDocumentRow } from "@pe/host-internal/target-homes";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
-import { DesktopHostConfig } from "./desktop-config.ts";
 import { InvalidRead } from "./http-problems.ts";
 import type { MachineOwner } from "./machine.ts";
 import { listBridgeSessions } from "./local-ops.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
-import { observeRevitRoster, recordRevitConnection } from "./update-startup.ts";
 
 const sdkSessionTargetSchema = z.union([sdkSessionSelectionSchema, sdkSessionReferenceSchema]);
 
@@ -178,7 +176,6 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
   ) => ReturnType<RouteWorkspace["applyDocumentLineage"]>,
   machine?: MachineOwner["Service"],
 ) {
-  const config = yield* DesktopHostConfig;
   let rollover = false;
   let knownSessions = new Set<string>();
   const refresh = (roll: boolean) =>
@@ -234,10 +231,8 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
         knownSessions.delete(event.sessionId);
         return refresh(true);
       }
-      if (config.lane === "installed") observeRevitRoster(event.roster.sessions);
       const nextSessions = new Set(event.roster.sessions.map((s) => s.sessionId));
       const arrivals = event.roster.sessions.filter((s) => !knownSessions.has(s.sessionId));
-      for (const { sdkSessionId } of arrivals) recordRevitConnection(sdkSessionId, config);
       const membershipChanged = nextSessions.size !== knownSessions.size || arrivals.length > 0;
       knownSessions = nextSessions;
       return refresh(membershipChanged);

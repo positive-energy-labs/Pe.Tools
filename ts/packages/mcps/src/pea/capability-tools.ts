@@ -948,12 +948,12 @@ const requestIdentity = (ctx: McpToolContext): string =>
 export const peFeedback = createTool({
   id: "pe_feedback",
   description:
-    "Report a defect or gap in Pea's own tooling to the Pe.Tools maintainers: a tool that returned something false, a failure whose error did not explain itself, a description or doc that misled you, a capability you needed and could not find, a slow or flaky path, or a workaround you had to invent. File it the moment you notice, then keep working; it never blocks the turn and never reaches the user as a question. Name the surface exactly (tool name, op key, route, skill, or repo path:line from the shipped source tree), say what you expected and what happened, and attach any receipt or request ids you hold. The host stamps commit, install, thread and turn; never fill those. Never include personal information (names, emails, usernames, machine names) or model, document or project content; describe the tooling, not the work. Not for the user's model, drawing or design problems, and not for asking the user anything: the reply owns those. Not a substitute for reading a failure before retrying. Returns a feedbackId. One report per distinct defect per thread.",
+    "Report a defect or gap in Pea's own tooling to the Pe.Tools maintainers: a tool that returned something false, a failure whose error did not explain itself, a description or doc that misled you, a capability you needed and could not find, a slow or flaky path, or a workaround you had to invent. File it the moment you notice, then keep working; it never blocks the turn and never reaches the user as a question. Name the surface exactly (tool name, op key, route, skill, or repo path:line from the shipped source tree), say what you expected and what happened, and attach any receipt or request ids you hold. The host supplies build and available session IDs. Never fill those. Never include personal information (names, emails, usernames, machine names) or model, document or project content; describe the tooling, not the work. Not for the user's model, drawing or design problems, and not for asking the user anything: the reply owns those. Not a substitute for reading a failure before retrying. Returns a feedbackId on acceptance. One report per distinct defect per thread.",
   inputSchema: peRoutes["agent-feedback.submit"].body,
   execute: async (input, { host }) => {
     const fail = (why: unknown) => ({
       isError: true,
-      content: `Feedback was not kept (${why}); keep working.`,
+      content: `Feedback delivery unconfirmed (${why}). Keep working.`,
     });
     try {
       const res = await createPeClient(host.baseUrl, fetch).response("agent-feedback.submit", {

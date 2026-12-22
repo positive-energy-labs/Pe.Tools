@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import type { AppSurface, Machine, Reading } from "@pe/host-contracts/agent";
 import { OutcomeLine } from "@pe/ui/write";
-import { useDiagnostics, type DiagnosticsState } from "#/host/diagnostics";
+import { useDiagnostics } from "#/host/diagnostics";
 import { attention } from "@pe/host-contracts/agent";
 import { autoOpen, disconnected, hhmm, machineOf, revitState, type GroupKey } from "./model";
 import { RevitGroup } from "./revit";
@@ -25,28 +25,17 @@ type Group = {
   body: ReactNode;
 };
 
-/**
- * This window's caught faults and whether the host heard them. It reads the diagnostic owner,
- * never `/host/status`, so a host that is down still has its silence drawn here.
- */
-function DiagnosticsLine({ state }: { state: DiagnosticsState }) {
-  if (state.delivery === "idle")
-    return <OutcomeLine kind="advisory" text="This window has detected no problems." />;
-  if (state.delivery === "delivered" && !state.pending && !state.dropped && !state.refused)
-    return <OutcomeLine kind="ok" text="All problem reports were sent." />;
-  if (state.delivery === "sending")
-    return <OutcomeLine kind="busy" text="This window is sending a problem report." />;
-  return (
+function Diagnostics() {
+  const recent = useDiagnostics();
+  return recent.length ? (
     <OutcomeLine
       kind="error"
-      text="Some problem reports weren’t delivered."
-      detail={JSON.stringify(state, null, 2)}
+      text="Recent problems in this window"
+      detail={JSON.stringify(recent, null, 2)}
     />
+  ) : (
+    <OutcomeLine kind="advisory" text="This window has detected no problems." />
   );
-}
-
-function Diagnostics() {
-  return <DiagnosticsLine state={useDiagnostics()} />;
 }
 
 export function SettingsBody({

@@ -3,11 +3,7 @@ import { Schema } from "effect";
 import { z } from "zod";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { hostProbeDataSchema } from "@pe/host-contracts/operation-types";
-import {
-  updateTimingReportSchema,
-  type AppSurface,
-  type UpdateTimingReport,
-} from "@pe/host-contracts/agent";
+import type { AppSurface } from "@pe/host-contracts/agent";
 const updateReply = z.object({
   accepted: z.boolean().optional(),
   requestId: z.string().optional(),
@@ -62,18 +58,6 @@ export async function recheckUpdate(): Promise<void> {
     .parse(await response.json());
   if (!response.ok || body.planLeg?.error)
     throw Error(body.planLeg?.error ?? `Update check failed (${response.status}).`);
-}
-
-export async function readSavedUpdateTimings(
-  signal: AbortSignal,
-): Promise<UpdateTimingReport | null> {
-  const response = await hostFetch("/host/update?timings=1", { signal });
-  if (!response.ok) return null;
-  const body = z
-    .object({ updateTimings: z.unknown().optional() })
-    .safeParse(await response.json()).data;
-  const timings = updateTimingReportSchema.safeParse(body?.updateTimings);
-  return timings.success ? timings.data : null;
 }
 
 export type SuccessorProbe = "down" | "same" | "successor";

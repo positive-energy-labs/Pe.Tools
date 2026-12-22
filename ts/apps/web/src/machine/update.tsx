@@ -5,15 +5,13 @@ import {
   type Machine,
   type Reading,
   type UpdateOutcome,
-  type UpdateTimingReport,
   type UpdateVerdict,
 } from "@pe/host-contracts/agent";
 import { useBusy } from "@pe/ui/pane";
-import { Button, OutcomeDetails, OutcomeLine, Switch } from "@pe/ui/write";
-import { useEffect, useState } from "react";
+import { Button, OutcomeLine, Switch } from "@pe/ui/write";
+import { useState } from "react";
 import { refreshResource } from "#/host/environment-state";
 import {
-  readSavedUpdateTimings,
   recheckUpdate,
   respondToUpdate,
   resumeAutomaticUpdate,
@@ -176,19 +174,6 @@ export function UpdateResultLine({
   );
 }
 
-const formatTiming = (time: UpdateTimingReport["timings"][number]) =>
-  [
-    time.phase
-      .replaceAll("-", " ")
-      .replace(/^tray window ready$/, "Tray window ready")
-      .replace(/^revit sdk/, "Revit SDK")
-      .replace(/^revit add in/, "Pe.Tools add-in"),
-    time.status + (time.durationMs === null ? "" : ` ${(time.durationMs / 1_000).toFixed(3)} s`),
-    time.detail,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
 export function UpdateGroup({
   reading,
   fixture,
@@ -200,23 +185,12 @@ export function UpdateGroup({
   checking?: boolean;
 }) {
   const machine = machineOf(reading);
-  const receipt = machine?.update.receipt;
   const gap = disconnected(reading);
   const consent = useUpdateConsent(reading, fixture);
-  const [timings, setTimings] = useState<UpdateTimingReport | null>(null);
   const check = useUpdateOp();
   const abandon = useUpdateOp();
-  useEffect(() => {
-    if (!receipt || fixture || gap || check.busy) return;
-    const controller = new AbortController();
-    void readSavedUpdateTimings(controller.signal)
-      .then((report) => report && !controller.signal.aborted && setTimings(report))
-      .catch(() => {});
-    return () => controller.abort();
-  }, [receipt, fixture, gap, check.busy]);
   if (!machine) return null;
-  const { lifecycle, applyRefusal, requestId } = machine.update;
-  const timingDetails = timings?.requestId === requestId ? timings.timings.map(formatTiming) : null;
+  const { lifecycle, applyRefusal } = machine.update;
   const status = updateStatus(machine, check.busy || checking);
   const recheck = (
     <>
@@ -372,7 +346,6 @@ export function UpdateGroup({
             ) : null}
           </>
         )}
-        {timingDetails?.length ? <OutcomeDetails detail={timingDetails.join("\n")} /> : null}
       </div>
     </div>
   );

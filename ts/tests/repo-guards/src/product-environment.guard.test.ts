@@ -179,30 +179,10 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
         "The installed-lane crossing kit names the MSI/SDK install root it just installed; never a checkout.",
     },
   ],
-  "tools/diagnostics/pe-update-diagnostics/tools/Export-Update.ps1": [
-    {
-      line: "$root = Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\\sessions\\receipts\\_update'",
-      reason:
-        "Standalone support export reads the installed updater receipts even when Pe cannot start.",
-    },
-    {
-      line: "$manifest = Join-Path $env:LOCALAPPDATA 'Positive Energy\\Pe.Tools\\product.payloads.json'",
-      reason: "Standalone support export identifies the installed release without a running host.",
-    },
-  ],
   "tools/diagnostics/Export-PeDiagnostics.ps1": [
     {
       line: "$local = $env:LOCALAPPDATA",
-      reason: "Reads the canonical installed product and SDK receipts for support evidence.",
-    },
-    {
-      line: "$user = $env:USERPROFILE",
-      reason: "Locates provider-owned redaction inputs and the user's default export destination.",
-    },
-    {
-      line: "$temp = $env:TEMP",
-      reason:
-        "Stages the support archive in user temp even when the installed product is read-only.",
+      reason: "Reads the installed logs and service claim for the support archive.",
     },
   ],
   "dotnet/Pe.App/AppCore.cs": [

@@ -139,15 +139,8 @@ const feedbackReceiptSchema = z.discriminatedUnion("delivery", [
 ]);
 const diagnosticsSchema = z.strictObject({
   browserSessionId: z.uuid(),
-  dropped: z.number().int().nonnegative(),
-  facts: z
-    .array(
-      z.strictObject({
-        at: z.iso.datetime(),
-        body: diagnosticBodySchema,
-      }),
-    )
-    .max(64),
+  at: z.iso.datetime(),
+  body: diagnosticBodySchema,
 });
 
 type DoorDependencies = { reads: readonly string[]; commands: readonly string[] };
@@ -356,13 +349,6 @@ export const httpRoutes = {
     feedbackSchema,
     feedbackReceiptSchema,
     axes("None", "SessionWrite", "Bounded"),
-  ),
-  "feedback.deliver": pe(
-    "POST",
-    "/pe/feedback/:id/deliver",
-    none,
-    feedbackReceiptSchema,
-    axes("None", "SessionWrite", "Expensive"),
   ),
   "agent-feedback.submit": pe(
     "POST",

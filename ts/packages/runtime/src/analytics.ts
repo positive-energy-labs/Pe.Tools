@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { redactDiagnosticLines } from "@pe/host-contracts/agent/diagnostic-redaction";
+import { redactDiagnosticText } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { join } from "node:path";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/node/shared-keys";
@@ -101,9 +101,9 @@ export function writeFatalEvidence(
     mkdirSync(path, { recursive: true });
     appendFileSync(
       join(path, "host-fatal.jsonl"),
-      `${JSON.stringify({ at: new Date().toISOString(), code, error: redactDiagnosticLines(error instanceof Error ? (error.stack ?? error.message) : String(error)) })}\n`,
+      `${JSON.stringify({ at: new Date().toISOString(), code, error: redactDiagnosticText(error instanceof Error ? (error.stack ?? error.message) : String(error)) })}\n`,
     );
   } catch {
-    console.error("Host fatal local record failed", redactDiagnosticLines(String(error)));
+    console.error("Host fatal local record failed", redactDiagnosticText(String(error)));
   }
 }

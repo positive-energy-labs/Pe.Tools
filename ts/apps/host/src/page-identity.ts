@@ -19,7 +19,7 @@ export function retireContext(token: Secret): void {
   const context = contexts.get(token);
   if (!context) return;
   contexts.delete(token);
-  credentialRegistry.retire(context.slot, token);
+  credentialRegistry.release(context.slot, token);
 }
 
 /** Resolve a host-minted caller context token presented on `x-pe-context`. */

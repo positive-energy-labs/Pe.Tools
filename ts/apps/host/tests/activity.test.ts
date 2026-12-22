@@ -318,7 +318,6 @@ effectTest(
           },
           web: null,
         },
-        0,
         new PostHog("local-test", {
           host: yield* listen(receiver),
           flushAt: 1,

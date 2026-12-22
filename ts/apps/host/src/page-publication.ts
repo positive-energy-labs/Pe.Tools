@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { contentHomes } from "./content-roots.ts";
-import { logPage } from "./diagnostics/diagnostic.ts";
+import { redactDiagnosticText } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { applyHome, withHomesServices, type HomesServices } from "./home-apply.ts";
 
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
@@ -33,6 +33,26 @@ export const pageRefusalCodes = {
 } as const;
 /** The Page refusal codes a frame may report; any other code is logged as `other`. */
 export const pageSeenCodes = ["page.refused"] as const;
+
+type PageDiagnostic = {
+  stage: "published" | "opened" | "loaded" | "refused";
+  page: string;
+  surface?: "web" | "pwa" | "tray" | "revit-strip" | "revit-pane";
+  code?: (typeof pageSeenCodes)[number] | "other";
+};
+
+export function logPage({ stage, page, surface, code }: PageDiagnostic) {
+  return Effect.logInfo(
+    "Pea " +
+      JSON.stringify({
+        event: "page",
+        stage,
+        page: redactDiagnosticText(page).slice(0, 300),
+        surface,
+        code,
+      }),
+  );
+}
 
 export const escapeHtml = (text: string) =>
   text.replace(
