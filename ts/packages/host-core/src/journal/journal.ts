@@ -179,6 +179,10 @@ const retirementCellsSchema = retainedAttempt.shape.boundRetirement
   .array();
 
 const CANCELLED = 499;
+const cancellationRefusal = (draft: Draft, message: string) =>
+  draft.cancellationRequested
+    ? new Refused({ problem: "action.cancelled", message, status: CANCELLED })
+    : null;
 const encoder = new TextEncoder();
 /**
  * One row per `execute` command until its steps are all settled: `ran` says whether its run
@@ -1180,13 +1184,7 @@ export const makeJournal = () =>
             // The run book first: it names a Stop (`run.stopped`) even before `cancelRun` flags the row.
             const stopped =
               book.refusal(row.draft.caller, "continue") ??
-              (row.draft.cancellationRequested
-                ? new Refused({
-                    problem: "action.cancelled",
-                    message: "Cancelled before this step was sent.",
-                    status: CANCELLED,
-                  })
-                : null);
+              cancellationRefusal(row.draft, "Cancelled before this step was sent.");
             const refusal = stopped ?? (route instanceof Refused ? route : null);
             const step: Step = {
               id: stepId,
@@ -1913,11 +1911,19 @@ export const makeJournal = () =>
           const ends = event.type === "stop-requested" || event.reason !== "completed";
           return ends ? Effect.asVoid(cancelRun(event)) : Effect.void;
         }),
-      assertRunAdmission: (caller) =>
-        Effect.suspend(() => {
+      assertRunAdmission: Effect.fn("RunRegistry.assertRunAdmission")(
+        function* (caller, admissionId) {
           const refusal = book.refusal(caller, "admit");
-          return refusal ? Effect.fail(refusal) : Effect.void;
-        }),
+          if (refusal) return yield* refusal;
+          if (admissionId === undefined) return;
+          const row = yield* db.read((tx) => load(tx, admissionId)).pipe(Effect.mapError(storage));
+          if (!row) return yield* notFound(admissionId);
+          if (row.draft.state !== "running" || !executing.has(admissionId))
+            return yield* refuse("action.settled", `Action ${admissionId} is no longer running`);
+          const stopped = cancellationRefusal(row.draft, "Cancelled before the file was written.");
+          if (stopped) return yield* stopped;
+        },
+      ),
     });
 
     // Selection and commit consult every consuming receipt, including other writers and older
