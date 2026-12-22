@@ -416,64 +416,51 @@ internal sealed class RevitDataRequestService {
         }
     }
 
+    private static T WithOperationErrors<T>(
+        string issueCode,
+        Func<T> operation,
+        string suggestion = "Verify the active document is a project document and retry.",
+        bool preserveBridgeRefusals = false
+    ) {
+        try {
+            return operation();
+        } catch (BridgeOperationException) when (preserveBridgeRefusals) {
+            throw;
+        } catch (Exception ex) {
+            throw BridgeOperationExceptions.Unexpected(issueCode, ex, suggestion);
+        }
+    }
+
     [Op("revit.catalog.loaded-families", OpSubject.Document, OpTouches.Metadata, Does = "Read loaded family and type facts from the active document.", Title = "Get Loaded Families Catalog", Finds = ["loaded-families", "families", "types", "catalog"], Example = "{ \"filter\": { \"placementScope\": \"PlacedOnly\" }, \"projection\": { \"view\": \"Summary\" }, \"budget\": { \"maxEntries\": 25 } }")]
     private LoadedFamiliesCatalogData GetLoadedFamiliesCatalogCore(LoadedFamiliesCatalogRequest request, RevitDocument activeDocument) {
         var document = activeDocument.Value;
 
-        try {
-            return LoadedFamiliesCatalogCollector.Collect(document, request.Filter, request.Projection, request.Budget);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "LoadedFamiliesCatalogException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("LoadedFamiliesCatalogException",
+            () => LoadedFamiliesCatalogCollector.Collect(document, request.Filter, request.Projection, request.Budget));
     }
 
     [Op("revit.catalog.schedules", OpSubject.Document, OpTouches.Metadata, Does = "Read compact schedule handles, names, sheet placement, optional field metadata, and factual schedule evidence summaries from the active document. Revit-generated duplicate suffixes like '(2)' and 'Copy 1' are normalized out of name summary weighting. Do not use broad schedule catalog discovery for visible equipment coverage when revit.matrix.schedule-coverage can answer from view or element handles.", Title = "Get Schedule Catalog", Finds = ["schedules", "catalog", "fields", "columns", "parameters", "document", "sheet-placement", "printed-context"], Example = "{ \"projection\": { \"view\": \"Summary\" }, \"budget\": { \"maxEntries\": 25 } }")]
     private ScheduleCatalogData GetScheduleCatalogCore(ScheduleCatalogRequest request, RevitDocument activeDocument) {
         var document = activeDocument.Value;
 
-        try {
-            return ScheduleCatalogCollector.Collect(document, request, DocShadow.For(document));
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ScheduleCatalogException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ScheduleCatalogException",
+            () => ScheduleCatalogCollector.Collect(document, request, DocShadow.For(document)));
     }
 
     [Op("revit.catalog.project-browser", OpSubject.Document, OpTouches.Metadata, Does = "Read bounded Project Browser organization for views, sheets, and schedules as navigation/provenance metadata.", Title = "Get Project Browser", Finds = ["project-browser", "browser", "views", "sheets", "schedules", "folders", "navigation", "provenance"], Example = "{ \"sections\": [\"Views\", \"Sheets\", \"Schedules\"], \"view\": \"Folders\", \"budget\": { \"maxSamplesPerEntry\": 5 } }")]
     private ProjectBrowserData GetProjectBrowserCore(ProjectBrowserRequest request, RevitDocument activeDocument) {
         var document = activeDocument.Value;
 
-        try {
-            return ProjectBrowserCollector.Collect(document, request, DocShadow.For(document));
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ProjectBrowserException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ProjectBrowserException",
+            () => ProjectBrowserCollector.Collect(document, request, DocShadow.For(document)));
     }
 
     [Op("revit.catalog.project-index", OpSubject.Document, OpTouches.Metadata, Does = "Read a compact semantic project index with bounded Project Browser provenance for levels, sheets, views, schedules, categories, and families. Use after revit.context.summary when you need actual names and handles across the project, not just counts.", Title = "Get Project Index", Finds = ["project-index", "project-browser", "browser-provenance", "levels", "sheets", "views", "schedules", "printed-context", "orientation"], Example = "{ \"includeBrowserProvenance\": true, \"includeModelContext\": true, \"browserSections\": [\"Views\", \"Sheets\", \"Schedules\"], \"projection\": { \"view\": \"Summary\" }, \"budget\": { \"maxEntries\": 25, \"maxSamplesPerEntry\": 5 } }")]
     private ProjectIndexData GetProjectIndexCore(ProjectIndexRequest request, RevitDocument activeDocument) {
         var document = activeDocument.Value;
 
-        try {
-            return ProjectIndexCollector.Collect(document, request, DocShadow.For(document));
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ProjectIndexException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ProjectIndexException",
+            () => ProjectIndexCollector.Collect(document, request, DocShadow.For(document)));
     }
 
     [Op("revit.detail.sheets", OpSubject.View, OpTouches.Metadata, Does = "Read minimal native sheet anchors for extractor and scripting workflows: sheet identity, placed views, placed schedules, title blocks, sheet-owned text, and provenance.", Title = "Get Sheet Details", Finds = ["sheets", "sheet-anchors", "printed-context", "viewports", "schedule-placement", "title-blocks", "text-notes", "extractor-boundary"], Cost = OpCost.Bounded, Example = "{ \"references\": { \"currentActiveSheet\": true }, \"projection\": { \"view\": \"Anchors\", \"includeTextNotes\": true, \"includeBoundingBoxes\": true }, \"budget\": { \"maxEntries\": 1, \"maxSamplesPerEntry\": 80 } }")]
@@ -482,15 +469,8 @@ internal sealed class RevitDataRequestService {
         // Omitted references mean the current active sheet (SheetDetailCollector).
         var ui = UiFor(document, request.References?.CurrentActiveSheet ?? true, "active sheet");
 
-        try {
-            return SheetDetailCollector.Collect(document, ui?.ActiveView, request, DocShadow.For(document));
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "SheetDetailsException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("SheetDetailsException",
+            () => SheetDetailCollector.Collect(document, ui?.ActiveView, request, DocShadow.For(document)));
     }
 
     [Op("revit.matrix.schedule-profiles", OpSubject.Document, OpTouches.Metadata, Does = "Read schedule profile projections from the active document.", Title = "Get Schedule Profiles Query", Finds = ["schedules", "profiles", "query", "projection", "authored-schedule-shape"], Cost = OpCost.Expensive, Tier = OpTier.Expert, Example = "{ \"query\": { \"kind\": \"CurrentActiveView\" } }")]
@@ -512,15 +492,8 @@ internal sealed class RevitDataRequestService {
             );
         }
 
-        try {
-            return ScheduleProfileQueryCollector.Collect(document, request.Query, activeView);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ScheduleProfilesQueryException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ScheduleProfilesQueryException",
+            () => ScheduleProfileQueryCollector.Collect(document, request.Query, activeView));
     }
 
     [Op("revit.detail.schedules", OpSubject.View, OpTouches.Metadata, Does = "Read schedule rows and field values from the active document.", Title = "Get Schedule Query", Finds = ["schedules", "query", "rows", "values", "detail"], Cost = OpCost.Bounded, Example = "{ \"query\": { \"kind\": \"ScheduleReferences\", \"scheduleIds\": [12345], \"projection\": { \"view\": \"Handles\" }, \"budget\": { \"maxEntries\": 1, \"maxRowsPerEntry\": 0 } } }")]
@@ -559,15 +532,8 @@ internal sealed class RevitDataRequestService {
             );
         }
 
-        try {
-            return ScheduleQueryCollector.Collect(document, request.Query, activeScheduleView);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ScheduleQueryException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ScheduleQueryException",
+            () => ScheduleQueryCollector.Collect(document, request.Query, activeScheduleView));
     }
 
     [Op("revit.matrix.loaded-families", OpSubject.Document, OpTouches.Metadata, Does = "Read a matrix of loaded family snapshots (canonical family records: types, parameters with per-type values/formulas/scope, schedule membership) from the active document.", Title = "Get Loaded Families Matrix", Finds = ["loaded-families", "families", "matrix", "projection", "parameter-scope", "family-snapshot"], Cost = OpCost.Expensive, Example = "{ \"filter\": { \"categoryNames\": [\"Mechanical Equipment\"], \"familyNameContains\": \"VAV\", \"placementScope\": \"PlacedOnly\" }, \"budget\": { \"maxEntries\": 10, \"maxSamplesPerEntry\": 20 } }")]
@@ -673,14 +639,8 @@ internal sealed class RevitDataRequestService {
     [Op("revit.detail.data-tables", OpSubject.Document, OpTouches.Metadata, Does = "Read every synthetic data table (or specific ones by name): columns, current cell values including user edits, stable row element ids/uniqueIds, and sheet placements. Row uniqueIds are the addressing surface for parameter-links and external table UIs.", Title = "Inspect Data Tables", Finds = ["schedules", "data-table", "key-schedule", "rows", "values", "handles", "sheet-placement"], Cost = OpCost.Bounded, Example = "{ }")]
     private DataTableDetailData GetDataTablesCore(DataTableDetailRequest request, RevitDocument activeDocument) {
         var document = activeDocument.Value;
-        try {
-            return DataTableEngine.CollectAll(document, request);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "DataTableDetailException",
-                ex,
-                "Verify the active document is a project document and retry.");
-        }
+        return WithOperationErrors("DataTableDetailException",
+            () => DataTableEngine.CollectAll(document, request));
     }
 
     [Op("revit.detail.parameter-links", OpSubject.Document, OpTouches.Topology, Does = "Read the model-owned parameter-link profile and preview every proposed target write and issue.", Title = "Inspect Parameter Links", Finds = ["parameters", "links", "rules", "preview", "electrical", "circuits", "mocp"], Cost = OpCost.Bounded, Example = "{ \"includeEvaluation\": true }")]
@@ -726,15 +686,8 @@ internal sealed class RevitDataRequestService {
         var document = activeDocument.Value;
         var ui = UiFor(document, request.Scope == RevitElementScope.ActiveViewVisible, "active view");
 
-        try {
-            return ScheduleCoverageCollector.Collect(document, request, ui?.ActiveView, DocShadow.For(document));
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ScheduleCoverageException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ScheduleCoverageException",
+            () => ScheduleCoverageCollector.Collect(document, request, ui?.ActiveView, DocShadow.For(document)));
     }
 
     [Op("revit.matrix.parameter-coverage", OpSubject.Document, OpTouches.Metadata, Does = "Read bounded parameter presence, blank/default counts, and sample handles from the active document.", Title = "Get Parameter Coverage Matrix", Finds = ["parameters", "coverage", "matrix", "elements", "handles"], Cost = OpCost.Expensive, Example = "{ \"categoryNames\": [\"Mechanical Equipment\"], \"scope\": \"ActiveViewVisible\", \"parameters\": [{ \"name\": \"Mark\" }, { \"name\": \"Comments\" }], \"defaultValues\": [\"0\", \"-\"], \"budget\": { \"maxEntries\": 25, \"maxSamplesPerEntry\": 5 } }")]
@@ -750,30 +703,17 @@ internal sealed class RevitDataRequestService {
         var document = activeDocument.Value;
         var ui = UiFor(document, ReadsUi(request.Scope), "active view and selection");
 
-        try {
-            return ParameterCoverageCollector.Collect(document, request, SelectionOf(ui));
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ParameterCoverageException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ParameterCoverageException",
+            () => ParameterCoverageCollector.Collect(document, request, SelectionOf(ui)));
     }
 
     [Op("revit.catalog.concept-evidence", OpSubject.Document, OpTouches.Metadata, Does = "Infer project-specific parameter candidates for operator concepts from factual binding and schedule evidence. Category and subject hints are weak context, not expected-shape rules; use returned reasons and facts before detail or coverage calls.", Title = "Get Concept Evidence", Finds = ["concepts", "parameter-evidence", "project-standards", "bindings", "schedule-fields", "discovery"], Example = "{ \"query\": \"equipment electrical load circuit panel location\", \"subjectHints\": [\"Mechanical Equipment\", \"Plumbing Equipment\"], \"budget\": { \"maxEntries\": 5, \"maxSamplesPerEntry\": 3 } }")]
     private ConceptEvidenceData GetConceptEvidenceCore(ConceptEvidenceRequest request, RevitDocument activeDocument) {
         var document = activeDocument.Value;
-        try {
+        return WithOperationErrors("ConceptEvidenceException", () => {
             var primitives = DocShadow.For(document).GetParameterEvidencePrimitives(document, useCache: true);
             return ConceptEvidenceCollector.Collect(request, primitives);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ConceptEvidenceException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        });
     }
 
     [Op("revit.catalog.parameter-evidence", OpSubject.Document, OpTouches.Metadata, Does = "Return factual parameter evidence from project bindings, schedule fields/filters, and scoped element presence. Use this when project-standard parameter names are uncertain; inspect binding categories, schedule usage, counts, and samples, then pass observed parameter identities or named references into detail or matrix calls.", Title = "Get Parameter Evidence", Finds = ["parameters", "evidence", "project-bindings", "schedule-fields", "categories", "parameter-usage"], Example = "{ \"categoryNames\": [\"Mechanical Equipment\"], \"scope\": \"ActiveViewVisible\", \"candidateParameters\": [{ \"name\": \"Mark\" }, { \"name\": \"Equipment Tag\" }], \"budget\": { \"maxEntries\": 10, \"maxSamplesPerEntry\": 2 } }")]
@@ -788,16 +728,10 @@ internal sealed class RevitDataRequestService {
 
         var document = activeDocument.Value;
         var ui = UiFor(document, ReadsUi(request.Scope), "active view and selection");
-        try {
+        return WithOperationErrors("ParameterEvidenceException", () => {
             var primitives = DocShadow.For(document).GetParameterEvidencePrimitives(document, request.UseCache);
             return ParameterEvidenceCollector.Collect(document, request, primitives, SelectionOf(ui));
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ParameterEvidenceException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        });
     }
 
     private static List<ValidationIssue> ValidateParameterEvidenceRequest(ParameterEvidenceRequest request) {
@@ -904,15 +838,9 @@ internal sealed class RevitDataRequestService {
 
         var document = activeDocument.Value;
 
-        try {
-            return ProjectParameterBindingsCollector.Collect(document, request.Filter, request.BindingFilter, request.Projection, request.Budget);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ProjectParameterBindingsException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ProjectParameterBindingsException",
+            () => ProjectParameterBindingsCollector.Collect(
+                document, request.Filter, request.BindingFilter, request.Projection, request.Budget));
     }
 
     [Op("revit.detail.elements", OpSubject.Elements, OpTouches.Metadata, Does = "Read exact element context, selected/visible equipment facts, requested parameters, electrical systems, circuits, panels, connectors, panel schedules, load classifications, and nearby document facts from connected Revit.", Title = "Get Element Context Query", Finds = ["elements", "selection", "context", "query", "requested-parameters", "electrical", "circuits", "panel", "load-name", "explicit-handles", "visible-handles", "selected-equipment", "equipment-alignment"], Cost = OpCost.Bounded, Example = "{ \"query\": { \"kind\": \"ElementReferences\", \"elementIds\": [12345, 67890], \"parameterQuery\": { \"parameters\": [{ \"name\": \"Mark\" }, { \"name\": \"Panel\" }, { \"name\": \"Circuit Number\" }, { \"name\": \"Load Name\" }] } } }")]
@@ -924,15 +852,9 @@ internal sealed class RevitDataRequestService {
         var readsSelection = (request.Query?.Kind ?? ElementContextQueryKind.CurrentSelection) == ElementContextQueryKind.CurrentSelection;
         var ui = UiFor(document, readsSelection, "selection");
 
-        try {
-            return ElementContextCollector.Collect(document, request.Query, SelectionOf(ui));
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ElementContextQueryException",
-                ex,
-                "Verify a Revit document is active and retry."
-            );
-        }
+        return WithOperationErrors("ElementContextQueryException",
+            () => ElementContextCollector.Collect(document, request.Query, SelectionOf(ui)),
+            "Verify a Revit document is active and retry.");
     }
 
     [Op("revit.catalog.electrical-panels", OpSubject.Document, OpTouches.Metadata, Does = "Read electrical panel facts, panel names, marks, panel-schedule counts, connected-load counts, and compact filter diagnostics from the active Revit document.", Title = "Get Electrical Panels Catalog", Finds = ["revit", "panels", "catalog", "distribution", "electrical-equipment", "panel-schedule-references", "panel-names"], Example = "{ \"filter\": { \"panelNames\": [\"C6P\"] } }")]
@@ -942,15 +864,8 @@ internal sealed class RevitDataRequestService {
     ) {
         var document = activeDocument.Value;
 
-        try {
-            return ElectricalPanelsCatalogCollector.Collect(document, request.Filter);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ElectricalPanelsCatalogException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ElectricalPanelsCatalogException",
+            () => ElectricalPanelsCatalogCollector.Collect(document, request.Filter));
     }
 
     [Op("revit.catalog.electrical-circuits.roster", OpSubject.Document, OpTouches.Topology, Does = "Read circuit metadata and connected load identities without nearby geometry.", Cost = OpCost.Bounded)]
@@ -970,15 +885,8 @@ internal sealed class RevitDataRequestService {
     ) {
         var document = activeDocument.Value;
 
-        try {
-            return ElectricalCircuitsCatalogCollector.Collect(document, request.Filter, request.Options);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ElectricalCircuitsCatalogException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ElectricalCircuitsCatalogException",
+            () => ElectricalCircuitsCatalogCollector.Collect(document, request.Filter, request.Options));
     }
 
     [Op("revit.detail.electrical-panel-schedules", OpSubject.View, OpTouches.Metadata, Does = "Read electrical panel schedule row/cell projections from the active Revit document. Use this for known panels/schedules, not as the first-choice element-to-load join.", Title = "Get Electrical Panel Schedules Query", Finds = ["revit", "panel-schedules", "query", "schedules", "rows", "cells", "known-panel", "panel-references", "downstream-detail"], Cost = OpCost.Bounded, Example = "{ \"query\": { \"kind\": \"PanelReferences\", \"panelNames\": [\"C6P\"], \"projection\": { \"view\": \"RowsOnly\", \"circuitNumbers\": [\"1\"], \"loadNameContains\": [\"RV-13, DH-7\"], \"maxRows\": 10 } } }")]
@@ -1003,19 +911,8 @@ internal sealed class RevitDataRequestService {
             );
         }
 
-        try {
-            return ElectricalPanelScheduleQueryCollector.Collect(
-                document,
-                request.Query,
-                activeView
-            );
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ElectricalPanelSchedulesQueryException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ElectricalPanelSchedulesQueryException",
+            () => ElectricalPanelScheduleQueryCollector.Collect(document, request.Query, activeView));
     }
 
     [Op("revit.catalog.electrical-load-classifications", OpSubject.Document, OpTouches.Metadata, Does = "Read electrical load classification facts from the active Revit document.", Title = "Get Electrical Load Classifications Catalog", Finds = ["revit", "load-classifications", "catalog", "loads"], Tier = OpTier.Expert)]
@@ -1025,28 +922,14 @@ internal sealed class RevitDataRequestService {
     ) {
         var document = activeDocument.Value;
 
-        try {
-            return ElectricalLoadClassificationsCatalogCollector.Collect(document, request.Filter);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ElectricalLoadClassificationsCatalogException",
-                ex,
-                "Verify the active document is a project document and retry."
-            );
-        }
+        return WithOperationErrors("ElectricalLoadClassificationsCatalogException",
+            () => ElectricalLoadClassificationsCatalogCollector.Collect(document, request.Filter));
     }
 
     [Op("revit.context.document-session", OpSubject.None, OpTouches.Metadata, Does = "Read open, active, and selected document session context from connected Revit. Use only when the question spans multiple open documents or there is no active document; revit.context.summary covers single-document orientation.", Title = "Get Revit Document Session Context", Finds = ["document", "session", "active-document", "open-documents"], Thread = OpThread.Revit)]
     private RevitDocumentSessionContextData GetRevitDocumentSessionContextCore(NoRequest _) {
-        try {
-            return CreateDocumentSessionContext();
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "RevitDocumentSessionContextException",
-                ex,
-                "Verify the Revit session is open and retry."
-            );
-        }
+        return WithOperationErrors("RevitDocumentSessionContextException", CreateDocumentSessionContext,
+            "Verify the Revit session is open and retry.");
     }
 
     [Op("family.temporary.acquire", OpSubject.Elements, OpTouches.Metadata, Does = "Acquire an independent inactive copy of a loaded family for multiple calls. Retain acquisitionId before calling; retry only with that ID. Use the returned exact document ref for each query/action. Release at turn end; unchanged cleanup never saves or loads back.", Title = "Acquire Temporary Family", Finds = ["family", "temporary", "acquire", "edit-family"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
@@ -1229,57 +1112,38 @@ internal sealed class RevitDataRequestService {
     [Op("revit.glance.model", OpSubject.Document, OpTouches.Metadata, Does = "One bounded 'what IS this model' packet: document identity, true project totals (views/sheets/schedules/families), levels, sheet-number series, family composition by category, and parameter-binding health. Summaries are complete, never truncated; observedAtUtc stamps freshness. Escalate to project-index for names/handles or loaded-families for rows.", Title = "Model at a Glance", Finds = ["glance", "model", "orientation", "totals", "composition", "discipline", "levels", "sheet-series", "binding-health", "start-here"], Cost = OpCost.Bounded, Tier = OpTier.Default)]
     private static GlanceModelData GetGlanceModelCore(NoRequest _, RevitDocument activeDocument) {
         var document = activeDocument.Value;
-        try {
-            return GlanceModelCollector.Collect(document, CreateDocumentSummary(document, ActiveUi(document)?.Document));
-        } catch (BridgeOperationException) {
-            throw;
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "GlanceModelException",
-                ex,
-                "Verify a Revit document is active and retry."
-            );
-        }
+        return WithOperationErrors("GlanceModelException",
+            () => GlanceModelCollector.Collect(document, CreateDocumentSummary(document, ActiveUi(document)?.Document)),
+            "Verify a Revit document is active and retry.",
+            preserveBridgeRefusals: true);
     }
 
     [Op("revit.glance.attention", OpSubject.View, OpTouches.Metadata, Does = "One bounded 'what is on the user's screen' packet: active-view identity, observed view state, visible category composition (counts, generous bounds), and the verbatim trust strip (confidenceWarnings, apiLimitations, notInspected). observedAtUtc stamps freshness. Escalate to visible-summary for element handles or view-rendering-state for multi-view comparison.", Title = "Screen at a Glance", Finds = ["glance", "attention", "screen", "active-view", "visible", "trust", "what-user-sees", "start-here"], Cost = OpCost.Bounded, Tier = OpTier.Default)]
     private static GlanceAttentionData GetGlanceAttentionCore(NoRequest _, RevitDocument activeDocument) {
         var document = activeDocument.Value;
-        try {
-            return GlanceAttentionCollector.Collect(document, RequireUi(document, "screen (active view)").ActiveView);
-        } catch (BridgeOperationException) {
-            throw;
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "GlanceAttentionException",
-                ex,
-                "Verify a Revit document and active view are available, then retry."
-            );
-        }
+        return WithOperationErrors("GlanceAttentionException",
+            () => GlanceAttentionCollector.Collect(document, RequireUi(document, "screen (active view)").ActiveView),
+            "Verify a Revit document and active view are available, then retry.",
+            preserveBridgeRefusals: true);
     }
 
     [Op("revit.context.summary", OpSubject.Document, OpTouches.Metadata, Does = "THE orientation call: compact current document, active view or sheet, selection, browser counts, and visible-category context. Call this first; escalate to project-index for names/handles, visible-summary for element handles, or document-session for multi-document facts.", Title = "Get Revit Agent Context Summary", Finds = ["agent-context", "summary", "active-view", "selection", "visible", "browser", "orientation", "start-here"], Tier = OpTier.Default)]
     private RevitAgentContextSummaryData GetRevitAgentContextSummaryCore(NoRequest _, RevitDocument activeDocument) {
         var document = activeDocument.Value;
-        try {
-            // A headless or inactive document answers its document-owned part; Document.IsHeadless says why the rest is empty.
-            var ui = ActiveUi(document);
-            return RevitAgentContextCollector.CollectSummary(
-                document,
-                CreateDocumentSummary(document, ui?.Document),
-                CreateDocumentSessionContext(),
-                ui?.ActiveView,
-                SelectionOf(ui)
-            );
-        } catch (BridgeOperationException) {
-            throw;
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "RevitAgentContextSummaryException",
-                ex,
-                "Verify a Revit document is active and retry."
-            );
-        }
+        return WithOperationErrors("RevitAgentContextSummaryException",
+            () => {
+                // A headless or inactive document answers its document-owned part; Document.IsHeadless says why the rest is empty.
+                var ui = ActiveUi(document);
+                return RevitAgentContextCollector.CollectSummary(
+                    document,
+                    CreateDocumentSummary(document, ui?.Document),
+                    CreateDocumentSessionContext(),
+                    ui?.ActiveView,
+                    SelectionOf(ui)
+                );
+            },
+            "Verify a Revit document is active and retry.",
+            preserveBridgeRefusals: true);
     }
 
     [Op("revit.resolve.references", OpSubject.Document, OpTouches.Metadata, Does = "Resolve natural references like this view, selected equipment, or printed mech Level 1 plan into stable Revit handles with provenance; narrow by handle kind and printed context when the user already described the scope.", Title = "Resolve Revit Agent Context Reference", Finds = ["agent-context", "resolve", "natural-reference", "handles", "provenance", "printed-context", "view-handles"], Cost = OpCost.Bounded, Tier = OpTier.Default, Example = "{ \"referenceText\": \"printed lower level mechanical equipment plans M201 M202\", \"handleKinds\": [\"View\", \"Sheet\"], \"requirePrintedContext\": true, \"maxPerHandleKind\": 4, \"maxResults\": 8, \"compact\": true }")]
@@ -1288,17 +1152,13 @@ internal sealed class RevitDataRequestService {
         RevitDocument activeDocument
     ) {
         var document = activeDocument.Value;
-        try {
-            // "this view" and "selected" resolve only on the active document; names and numbers resolve on any.
-            var ui = ActiveUi(document);
-            return RevitAgentContextCollector.Resolve(document, ui?.ActiveView, SelectionOf(ui), request);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "RevitAgentContextResolveException",
-                ex,
-                "Verify a Revit document is active and retry."
-            );
-        }
+        return WithOperationErrors("RevitAgentContextResolveException",
+            () => {
+                // "this view" and "selected" resolve only on the active document; names and numbers resolve on any.
+                var ui = ActiveUi(document);
+                return RevitAgentContextCollector.Resolve(document, ui?.ActiveView, SelectionOf(ui), request);
+            },
+            "Verify a Revit document is active and retry.");
     }
 
     [Op("revit.resolve.family-instances", OpSubject.Document, OpTouches.Metadata, Does = "Resolve the exact captured familyId and familyUniqueId into current placed FamilyInstance refs across all of that family's types in this project document. Checks the paired family identity with no name or UniqueId fallback. Read-only; no transaction, family editor, active-view filter, or linked traversal. Scans document instances, returns exact total and at most maxResults refs (default 500, range 1..1000) with IDs and UniqueIds. Error issues refuse identity; empty or truncated results must not authorize Select or Selection Box. Does not select a family definition or resolve a type name. Use the captured document lifetime for this read and any later action.", Title = "Resolve Placed Family Instances", Finds = ["families", "family-instances", "placements", "resolve", "element-references", "select", "selection-box"], Actor = OpActor.Any, Cost = OpCost.Bounded, Tier = OpTier.Default, Thread = OpThread.Revit, Example = "{ \"familyId\": 12345, \"familyUniqueId\": \"captured-family-unique-id\", \"maxResults\": 500 }")]
@@ -1322,15 +1182,9 @@ internal sealed class RevitDataRequestService {
     ) {
         var document = activeDocument.Value;
         var ui = UiFor(document, request.Scope == RevitAgentVisibleContextScope.ActiveViewVisible, "active view");
-        try {
-            return RevitAgentContextCollector.CollectVisibleContext(document, ui?.ActiveView, request);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "RevitAgentVisibleContextException",
-                ex,
-                "Verify a Revit document and active view are available, then retry."
-            );
-        }
+        return WithOperationErrors("RevitAgentVisibleContextException",
+            () => RevitAgentContextCollector.CollectVisibleContext(document, ui?.ActiveView, request),
+            "Verify a Revit document and active view are available, then retry.");
     }
 
     [Op("revit.context.view-rendering-state", OpSubject.View, OpTouches.Metadata, Does = "Read a bounded evidence packet for visibility/rendering-affecting state in the active view or explicit views, including explicit limitations and uninspected causes.", Title = "Get Revit Agent View Rendering State", Finds = ["agent-context", "view-rendering", "visibility", "active-view", "view-references", "filters", "links", "worksets", "view-range", "crop", "template"], Example = "{ \"scope\": \"ActiveView\", \"maxFiltersPerView\": 60, \"maxHiddenCategoriesPerView\": 40, \"maxLinksPerView\": 25 }")]
@@ -1340,15 +1194,9 @@ internal sealed class RevitDataRequestService {
     ) {
         var document = activeDocument.Value;
         var ui = UiFor(document, request.Scope == RevitAgentViewRenderingScope.ActiveView, "active view");
-        try {
-            return RevitAgentContextCollector.CollectViewRenderingState(document, ui?.ActiveView, request);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "RevitAgentViewRenderingStateException",
-                ex,
-                "Verify a project document and inspectable view are available, then retry."
-            );
-        }
+        return WithOperationErrors("RevitAgentViewRenderingStateException",
+            () => RevitAgentContextCollector.CollectViewRenderingState(document, ui?.ActiveView, request),
+            "Verify a project document and inspectable view are available, then retry.");
     }
 
     [Op("revit.context.view-image", OpSubject.View, OpTouches.Geometry, Does = "Export a view exactly as the user sees it (templates, VG overrides, temporary hide/isolate all apply) to a PNG and return its path. Target the active view (omit target), a view/sheet/viewport by id or name, or a schedule placed on a sheet (captured as placed, so a sheet-filtered schedule shows that sheet's rows). Changes nothing and opens no transaction; to crop to element ids, the selection or a scope box, or to see a sheet-filtered schedule whole, call revit.context.view-image.focus. A cropped view's image is exactly its model crop, cut from the export (which covers the view's whole outline) at the requested width (the response gives the delivered width and height, and a warning when a crop that is a small part of the view comes back a thumbnail), and returns registration: the model XY of the image's top-left, top-right and bottom-left corners plus the image sha256, which places pixels under model geometry even on a rotated crop.", Title = "Export View Image", Finds = ["view", "sheet", "viewport", "schedule", "image", "capture", "screenshot", "png", "export", "visual", "see", "look", "crop", "focus", "zoom", "registration", "underlay", "plan"], Example = "{ \"target\": { \"name\": \"A101\" }, \"pixelSize\": 2000 }")]
@@ -1370,13 +1218,10 @@ internal sealed class RevitDataRequestService {
         // Schedules only capture as placed on a sheet — never rendered on a contrived view.
         if (resolved is ViewSchedule schedule) {
             var (sheet, instance) = ResolveScheduleplacement(document, schedule, request.Target?.OnSheet);
-            try {
-                return RevitViewImageExporter.ExportSheetedSchedule(
-                    document, sheet, instance, marginPercent, pixelSize, scope);
-            } catch (Exception ex) {
-                throw BridgeOperationExceptions.Unexpected("ViewImageExportException", ex,
-                    "Schedule capture exports its sheet and crops to the placement; verify the sheet exports normally.");
-            }
+            return WithOperationErrors("ViewImageExportException",
+                () => RevitViewImageExporter.ExportSheetedSchedule(
+                    document, sheet, instance, marginPercent, pixelSize, scope),
+                "Schedule capture exports its sheet and crops to the placement; verify the sheet exports normally.");
         }
 
         if (resolved is not View { IsTemplate: false } view) throw CaptureTargetError();
@@ -1395,18 +1240,12 @@ internal sealed class RevitDataRequestService {
                 "revit.context.view-image changes nothing, so it cannot crop to a focus.",
                 [BridgeOperationExceptions.Issue("$.focus", "FocusNeedsSessionWrite",
                     "A focused capture commits a temporary crop.", "Call revit.context.view-image.focus with the same request.")]);
-        try {
-            return focusBox is null
+        return WithOperationErrors("ViewImageExportException",
+            () => focusBox is null
                 ? RevitViewImageExporter.Export(document, view, pixelSize)
                 : RevitViewImageExporter.ExportFocused(
-                    document, view, focusBox, marginPercent, pixelSize, scope!, request.Focus?.ElementIds);
-        } catch (Exception ex) {
-            throw BridgeOperationExceptions.Unexpected(
-                "ViewImageExportException",
-                ex,
-                "Verify the view is a graphical view or sheet that Revit can export as an image, then retry."
-            );
-        }
+                    document, view, focusBox, marginPercent, pixelSize, scope!, request.Focus?.ElementIds),
+            "Verify the view is a graphical view or sheet that Revit can export as an image, then retry.");
     }
 
     [Op("revit.context.show-elements", OpSubject.Elements, OpTouches.Metadata, Does = "Select elements in the active windowed document, or select model elements and box a 3D view around them. Selection changes UI state. Boxing creates or updates one view in one transaction, then activates it and zooms. With viewId, select and zoom that graphical view; with selectOnly, change selection only. ExpectedUniqueIds verify paired identity before selection. Answers selected, missing, identity-verified, boxed, hidden and unavailable targets separately; boxed does not guarantee visible. Nested linked elements are unsupported; no link-instance substitution. Requires an exact open document lifetime and refuses headless or linked documents.", Title = "Show Elements (Point At)", Finds = ["show", "select", "selection", "zoom", "focus", "point-at", "section-box", "3d", "highlight", "find", "navigate", "elements", "view"], Actor = OpActor.Any, Cost = OpCost.Mutation, Tier = OpTier.Default, Example = "{ \"elementIds\": [12345, 67890] }")]
