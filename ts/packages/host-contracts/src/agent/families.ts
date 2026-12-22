@@ -282,7 +282,7 @@ export const stagedFilter = (doc: FamiliesRouteDocument): AppliedFilter | null =
   doc.scope.edit?.value ?? null;
 
 export const familiesRouteState = {
-  route: "families",
+  route: "families" as const,
   title: "Families",
   finds: [
     "set",

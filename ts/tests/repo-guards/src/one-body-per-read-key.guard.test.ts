@@ -94,8 +94,12 @@ test("every served read has one defineRead body, one registry, and no nested exe
     function noteKey(node: ts.Node, type: ts.Type | undefined, target: string[]) {
       const key = type?.getProperty("key");
       const value = key && checker.getTypeOfSymbolAtLocation(key, node);
-      if (value?.isStringLiteral()) target.push(value.value);
-      else reject(node, "expected a contract or literal read key");
+      // A mapped body must serve every member of its finite key union exactly once.
+      const keys = target === bodies && value?.isUnion() ? value.types : [value];
+      for (const key of keys) {
+        if (key?.isStringLiteral()) target.push(key.value);
+        else reject(node, "expected a contract or literal read key");
+      }
     }
     function visit(node: ts.Node) {
       if (ts.isCallExpression(node)) {

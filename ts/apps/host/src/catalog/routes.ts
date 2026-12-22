@@ -30,7 +30,7 @@ export function createRouteRegistrations(run: RunAdmission): HostWorkRegistratio
 const routes = new Set([
   ...routeManifest.map(({ key }) => key),
   ...workTools.map(({ spec }) => spec.route),
-  ...Object.keys(catalogWorks),
+  ...(Object.keys(catalogWorks) as (keyof typeof catalogWorks)[]),
 ]);
 
 export const routeGraphReads = [...routes].map((key) => {

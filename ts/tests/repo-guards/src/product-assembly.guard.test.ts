@@ -3,10 +3,8 @@ import { Effect } from "effect";
 import { createJiti } from "jiti";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 import {
   productExecutors,
@@ -161,43 +159,18 @@ function writeAssemblyFixture(root: string, declaration = fixtureFiles["contract
   return { assembly, authored, write };
 }
 
+// Inherit the host's workspace links so real package exports resolve every subpath.
+function fixtureRoot() {
+  const parent = join(ROOT, "apps/host/.artifacts");
+  mkdirSync(parent, { recursive: true });
+  return mkdtempSync(join(parent, "pe-product-"));
+}
+
 function loadFixtureModules(root: string, commandTable?: string) {
-  const modules = [
-    "@pe/host-contracts/agent/semantic-actions",
-    "@pe/host-contracts/agent/setting-owners",
-    "@pe/host-contracts/agent/pe-api",
-    "@pe/host-contracts/agent/product",
-    "@pe/host-contracts/agent/handle",
-    "@pe/host-contracts/agent/native-output-read",
-    "@pe/host-contracts/agent/route-state",
-    "@pe/host-contracts/agent/target",
-    "@pe/host-contracts/agent/tiered-setting",
-    "@pe/host-contracts/agent/feed",
-    "@pe/host-contracts/agent/slots",
-    "@pe/host-contracts/agent",
-    "@pe/host-contracts/catalog",
-    "@pe/host-contracts/aperture",
-    "@pe/host-contracts/generated",
-    "@pe/host-contracts/agent/catalog",
-    "@pe/host-contracts/agent/command-axes",
-    "@pe/host-contracts/agent/value",
-    "@pe/host-contracts/native-homes",
-    "@pe/host-contracts/operation-types",
-    "@pe/host-contracts/pe-api",
-    "effect/http",
-    "effect",
-  ];
   const jiti = createJiti(import.meta.url, {
     // The production generator loads the catalog in a fresh process after writing the table.
     moduleCache: !commandTable,
     alias: {
-      "@pe/host-contracts/agent": fileURLToPath(import.meta.resolve("@pe/host-contracts/agent")),
-      ...Object.fromEntries(
-        modules.map((name) => [name, fileURLToPath(import.meta.resolve(name))]),
-      ),
-      zod: createRequire(new URL("../../../apps/web/package.json", import.meta.url)).resolve("zod"),
-      "@pe/host-core/reads": join(ROOT, "packages/host-core/src/reads/index.ts"),
-      "@pe/host-internal/product": join(ROOT, "packages/host-internal/src/product.ts"),
       "@pe/proof-contract/product": join(root, product, "contract/src/product.ts"),
       "@pe/proof-host/product": join(root, product, "host/src/product.ts"),
       ...(commandTable ? { "./generated/command-axes.generated.ts": commandTable } : {}),
@@ -213,7 +186,7 @@ test.each([
     "intrinsic admission for 'document.temporary.status'",
   ],
 ])("product assembly refuses %s", async (policy, reason) => {
-  const root = mkdtempSync(join(tmpdir(), "pe-product-collision-"));
+  const root = fixtureRoot();
   try {
     writeAssemblyFixture(
       root,
@@ -231,7 +204,7 @@ test.each([
 });
 
 test("an authored product folder feeds Host, web and Pea without editing their sources", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pe-product-assembly-"));
+  const root = fixtureRoot();
   try {
     const { assembly, authored, write } = writeAssemblyFixture(root);
     console.log("Fixture authored only " + authored.join(", "));
