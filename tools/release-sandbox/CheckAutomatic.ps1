@@ -51,3 +51,38 @@ foreach ($case in @(
     if($accepted -ne $case.accept){throw ('Unexpected capability map vector: '+$case.name)}
 }
 Write-Output 'PASS:4 capability map nested/legacy/absent/nonempty session vectors'
+
+$readAt = '2026-10-11T17:00:01Z'
+$observed = @{pid=123;instanceId='owned-instance';processStartUtc='2026-10-11T17:00:00Z'}
+$pending = [pscustomobject]@{
+    map = @{total=1}; sources = @{catalog='ok'}
+    machine = [pscustomobject]@{
+        observedAtUtc=$readAt; host=$null; legs=[pscustomobject]@{}
+        revit=[pscustomobject]@{years=$null;sessions=$null;unclassifiedAttachments=@()}
+    }
+}
+if (!(Test-GateMachinePending $pending)) { throw 'Cold unread census was not recognized' }
+$pending.machine.legs = [pscustomobject]@{years=@{observedAtUtc=$null;error='inventory error'}}
+if (Test-GateMachinePending $pending) { throw 'Reported census failure was treated as pending' }
+$pending.machine.legs = [pscustomobject]@{}
+$pending.machine.revit.sessions = @(@{pid=456})
+if (Test-GateMachinePending $pending) { throw 'Active session was treated as pending' }
+$ready = @{
+    host=@{instanceId=$observed.instanceId;process=@{pid=$observed.pid;processStartUtc=$observed.processStartUtc}}
+    legs=@{host=@{observedAtUtc=$readAt};years=@{observedAtUtc=$readAt;error=$null};sessions=@{observedAtUtc=$readAt}}
+    revit=@{years=@();sessions=@()}
+}
+Assert-GateMachineRead $ready $observed
+foreach ($case in @(
+    @{name='census error'; change={param($m) $m.legs.years.error='unread'}},
+    @{name='stale census'; change={param($m) $m.legs.sessions.observedAtUtc='2026-10-11T16:59:59Z'}},
+    @{name='different host'; change={param($m) $m.host.instanceId='other'}},
+    @{name='null sessions'; change={param($m) $m.revit.sessions=$null}}
+)) {
+    $machine = $ready | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+    & $case.change $machine
+    $refused = $false
+    try { Assert-GateMachineRead $machine $observed } catch { $refused = $true }
+    if (!$refused) { throw "Invalid installed census accepted: $($case.name)" }
+}
+Write-Output 'PASS: cold pending, terminal census and installed identity checks'
