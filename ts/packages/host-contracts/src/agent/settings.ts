@@ -78,7 +78,7 @@ export type FileWorkDocument = z.infer<typeof fileWorkDocumentSchema>;
 
 /** One pod member's staged edits. */
 export const podsRouteState = {
-  route: "pods",
+  route: "pods" as const,
   scopeKind: "file",
   title: "Pods",
   description: "Review, validate, and save proposed changes to one pod member.",
@@ -98,7 +98,7 @@ const settingsFileWorkDocumentSchema = fileWorkDocumentSchema.extend({
 });
 /** One `Settings/<owner>.json` tier file's staged edits (user, firm or project home). */
 export const settingsRouteState = {
-  route: "settings",
+  route: "settings" as const,
   scopeKind: "file",
   title: "Settings",
   description: "Review and save staged changes to one settings file at its saved home.",
