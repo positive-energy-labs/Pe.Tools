@@ -57,35 +57,12 @@ export const threadPresenceSchema = z.strictObject({
   visible: z.boolean(),
   focused: z.boolean(),
 });
-export const bootstrapAlignmentSchema = z.strictObject({
-  id: z.string().min(1).max(200),
-  year: z.string().regex(/^20\d{2}$/),
-  confirmedVersion: z.string().min(1),
-});
-
 /** A journal failure still names a running incarnation. Unverified and pending rows block by default. */
 export const sessionMayBeLive = (row: SessionObservation) =>
   row.case !== "gone-receipt" &&
   row.case !== "stopped-receipt" &&
   (row.case !== "failed-receipt" || row.failure.source === "journal");
 
-export function bootstrapBlockers(rows: readonly SessionObservation[]): string[] {
-  return rows.flatMap((row) => {
-    if (!sessionMayBeLive(row)) return [];
-    if (row.case === "unrecognised") return ["Revit process state could not be verified"];
-    const process =
-      "process" in row
-        ? row.process
-        : row.case === "failed-receipt" && row.failure.source === "journal"
-          ? row.failure.process
-          : row.case === "controlled-pending" && row.attempt.attempt === "launched"
-            ? row.attempt.process
-            : null;
-    return [
-      `Revit ${row.year} ${"id" in row ? row.id : "started from its icon"}${process ? ` pid ${process.pid}` : " (starting)"}`,
-    ];
-  });
-}
 type Owner = "history" | "pe" | "pages" | "gateway" | "plugins";
 
 export function route<const P extends string, B extends z.ZodType, O extends z.ZodType>(

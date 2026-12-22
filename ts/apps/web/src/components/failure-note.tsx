@@ -17,11 +17,7 @@ export function FailureNote({ text, onDoor }: { text: string; onDoor: (href: str
       {door && (
         <Button
           label={door.label}
-          onPress={() =>
-            onDoor(
-              `${routeAddress("settings").link({ section: door.section })}${door.hash ? `#${door.hash}` : ""}`,
-            )
-          }
+          onPress={() => onDoor(routeAddress("settings").link({ section: door.section }))}
         />
       )}
       {detail && (

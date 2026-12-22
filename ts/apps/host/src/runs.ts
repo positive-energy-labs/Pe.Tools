@@ -113,9 +113,7 @@ function receiptRow({
     says: `${refused && "error" in receipt ? receipt.error : failure.summary}${refusedTail ? " Earlier steps already changed something; clean up before running it again." : ""}`,
     at: receipt.startedAt,
     // The failure's door is the row's address; a receipt itself has no page yet.
-    url: failure.door
-      ? `${routeAddress("settings").link({ section: failure.door.section })}${failure.door.hash ? `#${failure.door.hash}` : ""}`
-      : null,
+    url: failure.door ? routeAddress("settings").link({ section: failure.door.section }) : null,
     ...(failure.door ? {} : { refusal: "No address yet: this receipt has no page" }),
     ...(failure.detail || kept.length
       ? {
