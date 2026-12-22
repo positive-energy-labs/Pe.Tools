@@ -97,8 +97,8 @@ Revit tests, live drives (`tools/acceptance.py`), WPF, MSI packaging, and signin
 
 - Assume you may be interrupted. Checkpoint durable state before multi-minute steps; on resume, report progress against a named phase.
 - A user interrupt kills in-flight subagents; after an interruption, check before assuming any subagent is alive.
-- **Reviews:** Only public contracts, data-loss paths, and installed surfaces need a review before landing. The reviewer is not the author, runs on a different provider from the author, and is never Codex. One review, one round of fixes, then land; never a second fix round. If that does not settle it, the design is wrong: stop and redraw it.
-- **Review findings:** A finding needs clear steps a user could take in ordinary use and a meaningful impact. "No findings" is a good review. A fix should not make the code bigger: if it needs a new guard, state, or branch for a case nobody has hit, drop the finding or delete what allows the case.
+- **Reviews:** Only public contracts, data-loss paths, and installed surfaces need a review before landing. The reviewer is not the author, runs on a different provider from the author, and is never Codex. One review, one round of fixes, then land; never a second fix round. If that does not settle it, the design is wrong: redraw it once. If that fails too, revert the slice and mark it Owed.
+- **Review findings:** A finding needs clear steps a user could take in ordinary use and a meaningful impact. "No findings" is a good review. A fix should not make the code bigger: if it needs a new guard, state, or branch for a case nobody has hit or reproduced, drop the finding or delete what allows the case.
 
 ### Documentation
 
