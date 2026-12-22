@@ -411,6 +411,25 @@ try {
     async () => new URL(await url(page)).searchParams.get("at") === seed.point,
   );
   await openHistory(page, "point");
+  // Open History as soon as the new document offers it. Pea starting beside it
+  // must leave this same panel focused and usable without a second press.
+  if (process.env.T3CODE_PE_DIR) {
+    const composerMounted = () =>
+      page.evaluate(() => {
+        const frame = document.querySelector<HTMLIFrameElement>("[data-t3-embed] iframe");
+        return !!frame?.contentDocument?.querySelector('[data-testid="composer-editor"]');
+      });
+    const mountedAtRead = await composerMounted();
+    if (!mountedAtRead) await until("Pea beside the open History panel", composerMounted);
+    const focused = await page.evaluate(
+      () =>
+        !!document.activeElement
+          ?.closest(":popover-open")
+          ?.querySelector('[data-side-panel="point"]'),
+    );
+    verdict.startup = { mountedAtRead, focused };
+    assert.ok(focused, "History retains focus when Pea starts");
+  }
   const recorded = await sideValue(page, "fans", FAN_PATH);
   assert.equal(recorded, "400", "the point shows its recorded 400 CFM");
   assert.equal(

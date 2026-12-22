@@ -151,6 +151,36 @@ export function T3Embed() {
   }, [thread]);
   useEffect(() => post({ type: "pe:theme", mode: scheme }), [scheme]);
 
+  // T3 restores focus on first thread entry. A desk popover opened meanwhile owns
+  // focus until the person enters Pea. Leave later editor focus changes to T3.
+  useEffect(() => {
+    const pane = frame.current;
+    if (!pane) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const release = () => controller.abort();
+    const loaded = () => {
+      pane.contentDocument?.addEventListener("pointerdown", release, { capture: true, signal });
+    };
+    const entered = () => {
+      if (document.activeElement === pane) release();
+    };
+    const leaving = ({ target, relatedTarget }: FocusEvent) => {
+      if (relatedTarget || !(target instanceof HTMLElement) || !target.closest(":popover-open"))
+        return;
+      // A scripted focus finishes in the same call stack. Native Tab navigation
+      // moves into the frame after this microtask, and a press releases it up front.
+      queueMicrotask(() => {
+        if (document.activeElement === pane && target.closest(":popover-open"))
+          target.focus({ preventScroll: true });
+      });
+    };
+    pane.addEventListener("load", loaded, { signal });
+    window.addEventListener("blur", entered, { signal });
+    document.addEventListener("focusout", leaving, { signal });
+    return release;
+  }, [remote, environment]);
+
   // A fixture window asks the host nothing, so it has no conversation to embed.
   if (!remote)
     return (
