@@ -6,6 +6,7 @@ import {
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import {
   actionReceiptSchema,
+  bindWork,
   capabilityCatalogSchema,
   ADMISSION_RESEND_HEADER,
   type CapabilityActOutcome,
@@ -505,6 +506,70 @@ describe("Host action ownership", () => {
       expect(doc.edits.person.edit.value).toBe("person");
     } finally {
       retireContext(context);
+      await host.close();
+    }
+  });
+
+  test("a Page and its paired device say and rule on a finding with separate undo steps", async () => {
+    const host = await bootHost({
+      exchange: defaultScriptExchange([]),
+      authenticateRequest: async () => ({
+        kind: "authenticated",
+        role: "owner",
+        sessionKind: "dpop-access-token",
+        pairingId: "a".repeat(64),
+      }),
+    });
+    const call = async (author: "page" | "device", path: string, body?: unknown) => {
+      const response = await rawHttp(host.baseUrl + path, {
+        headers: {
+          "content-type": "application/json",
+          ...(author === "page" && { "x-pe-page": "review" }),
+        },
+        ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }),
+      });
+      expect([200, 202], response.text).toContain(response.status);
+      return JSON.parse(response.text);
+    };
+    const target = { kind: "document", key: DOC_KEY, fence: host.currentFence() };
+    const act = async (author: "page" | "device", key: string, input: unknown) => {
+      const id = randomUUID();
+      await call(author, "/actions", { id, key, target, input });
+      return settle(host.journal.wait(id));
+    };
+    const read = () => call("device", `/pe/route-state/findings?target=${DOC_KEY}`);
+    // The document's Findings participate in every document-bound timeline.
+    const works = [bindWork("fans", DOC_KEY)];
+    const undoStep = async (author: "page" | "device") =>
+      (await call(author, "/pe/reads/value", { read: "work.timeline", args: { works } })).value
+        .undo;
+    try {
+      const claim = { subject: "UniqueId:elem-42", kind: "claim", text: "Check diffuser CFM" };
+      expect(await act("page", "findings.say", claim)).toMatchObject({ state: "succeeded" });
+      const { handle, doc } = await read();
+      const [id] = Object.keys(doc.findings);
+      expect(
+        await act("device", "findings.rule", { id, value: "yes", work: handle }),
+      ).toMatchObject({ state: "succeeded" });
+      expect(await act("page", "findings.retract", { id, work: handle })).toMatchObject({
+        state: "failed",
+        error: expect.stringContaining("moved to r2"),
+      });
+      expect(Object.values((await read()).doc.findings)).toMatchObject([
+        { id, said: { by: "page" }, verdict: { by: "device", value: "yes" } },
+      ]);
+      for (const author of ["device", "page"] as const) {
+        const expected = await undoStep(author);
+        expect(expected).not.toBeNull();
+        await call(author, `/pe/route-state/fans/history?target=${DOC_KEY}`, {
+          works,
+          direction: "undo",
+          expected,
+        });
+        expect(await undoStep(author)).toBeNull();
+        expect((await read()).doc.findings).toEqual(author === "device" ? doc.findings : {});
+      }
+    } finally {
       await host.close();
     }
   });
