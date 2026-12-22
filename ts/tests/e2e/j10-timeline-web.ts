@@ -298,18 +298,6 @@ const pick = (page: BrowserPage, place: "Left side" | "Right side", item: string
   choose(page, new RegExp(`^${place}:`), item);
 const altSide = (ref: Ref) => `alt:${ref.id}:${ref.revision}`;
 const openHistory = async (page: BrowserPage, kind: "point" | "live") => {
-  // Opening a point loads a new document. The embedded p3 editor takes focus as it mounts,
-  // dismissing a popover opened during startup. Drive the fully loaded desk.
-  if (kind === "point" && process.env.T3CODE_PE_DIR)
-    await until("Pea composer on the point page", async () =>
-      page.evaluate((point) => {
-        const frame = document.querySelector<HTMLIFrameElement>("[data-t3-embed] iframe");
-        return (
-          new URL(location.href).searchParams.get("at") === point &&
-          !!frame?.contentDocument?.querySelector('[data-testid="composer-editor"]')
-        );
-      }, seed.point),
-    );
   await pressShown(page, { role: "button", name: "History" });
   return until(`the ${kind} side panel`, async () => {
     const panel = await attr(page, "[data-side-panel]", "data-side-panel");
@@ -411,6 +399,25 @@ try {
     async () => new URL(await url(page)).searchParams.get("at") === seed.point,
   );
   await openHistory(page, "point");
+  // Open History as soon as the new document offers it. Pea starting beside it
+  // must leave this same panel focused and usable without a second press.
+  if (process.env.T3CODE_PE_DIR) {
+    const composerMounted = () =>
+      page.evaluate(() => {
+        const frame = document.querySelector<HTMLIFrameElement>("[data-t3-embed] iframe");
+        return !!frame?.contentDocument?.querySelector('[data-testid="composer-editor"]');
+      });
+    const mountedAtRead = await composerMounted();
+    if (!mountedAtRead) await until("Pea beside the open History panel", composerMounted);
+    const focused = await page.evaluate(
+      () =>
+        !!document.activeElement
+          ?.closest(":popover-open")
+          ?.querySelector('[data-side-panel="point"]'),
+    );
+    verdict.startup = { mountedAtRead, focused };
+    assert.ok(focused, "History retains focus when Pea starts");
+  }
   const recorded = await sideValue(page, "fans", FAN_PATH);
   assert.equal(recorded, "400", "the point shows its recorded 400 CFM");
   assert.equal(
