@@ -31,7 +31,6 @@ import {
 import { NodeHttpServer } from "@effect/platform-node";
 import {
   ADMISSION_RESEND_HEADER,
-  canonicalRouteInput,
   documentKeySchema,
   type CapabilityActOutcome,
   type DocumentKey,
@@ -69,7 +68,6 @@ import {
   RevitFleet,
   RevitTransport,
   RunRegistry,
-  sha256Hex,
   workAuthor,
   type RevitSessionRef,
   type WireRequest,
@@ -1364,7 +1362,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       const foreignOutcome = JSON.parse(foreignRes.text) as CapabilityActOutcome;
       expect(foreignOutcome.kind).toBe("refused");
       if (foreignOutcome.kind === "refused") {
-        expect(foreignOutcome.code).toBe("context.foreign-caller");
+        expect(foreignOutcome.code).toBe("action.id-reused");
       }
     } finally {
       if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
@@ -2022,7 +2020,7 @@ process.exit(1);
     }
   });
 
-  test("B1-02 (Falsifiers b & c): SDK-selected session replays after session disconnect/replace (conflicting selector refuses action.id-reused); invisible foreign caller refuses action.id-reused without leak; visible CLI human reusing Pea ID refuses context.foreign-caller", async () => {
+  test("B1-02: Do replays the original session after disconnect and refuses a different selector or author", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const peaBearerA = "b1-02-pea-thread-a";
     const peaBearerB = "b1-02-pea-thread-b";
@@ -2143,15 +2141,7 @@ process.exit(1);
       await host.setSessions([makeSessionRef()]);
       await host.reopenDocument("open-b1-02-restored", 2);
 
-      // 2. Invisible foreign caller: Pea Thread A runs a named script:@... action; then we CLOSE
-      //    the document AND DELETE the Pod script file on disk:
-      //    (i) Pea Thread B (invisible to Thread A) retries -> MUST refuse `action.id-reused`
-      //        (no receipt leak, no `context.foreign-caller` oracle, no target/script lookup!).
-      //    (ii) Local/CLI human (who CAN view via GET /actions?id=) reusing Pea's actionId via
-      //         BOTH `POST /pe/do` AND `pea host call --action-id` -> MUST refuse `context.foreign-caller`
-      //         (NEVER returning Pea's receipt as a Do replay!).
-      //    (iii) Same caller (Pea Thread A) retrying after Pod source deleted on disk -> STILL replays
-      //          settled receipt via `doIntentSha` BEFORE `ports.script`!
+      // Receipt reads are shared. Retry ownership survives closing the model and deleting the Pod.
       const foreignActionId = randomUUID();
       const mcpA = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearerA}` });
       const runA = await mcpA.callTool("pe_do", {
@@ -2165,8 +2155,21 @@ process.exit(1);
       await host.closeDocuments();
       rmSync(scriptPath);
 
-      // (i) Invisible foreign caller -> action.id-reused (no existence leak!)
       const mcpB = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearerB}` });
+      const shared = await mcpB.callTool("pe_do", {
+        key: "op:action.read",
+        input: { id: foreignActionId },
+      });
+      expect(shared.isError, shared.text).toBe(false);
+      expect(shared.parsed).toMatchObject({
+        result: { action: { id: foreignActionId, state: "succeeded" } },
+      });
+      const full = await rawHttp(`${host.baseUrl}/actions?id=${foreignActionId}`, {
+        headers: { [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+      });
+      expect(JSON.parse(full.text)).toMatchObject([
+        { id: foreignActionId, caller: { kind: "pea", thread: "thr-b1-02-a" } },
+      ]);
       const retryB = await mcpB.callTool("pe_do", {
         actionId: foreignActionId,
         key: "script:@b1-02-foreign-pod/src/Run.cs",
@@ -2176,7 +2179,6 @@ process.exit(1);
       const refusalB = (retryB.parsed as { refusal?: { code?: string } }).refusal;
       expect(refusalB?.code, retryB.text).toBe("action.id-reused");
 
-      // (ii) Visible CLI human via BOTH raw POST /pe/do and `pea host call` -> context.foreign-caller!
       const humanDirect = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
         headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
@@ -2190,7 +2192,7 @@ process.exit(1);
       const humanDirectOutcome = JSON.parse(humanDirect.text) as CapabilityActOutcome;
       expect(humanDirectOutcome.kind).toBe("refused");
       if (humanDirectOutcome.kind === "refused")
-        expect(humanDirectOutcome.code).toBe("context.foreign-caller");
+        expect(humanDirectOutcome.code).toBe("action.id-reused");
 
       console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
       await new PeaCliCommands({ hostBaseUrl: host.baseUrl }).hostCommand().subCommands.call.run({
@@ -2207,10 +2209,9 @@ process.exit(1);
       console.log = origLog;
       const humanCliOutcome = JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome;
       expect(humanCliOutcome.kind, logs.at(-1)).toBe("refused");
-      if (humanCliOutcome.kind === "refused")
-        expect(humanCliOutcome.code).toBe("context.foreign-caller");
+      if (humanCliOutcome.kind === "refused") expect(humanCliOutcome.code).toBe("action.id-reused");
 
-      // (iii) Same caller (Pea Thread A) replays settled Pod script even after doc closed & Pod deleted!
+      // Same caller (Pea Thread A) replays settled Pod script even after doc closed & Pod deleted!
       const retryA = await mcpA.callTool("pe_do", {
         actionId: foreignActionId,
         key: "script:@b1-02-foreign-pod/src/Run.cs",
@@ -2868,214 +2869,69 @@ process.exit(1);
     }
   });
 
-  test("B1-08: legacy pre-B1 rows recover when binding added session or omitted target, and named-script legacy rows reject changed/omitted input or mismatched mode", async () => {
+  test("B1-08: raw admission survives SQLite reopen and remains readable by ID, but cannot replay as Do", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
-    const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
+    const exchange = defaultScriptExchange(dispatched);
+    const first = await bootHost({ exchange });
     const cliCtx = mintContext({ kind: "human", via: "cli" });
-    const insertLegacy = (
-      id: string,
-      key: string,
-      target: Record<string, unknown>,
-      input: Record<string, unknown>,
-      intentSha: string,
-      result: unknown,
-    ) => {
-      const now = new Date().toISOString();
-      const receipt = {
-        id,
-        key,
-        caller: { kind: "human", via: "cli" },
-        target,
-        input,
-        startedAt: now,
-        basis: null,
-        effects: [],
-        state: "succeeded",
-        settledAt: now,
-        result,
-        steps: [],
-      };
-      const nowMs = Date.now();
-      const db = new DatabaseSync(host.dbPath);
-      try {
-        db.prepare(
-          "INSERT INTO command (id, receipt_id, revision, key, intent_sha, run_ref, state, dispatched_ms, receipt_json, first_seq, created_ms, updated_ms) VALUES (?, ?, 1, ?, ?, NULL, 'succeeded', ?, ?, 1, ?, ?)",
-        ).run(id, `rcpt-${id}`, key, intentSha, nowMs, JSON.stringify(receipt), nowMs, nowMs);
-      } finally {
-        db.close();
-      }
+    const headers = { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) };
+    const id = randomUUID();
+    const input = { scriptContent: 'WriteLine("raw-admission");' };
+    const admission = {
+      id,
+      key: "scripting.execute",
+      target: { kind: "document", key: DOC_KEY, fence: first.currentFence() },
+      input,
     };
-    const postDo = (body: Record<string, unknown>) =>
-      rawHttp(`${host.baseUrl}/pe/do`, {
-        method: "POST",
-        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
-        body: JSON.stringify(body),
-      }).then((r) => JSON.parse(r.text) as CapabilityActOutcome);
-
     try {
-      const fence = host.currentFence();
-      // 1. Legacy row where binding added `session` to a document target (old intent_sha omitted session).
-      const addedSessId = randomUUID();
-      const addedSessInput = {
-        scriptContent: 'WriteLine("legacy-added-sess");',
-      };
-      insertLegacy(
-        addedSessId,
-        "scripting.execute",
-        { kind: "document", key: DOC_KEY, fence, session: SESSION_ID },
-        addedSessInput,
-        sha256Hex(
-          canonicalRouteInput({
-            key: "scripting.execute",
-            target: { kind: "document", key: DOC_KEY, fence },
-            input: addedSessInput,
+      try {
+        const admitted = await rawHttp(`${first.baseUrl}/actions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(admission),
+        });
+        expect(admitted.status, admitted.text).toBe(202);
+        expect((await settle(first.journal.wait(id))).state).toBe("succeeded");
+      } finally {
+        await first.close();
+      }
+      const second = await bootHost({ exchange, isolatedRoot: first.isolatedRoot });
+      try {
+        const read = await rawHttp(`${second.baseUrl}/actions?id=${id}`, { headers });
+        const [row] = JSON.parse(read.text);
+        expect(row).toMatchObject({
+          id,
+          state: "succeeded",
+          caller: { kind: "human", via: "cli" },
+          input,
+        });
+        const exact = await rawHttp(`${second.baseUrl}/actions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(admission),
+        });
+        expect(exact.status, exact.text).toBe(200);
+        expect(JSON.parse(exact.text)).toEqual(row);
+        const incompatible = await rawHttp(`${second.baseUrl}/pe/do`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id,
+            key: "op:scripting.execute",
+            target: { kind: "document", key: DOC_KEY },
+            input,
           }),
-        ),
-        { status: "Succeeded", executionId: "leg-sess", revitVersion: "2026", output: "ok-sess" },
-      );
-      const sessReplay = await postDo({
-        id: addedSessId,
-        key: "op:scripting.execute",
-        target: { kind: "document", key: DOC_KEY },
-        input: addedSessInput,
-      });
-      expect(sessReplay.kind).toBe("executed");
-
-      // 2. Legacy row where old execute() hashed omitted target (`{ key, input }` only).
-      const omittedTargetId = randomUUID();
-      const omittedInput = { workspaceKey: "default" };
-      insertLegacy(
-        omittedTargetId,
-        "scripting.workspace.bootstrap",
-        { kind: "host" },
-        omittedInput,
-        sha256Hex(
-          canonicalRouteInput({ key: "scripting.workspace.bootstrap", input: omittedInput }),
-        ),
-        { workspaceKey: "default" },
-      );
-      const omittedReplay = await postDo({
-        id: omittedTargetId,
-        key: "op:scripting.workspace.bootstrap",
-        input: omittedInput,
-      });
-      expect(omittedReplay.kind).toBe("executed");
-
-      // 3. Legacy named-script row with sealed sourceBundle + input:{foo:1} (no mode):
-      const namedFullId = randomUUID();
-      const sealedBundle = {
-        files: [
-          {
-            path: "pod.json",
-            bytesBase64: Buffer.from(
-              JSON.stringify({
-                id: "leg-pod",
-                name: "Leg",
-                version: "1.0.0",
-                entrypoints: [{ sourcePath: "src/Run.cs" }],
-              }),
-            ).toString("base64"),
-          },
-          {
-            path: "src/Run.cs",
-            bytesBase64: Buffer.from('WriteLine("legacy-named");').toString("base64"),
-          },
-        ],
-      };
-      const namedStoredInput = {
-        sourcePath: "src/Run.cs",
-        sourceBundle: sealedBundle,
-        input: { foo: 1 },
-      };
-      insertLegacy(
-        namedFullId,
-        "scripting.execute",
-        { kind: "document", key: DOC_KEY, fence, session: SESSION_ID },
-        namedStoredInput,
-        sha256Hex(
-          canonicalRouteInput({
-            key: "scripting.execute",
-            target: { kind: "document", key: DOC_KEY, fence },
-            input: namedStoredInput,
-          }),
-        ),
-        { status: "Succeeded", executionId: "leg-named", revitVersion: "2026", output: "ok-named" },
-      );
-      // Matching input:{foo:1} recovers!
-      const okNamed = await postDo({
-        id: namedFullId,
-        key: "script:@leg-pod/src/Run.cs",
-        target: { kind: "document", key: DOC_KEY },
-        input: { input: { foo: 1 } },
-      });
-      expect(okNamed.kind).toBe("executed");
-      // Changed input:{foo:2} MUST refuse action.id-reused!
-      const badInput = await postDo({
-        id: namedFullId,
-        key: "script:@leg-pod/src/Run.cs",
-        target: { kind: "document", key: DOC_KEY },
-        input: { input: { foo: 2 } },
-      });
-      expect(badInput.kind).toBe("refused");
-      if (badInput.kind === "refused") expect(badInput.code).toBe("action.id-reused");
-      // Omitted input MUST refuse action.id-reused!
-      const missingInput = await postDo({
-        id: namedFullId,
-        key: "script:@leg-pod/src/Run.cs",
-        target: { kind: "document", key: DOC_KEY },
-        input: {},
-      });
-      expect(missingInput.kind).toBe("refused");
-      if (missingInput.kind === "refused") expect(missingInput.code).toBe("action.id-reused");
-      // Mismatched rollback:true against stored non-rollback run MUST refuse action.id-reused!
-      const badRollbackAdded = await postDo({
-        id: namedFullId,
-        key: "script:@leg-pod/src/Run.cs",
-        target: { kind: "document", key: DOC_KEY },
-        input: { input: { foo: 1 }, rollback: true },
-      });
-      expect(badRollbackAdded.kind).toBe("refused");
-      if (badRollbackAdded.kind === "refused")
-        expect(badRollbackAdded.code).toBe("action.id-reused");
-      // Mismatched omitted rollback against stored rollback:true MUST also refuse action.id-reused!
-      const namedRollbackId = randomUUID();
-      const rollbackStoredInput = {
-        sourcePath: "src/Run.cs",
-        sourceBundle: sealedBundle,
-        rollback: true,
-      };
-      insertLegacy(
-        namedRollbackId,
-        "scripting.execute",
-        { kind: "document", key: DOC_KEY, fence, session: SESSION_ID },
-        rollbackStoredInput,
-        sha256Hex(
-          canonicalRouteInput({
-            key: "scripting.execute",
-            target: { kind: "document", key: DOC_KEY, fence },
-            input: rollbackStoredInput,
-          }),
-        ),
-        {
-          status: "Succeeded",
-          executionId: "leg-rollback",
-          revitVersion: "2026",
-          output: "ok-rollback",
-        },
-      );
-      const badRollbackOmitted = await postDo({
-        id: namedRollbackId,
-        key: "script:@leg-pod/src/Run.cs",
-        target: { kind: "document", key: DOC_KEY },
-        input: {},
-      });
-      expect(badRollbackOmitted.kind).toBe("refused");
-      if (badRollbackOmitted.kind === "refused")
-        expect(badRollbackOmitted.code).toBe("action.id-reused");
-      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+        });
+        expect(JSON.parse(incompatible.text)).toMatchObject({
+          kind: "refused",
+          code: "action.id-reused",
+        });
+        expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
+      } finally {
+        await second.close();
+      }
     } finally {
       retireContext(cliCtx);
-      await host.close();
     }
   });
 

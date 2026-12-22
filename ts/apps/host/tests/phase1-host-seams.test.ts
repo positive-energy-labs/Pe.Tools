@@ -22,13 +22,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
 
-import {
-  ActionJournal,
-  RequestIdentity,
-  RevitFleet,
-  RevitTransport,
-  type RevitSessionRef,
-} from "@pe/host-core";
+import { ActionJournal, RevitFleet, RevitTransport, type RevitSessionRef } from "@pe/host-core";
 import { HomeFiles, type DeclaredHomeReader } from "@pe/host-internal/home-files";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
@@ -364,17 +358,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
       expect(refusedBody.error?.code, refusedText).toBe("operation.mutation");
       expect(sent.filter((s) => s.key === "scripting.execute")).toHaveLength(0);
 
-      const readAll = () =>
-        settle(
-          journal.read({ document: docKey }).pipe(
-            Effect.provideService(RequestIdentity, {
-              requestId: "read-1",
-              caller: { kind: "human", via: "cli" },
-              readOnly: true,
-            }),
-          ),
-        );
-      expect(await readAll()).toHaveLength(0);
+      expect(await settle(journal.read({ document: docKey }))).toHaveLength(0);
     } finally {
       retireContext(ctxToken);
       server.close();

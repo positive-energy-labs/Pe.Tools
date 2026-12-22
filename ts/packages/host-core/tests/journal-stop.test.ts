@@ -18,10 +18,8 @@ import {
   AuthorityDb,
   CheckpointHistory,
   hostCoreLayer,
-  RequestIdentity,
   RevitFleet,
   RevitTransport,
-  sha256Hex,
   defineCommand,
   valueHashOf,
   writer,
@@ -639,17 +637,15 @@ describe("journal + Stop on two in-process hosts", () => {
       expect(onB.state).toBe("running");
       expect((yield* Context.get(b.ctx, ActionJournal).wait("x-2")).state).toBe("succeeded");
 
-      // Another Pea thread cannot see or cancel this thread's actions; a person sees them.
       const stranger = pea("t-other", "turn-1");
       yield* Context.get(b.ctx, RunRegistry).open({ thread: "t-other", turn: "turn-1" }, [], false);
-      expect(yield* as(b, stranger)(Context.get(b.ctx, ActionJournal).read({ id: "x-2" }))).toEqual(
-        [],
-      );
-      expect(
-        yield* refusal(
-          asWrite(b, stranger)((by) => Context.get(b.ctx, ActionJournal).cancel("x-2", by)),
-        ),
-      ).toBe("action.not-found");
+      const journal = Context.get(b.ctx, ActionJournal);
+      const [shared] = yield* journal.read({ id: "x-2" });
+      expect(shared).toMatchObject({ caller, state: "succeeded" });
+      expect(yield* asWrite(b, stranger)((by) => journal.cancel("x-2", by))).toEqual({
+        receipt: shared,
+        signalled: false,
+      });
       expect(
         yield* as(b, human)(Context.get(b.ctx, ActionJournal).read({ document: DOC })),
       ).toHaveLength(1);
@@ -1236,105 +1232,71 @@ describe("journal + Stop on two in-process hosts", () => {
       }),
   );
 
-  effectTest(
-    "11. P-063: visibleTo parity — local/CLI sees and cancels all; tailnet client/owner & agents see only their own",
-    () =>
-      Effect.gen(function* () {
-        const host = yield* bootHost("host-p063");
-        const journal = Context.get(host.ctx, ActionJournal);
+  effectTest("11. Admitted writers can stop shared actions while read-only clients cannot", () =>
+    Effect.gen(function* () {
+      const host = yield* bootHost("host-p063");
+      const journal = Context.get(host.ctx, ActionJournal);
 
-        const cliCaller: Caller = { kind: "human", via: "cli" };
-        const tailnetOwner: Caller = { kind: "human", via: "tailnet", device: "laptop-1" };
-        const tailnetClient: Caller = { kind: "human", via: "tailnet", device: "tablet-ro" };
-        const mcpCaller: Caller = {
-          kind: "external-mcp",
-          context: "mcp:ctx-1",
-          device: "dev-mcp-1",
-          label: "claude-desktop",
-        };
+      const tailnetOwner: Caller = { kind: "human", via: "tailnet", device: "laptop-1" };
+      const tailnetClient: Caller = { kind: "human", via: "tailnet", device: "tablet-ro" };
+      // Admit one action as local human and one as tailnet owner.
+      const holdLocal = yield* host.controls.revit.holdOp("p063-local-step");
+      const localAct = yield* asWrite(
+        host,
+        human,
+      )((by) =>
+        journal.execute(
+          testCommand("duct.size", [{ key: "duct.size", requestId: "p063-local-step" }]),
+          { n: 1 },
+          by,
+          { id: "p063-local", target: docTarget, wait: false },
+        ),
+      );
+      const tailnetAct = yield* asWrite(
+        host,
+        tailnetOwner,
+      )((by) =>
+        journal.execute(testCommand("duct.size"), { n: 2 }, by, {
+          id: "p063-tailnet",
+          target: docTarget,
+          wait: false,
+        }),
+      );
+      expect(localAct.id).toBe("p063-local");
+      expect(tailnetAct.id).toBe("p063-tailnet");
 
-        // Admit one action as local human and one as tailnet owner.
-        const holdLocal = yield* host.controls.revit.holdOp("p063-local-step");
-        const localAct = yield* asWrite(
-          host,
-          human,
-        )((by) =>
-          journal.execute(
-            testCommand("duct.size", [{ key: "duct.size", requestId: "p063-local-step" }]),
-            { n: 1 },
-            by,
-            { id: "p063-local", target: docTarget, wait: false },
-          ),
-        );
-        const tailnetAct = yield* asWrite(
-          host,
-          tailnetOwner,
-        )((by) =>
-          journal.execute(testCommand("duct.size"), { n: 2 }, by, {
-            id: "p063-tailnet",
-            target: docTarget,
-            wait: false,
-          }),
-        );
-        expect(localAct.id).toBe("p063-local");
-        expect(tailnetAct.id).toBe("p063-tailnet");
+      yield* Deferred.await(holdLocal.started);
+      expect((yield* journal.read({ document: DOC })).map((r) => r.id)).toEqual([
+        "p063-tailnet",
+        "p063-local",
+      ]);
 
-        const readAs = (caller: Caller, readOnly = false) =>
-          journal.read({}).pipe(
-            Effect.provideService(RequestIdentity, {
-              requestId: crypto.randomUUID(),
-              caller,
-              readOnly,
-            }),
+      // Read-only client CANNOT cancel anything (writer() refuses 403 auth.read-only).
+      expect(
+        yield* refusal(
+          writer({ requestId: "ro-cancel", caller: tailnetClient, readOnly: true }).pipe(
+            Effect.flatMap((by) => journal.cancel("p063-local", by)),
             Effect.provide(host.ctx),
-          );
-
-        // Local human and CLI see ALL actions.
-        expect((yield* readAs(human)).map((r) => r.id).sort()).toEqual([
-          "p063-local",
-          "p063-tailnet",
-        ]);
-        expect((yield* readAs(cliCaller)).map((r) => r.id).sort()).toEqual([
-          "p063-local",
-          "p063-tailnet",
-        ]);
-
-        // Tailnet read-only client sees NEITHER local person's nor another device's receipts.
-        expect(yield* readAs(tailnetClient, true)).toEqual([]);
-
-        // Tailnet owner sees ONLY its own action, NOT the local person's action.
-        expect((yield* readAs(tailnetOwner)).map((r) => r.id)).toEqual(["p063-tailnet"]);
-
-        // External MCP sees neither.
-        expect(yield* readAs(mcpCaller)).toEqual([]);
-
-        // Tailnet owner CANNOT cancel the local person's action (hidden as 404 action.not-found).
-        expect(
-          yield* refusal(asWrite(host, tailnetOwner)((by) => journal.cancel("p063-local", by))),
-        ).toBe("action.not-found");
-
-        // Read-only client CANNOT cancel anything (writer() refuses 403 auth.read-only).
-        expect(
-          yield* refusal(
-            writer({ requestId: "ro-cancel", caller: tailnetClient, readOnly: true }).pipe(
-              Effect.flatMap((by) => journal.cancel("p063-local", by)),
-              Effect.provide(host.ctx),
-            ),
           ),
-        ).toBe("auth.read-only");
+        ),
+      ).toBe("auth.read-only");
 
-        // CLI (local authority) CAN cancel the tailnet owner's action.
-        const cancelledByCli = yield* asWrite(
-          host,
-          cliCaller,
-        )((by) => journal.cancel("p063-tailnet", by));
-        expect(["cancelled", "running"]).toContain(cancelledByCli.receipt.state);
-        yield* holdLocal.release();
-      }),
+      const cancelled = yield* asWrite(host, tailnetOwner)((by) => journal.cancel(localAct.id, by));
+      expect(cancelled).toMatchObject({
+        signalled: true,
+        receipt: { caller: human, cancellationRequested: true },
+      });
+      yield* holdLocal.release();
+      expect(yield* journal.wait(localAct.id)).toMatchObject({ state: "cancelled", caller: human });
+      expect(yield* journal.wait(tailnetAct.id)).toMatchObject({
+        state: "succeeded",
+        caller: tailnetOwner,
+      });
+    }),
   );
 
   effectTest(
-    "12. P-069: replay foreign-caller & future-send checks, nativeEvidence/opReceipt, and automatic after-write History point",
+    "12. P-069: replay author & future-send checks, nativeEvidence/opReceipt, and automatic after-write History point",
     () =>
       Effect.gen(function* () {
         const mem = createInMemoryTestLayer({ serviceName: "host-p069" });
@@ -1453,16 +1415,7 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(discardedResend.problem).toBe("journal.discarded");
         expect(discardedResend.status).toBe(409);
         expect(exchangeCalls.length).toBe(dispatchesBeforeDiscardCheck);
-        expect(
-          yield* journal.read({ id: "p076-pre-discard" }).pipe(
-            Effect.provideService(RequestIdentity, {
-              requestId: "r-disc",
-              caller: human,
-              readOnly: true,
-            }),
-            Effect.provide(ctx),
-          ),
-        ).toEqual([]);
+        expect(yield* journal.read({ id: "p076-pre-discard" })).toEqual([]);
         // Reset discard fence for subsequent checks.
         yield* mem.controls.authority.setFence({ open: true, discardedAt: null });
 
@@ -1476,55 +1429,27 @@ describe("journal + Stop on two in-process hosts", () => {
           points.some((p) => p.reason.kind === "write" && p.reason.receipt === "p069-write"),
         ).toBe(true);
 
-        // 12c. B1-10: ActionJournal.recover and journal.execute share ONE
-        // ownership refusal decision: invisible foreign caller (tailnet) -> 409 action.id-reused
-        // (no existence oracle leak); visible foreign caller (cli) -> 403 context.foreign-caller.
-        const invisibleForeignBy = yield* writer({
-          requestId: "req-foreign-tailnet",
-          caller: { kind: "human", via: "tailnet", device: "other-device" },
-          readOnly: false,
-        }).pipe(Effect.provide(ctx));
-        const visibleForeignBy = yield* writer({
-          requestId: "req-foreign-cli",
-          caller: { kind: "human", via: "cli" },
-          readOnly: false,
-        }).pipe(Effect.provide(ctx));
-        const dummySha = sha256Hex("b1-10-parity");
-        const dummyCmd = {
-          key: writeAdmission.key,
-          bind: () =>
-            Effect.succeed({
-              target: writeAdmission.target,
-              footprint: [],
-              prepared: null,
-              claims: [],
-              consumes: [],
-            }),
-          run: () => Effect.succeed({ result: { ok: true } }),
-        };
-        for (const [label, by, expectedProblem, expectedStatus] of [
-          ["invisible-tailnet", invisibleForeignBy, "action.id-reused", 409],
-          ["visible-cli", visibleForeignBy, "context.foreign-caller", 403],
+        // A shared receipt never grants another author a retry, even for identical input.
+        for (const caller of [
+          { kind: "human", via: "tailnet", device: "other-device" },
+          { kind: "human", via: "cli" },
         ] as const) {
-          const fromRecover = yield* Effect.flip(
-            journal.recover(writeAdmission.id, dummySha, by.caller).pipe(Effect.provide(ctx)),
-          );
-          const fromExecute = yield* Effect.flip(
+          const by = yield* writer({
+            requestId: crypto.randomUUID(),
+            caller,
+            readOnly: false,
+          }).pipe(Effect.provide(ctx));
+          const retry = yield* Effect.flip(
             journal
-              .execute(dummyCmd, writeAdmission.input, by, {
+              .execute(ductP069, writeAdmission.input, by, {
                 id: writeAdmission.id,
                 target: writeAdmission.target,
               })
               .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx)),
           );
-          for (const [entry, refusal] of [
-            ["recover", fromRecover],
-            ["execute", fromExecute],
-          ] as const) {
-            expect(refusal.problem, `${label}:${entry}`).toBe(expectedProblem);
-            expect(refusal.status, `${label}:${entry}`).toBe(expectedStatus);
-          }
+          expect(retry).toMatchObject({ problem: "action.id-reused", status: 409 });
         }
+        expect(exchangeCalls.length).toBe(dispatchesBeforeDiscardCheck);
         expect(docFence.openId).toBe("open-1");
         expect(Option.isSome(Option.some(settled))).toBe(true);
       }),

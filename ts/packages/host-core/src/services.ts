@@ -268,7 +268,7 @@ export class ActionJournal extends Context.Service<
         readonly sentAt?: string;
       },
     ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
-    /** Authoritative pre-target recovery by original action ID (regardless of visibility). */
+    /** Recover an exact retry before resolving its target. */
     readonly recover: (
       id: string,
       intentSha: Sha256,
@@ -276,17 +276,11 @@ export class ActionJournal extends Context.Service<
       options?: {
         readonly resent?: boolean;
         readonly sentAt?: string;
-        /** Legacy raw-/actions matcher; invoked only when author matches and stored hash is raw admission hash. */
-        readonly matchesLegacy?: (stored: ActionReceipt) => boolean;
       },
     ) => Effect.Effect<ActionReceipt | null, Refused>;
     /** Resolves at the terminal row. Survives the caller's interruption: the journal owns the work. */
     readonly wait: (id: string) => Effect.Effect<ActionReceipt, Refused>;
-    /** Only rows the caller may see. */
-    readonly read: (query: {
-      readonly id?: string;
-      readonly document?: DocumentKey;
-    }) => Effect.Effect<ReadonlyArray<ActionReceipt>, never, RequestIdentity>;
+    readonly read: BindContext["readReceipts"];
     readonly cancel: (
       id: string,
       by: Writer,

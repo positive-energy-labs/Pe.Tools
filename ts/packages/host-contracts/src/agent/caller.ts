@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { pageKeySchema } from "./contribution.ts";
 import { documentActTargetSchema } from "./document-key.ts";
-import { canonicalRouteInput } from "./route-doc.ts";
 
 /* ── Caller identity (ADR 0017 D2) ───────────────────────────────────────────────────── */
 
@@ -66,17 +65,6 @@ export const callerSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("anonymous") }),
 ]);
 export type Caller = z.infer<typeof callerSchema>;
-
-/** Stable plan/journal ownership; turn credentials remain evidence and require separate run admission. */
-export const sameCaller = (a: Caller | null | undefined, b: Caller | null | undefined): boolean =>
-  !!a &&
-  !!b &&
-  a.kind === b.kind &&
-  (a.kind === "pea" && b.kind === "pea"
-    ? a.thread === b.thread
-    : a.kind === "human" && b.kind === "human"
-      ? a.via === b.via && a.login === b.login && a.device === b.device
-      : canonicalRouteInput(a) === canonicalRouteInput(b));
 
 export const refusalCodes = [
   "run.none",

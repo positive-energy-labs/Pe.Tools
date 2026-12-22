@@ -2,9 +2,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 import {
   bindWork,
-  sameOpenFence,
   workKey,
-  workHandleSchema,
   type WorkPath,
   type WorkHandle,
   type Consumed,
@@ -209,25 +207,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
         const doc = yield* readProductWork(work.schema, handle);
         const selected = previewOnly
           ? undefined
-          : selectPreviewReceipt(
-              (yield* ctx.readReceipts({ id: ctx.previewRef, document: opening.act.key })).filter(
-                (r) => {
-                  const own = workHandleSchema.safeParse(r.input.work).data?.key;
-                  return (
-                    r.target.kind === "document" &&
-                    "fence" in r.target &&
-                    sameOpenFence(r.target.fence, opening.act.fence) &&
-                    (!r.target.session || r.target.session === opening.sessionId) &&
-                    (ctx.previewRef || (own && workKey(own) === workKey(handle.key)))
-                  );
-                },
-              ),
-              previewKey,
-              opening.act,
-              ctx.by.caller,
-              ctx.previewRef,
-            );
-        if (selected instanceof Refused) return yield* selected;
+          : yield* selectPreviewReceipt(ctx, previewKey, opening, handle);
         const authored = yield* productTry("domain.refused", () =>
           contract.writeBoundary.derive(doc),
         );
@@ -286,12 +266,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           },
           target: opening.target,
           previewRef: selected?.preview.id,
-          claims: previewOnly
-            ? []
-            : [
-                ...(selected ? [{ kind: "receipt" as const, id: selected.preview.id }] : []),
-                ...(p.claims ?? []),
-              ],
+          claims: previewOnly ? [] : (p.claims ?? []),
           consumes: [...consumes, ...sealedMarkProbe(seal.documentMark)],
           footprint: previewOnly
             ? []

@@ -75,7 +75,7 @@ import {
   isTsOnlyOperationKey,
   tsOnlyOperationSchemas,
 } from "@pe/product-catalog/operations";
-import { Context, Effect, FiberSet, Layer, Option, Schema } from "effect";
+import { Context, Effect, FiberSet, Layer, Schema } from "effect";
 import { HttpRouter, HttpServerResponse as Response, type HttpServerRequest } from "effect/http";
 import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
@@ -668,10 +668,6 @@ const actionCancel = Effect.fn("Actions.cancel")(function* (
   if (!isRecord(body) || typeof body.id !== "string")
     return yield* invalid("action.cancel", "An original action ID is required");
   const journal = yield* ActionJournal;
-  // Only a receipt this caller may see can be stopped by it.
-  const [visible] = yield* journal.read({ id: body.id });
-  if (!visible)
-    return yield* refuse("action.unknown", 404, `Action '${body.id}' has no admitted receipt`);
   const { receipt, signalled } = yield* journal.cancel(body.id, yield* writer(identity));
   // 202: a cancel reached a running native request; 200: settled, nothing was signalled to Revit.
   return Response.jsonUnsafe(receipt, { status: signalled ? 202 : 200 });
