@@ -234,7 +234,8 @@ pnpm --filter @pe/host test --run --maxWorkers=2
 The host test script builds the plugin in `pretest`. Host test setup builds `@pe/ui`'s Pages bundle
 and the Release `Pe.Space.Runner`. Checkout setup restores the runner's Release dependencies.
 Host page-serving and export tests read `packages/ui/dist/pe-ui.js` and its CSS, so source
-files alone are not sufficient. The default suite excludes browser fixtures.
+files alone are not sufficient. The default suite excludes browser fixtures. On Linux, test homes live
+in `/dev/shm` while it has 4 GiB free; `PE_TEST_TMPDIR=disk` keeps them on disk.
 
 Before handing off a landing candidate, run `pnpm exec node scripts/gate.ts --fast` from `ts`.
 It checks formatting, syntax lint, Knip and the catalog source hash. The full `pnpm gate`
