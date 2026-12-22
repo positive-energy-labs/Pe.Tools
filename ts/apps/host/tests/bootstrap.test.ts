@@ -7,7 +7,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
-import { bootstrapExecutor } from "../src/bootstrap.ts";
+import { alignBootstrap } from "../src/bootstrap.ts";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
@@ -108,11 +108,12 @@ bootstrapTest(
       } as const;
       for (const id of ["install", "repeat"]) {
         const receipt = yield* Effect.gen(function* () {
-          return yield* journal.execute(
-            bootstrapExecutor(config, root),
+          return yield* alignBootstrap(
             { id, year: "2026", confirmedVersion: GENERATED_FROM },
             yield* writer(human),
-            { id, wait: true },
+            journal,
+            config,
+            root,
           );
         }).pipe(
           Effect.provide(context),
@@ -160,11 +161,11 @@ bootstrapTest("installed hosts refuse dev bootstrap alignment", () =>
     } as const;
     const error = yield* Effect.flip(
       Effect.gen(function* () {
-        return yield* journal.execute(
-          bootstrapExecutor(installedConfig),
+        return yield* alignBootstrap(
           { id: "installed-refuse", year: "2026", confirmedVersion: GENERATED_FROM },
           yield* writer(human),
-          { id: "installed-refuse", wait: true },
+          journal,
+          installedConfig,
         );
       }).pipe(
         Effect.provide(context),
