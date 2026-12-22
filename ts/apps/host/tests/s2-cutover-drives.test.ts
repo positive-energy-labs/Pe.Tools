@@ -29,7 +29,7 @@ import { readFeedUntil } from "./feed-test.ts";
  *   command (`families.read`) runs `ctx.work.view` + `ctx.work.publish` through the live command
  *   runtime with zero loopback HTTP; `pointers.point` / `pointers.list` / `pointers.dismiss` work.
  * - Parity & mutant witnesses (H6, H7, P-068, P-070, P-072):
- *   `?at=` refuses non-local callers (H6); `HeavyReadCache` isolates documents (H7);
+ *   `?at=` keeps remote restores revision-fenced (H6); `HeavyReadCache` isolates documents (H7);
  *   `fleetCurrentDocument` enforces family vs project kind & `listBridgeSessions` reports real
  *   document facts (P-068); single Pe route build & zero import cycle through `home-apply.ts`
  *   (P-070, P-072).
@@ -471,6 +471,18 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
         "x-test-auth": "client",
       };
+      const clientRead = await fetch(`${booted.baseUrl}/call`, {
+        method: "POST",
+        headers: clientHeaders,
+        body: JSON.stringify({ key: "pod.list" }),
+      });
+      expect(clientRead.status, await clientRead.text()).toBe(200);
+      const crossSite = await fetch(`${booted.baseUrl}/actions`, {
+        method: "POST",
+        headers: { ...ownerHeaders, "sec-fetch-site": "cross-site" },
+        body: "{}",
+      });
+      expect(crossSite.headers.get("x-pe-refusal")).toBe("identity.origin");
       const roAction = await fetch(`${booted.baseUrl}/actions`, {
         method: "POST",
         headers: clientHeaders,
@@ -1165,6 +1177,13 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         }
         expect(listedPointers.length).toBeGreaterThanOrEqual(1);
         const pointerId = listedPointers[0]!.id;
+        const other = await fetch(`${booted.baseUrl}/call`, {
+          method: "POST",
+          headers: peaHeaders,
+          body: JSON.stringify({ key: "pointers.list", request: { thread: "another-thread" } }),
+        });
+        expect(other.status).toBe(200);
+        expect(await other.json()).toMatchObject({ threadId: "another-thread", pointers: [] });
 
         const dismissRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
           method: "POST",
@@ -1186,7 +1205,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
     }
   });
 
-  test("Mutant & Parity Witnesses (H6, H7, P-068, P-072): ?at= local-only, HeavyReadCache doc isolation, document-kind fence, real session facts, and acyclic home-apply", async () => {
+  test("Mutant & Parity Witnesses (H6, H7, P-068, P-072): ?at= remote restore, HeavyReadCache doc isolation, document-kind fence, real session facts, and acyclic home-apply", async () => {
     // P-068: `fleetCurrentDocument` enforces family vs project document kind, and `listBridgeSessions`
     // populates real `isFamilyDocument`, `path`, `address`, and `lineage`.
     const sessionRef = makeSessionRef();
@@ -1261,7 +1280,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       }),
     });
     try {
-      // H6: `?at=` / `x-pe-history-point` from a non-local (tailnet / forwarded) caller is REFUSED 403!
+      // A remote request cannot substitute a live reading when the point has no saved answer.
       const remoteHistoryRes = await fetch(`${booted.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: {
@@ -1272,10 +1291,10 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         },
         body: JSON.stringify({ read: "host.resource", args: { kind: "shell" } }),
       });
-      expect(remoteHistoryRes.status).toBe(403);
+      expect(remoteHistoryRes.status).toBe(409);
+      expect(await remoteHistoryRes.text()).toContain("history.unavailable");
 
-      // H3 (I-005): tailnet owner attempting History Restore (`work.get` / `work.apply` with matching
-      // `point`, `target`, `route`, `x-pe-history-restore`) is REFUSED 403 `history.local-only`!
+      // The remote owner may restore the captured Work through its normal revision fence.
       const localCliToken = mintContext({ kind: "human", via: "cli" });
       const localCliHeaders = {
         "content-type": "application/json",
@@ -1326,8 +1345,21 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         `${booted.baseUrl}/pe/route-state/takeoffs?target=${encodeURIComponent(DOC_KEY)}`,
         { headers: tailnetRestoreHeaders },
       );
-      expect(tailnetGetRes.status).toBe(403);
-      expect(await tailnetGetRes.text()).toMatch(/history\.local-only/);
+      expect(tailnetGetRes.status).toBe(200);
+      expect(await tailnetGetRes.json()).toMatchObject({ revision: 2 });
+
+      const readPoint = async () => {
+        const headers = new Headers(tailnetRestoreHeaders);
+        headers.delete("x-pe-history-restore");
+        const response = await fetch(tailnetGetRes.url, { headers });
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+      const beforeRestore = await readPoint();
+      expect(beforeRestore).toMatchObject({
+        revision: 1,
+        doc: { edits: { "room-1:name": { edit: { value: "h3-v1", base: 0 } } } },
+      });
 
       const tailnetApplyRes = await fetch(
         `${booted.baseUrl}/pe/route-state/takeoffs/apply?target=${encodeURIComponent(DOC_KEY)}`,
@@ -1341,10 +1373,9 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           }),
         },
       );
-      expect(tailnetApplyRes.status).toBe(403);
-      expect(await tailnetApplyRes.text()).toMatch(/history\.local-only/);
+      expect(tailnetApplyRes.status, await tailnetApplyRes.text()).toBe(200);
 
-      // Verify live Work stayed at rev 2 ("h3-v2") untouched.
+      // The restored value is a new revision. The saved point remains unchanged.
       const readbackRes = await fetch(
         `${booted.baseUrl}/pe/route-state/takeoffs?target=${encodeURIComponent(DOC_KEY)}`,
         { headers: localCliHeaders },
@@ -1354,8 +1385,9 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         revision: number;
         doc?: { edits?: Record<string, { edit?: { value?: unknown } }> };
       };
-      expect(readback.revision).toBe(2);
-      expect(readback.doc?.edits?.["room-1:name"]?.edit?.value).toBe("h3-v2");
+      expect(readback.revision).toBe(3);
+      expect(readback.doc?.edits?.["room-1:name"]?.edit?.value).toBe("h3-v1");
+      expect(await readPoint()).toEqual(beforeRestore);
 
       // H7: `HeavyReadCache` / `makeFamiliesHeavyStore` refuses cross-document readback merge (`source.document !== document`)!
       const cache = Context.get(booted.serviceContext, HeavyReadCache);

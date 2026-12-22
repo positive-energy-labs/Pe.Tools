@@ -7,7 +7,6 @@ import { discoveryMachine, discoveryMachineSchema } from "./discovery-machine.ts
  * `needs` filter replace hiding.
  */
 import { z } from "zod";
-import type { HostOperationActor } from "../contracts/index.ts";
 import {
   capabilityProjectionSchema,
   contributionKindSchema,
@@ -18,24 +17,6 @@ import {
   parseContributionKey,
 } from "./contribution.ts";
 import { machineSchema } from "./machine.ts";
-import { principalSchema, type Principal } from "./principal.ts";
-
-/** Project C# source metadata once; Work and semantic commands use actual principals. */
-export const nativePrincipals = (actor: HostOperationActor | undefined): Principal[] | undefined =>
-  actor === "human" ? ["human"] : undefined;
-
-/** Native/Work metadata projects to actual callers; service contexts never operate the product. */
-export function capabilityPrincipals(
-  mutates: boolean,
-  principal?: readonly Principal[],
-): Principal[] {
-  return principal
-    ? [...principal]
-    : mutates
-      ? ["human", "pea", "page"]
-      : ["human", "pea", "page", "external-mcp"];
-}
-
 export const DO_CAPABILITY_KINDS = ["op", "script", "page", "tool", "revit"] as const;
 type DoCapabilityKind = (typeof DO_CAPABILITY_KINDS)[number];
 
@@ -113,7 +94,6 @@ export const capabilitySchema = z
     effect: z.enum(["query", "command"]),
     /** Search projection; effect is the execution classification. */
     mutates: z.boolean(),
-    principal: z.array(principalSchema).min(1),
     /** JSON Schema of the row's input. */
     input: z.record(z.string(), z.unknown()),
     output: z.record(z.string(), z.unknown()).optional(),

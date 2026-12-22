@@ -15,7 +15,7 @@ internal static class ProjectHomeOps {
 
     [Op("project.home.set", OpSubject.Document, OpTouches.Metadata, Writes = ["projectHome"],
         Does = "Assign the selected shared-drive project folder to the exact open project model. Returns the stored path from Project Information.",
-        Title = "Set Project Home", Finds = ["project", "home", "folder", "toolbar"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
+        Title = "Set Project Home", Finds = ["project", "home", "folder", "toolbar"], Cost = OpCost.Mutation)]
     private static ProjectHomeSetData Set(ProjectHomeSetRequest request, ProjectDocument project, ModelWrite scope) {
         var document = project.Value;
         if (document.IsReadOnly || document.ProjectInformation is null)

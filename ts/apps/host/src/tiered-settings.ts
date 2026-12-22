@@ -1,5 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
-import { homeWriteRowSchema, type Caller, type SettingTier } from "@pe/host-contracts/agent";
+import { homeWriteRowSchema, type SettingTier } from "@pe/host-contracts/agent";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
 import { desktopProject } from "@pe/host-internal/home-files";
 import { homes, projectHomeAcceptance } from "@pe/host-internal/target-homes";
@@ -29,7 +29,6 @@ import { throughPodUndoDoor } from "./settings.ts";
  * content hash: `A -> B -> A` is three writes, each undone in turn.
  * The Settings route's file Work doors over it are `settings-file-work.ts`.
  */
-import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
 
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -226,29 +225,17 @@ export const settingsGatewayLocal = (
   "settings.tiers.write": async (
     input: unknown,
     scope: { readonly documentKey?: string } | undefined,
-    ctx:
-      | {
-          readonly caller?: Caller;
-          readonly identity?: RequestIdentityValue;
-          readonly expectedPath?: string;
-        }
-      | undefined,
+    {
+      identity,
+      expectedPath,
+    }: { readonly identity: RequestIdentityValue; readonly expectedPath?: string },
   ) => {
     const pointer = scope ? await resolvePointer(scope) : undefined;
-    const identity: RequestIdentityValue =
-      ctx?.identity ??
-      (ctx?.caller
-        ? {
-            requestId: randomUUID(),
-            caller: ctx.caller,
-            readOnly: ctx.caller.kind !== "human" && ctx.caller.kind !== "pea",
-          }
-        : { requestId: randomUUID(), caller: { kind: "anonymous" }, readOnly: true });
     const wrote = await writeSettingTier(input as never, {
       pointer,
       identity,
       services,
-      expectedPath: ctx?.expectedPath,
+      expectedPath,
     });
     if (!wrote.ok)
       throw { status: wrote.status, message: wrote.message, problem: "settings.write" };

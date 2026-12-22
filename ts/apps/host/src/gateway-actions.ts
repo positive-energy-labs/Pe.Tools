@@ -1,6 +1,5 @@
 import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import {
-  canonicalRouteInput,
   packageIdSchema,
   SETTING_TIERS,
   type Consumed,
@@ -41,12 +40,7 @@ import { contentHomes, refreshProjectContent } from "./content-roots.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { commandLeafRefusal, fleetResolveSession, fleetRosterRow } from "./fleet-helpers.ts";
 import { stepCheck } from "./gateway-action-contract.ts";
-import {
-  admitScript,
-  gatewayTarget,
-  operationDefinition,
-  requireEligibleCaller,
-} from "./gateway-catalog.ts";
+import { admitScript, checkDocumentKind, operationDefinition } from "./gateway-catalog.ts";
 import { applyHomeEdits, withHomesServices, type HomesServices } from "./home-apply.ts";
 import { podFolderConflict, pruneEmptyDirs } from "./installed-pods.ts";
 import { validateNativeInput } from "./native-input.ts";
@@ -80,14 +74,13 @@ const attemptHostLayer = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layer
 type GatewayLocalContext = {
   receiptId: string;
   settingPath?: string;
-  caller: import("@pe/host-contracts/agent").Caller;
 };
 export type GatewayLocal = (
   key: string,
   input: unknown,
   scope?: HostSessionScope,
   context?: GatewayLocalContext,
-) => Effect.Effect<unknown, unknown, AttemptHost>;
+) => Effect.Effect<unknown, unknown, AttemptHost | RequestIdentity>;
 
 type PromotedPage = {
   readonly id: string;
@@ -224,10 +217,7 @@ export function gatewayExecutor(
                 );
           const roster = yield* fleet.roster;
           const metadata = yield* productIO("gateway.catalog", () =>
-            operationDefinition(key, options?.revitRead, session?.sessionId),
-          );
-          yield* productTry("caller.ineligible", () =>
-            requireEligibleCaller(metadata, ctx.by.caller, "/actions"),
+            operationDefinition(key, ctx.by, options?.revitRead, session?.sessionId),
           );
           if (
             (metadata.effect === "Read" || metadata.effect === "TransactRead") &&
@@ -235,19 +225,25 @@ export function gatewayExecutor(
           )
             return yield* productRefusal("Only catalogued commands enter action admission");
 
-          const expected = yield* productTry("target.mismatch", () =>
-            target &&
-            (key === "settings.tiers.write" ||
-              (key !== projectHomeOperation && "fence" in target && metadata.needs !== "nothing"))
-              ? { kind: "document" as const, key: target.key }
-              : gatewayTarget(key, metadata.needs, roster, session?.sessionId, target?.key),
-          );
-          if (expected.kind === "document" && actual.kind === "document") {
-            if (expected.key !== actual.key)
-              return yield* productRefusal("Target does not match operation needs");
-          } else if (canonicalRouteInput(expected) !== canonicalRouteInput(actual)) {
+          const documentScoped = metadata.needs !== "nothing";
+          const expected = isTsOnlyOperationKey(key)
+            ? "host"
+            : documentScoped
+              ? "document"
+              : "session";
+          // Project settings and fenced operations can carry a more precise document target.
+          if (
+            actual.kind !== expected &&
+            !(
+              target &&
+              (key === "settings.tiers.write" ||
+                (key !== projectHomeOperation && "fence" in target && documentScoped))
+            )
+          )
             return yield* productRefusal("Target does not match operation needs");
-          }
+          const document = session?.fleetDocument;
+          if (document)
+            yield* productTry("target.mismatch", () => checkDocumentKind(metadata.needs, document));
           yield* productTry("input.invalid", () => validateInput(input, metadata));
 
           const consumes: Consumed[] = [];
@@ -501,7 +497,6 @@ export function gatewayExecutor(
             const result = yield* local(key, prepared.input, scope, {
               receiptId: prepared.admissionId,
               settingPath: prepared.settingPath,
-              caller: prepared.by.caller,
             }).pipe(
               Effect.provide(attemptHostLayer),
               Effect.provideService(RequestIdentity, prepared.by),

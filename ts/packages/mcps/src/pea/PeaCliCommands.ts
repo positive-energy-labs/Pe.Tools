@@ -22,7 +22,6 @@ import {
   assertPendingDoMatch,
   cliDo,
   doTarget,
-  parseScriptDoInput,
   readCliStdin,
   readPlaceOpening,
   resolveCliScriptContent,
@@ -283,16 +282,12 @@ export class PeaCliCommands {
           console.log(JSON.stringify(mentionOf(row, catalog), null, 2));
           return;
         }
-        // Same filter as pe_find: a human-only row is the person's press, never offered.
-        const rows = findCapabilities(
-          catalog.capabilities.filter((row) => row.principal.includes("pea")),
-          {
-            query: firstNonBlank(ctx.positionals.slice(ctx.commandPath.length).join(" ")),
-            kind: capabilityKindSchema.optional().parse(firstNonBlank(ctx.values.kind)),
-            needs: capabilityNeedsSchema.optional().parse(firstNonBlank(ctx.values.needs)),
-            limit: ctx.values.limit,
-          },
-        );
+        const rows = findCapabilities(catalog.capabilities, {
+          query: firstNonBlank(ctx.positionals.slice(ctx.commandPath.length).join(" ")),
+          kind: capabilityKindSchema.optional().parse(firstNonBlank(ctx.values.kind)),
+          needs: capabilityNeedsSchema.optional().parse(firstNonBlank(ctx.values.needs)),
+          limit: ctx.values.limit,
+        });
         if (ctx.values.json) console.log(JSON.stringify(rows, null, 2));
         else for (const row of rows) console.log(`${row.key}  ${row.kind}  ${row.title}`);
       },
@@ -341,7 +336,6 @@ export class PeaCliCommands {
           return;
         }
         const doKey = doCapabilityKindOf(key) ? key : `op:${key}`;
-        const isScriptKey = doCapabilityKindOf(doKey) === "script";
         const target = doTarget(scope);
         const result = await cliDo({
           hostBaseUrl: scope.hostBaseUrl,
@@ -358,7 +352,6 @@ export class PeaCliCommands {
                 rawText !== undefined
                   ? (JSON.parse(rawText) as Record<string, unknown>)
                   : undefined;
-              if (isScriptKey) parseScriptDoInput(parsedInput);
               return assertPendingDoMatch(actionId, pending, {
                 key: doKey,
                 target,
@@ -366,10 +359,9 @@ export class PeaCliCommands {
                 hasInput: rawText !== undefined,
               });
             }
-            const rawInput = parseOptionalJson(ctx.values.request, ctx.values.requestFile) as
+            const input = parseOptionalJson(ctx.values.request, ctx.values.requestFile) as
               | Record<string, unknown>
               | undefined;
-            const input = isScriptKey ? parseScriptDoInput(rawInput) : rawInput;
             const opening = capabilityOpensPlace(doKey)
               ? await readPlaceOpening(scope.hostBaseUrl, actionId)
               : undefined;

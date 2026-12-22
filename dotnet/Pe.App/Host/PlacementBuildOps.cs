@@ -21,7 +21,6 @@ internal static class PlacementBuildOps {
         Does = "Execute placement Solve, Manual/Automatic Convert, or Keep on the live project document with pre-mutation live target recheck, Settled Decision #1 rollback/keep invariants, FE #3 lookalike preservation, and FE #4 terminal loop-back refusal inside one non-modal RejectErrors transaction. Called through the host build orchestrator via ActionJournal.",
         Title = "Build Placement",
         Finds = ["placement", "build", "convert", "keep", "duct", "draft", "rollback"],
-        Actor = OpActor.Any,
         Cost = OpCost.Mutation,
         Thread = OpThread.Revit,
         Example = """{ "action": "convert", "mode": "manual", "level": "Level 1" }""")]

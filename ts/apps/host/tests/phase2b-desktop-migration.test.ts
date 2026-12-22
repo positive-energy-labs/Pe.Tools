@@ -2209,7 +2209,6 @@ process.exit(1);
           },
           undefined,
           {
-            caller: humanIdentity.caller,
             identity: humanIdentity,
             expectedPath: join(dir, "wrong-path.json"),
           },

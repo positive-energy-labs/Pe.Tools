@@ -16,8 +16,8 @@ import {
 import { z } from "zod";
 import {
   CheckpointHistory,
-  listSpacePins,
   RequestIdentity,
+  listSpacePins,
   type HistoryPoint,
 } from "@pe/host-core";
 import { DesignAlternatives, type AlternativeSummary } from "@pe/host-core/history";
@@ -31,7 +31,6 @@ import { feedDep } from "@pe/host-contracts/agent/feed";
 import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
 import { Effect, Option } from "effect";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
-import { keepsLocalHistory } from "./history-routes.ts";
 import { readPromise } from "./read-promise.ts";
 
 /**
@@ -54,9 +53,8 @@ export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
       ]);
       if (!runtime.shellTimeline) return projectShellTimeline(document, [], []);
       const { caller } = yield* RequestIdentity;
-      const access = { localHistory: keepsLocalHistory(caller) };
       const { view, documents } = yield* readPromise(() =>
-        runtime.shellTimeline!({ document }, access),
+        runtime.shellTimeline!({ document }, caller.kind !== "anonymous"),
       );
       yield* recordFeedDeps(documents.map((key) => feedDep.document(key)));
       return view;

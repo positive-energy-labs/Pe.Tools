@@ -19,6 +19,7 @@ import {
   CacheDb,
   CheckpointHistory,
   identify,
+  writer,
   makeSharedInProcDoor,
   PrincipalVerifier,
   Refused,
@@ -42,6 +43,7 @@ import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
 import { and, eq } from "drizzle-orm";
 import { Deferred, Effect, FiberSet, Layer, Option, Stream } from "effect";
 import {
+  Headers,
   HttpEffect,
   HttpRouter,
   HttpServerRequest,
@@ -61,7 +63,8 @@ import type { DesktopHostServices } from "./compose.ts";
 import { contentHomes, contentHomesFound, observeContentRoots } from "./content-roots.ts";
 import { demoRoutes } from "./demo-owner.ts";
 import { DesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { doorPermissionMiddleware } from "./door-permission.ts";
+import { normalizePePath } from "./pe-path.ts";
+import { historyHeaders } from "@pe/host-core/selection";
 import { feedRoute, openHostFacts } from "./feed.ts";
 import { fleetResolveSession, fleetRosterRow, readFleet } from "./fleet-helpers.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
@@ -71,7 +74,7 @@ import {
   HostLifecycle,
   resolveHostVersion,
 } from "./host-lifecycle.ts";
-import { identityRefusal } from "./http-problems.ts";
+import { identityRefusal, refusalJson } from "./http-problems.ts";
 import { getHostStatus } from "./local-ops.ts";
 import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
 import { isDirectLoopback } from "./local/plugin-types.ts";
@@ -144,6 +147,72 @@ const readCookieValue = (cookieHeader: string | undefined, name: string): string
   return undefined;
 };
 
+const serviceControl = (path: string | undefined) =>
+  path === hostProcessIdentity.shutdownPath || path === "/admin/window";
+
+// HTTP and in-process requests cross the same boundary. Mixed operations check their decoded
+// effect in the handler so exact retries can recover before a new Writer is required.
+const transportAdmission = HttpRouter.middleware(
+  (handler) =>
+    Effect.gen(function* () {
+      const req = yield* HttpServerRequest.HttpServerRequest;
+      const identity = yield* RequestIdentity;
+      const { caller } = identity;
+      const path = normalizePePath(req.url);
+      if (!path) return identityRefusal("route.invalid", "Invalid request path.", 400);
+      const post = req.method === "POST";
+      if (caller.kind === "service" || serviceControl(path)) {
+        if (caller.kind !== "service" || !post || !serviceControl(path))
+          return identityRefusal(
+            "grant.context-cannot-hold",
+            "This control requires the host service credential.",
+            403,
+          );
+        return yield* handler;
+      }
+      // Native receipts and window capture enforce their own process and caller custody.
+      if (post && (path === "/api/revit/receipts" || path === "/captures/revit-window"))
+        return yield* handler;
+      const reading =
+        req.method === "GET" ||
+        req.method === "HEAD" ||
+        req.method === "OPTIONS" ||
+        (post &&
+          [
+            "/pe/reads/value",
+            "/pe/targets/resolve",
+            "/pe/turn-element-names",
+            "/family/readings",
+            "/schedules/readings",
+          ].includes(path));
+      if (
+        caller.kind === "anonymous" &&
+        (!reading ||
+          historyHeaders(req.headers).point ||
+          /^\/pe\/(?:history|alternatives|builds|targets)(?:\/|$)/.test(path))
+      )
+        return identityRefusal("context.missing", "This request requires a caller context.", 401);
+      // Updating the installed host is machine administration, like bootstrap alignment.
+      if (
+        post &&
+        (path === "/host/update" || path === "/host/update/automatic") &&
+        caller.kind !== "human"
+      )
+        return identityRefusal("human.only", "Updating this host requires its owner.", 403);
+      if (
+        reading ||
+        (post &&
+          (path === "/call" || path === "/pe/do" || /^\/pages\/[^/]+\/(call|act)$/.test(path)))
+      )
+        return yield* handler;
+      const admission = yield* Effect.result(writer(identity));
+      if (admission._tag === "Failure")
+        return Response.jsonUnsafe(...refusalJson("permission", admission.failure));
+      return yield* handler;
+    }),
+  { global: true },
+);
+
 /**
  * Core HTTP identity middleware over `@pe/host-core`'s `PrincipalVerifier` + `identify` + `RunRegistry`.
  * Enforces direct-loopback vs remote boundaries, T3 guest/rejected/client isolation, service-token
@@ -156,6 +225,7 @@ export const coreRequestIdentityMiddleware = (
   config: DesktopHostConfigValue,
   frontendOrigin: Effect.Effect<string | undefined>,
   webBuild?: string,
+  peaActive?: () => boolean,
 ) => {
   const browserCookieName = `pe-browser-${config.serviceName}`;
   const mintedBrowserTokens = new Set<string>();
@@ -171,7 +241,7 @@ export const coreRequestIdentityMiddleware = (
         const raw = rawNodeRequest(req);
         const boundPort = port();
         const peerAddress = Option.getOrUndefined(req.remoteAddress) ?? raw?.socket?.remoteAddress;
-        const flatHeaders = req.headers;
+        let flatHeaders = req.headers;
         const directLoopback = isDirectLoopback(flatHeaders, peerAddress, boundPort);
         const via = directLoopback ? "local" : "tailnet";
         const url = new URL(req.originalUrl, `http://127.0.0.1:${boundPort || 80}`);
@@ -182,6 +252,46 @@ export const coreRequestIdentityMiddleware = (
         const destination = flatHeaders["sec-fetch-dest"];
         const pageDocument = documentRead && /^\/pages\/[^/]+\/(?:.*\.html)?$/i.test(pathname);
         const navigation = (req.method === "GET" || pageDocument) && isNavigation(req);
+
+        const expectedService = flatHeaders[HOST_RUNTIME_SERVICE_HEADER];
+        const queryService = url.searchParams.get(HOST_RUNTIME_SERVICE_QUERY);
+        for (const service of [
+          expectedService,
+          ...url.searchParams.getAll(HOST_RUNTIME_SERVICE_QUERY),
+        ])
+          if (service !== undefined && service !== config.serviceName)
+            return identityRefusal(
+              "runtime.owner-mismatch",
+              `This host serves '${config.serviceName}', not '${service}'.`,
+              403,
+            );
+
+        const path = req.url.split("?", 1)[0];
+        const serviceAdmin =
+          directLoopback && !browser && req.method === "POST" && serviceControl(path);
+        const health =
+          directLoopback &&
+          !browser &&
+          req.method === "GET" &&
+          path === hostProcessIdentity.healthPath;
+        // The installed SDK still sends its service header on health. Discard it before verification.
+        if (flatHeaders["x-pe-service-token"] !== undefined && !serviceAdmin) {
+          if (!health)
+            return identityRefusal(
+              "grant.context-cannot-hold",
+              "Service credentials require a local service control.",
+              403,
+            );
+          flatHeaders = Headers.remove(flatHeaders, "x-pe-service-token");
+        }
+        const next =
+          flatHeaders === req.headers
+            ? handler
+            : Effect.provideService(
+                handler,
+                HttpServerRequest.HttpServerRequest,
+                req.modify({ headers: flatHeaders }),
+              );
 
         // Sandboxed Page preflight (ADR 0062).
         if (directLoopback && req.method === "OPTIONS" && origin === OPAQUE_ORIGIN) {
@@ -237,6 +347,15 @@ export const coreRequestIdentityMiddleware = (
           return identityRefusal("identity.host", "Guest Share has no Pe access.", 403);
         }
 
+        if (health && peaActive?.())
+          yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+            Effect.succeed(
+              response.status === 200
+                ? Response.setHeader(response, "x-pe-active-run", "1")
+                : response,
+            ),
+          );
+
         // Non-loopback requests with no authenticated T3 principal are refused 401 (L4).
         if (!directLoopback && verified.kind === "absent") {
           return identityRefusal("identity.required", "Authentication required.", 401);
@@ -264,28 +383,9 @@ export const coreRequestIdentityMiddleware = (
           );
         }
 
-        // The SDK probes the declared health reading with the service token. Keep P-062(d)'s
-        // local-only boundary and grant that probe read-only access to this one GET.
-        // Before `onListening` publishes the service claim (S2 + L5), direct-loopback non-browser
-        // owner/unclaimed shutdown requests are admitted so startup shutdown never hangs.
-        const isServiceAdminPath = pathname === "/admin/shutdown" || pathname === "/admin/window";
-        const presentedServiceToken = flatHeaders["x-pe-service-token"];
-        const healthProbe = req.method === "GET" && pathname === hostProcessIdentity.healthPath;
-        if (
-          presentedServiceToken !== undefined &&
-          (!directLoopback || browser || (!isServiceAdminPath && !healthProbe))
-        ) {
-          return identityRefusal(
-            "grant.context-cannot-hold",
-            "Service tokens are limited to local service controls and health checks.",
-            403,
-          );
-        }
-        if (
-          directLoopback &&
-          !browser &&
-          (isServiceAdminPath || (healthProbe && presentedServiceToken !== undefined))
-        ) {
+        // A pre-claim shutdown must not wait on the very claim it is retiring.
+        if (serviceAdmin) {
+          const presentedServiceToken = flatHeaders["x-pe-service-token"];
           const polled = yield* Deferred.poll(lifecycle.handle);
           const claimed =
             polled._tag === "Some"
@@ -299,6 +399,7 @@ export const coreRequestIdentityMiddleware = (
             serviceCredentials.authorizeShutdownFor(claimed)(flatHeaders, undefined);
           const preClaimShutdown =
             pathname === "/admin/shutdown" &&
+            presentedServiceToken === undefined &&
             claimed === undefined &&
             (verified.kind === "absent" ||
               (verified.kind === "person" && verified.role === "owner"));
@@ -306,9 +407,9 @@ export const coreRequestIdentityMiddleware = (
             const serviceId: RequestIdentityValue = {
               requestId: randomUUID(),
               caller: { kind: "service", service: config.serviceName },
-              readOnly: healthProbe,
+              readOnly: false,
             };
-            return yield* Effect.provideService(handler, RequestIdentity, serviceId);
+            return yield* Effect.provideService(next, RequestIdentity, serviceId);
           }
           if (presentedServiceToken !== undefined)
             return identityRefusal("identity.host", "Service credential rejected.", 403);
@@ -317,7 +418,12 @@ export const coreRequestIdentityMiddleware = (
         // Direct-loopback host-minted caller context token (`x-pe-context`, CLI / Page door).
         const presentedContext = flatHeaders[HOST_CONTEXT_HEADER];
         if (presentedContext !== undefined) {
-          if (browser || !directLoopback) {
+          if (
+            browser ||
+            !directLoopback ||
+            verified.kind === "agent" ||
+            (verified.kind === "person" && (verified.role !== "owner" || verified.device))
+          ) {
             return identityRefusal(
               "context.unknown",
               "A browser or remote request cannot present a caller context.",
@@ -337,7 +443,7 @@ export const coreRequestIdentityMiddleware = (
             caller: ctxCaller,
             readOnly: false,
           };
-          return yield* Effect.provideService(handler, RequestIdentity, ctxId);
+          return yield* Effect.provideService(next, RequestIdentity, ctxId);
         }
 
         // Sandboxed Page opaque-origin requests (ADR 0062).
@@ -368,7 +474,7 @@ export const coreRequestIdentityMiddleware = (
               caller: pageCaller,
               readOnly: load.readOnly,
             };
-            const response = yield* Effect.provideService(handler, RequestIdentity, pageId);
+            const response = yield* Effect.provideService(next, RequestIdentity, pageId);
             return Response.setHeaders(response, pageCors);
           }
           if (!opaqueAdmitted(flatHeaders, req.originalUrl, req.method)) {
@@ -379,31 +485,19 @@ export const coreRequestIdentityMiddleware = (
             caller: { kind: "anonymous" },
             readOnly: true,
           };
-          const response = yield* Effect.provideService(handler, RequestIdentity, anonPageId);
+          const response = yield* Effect.provideService(next, RequestIdentity, anonPageId);
           return Response.setHeaders(response, pageCors);
-        }
-
-        // Runtime service identity check (applies to every caller, browser or CLI/Node).
-        const expectedService = flatHeaders[HOST_RUNTIME_SERVICE_HEADER];
-        const queryService = url.searchParams.get(HOST_RUNTIME_SERVICE_QUERY);
-        if (expectedService !== undefined && expectedService !== config.serviceName) {
-          return identityRefusal(
-            "runtime.owner-mismatch",
-            `This host serves '${config.serviceName}', not '${expectedService}'.`,
-            403,
-          );
-        }
-        if (queryService !== null && queryService !== config.serviceName) {
-          return identityRefusal(
-            "runtime.owner-mismatch",
-            `This host serves '${config.serviceName}', not '${queryService}'.`,
-            403,
-          );
         }
 
         // Direct-loopback browser origin & runtime service identity checks.
         if (directLoopback && browser) {
           const allowedFrontend = yield* frontendOrigin;
+          if (!documentRead && flatHeaders["sec-fetch-site"] === "cross-site")
+            return identityRefusal(
+              "identity.origin",
+              "Cross-site requests cannot change this host.",
+              403,
+            );
           const expectedHostOrigin = `http://127.0.0.1:${boundPort}`;
           if (origin !== undefined && origin !== expectedHostOrigin && origin !== allowedFrontend) {
             return identityRefusal(
@@ -501,7 +595,7 @@ export const coreRequestIdentityMiddleware = (
               caller: { kind: "human", via: "local" },
               readOnly: false,
             };
-            return yield* Effect.provideService(handler, RequestIdentity, browserHuman);
+            return yield* Effect.provideService(next, RequestIdentity, browserHuman);
           }
         }
 
@@ -514,7 +608,7 @@ export const coreRequestIdentityMiddleware = (
           );
         }
         return maybeSetBrowserCookie(
-          yield* Effect.provideService(handler, RequestIdentity, identified.success),
+          yield* Effect.provideService(next, RequestIdentity, identified.success),
         );
       }),
     { global: true },
@@ -731,10 +825,11 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     options.config,
     frontendOrigin,
     options.config.lane === "installed" ? servedWebStamp?.build : undefined,
+    options.peaActive,
   );
 
   // Build ONE shared inner router (everything except `/pe/mcp`), with ONE `RouteWorkspace`, ONE
-  // `ThreadPointerPort`, ONE `doorPermissionMiddleware`, and ONE `peRoutesLayer` (zero double-build
+  // `ThreadPointerPort`, ONE `transportAdmission`, and ONE `peRoutesLayer` (zero double-build
   // and zero loopback HTTP — P-062, P-067, P-070, P-072).
   let liveInProc: InProcDoor | undefined;
   const inProcProxy: InProcDoor = {
@@ -833,7 +928,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
               isNavigation(req) ? spa(req) : emptyNotFound,
             )
           : staticSpaLayer(options.webRoot),
-        doorPermissionMiddleware,
+        transportAdmission,
         peApiErrorsLayer,
       );
       const { door: inProc, httpApp } = yield* makeSharedInProcDoor(innerRoutes);

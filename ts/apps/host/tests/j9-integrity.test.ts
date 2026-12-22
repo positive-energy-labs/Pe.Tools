@@ -10,6 +10,7 @@
  * - CE-4d: a read-only Page cannot run a rehearsal or write rehearsal rows.
  */
 import { expect, test } from "vite-plus/test";
+import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
 import { mintContext } from "../src/page-identity.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { bootRehearsalHost, peDbAll, type RehearsalAsk } from "./space-host.ts";
@@ -188,13 +189,25 @@ test(
     const picture = await host.get(`/pe/space/scenes/${sha(scenePsc1)}/artifact`, human);
     expect(picture.status).toBe(404);
 
-    // CE-4d: a Page is a read-only caller: refused before Revit sees anything, nothing kept.
-    const page = mintContext({ kind: "page", page: "page:@test/demo" });
+    // CE-4d: the same Page can read but cannot retain evidence without a Writer.
+    const page = { kind: "page", page: "page:@test/demo" } as const;
     const rows = rehearsalRows(host);
     const wire = host.wire.keys().length;
     state.next = (req) => rehearsalOutcome(bound(req, RECIPE_B));
-    const pageRun = await call("rehearsal.run", { kind: "duct-heal", alternative: honesty }, page);
-    expect([pageRun.status, pageRun.json?.error?.code]).toEqual([403, "rehearsal.read-only"]);
+    const pageRun = await host.inProc.fetch({
+      requestId: crypto.randomUUID(),
+      caller: page,
+      readOnly: true,
+    })("/call", {
+      method: "POST",
+      headers: { "content-type": "application/json", [HOST_RPC_DOCUMENT_KEY_HEADER]: DOC },
+      body: JSON.stringify({
+        key: "rehearsal.run",
+        request: { kind: "duct-heal", alternative: honesty },
+      }),
+    });
+    expect(pageRun.status).toBe(403);
+    expect(await pageRun.text()).toContain("auth.read-only");
     expect(host.wire.keys().length).toBe(wire);
     expect(rehearsalRows(host)).toEqual(rows);
   }),

@@ -366,7 +366,7 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
       expect(withoutTimings(later.json.answer)).not.toEqual(withoutTimings(got.json.answer));
       expect(offline.wire.count(), "Revit closed: no exchange").toBe(0);
 
-      // Local History is private: a caller who may not keep it gets none of it, on any door.
+      // Anonymous timeline reads omit design history. Named callers see the same saved events.
       const point = await offline.http("/pe/history", { kind: "captured", document: DOC }, human);
       expect(point.status, point.text).toBe(200);
       const fork = await offline.http(
@@ -389,8 +389,10 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
       expect(await kindsFor(human)).toEqual(
         expect.arrayContaining(["history-point", "alternative-fork", "document-sync"]),
       );
+      const remote = mintContext({ kind: "human", via: "tailnet" });
       const anonymous = mintContext({ kind: "anonymous" });
       try {
+        expect(await kindsFor(remote)).toEqual(await kindsFor(human));
         const kinds = await kindsFor(anonymous);
         expect(kinds.filter((kind) => design.includes(kind))).toEqual([]);
         expect(kinds).toContain("document-sync");
@@ -399,9 +401,10 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
           ["document.sync.impact", { document: DOC, before: syncs[0], after: syncs[1] }],
         ] as const) {
           const res = await offline.http("/call", { key, request }, anonymous);
-          expect([res.status, res.json.error?.code], res.text).toEqual([403, "history.local-only"]);
+          expect([res.status, res.json.error?.code], res.text).toEqual([401, "context.missing"]);
         }
       } finally {
+        retireContext(remote);
         retireContext(anonymous);
       }
     } finally {

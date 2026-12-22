@@ -6,7 +6,6 @@ import {
   actionStatusSchema,
   blobUploadSchema,
   documentKeySchema,
-  nativePrincipals,
   workKeySchema,
   type ActionAdmission,
   type ActionReceipt,
@@ -44,6 +43,8 @@ import {
   RevitRead,
   RhvacRunner,
   RunRegistry,
+  resolveRoster,
+  executionTargetScope,
   WorkRead,
   documentFreshnessVersion,
   resolveOpenDocument,
@@ -60,7 +61,6 @@ import {
   requireLive,
 } from "@pe/host-core/selection";
 import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
-import { localHistory } from "./reads/history-routes.ts";
 import { syncImpact } from "./sync-impact.ts";
 import { compareSyncOccurrences } from "./sync-store.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
@@ -93,7 +93,6 @@ import {
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { notifyCaptureChanged } from "./feed.ts";
 import { projectReader } from "./fleet-helpers.ts";
-import { admitAnonymousCall, requireEligibleCaller } from "./gateway-catalog.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {
   getBridgeSessionSummary,
@@ -168,19 +167,12 @@ const problemResponse = (error: unknown) => {
 
 /* ── Targets ─────────────────────────────────────────────────────────────────────────────── */
 
-/**
- * The target a native read runs on. A named target is taken as named (core resolves it against the
- * roster and refuses a closed or ambiguous one); an unnamed one is the sole connected session, or
- * nothing at all for a document read: there is no active-document fallback. Each refusal is a typed
- * failure the `/call` problem mapping answers with its own status; thrown, it would be a defect (500).
- */
 const nativeTarget = (
   needs: string,
   named: ExecutionTarget | undefined,
   roster: FleetRoster,
 ): Effect.Effect<ExecutionTarget, Refused> => {
-  if (named) return Effect.succeed(named);
-  if (needs !== "nothing" && needs !== "session")
+  if (!named && needs !== "nothing" && needs !== "session")
     return Effect.fail(
       refuse(
         "read.target",
@@ -188,17 +180,14 @@ const nativeTarget = (
         "A matching exact open document lifetime is required; no active-document fallback",
       ),
     );
-  const [only, ...more] = roster.sessions;
-  if (!only) return Effect.fail(refuse("no-revit-session", 503, "No Revit session is connected."));
-  if (more.length)
-    return Effect.fail(
-      refuse(
-        "session-ambiguous",
-        409,
-        `More than one Revit session is connected; name one in '${HOST_RPC_BRIDGE_SESSION_HEADER}'.`,
-      ),
-    );
-  return Effect.succeed({ kind: "session", session: only.sessionId });
+  if (named && (named.kind !== "document" || "fence" in named)) return Effect.succeed(named);
+  const match = resolveRoster(roster, executionTargetScope(named), named ? "native" : "command");
+  if (match instanceof Refused) return Effect.fail(match);
+  return Effect.succeed(
+    match.document
+      ? { kind: "document", ...match.document.act, session: match.sessionId }
+      : { kind: "session", session: match.sessionId },
+  );
 };
 
 /** What the call ran against, as headers: a tool card shows what was touched, not what was typed. */
@@ -235,12 +224,6 @@ const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>
     request ?? {},
   ).pipe(Effect.mapError((error) => invalid(key, error.message)))) as TsOnlyRequest<K>;
 });
-
-/** Local operations whose request body selects History points or alternatives. */
-const LOCAL_HISTORY_BODY_KEYS: ReadonlySet<string> = new Set([
-  "decision.compare",
-  "document.sync.impact",
-] satisfies ReadonlyArray<keyof typeof localReadEntries>);
 
 type LocalCall = {
   readonly request: unknown;
@@ -475,19 +458,7 @@ const nativeRead = (
 ) =>
   Effect.gen(function* () {
     const roster = yield* (yield* RevitFleet).roster;
-    const rawTarget = yield* nativeTarget(needs, named, roster);
-    const matchingDocs =
-      rawTarget.kind === "document" && !("fence" in rawTarget && rawTarget.fence)
-        ? roster.documents.filter(
-            (doc) =>
-              doc.act.key === rawTarget.key &&
-              (!rawTarget.session || doc.sessionId === rawTarget.session),
-          )
-        : [];
-    const target: ExecutionTarget =
-      matchingDocs.length === 1
-        ? { kind: "document", ...matchingDocs[0]!.act, session: matchingDocs[0]!.sessionId }
-        : rawTarget;
+    const target = yield* nativeTarget(needs, named, roster);
     // `/call` names no derived command: `via: null`, so Revit refuses an internal key here (D-015).
     const answer = yield* (yield* RevitRead)
       .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
@@ -519,14 +490,12 @@ type ReadCallInput = {
   readonly identity: RequestIdentityValue;
 };
 
-const refuseMutationOnCall = (caller: Caller, key: string) =>
-  caller.kind === "page"
-    ? refuse("grant.context-cannot-hold", 403, `Pages cannot invoke '${key}' through /call.`)
-    : refuse(
-        "operation.mutation",
-        409,
-        "Submit the original exact admission to /actions; raw mutation dispatch is retired",
-      );
+const refuseMutationOnCall = () =>
+  refuse(
+    "operation.mutation",
+    409,
+    "Submit the original exact admission to /actions; raw mutation dispatch is retired",
+  );
 
 const runReadOperation = (
   aps: ReturnType<typeof makeAutodeskSignIn>,
@@ -546,7 +515,6 @@ const runReadOperation = (
     const { caller } = identity;
     if (key.startsWith("pod.") && !isAnyOperationKey(key))
       return yield* refuse("permission.undeclared", 403, `Pod query has no admitted route: ${key}`);
-    yield* Effect.try({ try: () => admitAnonymousCall(caller, key), catch: (error) => error });
     if (caller.kind === "page" && pageMayNotRun(key))
       return yield* refuse(
         "grant.context-cannot-hold",
@@ -555,7 +523,7 @@ const runReadOperation = (
       );
     if (Object.hasOwn(productLocal, key)) {
       const localOp = productLocal[key]!;
-      if (localOp.effect === "SessionWrite") return yield* refuseMutationOnCall(caller, key);
+      if (localOp.effect === "SessionWrite") return yield* refuseMutationOnCall();
       const rhvacRunner = yield* RhvacRunner;
       const value = yield* localOp
         .run(request, offer)
@@ -576,7 +544,7 @@ const runReadOperation = (
       return { value, target };
     }
     if (isTsOnlyOperationKey(key)) {
-      if (!hasLocalReadEntry(key)) return yield* refuseMutationOnCall(caller, key);
+      if (!hasLocalReadEntry(key)) return yield* refuseMutationOnCall();
       return {
         value:
           (yield* localReadEntries[key]({
@@ -605,11 +573,6 @@ const runReadOperation = (
         404,
         `No generated native operation contract for ${key}`,
       );
-    yield* Effect.try({
-      try: () =>
-        requireEligibleCaller({ key, principal: nativePrincipals(native.actor) }, caller, "/call"),
-      catch: (error) => error,
-    });
     // A direct /call has no derived command to own an internal rollback transaction.
     if (native.internal && native.effect === "TransactRead")
       return yield* refuse(
@@ -718,8 +681,6 @@ const actionCancel = Effect.fn("Actions.cancel")(function* (
 const blobUpload = Effect.fn("Blobs.put")(function* (req: HttpServerRequest.HttpServerRequest) {
   yield* requireLive(req.headers);
   const identity = yield* RequestIdentity;
-  if (identity.caller.kind !== "human" && identity.caller.kind !== "pea")
-    return yield* refuse("upload.caller", 403, "Upload requires a human or Pea caller");
   // A read-only session, or a stopped or ended Pea turn, stages nothing (ADR 0038).
   yield* writer(identity);
   const body = yield* req.json;
@@ -891,20 +852,11 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     localCtx,
   ) =>
     Effect.gen(function* () {
-      const caller = localCtx?.caller ?? ({ kind: "anonymous" } as const);
-      const identity: RequestIdentityValue = Option.getOrElse(
-        yield* Effect.serviceOption(RequestIdentity),
-        () => ({
-          requestId: "action-local",
-          caller,
-          readOnly: caller.kind !== "human" && caller.kind !== "pea",
-        }),
-      );
+      const identity = yield* RequestIdentity;
       if (Object.hasOwn(settingsLocal, localKey)) {
         return yield* Effect.tryPromise({
           try: () =>
             settingsLocal[localKey as keyof typeof settingsLocal](localInput, localScope, {
-              caller: identity.caller,
               identity,
               expectedPath: localCtx?.settingPath,
             }),
@@ -1114,12 +1066,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     // closed. The point travels on, never stripped.
     if (held.point !== null && !Object.hasOwn(pointReadEntries, key))
       return yield* historyReadOnly();
-    // History's caller rule (`/pe/history`, `/pe/alternatives`) for every door onto design
-    // history: a held point, or points and alternatives named in the body.
-    if (held.point !== null || LOCAL_HISTORY_BODY_KEYS.has(key))
-      yield* localHistory(identity.caller).pipe(
-        Effect.mapError((e) => refuse(e.problem, e.status, e.message)),
-      );
     const point = held.point ?? undefined;
     const tsOnly = isTsOnlyOperationKey(key);
     const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};

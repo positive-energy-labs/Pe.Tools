@@ -6,6 +6,7 @@ import {
   capabilityActOutcomeSchema,
   capabilityActRequestSchema,
   documentKeySchema,
+  doCapabilityKindOf,
   scriptActInputSchema,
   type CapabilityActOutcome,
   type CapabilityActRequest,
@@ -34,12 +35,6 @@ export const scriptExecuteInputSchema = z.strictObject({
   timeoutSeconds: z.number().int().min(1).max(3600).optional(),
 });
 
-export function parseScriptDoInput(
-  value: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-  if (value === undefined) return undefined;
-  return scriptActInputSchema.parse(value);
-}
 export const scriptBootstrapInputSchema = z.object({ workspaceKey: z.string().optional() });
 const opCancelInputSchema = z.object({ requestId: z.string() });
 
@@ -99,6 +94,8 @@ export function assertPendingDoMatch(
     hasInput?: boolean;
   },
 ): CliDoOutboxRecord["request"] {
+  if (want.hasInput && want.input !== undefined && doCapabilityKindOf(want.key) === "script")
+    scriptActInputSchema.parse(want.input);
   const sameTarget =
     !want.target ||
     (pending.target !== undefined &&
@@ -123,7 +120,11 @@ const prepareDoWire = ({ id, ...rest }: HostDoWireBody) => ({
   id,
   request: capabilityActRequestSchema.parse({
     ...rest,
-    ...(rest.input && { input: JSON.parse(JSON.stringify(rest.input)) }),
+    // Strict script options must reach the shared schema before JSON can drop fields.
+    ...(rest.input &&
+      doCapabilityKindOf(rest.key) !== "script" && {
+        input: JSON.parse(JSON.stringify(rest.input)),
+      }),
     ...(id && isUuid(id) && { id }),
   }),
 });

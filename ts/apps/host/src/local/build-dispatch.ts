@@ -27,7 +27,6 @@ import { stepResult } from "@pe/host-internal/product-command";
 import { Effect, Option } from "effect";
 import { z } from "zod";
 import { fleetLifetimeEffect } from "../fleet-helpers.ts";
-import { localHistory } from "../reads/history-routes.ts";
 
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, message, status });
@@ -149,9 +148,6 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
     {
       bind: (raw, ctx) =>
         Effect.gen(function* () {
-          yield* localHistory(ctx.by.caller).pipe(
-            Effect.mapError((e) => refuse(e.problem, e.message, e.status)),
-          );
           const parsed = placementBuildInputSchema.safeParse(raw);
           if (!parsed.success) return yield* refuse("build.input", parsed.error.message, 400);
           if (ctx.target?.kind !== "document")

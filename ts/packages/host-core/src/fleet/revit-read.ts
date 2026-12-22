@@ -93,8 +93,8 @@ export function resolveRoster(
   return { session, sessionId: session.sessionId, document };
 }
 
-function scopeOf(target: ExecutionTarget): HostSessionScope {
-  switch (target.kind) {
+export function executionTargetScope(target?: ExecutionTarget): HostSessionScope {
+  switch (target?.kind) {
     case "document":
       return {
         documentKey: target.key,
@@ -106,6 +106,7 @@ function scopeOf(target: ExecutionTarget): HostSessionScope {
     case "sdk-session":
       return { session: target.selection };
     case "host":
+    case undefined:
       return {};
   }
 }
@@ -212,7 +213,7 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
 
       const { body, version } = yield* dispatchRead(
         fleet,
-        scopeOf(args.target),
+        executionTargetScope(args.target),
         key,
         args.request,
         args.via,

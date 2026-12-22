@@ -18,7 +18,7 @@ import { historyHeaders, pointSelection, type HeaderBag } from "@pe/host-core/se
 import { InvalidRead } from "../http-problems.ts";
 import { Effect } from "effect";
 import { z } from "zod";
-import { keepHistoryPose, localHistory } from "./history-routes.ts";
+import { keepHistoryPose } from "./history-routes.ts";
 import { withTimelineCaller } from "./work-timeline.ts";
 
 const HISTORY_PAGE_HEADER = "x-pe-history-page";
@@ -48,7 +48,7 @@ const mapRefused = (error: Refused): InvalidRead =>
 
 /**
  * Evaluate one `POST /pe/reads/value` request through `@pe/host-core` `ReadDoor`.
- * - A viewed point (local History only) reads its saved side: `ReadDoor.value({ ..., selection })`.
+ * - A viewed point reads its saved side: `ReadDoor.value({ ..., selection })`.
  *   A read naming no document has no saved side at any point.
  * - Live, and Compare `now`, evaluate live.
  * - When `x-pe-history-page` carries a valid Page pose on a live document read, keeps it off-path.
@@ -82,7 +82,6 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
   const held = historyHeaders(headers);
   const docKey = documentKeyOfArgs(args);
   if (held.point !== null) {
-    yield* localHistory(identity.caller);
     const selection = docKey ? pointSelection(held, docKey) : null;
     if (!selection)
       return yield* new InvalidRead({
@@ -99,7 +98,7 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
     .value({ read: parsed.data.read, args })
     .pipe(Effect.mapError(mapRefused));
 
-  if (history) {
+  if (history && !identity.readOnly) {
     const rawPose = headerValue(headers, HISTORY_PAGE_HEADER);
     if (docKey && rawPose) {
       const parsedPose = yield* Effect.sync(() => {

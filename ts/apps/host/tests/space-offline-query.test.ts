@@ -750,17 +750,14 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           unloadedLater.json.gap?.kind,
           unloadedLater.json.answer,
         ]).toEqual(["gap", "incompatible-evidence", null]);
-        // r-host-page-door-point: the point a Pod views travels on to /call, never stripped. History
-        // is local (a local person or Pea), so a Page at a point is refused there, never answered live.
+        // A Page reads exactly the same saved answer, including the original timings.
         const podAtPoint = await podCall(
           "space.query",
           { documentKey: DOC, question: route },
           { "x-pe-history-point": pointId },
         );
-        expect([podAtPoint.status, podAtPoint.json?.error?.code]).toEqual([
-          403,
-          "history.local-only",
-        ]);
+        expect(podAtPoint.status, podAtPoint.text).toBe(200);
+        expect(podAtPoint.json).toEqual(saved.json);
         // Failure Exercise #1: a valid, verified observation ID that the point never held.
         const outside = await atPoint("space.query", {
           observationId: emptyId,

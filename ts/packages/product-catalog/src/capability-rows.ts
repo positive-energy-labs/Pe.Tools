@@ -1,5 +1,4 @@
 import {
-  capabilityPrincipals,
   capabilitySchema,
   defaultCapabilityIcon,
   type Capability,
@@ -17,9 +16,7 @@ import { linkedCatalog } from "./product-catalog.generated.ts";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "./product-operations.generated.ts";
 import type { SkillSnapshot } from "./skill-snapshot.ts";
 
-type OpsCatalogEntry = HostOperationDefinition & {
-  principal?: readonly import("@pe/host-contracts/agent").Principal[];
-};
+type OpsCatalogEntry = HostOperationDefinition & {};
 
 export interface CapabilitySources {
   ops: readonly Pick<OpsCatalogEntry, "key">[];
@@ -71,7 +68,6 @@ export function buildCapabilities(
           needs: capabilitySchema.shape.needs.parse(row.needs),
           effect: row.effect === "command" ? "command" : "query",
           mutates: row.effect === "command",
-          principal: row.principal ? [...row.principal] : capabilityPrincipals(false),
           finds: row.finds ? [...row.finds] : undefined,
           source: "catalog",
           rank: 2,

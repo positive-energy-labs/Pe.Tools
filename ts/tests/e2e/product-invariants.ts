@@ -796,7 +796,7 @@ export async function verifyTwoTabPlacePersistenceAndClose(options: {
 /**
  * Invariant 6: Live History `?at=` read-only view (recorded Work never leaks live Work, `Recorded ...`
  * banner + `409 history.read-only` write fence), non-redundant H1/H2/H3 guards (cross-document 409,
- * cross-route 409, anonymous/non-local 403 `history.local-only`), in-page SPA retained-Place
+ * cross-route 409, anonymous 401 `context.missing`), in-page SPA retained-Place
  * isolation (N1), `"Compare to now"` (the `/compare` route, recorded point vs live), `"Restore"`,
  * and `"Live"` return.
  */
@@ -1038,8 +1038,7 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     );
     assert.match(forgedWrongRoute.text, /history\.unavailable/);
 
-    // H3 witness (localHistory enforcement): anonymous loopback GET on matching pointB/docB/takeoffs
-    // passes door-permission `read` and MUST fail closed at `localHistory` with 403 history.local-only.
+    // A matching document and point never substitute for caller identity.
     const anonHistoryCases: ReadonlyArray<Readonly<Record<string, string>>> = [
       { "x-pe-history-point": pointB },
       { "x-pe-history-point": pointB, "x-pe-history-restore": pointB },
@@ -1054,10 +1053,10 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
       const anonHistoryText = await anonHistoryWork.text();
       assert.equal(
         anonHistoryWork.status,
-        403,
-        `Expected 403 history.local-only on anonymous historical work.get, got ${anonHistoryWork.status}: ${anonHistoryText}`,
+        401,
+        `Expected 401 context.missing on anonymous historical work.get, got ${anonHistoryWork.status}: ${anonHistoryText}`,
       );
-      assert.match(anonHistoryText, /history\.local-only/);
+      assert.match(anonHistoryText, /context\.missing/);
     }
 
     // Every ordinary write carrying x-pe-history-point must fail closed with 409 history.read-only.

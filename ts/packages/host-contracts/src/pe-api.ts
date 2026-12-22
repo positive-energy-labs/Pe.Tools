@@ -86,8 +86,6 @@ export function bootstrapBlockers(rows: readonly SessionObservation[]): string[]
     ];
   });
 }
-type Principal = "read" | "caller" | "human" | "human-or-pea";
-export type PeRoutePermission = Principal | "admin" | "grant" | "operation";
 type Owner = "history" | "pe" | "pages" | "gateway" | "plugins";
 
 export function route<const P extends string, B extends z.ZodType, O extends z.ZodType>(
@@ -95,9 +93,7 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
   path: P,
   body: B,
   output: O,
-  principal: Principal,
   owner: Owner,
-  permission: PeRoutePermission,
   format: "json" | "stream" | "asset" = "json",
   encoding: "json" | "text" = "json",
 ) {
@@ -116,8 +112,6 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
     body,
     output,
     error: peErrorSchema,
-    principal,
-    permission,
     owner,
     format,
     encoding,

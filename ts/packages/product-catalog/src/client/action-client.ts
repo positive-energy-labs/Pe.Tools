@@ -3,7 +3,6 @@ import { readPeError } from "@pe/host-contracts/pe-api";
 import { z } from "zod";
 import {
   contextFetch as fetch,
-  invocationContext,
   readOutbox,
   writeOutbox,
   type InvocationRecord,
@@ -48,9 +47,8 @@ function getRetained(slot: string): InvocationRecord | undefined {
 }
 function retain(slot: string, value?: InvocationRecord) {
   writeOutbox(slot, value);
-  const records = invocationContext()?.admissions ?? retained;
-  if (value) records.set(slot, structuredClone(value));
-  else records.delete(slot);
+  if (value) retained.set(slot, structuredClone(value));
+  else retained.delete(slot);
 }
 const terminal = (row: ActionReceipt) => row.state !== "running";
 function commandInput(key: string, input: Record<string, unknown>) {

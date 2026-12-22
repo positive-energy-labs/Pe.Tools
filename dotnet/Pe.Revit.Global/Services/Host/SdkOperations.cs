@@ -55,7 +55,6 @@ public static class SdkOperations {
     [Op("op.cancel", OpSubject.None, OpTouches.Metadata,
         Does = "Signal cooperative cancellation to one in-flight bridge request, named by the requestId it was sent under. The operation stops at its next checkpoint and answers with a cancelled outcome; work already committed inside Revit is not undone, and an operation that never checks its token cannot be interrupted.",
         Title = "Cancel Bridge Request",
-        Actor = OpActor.Any,
         Finds = ["cancel", "stop", "abort", "request", "timeout"],
         Tier = OpTier.Expert)]
     private static Task<OpCancelData> CancelAsync(OpCancelRequest request, SessionWrite scope, CancellationToken cancellationToken) =>

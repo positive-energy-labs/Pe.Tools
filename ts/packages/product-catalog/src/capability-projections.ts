@@ -1,8 +1,6 @@
 import {
-  capabilityPrincipals,
   defaultCapabilityIcon,
   isDoToolRoute,
-  nativePrincipals,
   packageProjectionSchema,
   parseContributionKey,
   routeAddress,
@@ -28,9 +26,7 @@ const routeNeeds = (spec: Pick<RouteStateSpec<z.ZodType>, "scopeKind">): "docume
 
 const routeOpenKey = (tool: string) => `route:${tool}.open` as const;
 
-export type OpsCatalogEntry = HostOperationDefinition & {
-  principal?: readonly import("@pe/host-contracts/agent").Principal[];
-};
+export type OpsCatalogEntry = HostOperationDefinition & {};
 
 /** The runtime provider for packages, skills, Pages, route Work docs and leased views. */
 export function dynamicCapabilityProvider(
@@ -50,7 +46,6 @@ export function dynamicCapabilityProvider(
         needs: "nothing",
         effect: "command",
         mutates: false,
-        principal: ["human", "pea", "page"],
         input: {},
         source: "route directory",
         rank: 1,
@@ -68,7 +63,6 @@ export function dynamicCapabilityProvider(
           needs: "nothing",
           effect: "query",
           mutates: false,
-          principal: capabilityPrincipals(false),
           input: {},
           source: "route graph",
           rank: 1,
@@ -100,7 +94,6 @@ export function opRow(op: OpsCatalogEntry): Capability {
     needs: op.needs === "nothing" && !isTsOnlyOperationKey(op.key) ? "session" : op.needs,
     effect: mutates ? "command" : "query",
     mutates,
-    principal: capabilityPrincipals(mutates, op.principal ?? nativePrincipals(op.actor)),
     input: parseSchema(op.requestSchemaJson),
     output: op.responseSchemaJson ? parseSchema(op.responseSchemaJson) : undefined,
     source: "catalog",
@@ -127,7 +120,6 @@ function routeViewRows(route: RouteViewRoute): Capability[] {
       needs: "nothing",
       effect: "query",
       mutates: false,
-      principal: capabilityPrincipals(false),
       input: z.toJSONSchema(z.object({ instance: z.uuid().optional() })) as Record<string, unknown>,
       source: "browser Page",
       rank: 2,
@@ -142,7 +134,6 @@ function routeViewRows(route: RouteViewRoute): Capability[] {
       needs: "nothing",
       effect: "command",
       mutates: true,
-      principal: capabilityPrincipals(true),
       input: z.toJSONSchema(
         z.object({
           place: z.uuid().optional(),
@@ -170,7 +161,6 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     needs,
     effect: "query",
     mutates: false,
-    principal: capabilityPrincipals(false),
     input: z.toJSONSchema(z.object({ schema: z.boolean().optional() })) as Record<string, unknown>,
     source: "route registry",
     rank: 1,
@@ -185,7 +175,6 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     needs,
     effect: "command",
     mutates: true,
-    principal: capabilityPrincipals(true),
     input: z.toJSONSchema(
       z.object({
         patches: z
@@ -207,7 +196,6 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     needs,
     effect: "command",
     mutates: true,
-    principal: capabilityPrincipals(true),
     input: z.toJSONSchema(z.object({ direction: z.enum(["undo", "redo"]) })) as Record<
       string,
       unknown
@@ -248,7 +236,6 @@ function packageRows(
         needs: reference.kind === "script" ? "document" : "nothing",
         effect: writes ? "command" : "query",
         mutates: writes,
-        principal: capabilityPrincipals(reference.kind === "script"),
         input: reference.kind === "script" ? podInputSchema : {},
         package: {
           id: pod.id,
@@ -287,7 +274,6 @@ function skillRow(skill: SkillSnapshot): Capability {
     needs: "nothing",
     effect: "query",
     mutates: false,
-    principal: capabilityPrincipals(false),
     input: {},
     source: "skills",
     package: skill.package,

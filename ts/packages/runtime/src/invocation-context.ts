@@ -12,17 +12,8 @@ import { z } from "zod";
 import { actionAdmissionSchema, capabilityActRequestSchema } from "@pe/host-contracts/agent";
 import { read as readFile, stateKind, updateState } from "@pe/host-contracts/node/kinds";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import type {
-  CliDoOutboxRecord,
-  InvocationContext,
-  InvocationRecord,
-} from "./invocation-context.browser.ts";
-export type {
-  CliDoOutboxRecord,
-  InvocationContext,
-  RequestPrincipal,
-  InvocationRecord,
-} from "./invocation-context.browser.ts";
+import type { CliDoOutboxRecord, InvocationRecord } from "./invocation-context.browser.ts";
+export type { CliDoOutboxRecord, InvocationRecord } from "./invocation-context.browser.ts";
 
 /**
  * How Node code reaches a Pe host (ADR 0072, P-009). There is no ambient per-request context: no
@@ -38,14 +29,6 @@ export type {
  */
 
 export const PE_AGENT_SHELL_VARIABLE = "PE_AGENT_SHELL";
-
-/**
- * No ambient invocation context exists (P-009 deleted the in-host ambient async store); this always
- * answers `undefined`, like the browser variant. It stays only so both `./context` variants share
- * one API for `@pe/product-catalog`'s action client, which falls back to its own process maps.
- * Delete it with that last reader.
- */
-export const invocationContext = (): InvocationContext | undefined => undefined;
 
 /* ── In-process host origins ──────────────────────────────────────────────────────────────── */
 

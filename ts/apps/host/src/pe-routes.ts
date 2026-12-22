@@ -50,17 +50,10 @@ import { homesStatus, writeHomesConfig } from "./content-roots.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import {
-  InvalidRead,
-  doorProblemJson,
-  isDoorFailure,
-  refusalHeaders,
-  refusalJson,
-} from "./http-problems.ts";
+import { InvalidRead, doorProblemJson, isDoorFailure, refusalJson } from "./http-problems.ts";
 import { readThreadWork } from "./navigation.ts";
 import { PackageDiscoveryExceeded, podIconResponse, type AdmittedPackage } from "./pod-index.ts";
 import { historyHeaders, historyReadOnly, pointSelection } from "@pe/host-core/selection";
-import { localHistory } from "./reads/history-routes.ts";
 import type { hostTimeline } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { documentRowSchema, readSessionScope } from "./session-inventory.ts";
@@ -134,7 +127,6 @@ function recentRows(catalog: {
         needs: "nothing" as const,
         effect: "query" as const,
         mutates: false,
-        principal: Agent.capabilityPrincipals(false),
         input: {},
         source: "recents",
         rank: -recent.rank,
@@ -176,7 +168,10 @@ interface PeRoutesOptions {
   /** The newest `host_fact.seq`, which `work.get` returns beside the Work (`/feed?after=<seq>`). */
   seq: () => number;
   openDocuments: () => Promise<unknown>;
-  turnElementNames: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
+  turnElementNames: (
+    request: TurnElementNamesRequest,
+    identity: RequestIdentityValue,
+  ) => Promise<TurnElementNamesObservation>;
   capabilityCatalog: Pick<CapabilityCatalogSource, "read" | "search">;
   capabilityAct: Omit<CapabilityActPorts, "tool" | "open">;
   podIconPackages: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
@@ -344,19 +339,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     };
 
-  const humanTelemetry =
-    <B>(
-      run: (ctx: RouteContext<B>, telemetry: ReceiptExporter) => Promise<Response>,
-    ): RouteHandler<B> =>
-    async (ctx) => {
-      if (ctx.caller.kind !== "human")
-        return Response.json(
-          { error: "human.only: Feedback and browser diagnostics require a human caller." },
-          { status: 403, headers: refusalHeaders("human.only") },
-        );
-      return run(ctx, options.telemetry);
-    };
-
   const leasedView =
     <B>(
       run: (
@@ -368,7 +350,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
     (ctx) => {
       const route = Agent.builtinViewRoute(ctx.params.route ?? "");
       if (!route) return json({ error: `No route ${ctx.request.method} ${ctx.url.pathname}` }, 404);
-      return run(ctx, route, (thread) => (thread === "self" ? callerThread(ctx.caller) : thread));
+      return run(ctx, route, (thread) => {
+        if (thread === null || thread === "self") return callerThread(ctx.caller);
+        return thread.length <= 256 ? thread : null;
+      });
     };
 
   const graphHandler: RouteHandler = async ({ request, invocation }) => {
@@ -530,9 +515,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "turn.element-names": async ({ body }) => {
+    "turn.element-names": async ({ body, invocation }) => {
       try {
-        return json(await options.turnElementNames(body));
+        return json(await options.turnElementNames(body, invocation.identity));
       } catch (error) {
         return json({ error: message(error) }, 409);
       }
@@ -711,7 +696,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "diagnostics.submit": humanTelemetry(async ({ body, request, invocation }, telemetry) => {
+    "diagnostics.submit": async ({ body, request, invocation }) => {
       try {
         const { facts, browserSessionId } = body;
         for (const { body } of facts)
@@ -720,7 +705,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
               browserSessionId,
               requestId: invocation.identity.requestId,
             });
-        await telemetry.diagnostics(
+        await options.telemetry.diagnostics(
           {
             ...body,
             facts: facts.filter(
@@ -733,31 +718,28 @@ export function createPeRoutes(options: PeRoutesOptions) {
       } catch {
         return json({ error: "Diagnostic receipt persistence failed" }, 503);
       }
-    }),
+    },
 
-    "feedback.deliver": humanTelemetry(async ({ params }, telemetry) => {
+    "feedback.deliver": async ({ params }) => {
       const id = z.uuid().safeParse(params.id);
       if (!id.success) return json({ error: "invalid feedback id" }, 400);
-      const result = await telemetry.deliverFeedback(id.data);
+      const result = await options.telemetry.deliverFeedback(id.data);
       return result ? json(result) : json({ error: "Feedback receipt unavailable" }, 404);
-    }),
+    },
 
-    "feedback.submit": humanTelemetry(async ({ body, request }, telemetry) => {
+    "feedback.submit": async ({ body, request }) => {
       try {
-        return json(await telemetry.submitFeedback(body, request.headers.get("x-pe-web-build")));
+        return json(
+          await options.telemetry.submitFeedback(body, request.headers.get("x-pe-web-build")),
+        );
       } catch {
         return json({ error: "Feedback could not be kept locally" }, 503);
       }
-    }),
+    },
 
     "view.open": leasedView(async ({ body: open, caller }, route, conversation) => {
       const thread = conversation(open.thread);
       if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
-      if (caller.kind === "pea" && caller.thread !== thread)
-        return json(
-          { ok: false, error: "A Pea context may only open a tool for its own conversation" },
-          403,
-        );
       const fields = open.subject && Agent.routeAddress(route).agent.patch.safeParse(open.subject);
       if (fields && !fields.success)
         return json({ ok: false, error: `${route} subject: ${fields.error.message}` }, 400);
@@ -780,11 +762,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
       return json({ ok: true, place: result.place });
     }),
 
-    "view.get": leasedView(async ({ url, caller }, route, conversation) => {
+    "view.get": leasedView(async ({ url }, route, conversation) => {
       const thread = conversation(url.searchParams.get("thread"));
       if (!thread) return json({ error: "thread required" }, 400);
-      if (caller.kind === "pea" && caller.thread !== thread)
-        return json({ error: "A Pea context may only read a view for its own conversation" }, 403);
       const places = shell.read().Places.outcome;
       const rows: readonly Agent.Place[] =
         places.kind === "success" && Array.isArray(places.value?.places) ? places.value.places : [];
@@ -811,14 +791,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
       });
     }),
 
-    "view.set": leasedView(async ({ body: set, caller }, route, conversation) => {
+    "view.set": leasedView(async ({ body: set }, route, conversation) => {
       const thread = conversation(set.thread);
       if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
-      if (caller.kind === "pea" && caller.thread !== thread)
-        return json(
-          { ok: false, error: "A Pea context may only move a view for its own conversation" },
-          403,
-        );
       const keys = Object.keys(Agent.routeAddress(route).agent.fields.shape);
       const named = Object.keys(set.patch);
       if (!named.length || named.some((key) => !keys.includes(key)))
@@ -983,7 +958,6 @@ export const addPeHttpRoutes = (
             const restoring = id === "work.apply" && held.restore;
             if (!selections || (id !== "work.get" && !restoring))
               return yield* asInvalidRead(historyReadOnly());
-            yield* localHistory(Context.get(context, RequestIdentity).caller);
             const query = new URL(request.originalUrl, "http://host").searchParams;
             const target =
               !query.has("file") && !query.has("open") && !query.has("work")
