@@ -15,13 +15,15 @@
     }
   },
   "release": {
-    "build": "dotnet run --project build -- pack",
-    "artifacts": ["RevitBundle", "Msi", "InstallZip"],
-    "smokeService": "host",
+    "signMsi": "dotnet run --project build -c Release --no-build -- msi",
+    "artifacts": ["RevitBundle", "Msi"],
     "smokePaths": [
       "app/bin/host/Pe.Host.exe",
       "app/bin/host/pe-plugin.mjs",
       "app/bin/host/tray/Pe.Host.Tray.exe",
+      "app/bin/host/Pe.Browser.Guardian.exe",
+      "app/bin/host/Pe.Browser.Guardian.exe.config",
+      "app/bin/host/liteparse.mjs",
       "app/bin/host/liteparse.win32-x64-msvc.node",
       "app/bin/host/pdfium.dll",
       "app/bin/host/web/client/index.html",
@@ -30,78 +32,27 @@
       "app/bin/host/src-manifest.json",
       "app/bin/pea/pea.exe",
       "app/bin/pea/main.mjs",
-      "app/bin/pea/liteparse.win32-x64-msvc.node",
-      "app/bin/pea/pdfium.dll",
       "app/bin/runtime/node.exe",
       "app/bin/t3/dist/bin.mjs",
       "app/bin/t3/dist/archive-cache.mts",
       "app/bin/t3/runtime.tar.gz",
       "app/bin/space/Pe.Space.Runner.exe",
-      "app/bin/space/Pe.Space.Runner.dll",
-      "app/bin/space/Pe.Space.Runner.deps.json",
-      "app/bin/space/Pe.Space.Runner.runtimeconfig.json",
+      "app/bin/space/Pe.Space.Runner.exe.config",
+      "app/bin/space/Pe.Space.Runner.xml",
       "app/bin/space/Pe.Space.dll",
+      "app/bin/space/Pe.Space.xml",
       "app/bin/space/Pe.Shared.RevitData.dll",
-      "app/bin/space/coreclr.dll"
+      "app/bin/space/Pe.Shared.RevitData.xml",
+      "app/bin/space/Pe.Shared.Product.dll",
+      "app/bin/space/Pe.Shared.Product.xml",
+      "app/bin/space/Pe.Shared.StorageRuntime.dll",
+      "app/bin/space/Pe.Shared.StorageRuntime.xml",
+      "app/bin/space/Pe.Bcl.Compat.dll",
+      "app/bin/space/Newtonsoft.Json.dll"
     ]
   },
   "years": ["2023", "2024", "2025", "2026"],
   "msiUpgradeCode": "DA2F1078-D093-4D58-B1DE-85A4402E49FF",
-  "legacy": [
-    "app:bin/host",
-    "app:bin/pea",
-    "app:bin/runtime",
-    "app:bin/t3",
-    "app:bin/peco",
-    "app:bin/pe-dev",
-    "app:dev",
-    "app:shims/pea.cmd",
-    "app:shims/peco.cmd",
-    "appdata:Autodesk/ApplicationPlugins/PE_Tools.bundle",
-    "programdata:Autodesk/ApplicationPlugins/PE_Tools.bundle",
-    "appdata:Autodesk/ApplicationPlugins/PE_Tools",
-    "programdata:Autodesk/ApplicationPlugins/PE_Tools",
-    "appdata:Autodesk/ApplicationPlugins/Pe.App.bundle",
-    "programdata:Autodesk/ApplicationPlugins/Pe.App.bundle",
-    "appdata:Autodesk/ApplicationPlugins/Pe.App",
-    "programdata:Autodesk/ApplicationPlugins/Pe.App",
-    "appdata:Autodesk/ApplicationPlugins/PE Tools.bundle",
-    "programdata:Autodesk/ApplicationPlugins/PE Tools.bundle",
-    "appdata:Autodesk/ApplicationPlugins/PE Tools",
-    "programdata:Autodesk/ApplicationPlugins/PE Tools",
-    "appdata:Autodesk/ApplicationPlugins/Pe.Tools.bundle",
-    "programdata:Autodesk/ApplicationPlugins/Pe.Tools.bundle",
-    "appdata:Autodesk/ApplicationPlugins/Pe.Tools",
-    "programdata:Autodesk/ApplicationPlugins/Pe.Tools",
-    "appdata:Autodesk/ApplicationPlugins/Positive Energy.bundle",
-    "programdata:Autodesk/ApplicationPlugins/Positive Energy.bundle",
-    "appdata:Autodesk/ApplicationPlugins/Positive Energy",
-    "programdata:Autodesk/ApplicationPlugins/Positive Energy",
-    "addins:*/PE_Tools",
-    "allusersaddins:*/PE_Tools",
-    "addins:*/Pe.App",
-    "allusersaddins:*/Pe.App",
-    "addins:*/PE Tools",
-    "allusersaddins:*/PE Tools",
-    "addins:*/Pe.Tools",
-    "allusersaddins:*/Pe.Tools",
-    "addins:*/Positive Energy",
-    "allusersaddins:*/Positive Energy",
-    "addins:*/Pe.Revit",
-    "allusersaddins:*/Pe.Revit",
-    "addins:*/Pe.Revit.DocumentData",
-    "allusersaddins:*/Pe.Revit.DocumentData",
-    "addins:*/Pe.Revit.FamilyFoundry",
-    "allusersaddins:*/Pe.Revit.FamilyFoundry",
-    "addins:*/Pe.Revit.Global",
-    "allusersaddins:*/Pe.Revit.Global",
-    "addins:*/Pe.Revit.Scripting",
-    "allusersaddins:*/Pe.Revit.Scripting",
-    "addins:*/Pe.Revit.SettingsRuntime",
-    "allusersaddins:*/Pe.Revit.SettingsRuntime",
-    "addins:*/Pe.Revit.Ui",
-    "allusersaddins:*/Pe.Revit.Ui"
-  ],
   "payloads": [
     {
       "type": "VersionedAddin",
@@ -121,7 +72,7 @@
         "description": "Show the tray for the running Pe.Tools host"
       },
       "dev": "vp run @pe/host#attach",
-      "build": "pnpm --dir ts --filter @pe/host build:payload",
+      "build": "python tools/stage_payload.py host",
       "service": {
         "preferredPort": 5180,
         "health": "/host/status",
@@ -137,12 +88,14 @@
     {
       "type": "VersionedApp",
       "name": "runtime",
+      "build": "python tools/stage_payload.py runtime",
       "source": ".artifacts/publish/installer/runtime",
       "entry": "node.exe"
     },
     {
       "type": "VersionedApp",
       "name": "t3",
+      "build": "python tools/stage_payload.py t3",
       "source": ".artifacts/publish/installer/t3",
       "entry": "dist/bin.mjs",
       "archive": "https://github.com/positive-energy-labs/Pe.Tools/releases/download/t3-runtime-1f3c8dde9a/t3-win-x64-1f3c8dde9a557e059c813632e1a347e52a467cf8.tar.gz",
@@ -151,6 +104,7 @@
     {
       "type": "VersionedApp",
       "name": "space",
+      "build": "python tools/stage_payload.py space",
       "source": ".artifacts/publish/installer/space",
       "entry": "Pe.Space.Runner.exe"
     },
@@ -159,13 +113,12 @@
       "name": "pea",
       "source": "ts/apps/pea/dist-installed",
       "entry": "pea.exe",
-      "build": "pnpm --dir ts --filter @pe/pea build"
+      "build": "python tools/stage_payload.py pea"
     },
     {
       "type": "PathShim",
       "name": "pea",
-      "target": "versionedApp:pea",
-      "dev": "node \"{root}/ts/node_modules/jiti/lib/jiti-cli.mjs\" \"{root}/ts/apps/pea/src/main.ts\""
+      "target": "versionedApp:pea"
     }
   ]
 }

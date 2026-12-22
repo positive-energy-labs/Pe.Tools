@@ -5,24 +5,24 @@ import { effectTest } from "./effect-test.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { createUpdateReader, type UpdateFact } from "../src/update-reader.ts";
-import { updateAdmissionKind, type Receipt } from "../src/update-record.ts";
-import { env, makePlan, leg, makeReceipt, opResultEnvelope } from "./update-fixture.ts";
+import { updateAdmissionKind } from "../src/update-record.ts";
+import { env, makePlan, writeProgress } from "./update-fixture.ts";
 
 const fixture = () =>
   updateAdmissionKind.in(stateFixture(mkdtempSync(join(tmpdir(), "pe-update-rec-"))));
 test("a lost acknowledgement recovers one detached handoff and a successor settles it once", async () => {
   const file = fixture();
   const planId = randomUUID();
-  const now = new Date().toISOString();
   const handoffs: string[] = [];
   const launches: unknown[] = [];
   let id = "";
   const origin = createUpdateReader({
     file,
+    sessionFilesRoot: dirname(file.path),
     installed: true,
     pid: 1111,
     boundPort: () => 45123,
@@ -33,9 +33,10 @@ test("a lost acknowledgement recovers one detached handoff and a successor settl
         const saved = JSON.parse(readFileSync(file.path, "utf8"));
         id = saved.requestId;
         launches.push({ saved, detached, args });
+        writeProgress(dirname(file.path), id, planId, 1111, "running");
         throw Error("pipe lost before reply");
       }
-      return opResultEnvelope(id, makeReceipt(id, planId, "running", [leg("handoff", "ok", now)]));
+      throw Error("Expected SDK evidence from disk");
     },
   });
   await origin.refresh(true);
@@ -53,23 +54,20 @@ test("a lost acknowledgement recovers one detached handoff and a successor settl
   expect(origin.current().lifecycle.state).toBe("host-stopping");
   const before = readFileSync(file.path, "utf8");
   const facts: UpdateFact[] = [];
-  const receipt = makeReceipt(
-    id,
-    planId,
-    "ok",
-    [leg("handoff", "ok", now), leg("install", "ok", now), leg("done", "ok", now)],
-    { outcome: { installation: "ok", restoration: "ok", successor: "ok" } },
-  );
   const successor = createUpdateReader({
     file,
+    sessionFilesRoot: dirname(file.path),
     installed: true,
     pid: 2222,
     fact: (f) => facts.push(f),
     handoff: (request) => handoffs.push(request),
-    run: async () => opResultEnvelope(id, receipt),
+    run: async () => {
+      throw Error("Expected SDK evidence from disk");
+    },
   });
   expect(await successor.resumeHandoff()).toEqual({ port: 45123, requestId: id });
   expect(readFileSync(file.path, "utf8")).toBe(before);
+  writeProgress(dirname(file.path), id, planId, 1111, "ok");
   const recovered = await successor.refresh(false);
   expect(recovered.lifecycle).toMatchObject({
     state: "result",
@@ -98,9 +96,9 @@ test("abandon pauses only this version and a late failure remains visible", asyn
   let time = Date.now();
   const now = () => new Date(time).toISOString();
   const gate = Promise.withResolvers<void>();
-  let late: Receipt | null = null;
   const reader = createUpdateReader({
     file,
+    sessionFilesRoot: dirname(file.path),
     installed: true,
     pid: 1111,
     now,
@@ -110,7 +108,7 @@ test("abandon pauses only this version and a late failure remains visible", asyn
         await gate.promise;
         throw Error("lost");
       }
-      return late ? opResultEnvelope(late.requestId, late) : env(null, 2);
+      return env(null, 2);
     },
   });
   await reader.refresh(true);
@@ -125,13 +123,7 @@ test("abandon pauses only this version and a late failure remains visible", asyn
     await reader.respond(id, "abandon");
     await dropped;
     expect(reader.current().pausedVersion).toBe("0.7.43");
-    late = makeReceipt(
-      id,
-      planId,
-      "failed",
-      [leg("handoff", "ok", now()), leg("install", "failed", now(), { exitCode: 1603 })],
-      { outcome: { installation: "failed", restoration: "none", successor: "none" } },
-    );
+    writeProgress(dirname(file.path), id, planId, 1111, "failed");
     await reader.refresh(false);
     expect(reader.current().previousResults).toMatchObject([
       { abandoned: true, result: { requestId: id, outcome: { status: "failed" } } },
@@ -146,20 +138,15 @@ effectTest("automatic handoff waits for two minutes without Revit and an idle Pe
   let active = false;
   const update = createUpdateReader({
     file,
+    sessionFilesRoot: dirname(file.path),
     installed: true,
     pid: 1111,
     run: async (args) => {
-      if (args.includes("check"))
-        return env({
-          ...makePlan(randomUUID()),
-          revits: [],
-          effects: { close: [], reopen: [], restartYears: [] },
-        });
+      if (args.includes("check")) return env(makePlan(randomUUID()));
       if (!args.includes("apply")) return env(null, 2);
       const { requestId, planId } = JSON.parse(readFileSync(file.path, "utf8"));
-      return env(
-        makeReceipt(requestId, planId, "running", [leg("handoff", "ok", new Date().toISOString())]),
-      );
+      writeProgress(dirname(file.path), requestId, planId, 1111, "running");
+      return env(null);
     },
   });
   const empty = () => Effect.succeed([]);

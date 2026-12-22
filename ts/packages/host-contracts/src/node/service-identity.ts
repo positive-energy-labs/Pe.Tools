@@ -191,13 +191,13 @@ export function installedNodeApp() {
     normalizeSourceRoot(plugin) === normalizeSourceRoot(path.join(host, "pe-plugin.mjs")) &&
     [t3, path.join(host, "worker-entry.mjs")].some((entry) => script === normalizeSourceRoot(entry))
   )
-    return { root, app: "host" as const, directory: host };
+    return { root, app: "host" as const, nativeDirectory: host };
   if (
     ["main.mjs", "worker-entry.mjs"].some(
       (name) => script === normalizeSourceRoot(path.join(pea, name)),
     )
   )
-    return { root, app: "pea" as const, directory: pea };
+    return { root, app: "pea" as const, nativeDirectory: host };
   throw Error("Installed Node must execute an app from its SDK install.");
 }
 

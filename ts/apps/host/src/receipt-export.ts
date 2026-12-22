@@ -59,9 +59,7 @@ const eventFields = {
   revit_process_exit: words("revit_version revit_process_session_id exit_code"),
   revit_watch_failed: words("revit_version revit_process_session_id"),
   provider_setup: words("harness setup_status duration_ms count"),
-  app_boot: words(
-    "revit_version foreign_addin_count foreign_addin_years boot_to_listen_ms claim_ms claim_attempts post_update",
-  ),
+  app_boot: words("revit_version boot_to_listen_ms claim_ms claim_attempts post_update"),
   version_mismatch: ["host_version"],
   host_op: words("op origin_class ts_only outcome fault_code duration_ms status"),
   bridge_queue: words("op phase queue_depth wait_ms"),

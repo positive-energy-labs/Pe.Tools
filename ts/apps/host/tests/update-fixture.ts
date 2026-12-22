@@ -1,5 +1,11 @@
-import type { Envelope } from "@pe/host-contracts/pe-revit-contract";
-import { validateReceipt, type Receipt } from "../src/update-record.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import {
+  updateProgressRelativePath,
+  type Envelope,
+  type UpdateProgress,
+  type UpdatePhase,
+} from "@pe/host-contracts/pe-revit-contract";
 
 export const env = <T>(result: T, exitCode = 0): Envelope<T> =>
   ({
@@ -10,7 +16,7 @@ export const env = <T>(result: T, exitCode = 0): Envelope<T> =>
       origin: "installed-global",
       assembly: "Pe.Revit.Cli.dll",
       sha256: "0".repeat(64),
-      informationalVersion: "0.1.0-beta.249",
+      informationalVersion: "0.1.0-beta.251",
       hostExecutable: "pe-revit.exe",
     },
     command: {
@@ -23,7 +29,7 @@ export const env = <T>(result: T, exitCode = 0): Envelope<T> =>
     guide: "install",
     related: [],
     exitCode,
-    contract: { hash: "0".repeat(64), sdkVersion: "0.1.0-beta.249" },
+    contract: { hash: "0".repeat(64), sdkVersion: "0.1.0-beta.251" },
     effect: { state: "read", name: "update" },
   }) as unknown as Envelope<T>;
 
@@ -35,13 +41,10 @@ export const makePlan = (
   return {
     installedRoot: "/installed/pe",
     available: true,
-    blockers: [],
+    blockers: blockedByRevit
+      ? [{ code: "update.revit-blocks", detail: "Pe.Tools is loaded in Revit." }]
+      : [],
     current: "0.7.42",
-    effects: {
-      close: [{ pid: 4242, processStartUtc: now }],
-      reopen: ["C:\\Hospital.rvt"],
-      restartYears: [2026],
-    },
     feed: "https://feed.invalid",
     latest: "0.7.43",
     msi: {
@@ -53,91 +56,66 @@ export const makePlan = (
     observedAtUtc: now,
     planId,
     product: "Pe.Tools",
-    quiet: true,
-    revits: [
-      {
-        kind: "identified",
-        answering: true,
-        blockers: blockedByRevit
-          ? [{ code: "revit.unsaved", detail: "Save Hospital.rvt before updating." }]
-          : [],
-        custody: "controlled",
-        documents: [
-          {
-            central: null,
-            isModified: blockedByRevit,
-            openId: "open-1",
-            path: "C:\\Hospital.rvt",
-            persistence: "file",
-            reopenSource: "C:\\Hospital.rvt",
-            title: "Hospital.rvt",
-          },
-        ],
-        idle: !blockedByRevit,
-        modal: null,
-        pid: 4242,
-        processStartUtc: now,
-        queue: null,
-        sessionId: "sess-1",
-        unknown: false,
-        year: 2026,
-      },
-    ],
   };
 };
 
-export const leg = (
-  name: Receipt["legs"][number]["name"],
-  status: string,
-  observedAtUtc: string,
-  extra: { argument?: string | null; detail?: string | null; exitCode?: number | null } = {},
-) => ({
-  name,
-  status,
-  observedAtUtc,
-  argument: extra.argument ?? null,
-  detail: extra.detail ?? null,
-  exitCode: extra.exitCode ?? null,
-});
-
-export const makeReceipt = (
+export function writeProgress(
+  root: string,
   requestId: string,
   planId: string,
-  state: Receipt["state"],
-  legs: unknown[],
-  overrides: Record<string, unknown> = {},
-): Receipt =>
-  validateReceipt(
-    {
-      state,
-      requestId,
-      planId,
-      readerPath: null,
-      receiptPath: `/tmp/${requestId}.100-1.started.json`,
-      reopen: ["C:\\Hospital.rvt"],
-      restartYears: [2026],
-      legs,
-      stub: { pid: 9999, processStartUtc: "2026-12-21T10:00:00.000Z" },
-      outcome: { installation: "unknown", restoration: "unknown", successor: "unknown" },
-      timings: null,
-      timingsStatus: "none",
-      ...overrides,
-    },
+  pid: number,
+  state: "running" | "ok" | "failed",
+) {
+  const observedAtUtc = new Date().toISOString();
+  const writer = { pid: process.pid, processStartUtc: observedAtUtc };
+  const phases: UpdatePhase[] = ["admission", "download", "dispatch", "handoff"];
+  if (state !== "running") phases.push("install");
+  if (state === "ok") phases.push("successor", "done");
+  const progress: UpdateProgress = {
     requestId,
     planId,
-  );
-
-export const opResultEnvelope = (
-  requestId: string,
-  receipt: unknown,
-  extra: Record<string, unknown> = {},
-) =>
-  env({
-    requestId,
-    response: {
-      requestId,
-      key: "update.apply",
-      result: receipt,
-      ...extra,
+    state,
+    code: state === "failed" ? "update.install-failed" : null,
+    detail: null,
+    effect: { name: "update.apply", state: "effect-observed" },
+    exitCode: state === "running" ? null : state === "ok" ? 0 : 1603,
+    installer: state === "running" ? null : writer,
+    launch: null,
+    origin: writer,
+    stub: writer,
+    planSha256: null,
+    waitFor: [{ pid, processStartUtc: observedAtUtc }],
+    phases: phases.map((phase) => ({ phase, observedAtUtc })),
+    timings: {
+      installerActions: [],
+      phases:
+        state === "ok"
+          ? [
+              {
+                phase: "host-start",
+                status: "measured",
+                observedAtUtc,
+                durationMs: 1,
+                detail: null,
+                fileCount: null,
+              },
+            ]
+          : [],
+      successor:
+        state === "ok"
+          ? {
+              ...writer,
+              instanceId: requestId,
+              frequency: 1000,
+              hostStartedTicks: "1",
+              hostStartedUtc: observedAtUtc,
+              pageRequested: false,
+              revitSessions: [],
+            }
+          : null,
     },
-  });
+  };
+  const path = join(root, updateProgressRelativePath(requestId));
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(progress));
+}

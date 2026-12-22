@@ -833,7 +833,10 @@ export function instancesExecutors(
             "instances.restart",
             step,
             p.target,
-            (s) => sessionHrArgv({ ...s, restart: true, unsaved: p.input.unsaved }),
+            (s) =>
+              getConfig().lane === "installed"
+                ? sessionResetArgv({ ...s, unsaved: p.input.unsaved, restart: true })
+                : sessionHrArgv({ ...s, restart: true, unsaved: p.input.unsaved }),
             p.stepId,
             undefined,
             p.adoptStepId,

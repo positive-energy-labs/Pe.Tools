@@ -34,7 +34,7 @@ import { settle } from "./effect-test.ts";
 const webRoot = process.env.PE_UPDATE_WEB_ROOT ?? "";
 
 import { automaticOffKind } from "../src/update-route.ts";
-import { env, makePlan, leg, makeReceipt, opResultEnvelope } from "./update-fixture.ts";
+import { env, makePlan, writeProgress } from "./update-fixture.ts";
 
 async function startHostServer(options: {
   readonly isolatedDir: string;
@@ -56,6 +56,7 @@ async function startHostServer(options: {
   const actualPort = () => (server.address() as AddressInfo).port;
   const reader = createUpdateReader({
     file: updateFile,
+    sessionFilesRoot: options.isolatedDir,
     automaticOff,
     run: options.run,
     installed: true,
@@ -190,9 +191,12 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
       const navigate = async (url: string) => page.send("Page.navigate", { url });
 
       await navigate(`${base}/settings?section=update`);
-      await expect.poll(bodyText).toContain("Blocked by");
-      await expect.poll(bodyText).toContain("Hospital.rvt");
-      await expect.poll(bodyText).toContain("Consent waits for the blocker above.");
+      await expect
+        .poll(bodyText)
+        .toContain("Close Revit to update Pe.Tools, then check for updates again.");
+      await expect(host1.reader.apply(planId, "web")).rejects.toThrow("Close Revit");
+      await expect(host1.reader.apply(planId, "automatic")).rejects.toThrow("Close Revit");
+      expect(admittedRequestId).toBeNull();
 
       const blockedBtn = await page.evaluate(() => {
         const btn = [...document.querySelectorAll("button")].find(
@@ -208,7 +212,7 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
       await clickButton("recheck");
       await expect
         .poll(bodyText)
-        .toContain("Closes 1 Revit keeping their work, installs, then reopens 1 document.");
+        .toContain("Pe.Tools will close to install the update and restart automatically.");
 
       const switchState = () =>
         page.evaluate(() => {
@@ -222,7 +226,7 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
       await expect.poll(() => existsSync(host1.automaticOff.path)).toBe(false);
       await expect.poll(switchState).toEqual({ checked: true, busy: null });
 
-      await clickButton("close 1 revit and update");
+      await clickButton("^update$");
       await expect.poll(() => admittedRequestId).toBeTruthy();
       await expect.poll(bodyText).toContain("Updating to 0.7.43");
 
@@ -236,23 +240,7 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
         .poll(bodyText, { timeout: 15_000 })
         .toContain("This window lost its connection. The update may still be running.");
 
-      const doneAt = new Date().toISOString();
-      const terminalReceipt = makeReceipt(
-        admittedRequestId!,
-        admittedPlanId!,
-        "ok",
-        [
-          leg("download", "ok", doneAt),
-          leg("handoff", "ok", doneAt),
-          leg("install", "ok", doneAt),
-          leg("relaunch", "ok", doneAt),
-          leg("reopen", "ok", doneAt, { argument: "C:\\Hospital.rvt" }),
-          leg("successor", "ok", doneAt),
-          leg("done", "ok", doneAt),
-        ],
-        { outcome: { installation: "ok", restoration: "ok", successor: "ok" } },
-      );
-
+      writeProgress(isolatedDir, admittedRequestId!, admittedPlanId!, process.pid + 1, "ok");
       const reloaded = new Promise<void>((resolve) => {
         const stop = page.subscribe((event) => {
           if (event.method === "Page.loadEventFired") {
@@ -266,16 +254,15 @@ test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
         isolatedDir,
         port,
         processId: process.pid,
-        run: async (args) => {
-          if (args.includes("result")) return opResultEnvelope(admittedRequestId!, terminalReceipt);
+        run: async () => {
           return env({ ...makePlan(randomUUID(), false), available: false, latest: null });
         },
       });
 
       await reloaded;
       await expect.poll(bodyText, { timeout: 15_000 }).toContain("Updated to 0.7.43.");
-      await expect.poll(bodyText).toContain("Revit started.");
-      await expect.poll(bodyText).toContain("Revit documents reopened.");
+      expect(await bodyText()).not.toContain("Revit started.");
+      expect(await bodyText()).not.toContain("Revit documents reopened.");
       await expect.poll(bodyText).toContain("Pe.Tools restarted.");
 
       await expect

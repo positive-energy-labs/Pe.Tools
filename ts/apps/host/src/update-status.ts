@@ -1,64 +1,34 @@
 import {
-  INSTALL_FAILED,
-  updateEvidence,
+  CLOSE_REVIT,
+  type updateEvidence,
   type FinalUpdateOutcome,
   type UpdateLifecycle,
   type UpdateOutcome,
   type UpdateProgress,
   type UpdateResult,
-  type UpdateVerdict,
 } from "@pe/host-contracts/agent";
-import type { Envelope, UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
-import { basename } from "node:path";
 import type { z } from "zod";
+import type { Envelope, UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 import type { UpdateFact } from "./update-reader-contract.ts";
-import {
-  legSpec,
-  type Admission,
-  type HistoryEntry,
-  type Receipt,
-  type ReceiptLeg,
-  type StoredUpdate,
-} from "./update-record.ts";
-
-type UpdateEvidence = z.infer<typeof updateEvidence>;
+import type { Admission, HistoryEntry, Receipt } from "./update-record.ts";
 
 const UPDATE_EVIDENCE_MS = 30_000;
 const RESULT_MS = 120_000;
-const DECLINED = "The installer declined to start the update.";
-const ABANDONED = "The installer stopped before reporting all results.";
-const PREPARE_FAILED = "Pe.Tools could not prepare the update.";
-
 export const bannerVisible = (shownAt: string | null | undefined, at: number) =>
   !shownAt || at - Date.parse(shownAt) < RESULT_MS;
+export const previousResultsAt = (previous: readonly HistoryEntry[], at: number) =>
+  previous.flatMap(({ record, abandoned }) =>
+    settledState(record) && bannerVisible(record.bannerShownAtUtc, at)
+      ? [{ result: resultOf(record), abandoned }]
+      : [],
+  );
 export const after = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOString();
 export function shortenWait(record: Admission, at: string): Admission {
   const deadline = after(at, UPDATE_EVIDENCE_MS);
-  return deadline < record.deadlineAtUtc ? { ...record, deadlineAtUtc: deadline } : record;
-}
-
-const receiptStage = (receipt: Receipt) =>
-  Math.max(-1, ...receipt.legs.map(({ name }) => legSpec[name].stage));
-const recordedVerdict = (entry: ReceiptLeg): UpdateVerdict =>
-  (legSpec[entry.name].verdicts as Record<string, UpdateVerdict>)[entry.status]!;
-const legVerdict = (entry: ReceiptLeg | undefined): UpdateVerdict =>
-  entry ? recordedVerdict(entry) : "not-attempted";
-
-export function mergeReceipt(
-  record: Admission,
-  receipt: Receipt,
-  at: string,
-  receiptError: string | null,
-): Admission {
-  if (settledState(record)) return record;
-  const held = record.receipt;
-  if (held && receipt.state === "running") {
-    const stage = receiptStage(receipt) - receiptStage(held);
-    if (stage < 0 || (stage === 0 && receipt.legs.length < held.legs.length)) return record;
-    if (JSON.stringify(held) === JSON.stringify(receipt) && record.receiptError === receiptError)
-      return record;
-  }
-  return { ...record, receipt, receiptObservedAtUtc: at, receiptError };
+  return {
+    ...record,
+    deadlineAtUtc: deadline < record.deadlineAtUtc ? deadline : record.deadlineAtUtc,
+  };
 }
 
 export function settledState(record: Admission) {
@@ -66,152 +36,133 @@ export function settledState(record: Admission) {
   return status === "pending" || status === "handoff" ? null : status;
 }
 
-export function interpretUpdate(record: Admission): UpdateOutcome {
-  const receipt = record.receipt;
-  if (!receipt && !record.launchFailure) return { status: "pending", evidence: null };
-  const legs = receipt?.legs ?? [];
-  const install = legs.findLast(
-    (entry): entry is Extract<ReceiptLeg, { name: "install" }> => entry.name === "install",
-  );
-  const details = evidence(record, legs, install);
-  const finish = (
-    status: FinalUpdateOutcome["status"],
-    reason = details.reason,
-  ): FinalUpdateOutcome =>
-    status === "ok"
-      ? { status, evidence: { ...details, reason: null } }
-      : { status, evidence: { ...details, reason: reason ?? PREPARE_FAILED } };
-  if (!receipt) return finish("failed", record.launchFailure);
-  if (receipt.state === "running")
-    return legs.some(({ name }) => name === "handoff") && !install
-      ? { status: "handoff", evidence: details }
-      : { status: "pending", evidence: details };
-  if (receipt.state === "abandoned") return finish("failed", ABANDONED);
-  if (receipt.state === "refused") return finish("refused", DECLINED);
-  if (install?.status === "refused") return finish("failed", DECLINED);
-  if (install?.status === "unobserved")
-    return finish("failed", "Tools could not confirm the installer result.");
-  if (install?.status === "failed") return finish("failed", INSTALL_FAILED);
-  if (receipt.state === "ok")
-    return receipt.outcome.restoration === "incomplete" ||
-      legs.findLast(({ name }) => name === "done")?.status === "warning"
-      ? finish("warning", "Pe.Tools installed the update, but recovery was incomplete.")
-      : finish("ok");
-  return finish("failed");
+export function interpretUpdate(
+  record: Pick<Admission, "receiptError" | "launchFailure" | "progress"> & {
+    receipt: Pick<Receipt, "legs" | "state" | "outcome"> | null;
+  },
+): UpdateOutcome {
+  const { progress, receipt, launchFailure, receiptError } = record;
+  const beforeInstall = { kind: "not-attempted", reason: null } as const;
+  if (!progress && !receipt)
+    return launchFailure
+      ? { status: "failed", evidence: { ...beforeInstall, reason: launchFailure } }
+      : { status: "pending", evidence: null };
+
+  const state = progress?.state ?? receipt!.state;
+  const install = receipt?.legs.findLast((entry) => entry.name === "install");
+  const successor = receipt?.legs.findLast((entry) => entry.name === "successor");
+  const done = receipt?.legs.findLast((entry) => entry.name === "done");
+  const handedOff = progress
+    ? !!progress.stub && progress.phases.some((step) => step.phase === "handoff")
+    : receipt?.legs.some(({ name, status }) => name === "handoff" && status === "ok");
+  const exit = progress?.exitCode ?? install?.exitCode;
+  const installed =
+    (exit === 0 || exit === 3010) &&
+    (progress
+      ? !!progress.installer
+      : install?.status === "ok" && receipt?.outcome.installation === "ok");
+  const healthy = progress
+    ? state === "ok"
+    : successor?.status === "ok" && receipt?.outcome.successor === "ok";
+  const installFailed = progress ? exit != null && !installed : install?.status === "failed";
+  const attempted: z.infer<typeof updateEvidence> = {
+    kind: "attempted",
+    reason: null,
+    installation: installed ? "succeeded" : installFailed ? "failed" : "not-confirmed",
+    restart: healthy
+      ? "succeeded"
+      : successor?.status === "failed" ||
+          (state === "failed" && progress?.code === "update.recovery-incomplete")
+        ? "failed"
+        : !successor && done
+          ? "not-attempted"
+          : "not-confirmed",
+  };
+  const evidence =
+    (!handedOff && !install) || install?.status === "refused" || install?.status === "none"
+      ? beforeInstall
+      : attempted;
+  if (state === "running")
+    return {
+      status:
+        handedOff && !install && (!progress || progress.phases.at(-1)?.phase === "handoff")
+          ? "handoff"
+          : "pending",
+      evidence,
+    };
+  const failed = (reason: string): FinalUpdateOutcome => ({
+    status: "failed",
+    evidence: { ...evidence, reason },
+  });
+  if (state === "abandoned") return failed("The installer stopped before reporting all results.");
+  if (state === "refused")
+    return {
+      status: "refused",
+      evidence: {
+        ...evidence,
+        reason:
+          progress?.code === "update.revit-blocks" || receiptError === CLOSE_REVIT
+            ? CLOSE_REVIT
+            : "The installer declined the update. Check for updates again.",
+      },
+    };
+  if (install?.status === "refused") return failed("The installer declined to start the update.");
+  if (installFailed) return failed("The installer could not install the update.");
+  if (!installed) {
+    if (
+      progress?.code === "update.download-failed" ||
+      receipt?.legs.some((leg) => leg.name === "download" && leg.status === "failed")
+    )
+      return failed("Tools could not download or verify the update.");
+    return failed(
+      evidence.kind === "attempted"
+        ? "Tools could not confirm the installer result."
+        : "Pe.Tools could not prepare the update.",
+    );
+  }
+  if (!healthy)
+    return failed(
+      "Pe.Tools could not verify the restarted app. Open Pe.Tools from the Start menu.",
+    );
+  if (state !== "ok" || (!progress && done?.status !== "ok" && done?.status !== "warning"))
+    return failed("Pe.Tools could not confirm the final update result.");
+
+  const verified = { kind: "attempted", installation: "succeeded", restart: "succeeded" } as const;
+  return receipt?.outcome.restoration === "incomplete" || done?.status === "warning"
+    ? {
+        status: "warning",
+        evidence: { ...verified, reason: "The update finished with a recovery warning." },
+      }
+    : { status: "ok", evidence: { ...verified, reason: null } };
 }
 
-function evidence(
-  record: Admission,
-  legs: readonly ReceiptLeg[],
-  install: Extract<ReceiptLeg, { name: "install" }> | undefined,
-): UpdateEvidence {
-  const receipt = record.receipt;
-  const last = (name: ReceiptLeg["name"], argument: string | null = null) =>
-    legs.findLast((entry) => entry.name === name && entry.argument === argument);
-  const status = (name: ReceiptLeg["name"], argument: string | null = null) =>
-    last(name, argument)?.status;
-  const hasStop = legs.some(({ name }) => name === "stop");
-  const closure: UpdateEvidence["closure"] = record.revits.map(({ pid, label }) => {
-    const stop = status("stop", String(pid));
-    return {
-      session: label,
-      verdict: stop === "ok" ? "succeeded" : stop || hasStop ? "not-confirmed" : "not-attempted",
-    };
-  });
-  const reason =
-    record.launchFailure ??
-    (install?.status === "refused"
-      ? DECLINED
-      : !install
-        ? status("download") === "failed"
-          ? "Tools could not download or verify the update."
-          : legs.some(({ name, status: s }) => name === "stop" && s === "failed")
-            ? "Tools could not finish preparing Revit for the update."
-            : null
-        : null);
-  const context = { closure, reason };
-  if (
-    install?.status === "refused" ||
-    install?.status === "none" ||
-    (!legs.some(({ name }) => name === "handoff") && !install)
-  )
-    return { ...context, kind: install?.status === "none" ? "up-to-date" : "not-attempted" };
-  const sources = [
-    ...new Set([
-      ...(receipt?.reopen ?? []),
-      ...legs.filter((entry) => entry.name === "reopen").map(({ argument }) => argument),
-    ]),
-  ];
-  const reopened = sources.map((source) => [source, legVerdict(last("reopen", source))] as const);
-  const failedDocs = [
-    ...new Set(
-      reopened
-        .filter(([, verdict]) => verdict === "failed")
-        .map(
-          ([name]) =>
-            record.reopenNames.find(({ source }) => source === name)?.title ??
-            basename(name.replaceAll("\\", "/")),
-        ),
-    ),
-  ];
-  const relaunch = legs.filter(({ name }) => name === "relaunch");
-  const successor = legs.findLast(({ name }) => name === "successor");
+function attemptOf(record: Admission) {
   return {
-    ...context,
-    kind: "attempted",
-    installation: install ? legSpec.install.verdicts[install.status] : "not-confirmed",
-    revitStart: relaunch.some(({ status: s }) => s === "failed")
-      ? "failed"
-      : !relaunch.length && (receipt?.restartYears.length || sources.length)
-        ? "not-confirmed"
-        : legVerdict(relaunch.at(-1)),
-    reopening: failedDocs.length
-      ? { verdict: "failed", documents: failedDocs }
-      : {
-          verdict: !sources.length
-            ? "not-attempted"
-            : reopened.every(([, verdict]) => verdict === "succeeded")
-              ? "succeeded"
-              : "not-confirmed",
-        },
-    restart:
-      successor?.status === "failed" && /^pid \d+ /.test(successor.detail ?? "")
-        ? "not-ready"
-        : successor
-          ? recordedVerdict(successor)
-          : status("done")
-            ? "not-attempted"
-            : "not-confirmed",
+    requestId: record.requestId,
+    version: record.candidate,
+    startedAtUtc: record.admittedAtUtc,
+    source: record.source,
   };
 }
 
-const attemptOf = (record: Admission) => ({
-  requestId: record.requestId,
-  version: record.candidate,
-  startedAtUtc: record.admittedAtUtc,
-  source: record.source,
-});
+function finishedAt(record: Admission) {
+  return (
+    ((record.progress ?? record.receipt)?.state === "abandoned"
+      ? null
+      : (record.progress?.phases.at(-1)?.observedAtUtc ??
+        record.receipt?.legs.at(-1)?.observedAtUtc)) ??
+    record.receiptObservedAtUtc ??
+    record.admittedAtUtc
+  );
+}
 
-const finishedAt = (record: Admission) =>
-  (record.receipt?.state === "abandoned" ? null : record.receipt?.legs.at(-1)?.observedAtUtc) ??
-  record.receiptObservedAtUtc ??
-  record.admittedAtUtc;
-
-const toResult = (record: Admission, outcome: FinalUpdateOutcome): UpdateResult => ({
-  ...attemptOf(record),
-  state: "result",
-  finishedAtUtc: finishedAt(record),
-  outcome,
-});
-
-export const previousResultsAt = (previous: readonly HistoryEntry[], at: number) =>
-  previous.flatMap(({ record, abandoned }) => {
-    if (!bannerVisible(record.bannerShownAtUtc, at)) return [];
-    const outcome = interpretUpdate(record);
-    return outcome.status === "pending" || outcome.status === "handoff"
-      ? []
-      : [{ result: toResult(record, outcome), abandoned }];
-  });
+function resultOf(record: Admission): UpdateResult {
+  const finishedAtUtc = finishedAt(record);
+  const outcome = interpretUpdate(record);
+  if (outcome.status === "pending" || outcome.status === "handoff")
+    throw Error("An update result requires a terminal outcome.");
+  return { ...attemptOf(record), state: "result", finishedAtUtc, outcome };
+}
 
 export function lifecycle(
   record: Admission,
@@ -220,9 +171,8 @@ export function lifecycle(
   dismissed: boolean,
 ): UpdateLifecycle {
   const outcome = interpretUpdate(record);
-  if (outcome.status !== "pending" && outcome.status !== "handoff")
-    return toResult(record, outcome);
-  const base = { ...attemptOf(record), revitWindows: record.revits.length };
+  if (outcome.status !== "pending" && outcome.status !== "handoff") return resultOf(record);
+  const base = attemptOf(record);
   if (phase === "handing-off" || phase === "host-stopping")
     return { ...base, state: phase, outcome };
   return {
@@ -235,13 +185,15 @@ export function lifecycle(
   };
 }
 
-function settledFact(record: Admission, state: FinalUpdateOutcome["status"]): UpdateFact {
-  const failed =
-    state === "ok"
-      ? undefined
-      : record.receipt?.legs.find(
-          ({ status }) => status === "failed" || status === "refused" || status === "warning",
-        );
+export function settledFact(record: Admission, state: FinalUpdateOutcome["status"]): UpdateFact {
+  const failed = record.receipt?.legs.find(({ status }) =>
+    ["failed", "refused", "unproven", "unobserved", "incomplete", "warning"].includes(status),
+  );
+  const exitCode = record.progress?.exitCode ?? failed?.exitCode ?? null;
+  const phase =
+    exitCode && exitCode !== 3010
+      ? "install"
+      : record.progress?.phases.findLast((step) => step.phase !== "done")?.phase;
   return {
     kind: "settled",
     requestId: record.requestId,
@@ -249,38 +201,30 @@ function settledFact(record: Admission, state: FinalUpdateOutcome["status"]): Up
     version: record.candidate,
     fromVersion: record.fromVersion,
     automatic: record.sdkOnly ? null : record.source === "automatic",
-    failedLeg: failed?.name ?? null,
-    exitCode: failed?.exitCode ?? null,
+    failedLeg: state === "ok" ? null : (failed?.name ?? phase ?? null),
+    exitCode: state === "ok" ? null : exitCode,
   };
 }
 
-export const said = (envelope: Envelope<unknown>) =>
-  envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
-  `SDK exit ${envelope.exitCode}`;
+export function said(envelope: Envelope<unknown>) {
+  return (
+    envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
+    `SDK exit ${envelope.exitCode}`
+  );
+}
 
 export function failureDiagnostic(
   receipt: UpdateReceipt,
   envelope: Envelope<unknown>,
   response?: { code?: string | null; detail?: string | null },
 ) {
+  if (
+    receipt.state === "refused" &&
+    (response?.code === "update.revit-blocks" ||
+      envelope.diagnostics.some(({ code }) => code === "update.revit-blocks"))
+  )
+    return CLOSE_REVIT;
   if (receipt.state !== "failed" && receipt.state !== "abandoned") return null;
   if (response?.detail) return `${response.code ?? "update.failed"}: ${response.detail}`;
   return envelope.diagnostics.length ? said(envelope) : null;
-}
-
-export function announceSettlements(
-  fact: ((fact: UpdateFact) => void) | undefined,
-  before: StoredUpdate | undefined,
-  after: StoredUpdate | undefined,
-) {
-  if (!fact || !after) return;
-  const records = (state: StoredUpdate | undefined) => [
-    ...(state && "requestId" in state ? [state] : []),
-    ...(state?.previous ?? []).map(({ record }) => record),
-  ];
-  const prior = new Map(records(before).map((record) => [record.requestId, settledState(record)]));
-  for (const record of records(after)) {
-    const status = settledState(record);
-    if (status && status !== prior.get(record.requestId)) fact(settledFact(record, status));
-  }
 }

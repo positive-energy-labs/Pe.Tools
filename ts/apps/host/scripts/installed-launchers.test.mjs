@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 
 const repo = resolve(import.meta.dirname, "../../../..");
+const explicitBreakawayFlags = 0x2000 | 0x0800;
 const projects = join(repo, "dotnet/Pe.Host.Launcher");
 
 test("the launcher selects a free port beside an exclusive IPv4 wildcard listener", async (t) => {
@@ -204,7 +205,11 @@ test(
       const workers = await serverPids();
       assert.equal(workers.length, 1, "warm --open must reuse the live Node");
       const recordedJobs = (await readFile(jobLog, "utf8")).trim().split("\n").filter(Boolean);
-      assert.equal(recordedJobs[0], "Pe.Host.exe:True", "Host must enable explicit breakaway only");
+      assert.equal(
+        recordedJobs[0],
+        `Pe.Host.exe:${explicitBreakawayFlags}`,
+        "Host must enable explicit breakaway only",
+      );
       assert.equal(
         recordedJobs[1],
         `bind:${workers[0]}`,
@@ -214,14 +219,9 @@ test(
         execFileSync(host, ["--probe-launcher-flags"], { encoding: "utf8" }),
       );
       assert.equal(
-        probe.hostJobFlags,
-        0x2000 | 0x0800,
-        "Host job must set KILL_ON_JOB_CLOSE | BREAKAWAY_OK (no SILENT_BREAKAWAY_OK)",
-      );
-      assert.equal(
-        probe.peaJobFlags,
+        probe.noBreakawayJobFlags,
         0x2000,
-        "Pea job must set KILL_ON_JOB_CLOSE without breakaway",
+        "Disabling breakaway must leave only KILL_ON_JOB_CLOSE",
       );
       assert.equal(probe.breakawayCreationFlags, 0x01000000 | 0x08000000 | 0x00000200);
       assert.equal(
@@ -248,7 +248,7 @@ test(
 );
 
 test(
-  "pea shim binds ChildLifetime without breakaway and waits for child cleanup on SIGINT",
+  "pea shim allows explicit breakaway, keeps ordinary children bound, and waits for child cleanup on SIGINT",
   {
     skip: process.platform !== "linux",
     timeout: 60_000,
@@ -289,7 +289,7 @@ test(
             process.exit(42);
           }, 150);
         });
-        console.log("READY");
+        console.log("READY", process.pid);
         setTimeout(() => process.exit(99), 10000);
         `,
       );
@@ -300,7 +300,8 @@ test(
       });
       const lines = createInterface({ input: child.stdout });
       const [readyLine] = await once(lines, "line");
-      assert.equal(readyLine, "READY");
+      assert.match(readyLine, /^READY [1-9]\d*$/);
+      const nodePid = readyLine.split(" ")[1];
       process.kill(-child.pid, "SIGINT");
       const [exitCode, signal] = await once(child, "exit");
       assert.equal(signal, null, "pea shim must not die on SIGINT before child cleans up");
@@ -308,10 +309,10 @@ test(
       const recordedJobs = (await readFile(jobLog, "utf8")).trim().split("\n").filter(Boolean);
       assert.equal(
         recordedJobs[0],
-        "pea.exe:False",
-        "pea shim must bind ChildLifetime without breakaway",
+        `pea.exe:${explicitBreakawayFlags}`,
+        "pea must keep ordinary children bound while allowing explicit breakaway",
       );
-      assert.match(recordedJobs[1] ?? "", /^bind:\d+$/);
+      assert.equal(recordedJobs[1], `bind:${nodePid}`, "pea must bind its Node child");
     } finally {
       if (child?.pid && child.exitCode === null && child.signalCode === null) {
         try {

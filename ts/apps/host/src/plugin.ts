@@ -33,7 +33,6 @@ import {
   toDesktopCapabilities,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
-import { installedForeignAddins } from "./foreign-addins.ts";
 import { acquireHostServiceClaim, HostLifecycle, startCheckoutFrontend } from "./host-lifecycle.ts";
 import { startInstalledTray } from "./installed-tray.ts";
 import {
@@ -606,7 +605,6 @@ export default async function registerPePlugin(
             counters: {
               ...claim,
               postUpdate: runtime.postUpdate,
-              ...(config.lane === "installed" ? installedForeignAddins(config) : {}),
             },
           })
           .pipe(

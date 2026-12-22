@@ -1,125 +1,55 @@
-import { isOfferedUpdate, updateSourceSchema, type UpdateVerdict } from "@pe/host-contracts/agent";
+import { isOfferedUpdate, updateSourceSchema } from "@pe/host-contracts/agent";
+import { readState, stateKind } from "@pe/host-contracts/node/kinds";
+import type { UpdateProgress } from "@pe/host-contracts/pe-revit-contract";
+import type { MachineLeg } from "./machine.ts";
+
 import {
   machineUpdatePlanSchema,
   sdkSchema,
   type MachineUpdatePlan,
 } from "@pe/host-contracts/decoders";
-import { readState, stateKind } from "@pe/host-contracts/node/kinds";
+
 import { z } from "zod";
-import type { MachineLeg } from "./machine.ts";
-
-const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.string().nullable() });
-const digits = (value: string) => /^\d+$/.test(value);
-const nonempty = (value: string) => value.length > 0;
-
-export const legSpec = {
-  download: { stage: 0, verdicts: { ok: "succeeded", failed: "failed" } },
-  admission: { stage: 1, verdicts: { refused: "failed" } },
-  stop: { stage: 2, arg: digits, verdicts: { ok: "succeeded", failed: "failed" } },
-  failure: { stage: 3, verdicts: { failed: "failed" } },
-  handoff: { stage: 4, verdicts: { ok: "succeeded" } },
-  install: {
-    stage: 5,
-    verdicts: {
-      none: "not-attempted",
-      started: "not-confirmed",
-      ok: "succeeded",
-      failed: "failed",
-      refused: "not-attempted",
-      unobserved: "not-confirmed",
-    },
-  },
-  relaunch: { stage: 6, verdicts: { waiting: "not-confirmed", ok: "succeeded", failed: "failed" } },
-  reopen: { stage: 6, arg: nonempty, verdicts: { ok: "succeeded", failed: "failed" } },
-  successor: {
-    stage: 6,
-    verdicts: { ok: "succeeded", failed: "failed", unproven: "not-confirmed" },
-  },
-  restore: { stage: 6, verdicts: { ok: "succeeded", incomplete: "failed" } },
-  timings: { stage: 6, verdicts: { failed: "failed" } },
-  done: { stage: 7, verdicts: { ok: "succeeded", warning: "not-confirmed" } },
-} as const satisfies Record<
-  string,
-  { stage: number; arg?: (value: string) => boolean; verdicts: Record<string, UpdateVerdict> }
->;
-
-type LegSpec = typeof legSpec;
-export type ReceiptLeg = {
-  [K in keyof LegSpec]: {
-    name: K;
-    status: keyof LegSpec[K]["verdicts"];
-    argument: LegSpec[K] extends { arg: (value: string) => boolean } ? string : null;
-    observedAtUtc: string;
-    detail: string | null;
-    exitCode: number | null;
-  };
-}[keyof LegSpec];
-
-const leg = z
-  .object({
-    name: z.string(),
-    status: z.string(),
-    observedAtUtc: z.string(),
-    detail: z.string().nullable(),
-    exitCode: z.number().int().nullable(),
-    argument: z.string().nullable(),
-  })
-  .refine((entry): entry is ReceiptLeg => {
-    if (!Object.hasOwn(legSpec, entry.name)) return false;
-    const spec = legSpec[entry.name as keyof LegSpec];
-    if (!Object.hasOwn(spec.verdicts, entry.status)) return false;
-    return "arg" in spec
-      ? typeof entry.argument === "string" && spec.arg(entry.argument)
-      : entry.argument === null;
-  }, "Unsupported update receipt leg.");
 
 const receiptSchema = sdkSchema("UpdateReceipt").extend({
   state: z.enum(["running", "ok", "failed", "refused", "abandoned"]),
-  requestId: z.string().min(1),
-  planId: z.string().min(1),
+  requestId: z.uuid().lowercase(),
+  planId: z.uuid().lowercase(),
   receiptPath: z.string().min(1),
-  restartYears: z.array(z.number().int()),
-  legs: z.array(leg),
-  stub: processIdentity.nullable(),
 });
 export type Receipt = z.infer<typeof receiptSchema>;
-
-const planSchema = machineUpdatePlanSchema.extend({
-  installedRoot: z.string(),
-  planId: z.string().min(1),
-  effects: z.object({
-    close: z.array(processIdentity),
-    reopen: z.array(z.string()),
-    restartYears: z.array(z.number().int()),
-  }),
+export type ReceiptLeg = Receipt["legs"][number];
+const planSchema = machineUpdatePlanSchema.strict().extend({
+  installedRoot: z.string().min(1),
+  planId: z.uuid().lowercase(),
 });
 
 export function validateUpdatePlan(value: unknown): MachineUpdatePlan {
   const plan = planSchema.parse(value);
   if (plan.available && !isOfferedUpdate(plan))
     throw Error("An available update must name its version.");
-  return value as MachineUpdatePlan;
+  return plan;
 }
 export function validateReceipt(value: unknown, requestId: string, planId: string): Receipt {
   const receipt = receiptSchema.parse(value);
-  if (receipt.requestId !== requestId || receipt.planId !== planId)
+  if (receipt.requestId !== requestId || receipt.planId !== planId || requestId === planId)
     throw Error("Update receipt does not match the admitted request and plan.");
   return receipt;
 }
+
 export const unreadLeg = (): MachineLeg => ({
   observedAtUtc: null,
   attemptedAtUtc: null,
   error: null,
 });
-
 const admissionSchema = z.object({
-  requestId: z.uuid(),
-  planId: z.string().min(1),
+  requestId: z.uuid().lowercase(),
+  planId: z.uuid().lowercase(),
   admittedAtUtc: z.iso.datetime(),
   deadlineAtUtc: z.iso.datetime(),
   port: z.number().int().min(1).max(65535).nullable(),
-  revits: z.array(z.object({ pid: z.number(), label: z.string() })),
-  reopenNames: z.array(z.object({ source: z.string(), title: z.string() })),
+  revits: z.array(z.object({ pid: z.number(), label: z.string() })).optional(),
+  reopenNames: z.array(z.object({ source: z.string(), title: z.string() })).optional(),
   receiptObservedAtUtc: z.string().nullable(),
   bannerShownAtUtc: z.iso.datetime().nullable(),
   receipt: receiptSchema.nullable(),
@@ -131,15 +61,15 @@ const admissionSchema = z.object({
   launchFailure: z.string().nullable(),
   discardedAtUtc: z.string().nullable(),
 });
-export type Admission = z.infer<typeof admissionSchema>;
-
-const validAdmission = (stored: Admission) =>
-  Boolean(!stored.receipt || validateReceipt(stored.receipt, stored.requestId, stored.planId));
+export type Admission = z.infer<typeof admissionSchema> & { readonly progress?: UpdateProgress };
+const validAdmission = ({ requestId, planId, receipt }: Admission) =>
+  requestId !== planId &&
+  (!receipt || (receipt.requestId === requestId && receipt.planId === planId));
 const historyEntry = z.object({
   record: admissionSchema.refine(validAdmission),
   abandoned: z.boolean(),
 });
-export type HistoryEntry = z.infer<typeof historyEntry>;
+export type HistoryEntry = { record: Admission; abandoned: boolean };
 const updateHistory = {
   pausedVersion: z.string().nullable().optional(),
   previous: z.array(historyEntry).optional(),
@@ -154,7 +84,9 @@ export const updateAdmissionKind = stateKind<StoredUpdate, [name?: string]>({
   segments: (name: string = "host-update.json") => [name],
 });
 
-const lookupSchema = z.object({ requestId: z.uuid(), planId: z.uuid() });
+const lookupSchema = admissionSchema
+  .pick({ requestId: true, planId: true })
+  .refine(({ requestId, planId }) => requestId !== planId);
 export function rejectedUpdateLookup(file: ReturnType<typeof updateAdmissionKind.in>) {
   const read = readState(
     file.path,

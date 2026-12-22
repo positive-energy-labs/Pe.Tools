@@ -103,7 +103,6 @@ function parseMemberId(memberId: string): {
 
   if (kindChar === "T") {
     const name = segments[segments.length - 1];
-    // FOOTGUN: Revit API XML uses the same member kind for structs, enums and classes. The XML alone cannot distinguish them.
     const kind = /^I[A-Z]/.test(name) ? "Interface" : "Class";
     return {
       kind,
