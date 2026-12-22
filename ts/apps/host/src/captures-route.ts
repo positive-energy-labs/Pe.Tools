@@ -9,7 +9,7 @@ import { lstatSync } from "node:fs";
 import { dirname } from "node:path";
 import { Clock, Context, Effect, Layer } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
-import { captureReceiptSchema, captureUrl, type CaptureReceipt } from "@pe/host-contracts/agent";
+import { captureReceiptSchema, type CaptureReceipt } from "@pe/host-contracts/agent";
 import { readState, stateValue, stateKind } from "@pe/host-contracts/node/kinds";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { z } from "zod";
@@ -57,7 +57,7 @@ export class PictureCaptures {
       sha,
       at: new Date(this.now()).toISOString(),
       byteSize: bytes.length,
-      url: captureUrl(sha),
+      url: `/captures/${sha}.png`,
     });
     await this.write(sha, bytes);
     // Cancellation can leave a complete PNG. Only a completed taking earns a receipt.
