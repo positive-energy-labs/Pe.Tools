@@ -14,7 +14,7 @@ function Plant([string]$path, [string]$text) {
 $token = 'fixture.service+token'
 Plant "$product/state/service/host.json" (@{ token = $token } | ConvertTo-Json)
 Plant "$product/logs/host.log.txt" "ready $token Bearer fixture-bearer.123 sk-proj-fixture-key ghp_fixture123"
-Plant "$product/logs/host.log.1.txt" 'previous boot'
+Plant "$product/logs/host.log.1.txt" 'previous boot task-123 autodesk-sign-in.ts'
 Plant "$product/logs/revit.log.txt" 'document opened'
 Plant "$product/logs/tray.log.txt" 'WebView2 started'
 Plant "$product/state/PeaServer/userdata/logs/event-loop-stalls.ndjson" '{"delayMaxMs":5315}'
@@ -40,7 +40,7 @@ $archive = [IO.Compression.ZipFile]::OpenRead($files[0].FullName)
 try {
   $expected = @{
     'product/logs/host.log.txt' = 'ready <redacted> <redacted> <redacted> <redacted>'
-    'product/logs/host.log.1.txt' = 'previous boot'
+    'product/logs/host.log.1.txt' = 'previous boot task-123 autodesk-sign-in.ts'
     'product/logs/revit.log.txt' = 'document opened'
     'product/logs/tray.log.txt' = 'WebView2 started'
     'state/PeaServer/userdata/logs/event-loop-stalls.ndjson' = '{"delayMaxMs":5315}'

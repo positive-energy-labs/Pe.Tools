@@ -132,7 +132,7 @@ function Export-Files([string]$directory, [string]$folder, [string]$pattern, [sw
       Add-Text "$folder/$($file.BaseName).summary.json" (Get-JournalSummary $file $text $size $sampled)
     } else {
       if ($token) { $text = $text.Replace($token, '<redacted>') }
-      Add-Text $name ($text -replace '(?:\bBearer[ \t]+|sk-|ghp_)[A-Za-z0-9._~+/=-]+', '<redacted>')
+      Add-Text $name ($text -replace '\b(?:Bearer[ \t]+|sk-|ghp_)[A-Za-z0-9._~+/=-]+', '<redacted>')
     }
   }
 }
