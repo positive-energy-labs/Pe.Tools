@@ -2,9 +2,15 @@ import { randomUUID } from "node:crypto";
 import { documentActTargetSchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { RequestIdentity, RevitFleet, RevitRead } from "@pe/host-core";
+import {
+  resolveRoster,
+  Refused,
+  RequestIdentity,
+  RevitFleet,
+  RevitRead,
+  type FleetRoster,
+} from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { targetHomeDocument } from "@pe/host-internal/target-homes";
 import { createCapabilityCatalogSource } from "./catalog/capabilities.ts";
 import { Effect, Stream } from "effect";
 import type { createContributionContent } from "./content-catalog.ts";
@@ -14,6 +20,14 @@ import { scopedPageUrl } from "./page-libraries.ts";
 import { bindPageCatalog } from "./pages-route.ts";
 import { type HostWork } from "./pe-routes.ts";
 import { projectRevitCommandRows } from "./revit-command-rows.ts";
+
+/** The same opening scopes both a catalog answer and its change subscription. */
+export function catalogOpening(roster: FleetRoster, scope: HostSessionScope) {
+  if (!scope.documentKey) return;
+  const found = resolveRoster(roster, scope, "native");
+  if (!(found instanceof Refused) && found.document)
+    return { kind: "document" as const, ...found.document.act, session: found.sessionId };
+}
 
 /** Catalog readings follow the document opening admitted by `@pe/host-core` `RevitFleet`. */
 export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
@@ -32,42 +46,16 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
 }) {
   const { registrations } = hostWork;
-  const catalogDocument = (scope: HostSessionScope) =>
-    runRouteEffect(
-      targetHomeDocument(
-        {
-          roster: fleet.roster.pipe(
-            Effect.map((roster) => {
-              const sdk = scope.session;
-              if (!sdk) return roster;
-              const allowed = new Set(
-                roster.sessions
-                  .filter((session) =>
-                    "id" in sdk
-                      ? sdk.id === session.sdkSessionId
-                      : "pid" in sdk
-                        ? sdk.pid === session.process.id
-                        : sdk.session === session.sdkSessionId &&
-                          sdk.processIncarnation.pid === session.process.id &&
-                          sdk.processIncarnation.startedAt === session.process.startUtcUnixMs,
-                  )
-                  .map((session) => session.sessionId),
-              );
-              return {
-                ...roster,
-                documents: roster.documents.filter((doc) => allowed.has(doc.sessionId)),
-              };
-            }),
-          ),
-        },
-        scope,
-      ),
-    );
+  const catalogDocument = async (scope: HostSessionScope) => {
+    if (!scope.documentKey) return;
+    const match = resolveRoster(await runRouteEffect(fleet.roster), scope);
+    if (!(match instanceof Refused) && match.document) return match.document;
+  };
   const scopedBinding = async (scope: HostSessionScope) => {
     const selected = await catalogDocument(scope);
     return (
       selected && {
-        pointer: selected.document.projectHome ?? null,
+        pointer: selected.projectHome ?? null,
         bridgeSessionId: selected.sessionId,
       }
     );
@@ -89,7 +77,8 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
   const revitCommands = async (scope: HostSessionScope) => {
     const selected = await catalogDocument(scope);
     if (!selected) throw Error("No active Revit document is available.");
-    const { document, sessionId } = selected;
+    const document = selected;
+    const { sessionId } = document;
     const unavailable = (reason: string) => ({
       bridgeSessionId: sessionId,
       rows: [],
@@ -150,13 +139,45 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     pages: scopedPages,
   });
   // A Page's own event stream carries its document's catalog changes (pe.followCatalog).
-  bindPageCatalog(catalog.observe);
+  let current = yield* fleet.roster;
+  const observers = new Set<() => void>();
+  bindPageCatalog((notify, scope) => {
+    if (!scope.documentKey) return catalog.observe(notify, scope);
+    let release: (() => void) | undefined;
+    let previous: string | undefined;
+    const follow = () => {
+      const opening = catalogOpening(current, scope);
+      const signature = JSON.stringify(opening ?? null);
+      if (previous === signature) return;
+      previous = signature;
+      release?.();
+      const changed = !!release;
+      release = catalog.observe(
+        notify,
+        opening
+          ? { ...scope, bridgeSessionId: opening.session, documentFence: opening.fence }
+          : scope,
+      );
+      if (changed) notify();
+    };
+    follow();
+    observers.add(follow);
+    return () => {
+      observers.delete(follow);
+      release?.();
+    };
+  });
   const knownSessions = new Set<string>();
   const knownDocsBySession = new Map<string, Set<DocumentKey>>();
   yield* Effect.forkScoped(
     Stream.runForEach(fleet.events, (event) =>
       Effect.sync(() => {
         if (event.type === "session-ended") {
+          current = {
+            ...current,
+            sessions: current.sessions.filter((s) => s.sessionId !== event.sessionId),
+          };
+          for (const follow of observers) follow();
           knownSessions.delete(event.sessionId);
           knownDocsBySession.delete(event.sessionId);
           void catalog.changed({ kind: "disconnected", sessionId: event.sessionId });
@@ -170,6 +191,8 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
           });
           return;
         }
+        current = event.roster;
+        for (const follow of observers) follow();
         const nextSessions = new Set(event.roster.sessions.map((s) => s.sessionId));
         const nextDocsBySession = new Map<string, Set<DocumentKey>>();
         for (const doc of event.roster.documents) {

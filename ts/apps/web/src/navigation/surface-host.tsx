@@ -1,3 +1,4 @@
+import { browserHasWindow } from "@pe/web-kernel/shell/browser-address";
 import {
   browserAddress,
   openSeparateWindow,
@@ -26,7 +27,6 @@ import {
   type AppSurface,
   type SurfaceShell,
 } from "@pe/host-contracts/agent";
-import { peClient } from "#/host/pe-client";
 import { admittedDestination } from "./model";
 import {
   nativeMessageSchema,
@@ -123,7 +123,11 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const browserArea = useTitlebarArea();
   const [pinned, syncPinned] = useState(false);
   const [native, setNative] = useState(false);
-  const [paneSession, setPaneSession] = useState<string>();
+  const [paneSession] = useState(() => {
+    if (!browserHasWindow() || !window.chrome?.webview) return;
+    const query = browserAddress().searchParams;
+    return query.get("surface") === "revit-pane" ? query.get("session") || undefined : undefined;
+  });
   useEffect(() => {
     const webview = window.chrome?.webview;
     setNative(!!webview);
@@ -138,21 +142,12 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     };
     webview?.addEventListener("message", syncNative);
     postRendererMessage(webview, { type: "chrome-ready" });
-    let active = true;
-    if (webview)
-      peClient.call("page.native-view.read", {}).then(
-        ({ surface, session }) => {
-          if (active && surface === "revit-pane") setPaneSession(session);
-        },
-        () => undefined,
-      );
     const media = matchMedia("(display-mode: standalone)");
     const syncMode = () => setStandalone(media.matches);
     syncMode();
     media.addEventListener("change", syncMode);
     return () => {
       webview?.removeEventListener("message", syncNative);
-      active = false;
       media.removeEventListener("change", syncMode);
     };
   }, []);

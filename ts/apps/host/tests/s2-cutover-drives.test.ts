@@ -11,12 +11,8 @@ import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credenti
 import { readFeedUntil } from "./feed-test.ts";
 /**
  * Zero-mock Stage S2 Grand Cutover Round 2 product-surface drives and mutant witnesses (`P-062`..`P-072`):
- * - Drive 1 (Page security & Single Door Authority — P-062, kills H1, H4, H5):
- *   Page calling the mutations `host.shell.open`, `settings.tiers.write`, `pod.member.write`, or the
- *   Autodesk token `aps.auth.token`, via live `/pages/:slug/call` -> 403; `/host/update` & `/host/update/automatic`
- *   owner-only; page `export`/`text`/`events` non-anonymous/non-readOnly/human; service token
- *   strictly `/admin/shutdown` & `/admin/window`; read-only `client` never writable (H5) and page
- *   door forward preserves `readOnly` (H4); `/call` refuses mutations and `/actions` requires Writer (H1).
+ * - Drive 1 (P-062, H1, H4, H5): Page attribution preserves request admission, read-only
+ *   status and service credential scope. /call refuses mutations and Page APS token reads.
  * - Drive 2 (Action receipt -> `/feed` & Register — P-065):
  *   Live action receipt carrying `session` & `via` decodes through `persistedReceiptSchema`, appears
  *   on live `/feed` SSE AND Register; core Work facts conform to `hostEventSchema`; receipt row pruning
@@ -82,14 +78,7 @@ import { makeFamiliesHeavyStore } from "../src/heavy-read-stores.ts";
 import { HostFacts } from "../src/host-facts.ts";
 import { listBridgeSessions } from "../src/local-ops.ts";
 import type { T3PluginAuthResult } from "../src/local/plugin-types.ts";
-import {
-  mintContext,
-  mintPageDoor,
-  mintPageLoad,
-  OPAQUE_ORIGIN,
-  PAGE_LOAD_HEADER,
-  retireContext,
-} from "../src/page-identity.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
 import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
 import { settle } from "./effect-test.ts";
@@ -392,7 +381,7 @@ async function bootCutoverHost(options: {
 }
 
 describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witnesses", () => {
-  test("Drive 1 (P-062 + H1/H4/H5): Page door isolation, owner-only /host/update, page writes, service token scoping, and read-only client isolation", async () => {
+  test("Drive 1 (P-062 + H1/H4/H5): Page attribution, owner-only /host/update, page writes, service token scoping, and read-only client isolation", async () => {
     let authMode: "owner" | "client" | "absent" = "owner";
     let routeRegCalls = 0;
     const booted = await bootCutoverHost({
@@ -401,6 +390,9 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         const forced = req.headers["x-test-auth"];
         const mode = typeof forced === "string" ? forced : authMode;
         if (mode === "absent") return { kind: "absent" };
+        if (mode === "revoked") return { kind: "rejected" };
+        if (mode === "guest")
+          return { kind: "authenticated", role: "guest", sessionKind: "paired" };
         if (mode === "client")
           return { kind: "authenticated", role: "client", sessionKind: "paired" };
         return { kind: "authenticated", role: "owner", sessionKind: "desktop" };
@@ -429,25 +421,85 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       mkdirSync(pagesDir, { recursive: true });
       writeFileSync(join(pagesDir, "index.html"), "<!doctype html><h1>sec-test</h1>");
 
-      // 1a. Page read door calling host-local writes, or the Autodesk token -> ALL REFUSED 403!
-      const ownerPageLoad = mintPageLoad("page:@pages/sec-test", null, undefined, undefined, false);
       const pageHeaders = {
-        origin: OPAQUE_ORIGIN,
-        [PAGE_LOAD_HEADER]: reveal(ownerPageLoad),
+        "x-pe-page": "sec-test",
         "content-type": "application/json",
+        "x-test-auth": "owner",
+        [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
       };
+      const refusedHeaders: Record<string, string>[] = [
+        { "x-test-auth": "guest" },
+        { "x-test-auth": "revoked" },
+        { [HOST_RUNTIME_SERVICE_HEADER]: "another-checkout" },
+        { origin: "https://another-site.example" },
+      ];
+      for (const extra of refusedHeaders) {
+        const denied = await fetch(booted.baseUrl + "/call", {
+          method: "POST",
+          headers: { ...pageHeaders, ...extra },
+          body: JSON.stringify({ key: "host.status" }),
+        });
+        expect(denied.status, await denied.text()).toBe(403);
+      }
+      // A fresh WebView or a restarted host bootstraps the same way as the app. A URL alone
+      // confers no authority. The navigation replaces a cookie the new host does not recognize.
+      const strip = new URL(
+        "/pages/sec-test/?surface=revit-strip&session=strip-session",
+        booted.baseUrl,
+      );
+      const nav = {
+        accept: "text/html",
+        "sec-fetch-dest": "document",
+        "sec-fetch-site": "none",
+        "x-test-auth": "absent",
+      };
+      const bare = await fetch(strip, { headers: { "x-test-auth": "absent" } });
+      expect(bare.status).toBe(403);
+      const first = await fetch(strip, { headers: nav, redirect: "manual" });
+      expect(first.status).toBe(200);
+      const cookie = first.headers.get("set-cookie")?.split(";")[0];
+      expect(cookie).toMatch(/^pe-browser-/);
+      const stale = cookie!.split("=")[0] + "=stale";
+      const stripRead = (cookie: string) =>
+        fetch(booted.baseUrl + "/call", {
+          method: "POST",
+          headers: { ...pageHeaders, "x-test-auth": "absent", origin: booted.baseUrl, cookie },
+          body: JSON.stringify({ key: "host.status" }),
+        });
+      expect((await stripRead(cookie!)).status).toBe(200);
+      expect((await stripRead(stale)).status).toBe(403);
+      const fresh = await fetch(strip, { headers: { ...nav, cookie: stale }, redirect: "manual" });
+      const refreshed = fresh.headers.get("set-cookie")?.split(";")[0];
+      expect(refreshed).toMatch(/^pe-browser-/);
+      expect((await stripRead(refreshed!)).status).toBe(200);
+      for (const path of [
+        "/pages/sec-test/?target=one&target=two",
+        "/pages/sec-test/?session=a&session=b",
+        "/pe/capabilities?session=a&session=b",
+      ]) {
+        const response = await fetch(booted.baseUrl + path, { headers: pageHeaders });
+        expect(response.status, path).toBe(400);
+      }
+      for (const path of ["/pages/sec-test/events", "/pages/sec-test/text"]) {
+        const response = await fetch(booted.baseUrl + path, {
+          method: path.endsWith("text") ? "PUT" : "POST",
+          headers: { ...pageHeaders, "x-pe-history-point": "held" },
+          body: JSON.stringify({ seq: 0, text: "held" }),
+        });
+        expect(response.status, path).toBe(409);
+      }
       for (const forbiddenKey of [
         "host.shell.open",
         "settings.tiers.write",
         "pod.member.write",
         "aps.auth.token",
       ]) {
-        const res = await fetch(`${booted.baseUrl}/pages/sec-test/call`, {
+        const res = await fetch(`${booted.baseUrl}/call`, {
           method: "POST",
           headers: pageHeaders,
           body: JSON.stringify({ key: forbiddenKey, request: {} }),
         });
-        expect(res.status, `Page /call must refuse ${forbiddenKey}`).toBe(403);
+        expect([403, 409], `Page /call must refuse ${forbiddenKey}`).toContain(res.status);
       }
 
       // 1b. Direct `/call` refuses host-local mutations (`host.shell.open`, `settings.tiers.write`).
@@ -501,17 +553,12 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect(roAction.status).toBe(403);
 
-      // 1d. H4: Read-only client Page load calling `/pages/sec-test/act` forwards readOnly=true -> REFUSED!
-      const clientPageLoad = mintPageLoad("page:@pages/sec-test", null, undefined, undefined, true);
-      const clientPageAct = await fetch(`${booted.baseUrl}/pages/sec-test/act`, {
+      // A client cannot gain write access by attributing a Page.
+      const clientPageAct = await fetch(`${booted.baseUrl}/pe/do`, {
         method: "POST",
-        headers: {
-          origin: OPAQUE_ORIGIN,
-          [PAGE_LOAD_HEADER]: reveal(clientPageLoad),
-          "content-type": "application/json",
-        },
+        headers: { ...clientHeaders, "x-pe-page": "sec-test" },
         body: JSON.stringify({
-          key: "settings.tiers.write",
+          key: "op:settings.tiers.write",
           input: {
             owner: "toolbar",
             tier: "user",
@@ -538,7 +585,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const ownerCookie = ownerNav.headers.get("set-cookie")?.split(";")[0];
       expect(ownerCookie).toMatch(/^pe-browser-/);
 
-      // DRV-004: the authenticated app frames a sandboxed Page using only its minted cookie.
+      // DRV-004: the authenticated app frames a same-origin Page using only its minted cookie.
       const pageUrl = new URL("/pages/sec-test/", booted.baseUrl);
       pageUrl.searchParams.set("peRuntimeService", booted.serviceName);
       const iframeHeaders = {
@@ -553,11 +600,11 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           headers: { ...iframeHeaders, cookie: ownerCookie! },
         });
         expect(page.status, method).toBe(200);
-        expect(page.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
+        expect(page.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
         expect(page.headers.get("content-security-policy")).not.toContain("allow-same-origin");
         expect(page.headers.get("set-cookie")).toBeNull();
         if (method === "GET")
-          expect(await page.text()).toMatch(/name="pe-page-load" content="[^"]+"/);
+          expect(await page.text()).toContain('name="pe-page" content="page:@pages/sec-test"');
         else expect(await page.text()).toBe("");
         for (const headers of [
           iframeHeaders,
@@ -1743,7 +1790,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       gateMode = "none";
       booted.readRuntime.resource = readResource;
 
-      // --- P-079: Pea calling `/pages/<slug>/act` without a pane press carries `initiator` so
+      // --- P-079: Pea calling `/pe/do` without a pane press carries `initiator` so
       // `assertRunAdmission` refuses a stopped or no-run Pea! ---
       const userHome = homes().find((h) => h.tier === "user")!.root;
       const pagesDir = join(userHome, "Pages", "p079-page");
@@ -1759,16 +1806,17 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         run: peaRun,
         root: peaRun,
       });
-      const stoppedPeaPageAct = await fetch(`${booted.baseUrl}/pages/p079-page/act`, {
+      const stoppedPeaPageAct = await fetch(`${booted.baseUrl}/pe/do`, {
         method: "POST",
         headers: {
+          "x-pe-page": "p079-page",
           "content-type": "application/json",
           [HOST_CONTEXT_HEADER]: reveal(peaToken),
           [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
         },
         body: JSON.stringify({
           key: "op:duct.size",
-          expectedDocument: { key: DOC_KEY, fence: DOC_FENCE },
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE },
           input: { n: 1 },
         }),
         signal: AbortSignal.timeout(4000),
@@ -1780,22 +1828,23 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       ).toContain(stoppedPeaPageAct.status);
       expect(stoppedText.toLowerCase()).toMatch(/stop|run\.stopped/);
 
-      // A Pea caller with NO run calling `/pages/p079-page/act` is ALSO refused!
+      // A Pea caller with NO run calling `/pe/do` is ALSO refused!
       noRunPeaToken = mintContext({
         kind: "pea",
         context: "t3:t-p079:no-run",
         thread: peaRun.thread,
       });
-      const noRunPeaPageAct = await fetch(`${booted.baseUrl}/pages/p079-page/act`, {
+      const noRunPeaPageAct = await fetch(`${booted.baseUrl}/pe/do`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
+          "x-pe-page": "p079-page",
           [HOST_CONTEXT_HEADER]: reveal(noRunPeaToken),
           [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
         },
         body: JSON.stringify({
           key: "op:duct.size",
-          expectedDocument: { key: DOC_KEY, fence: DOC_FENCE },
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE },
           input: { n: 1 },
         }),
       });
@@ -1805,9 +1854,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       );
       expect(noRunText.toLowerCase()).toMatch(/run|turn/);
 
-      // --- P-081 (PI2): Pea initiates a Page door (minting the Page's own `x-pe-context`
-      // credential without a panePress), Stop fires on Pea's run, then the Page writes using its
-      // own `x-pe-context` -> MUST BE REFUSED (kills `effectiveInitiator = panePress?.initiator`)! ---
+      // Stop follows the verified initiator across attributed Page requests.
       const pi2Run = { thread: "t-pi2", turn: "u-pi2" } as const;
       await settle(runs.open(pi2Run, [], false));
       const pi2PeaCaller = {
@@ -1817,15 +1864,16 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         run: pi2Run,
         root: pi2Run,
       };
-      const pi2PageDoor = mintPageDoor("page:@pages/p079-page", pi2PeaCaller);
+      const pi2Context = mintContext(pi2PeaCaller);
       try {
         const pi2Headers = {
           "content-type": "application/json",
-          [HOST_CONTEXT_HEADER]: reveal(pi2PageDoor.token),
+          [HOST_CONTEXT_HEADER]: reveal(pi2Context),
+          "x-pe-page": "p079-page",
           [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
         };
         const pi2WorkKey = bindWork("families", DOC_KEY);
-        // Control: while Pea's run is active, the Page's own `x-pe-context` write is admitted (200/202).
+        // Control: while Pea's run is active, Pea's verified context write is admitted (200/202).
         const beforeStopRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
           method: "POST",
           headers: {
@@ -1848,7 +1896,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           `PI2 beforeStop status=${beforeStopRes.status} body=${beforeStopText}`,
         ).toContain(beforeStopRes.status);
 
-        // Stop fires on Pea's run; subsequent writes under the Page's own `x-pe-context` MUST fail!
+        // Stop fires on Pea's run; subsequent writes under Pea's verified context MUST fail!
         await settle(runs.apply({ type: "stop-requested", ...pi2Run }));
         const afterStopRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
           method: "POST",
@@ -1873,7 +1921,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         ).toBe(409);
         expect(afterStopText.toLowerCase()).toMatch(/stop|run\.stopped/);
       } finally {
-        pi2PageDoor.retire();
+        retireContext(pi2Context);
       }
     } finally {
       retireContext(cliToken);

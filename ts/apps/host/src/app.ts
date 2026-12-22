@@ -10,7 +10,7 @@ import {
   hostProcessIdentity,
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
-import { credentialRegistry } from "@pe/host-contracts/credential-read";
+import { pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
 import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 
@@ -85,20 +85,8 @@ import type { ActivityHistory } from "./activity.ts";
 import { activityReader } from "./reads/shell-activity.ts";
 import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
-import {
-  contextCallerOf,
-  isAppPageFrame,
-  loadOffItsPage,
-  OPAQUE_ORIGIN,
-  opaqueAdmitted,
-  PAGE_LOAD_HEADER,
-  PAGE_LOAD_QUERY,
-  pageCors,
-  pageLoadOf,
-  pagePreflight,
-} from "./page-identity.ts";
+import { contextCallerOf } from "./page-identity.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
-import { nativeViews } from "./page-native-view.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
 import { peRoutesLayer } from "./pe-services.ts";
@@ -134,8 +122,13 @@ const STATIC_PUBLIC_PATH =
 const PAGE_LIBRARY_PATHS = new Set(
   Object.keys(PAGE_LIBRARY_SOURCES).map((file) => `/pages/${file}`),
 );
+const PAGE_ASSET =
+  /^\/pages\/[^/]+\/(?:[^/]+\/)*[^/]+\.(?:m?js|css|json|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|otf|wasm|txt|csv)$/i;
 const isStaticPublicRead = (documentRead: boolean, pathname: string) =>
-  documentRead && (STATIC_PUBLIC_PATH.test(pathname) || PAGE_LIBRARY_PATHS.has(pathname));
+  documentRead &&
+  (STATIC_PUBLIC_PATH.test(pathname) ||
+    PAGE_LIBRARY_PATHS.has(pathname) ||
+    PAGE_ASSET.test(pathname));
 
 const readCookieValue = (cookieHeader: string | undefined, name: string): string | undefined => {
   if (!cookieHeader) return undefined;
@@ -199,12 +192,7 @@ const transportAdmission = HttpRouter.middleware(
         caller.kind !== "human"
       )
         return identityRefusal("human.only", "Updating this host requires its owner.", 403);
-      if (
-        reading ||
-        (post &&
-          (path === "/call" || path === "/pe/do" || /^\/pages\/[^/]+\/(call|act)$/.test(path)))
-      )
-        return yield* handler;
+      if (reading || (post && (path === "/call" || path === "/pe/do"))) return yield* handler;
       const admission = yield* Effect.result(writer(identity));
       if (admission._tag === "Failure")
         return Response.jsonUnsafe(...refusalJson("permission", admission.failure));
@@ -217,7 +205,7 @@ const transportAdmission = HttpRouter.middleware(
  * Core HTTP identity middleware over `@pe/host-core`'s `PrincipalVerifier` + `identify` + `RunRegistry`.
  * Enforces direct-loopback vs remote boundaries, T3 guest/rejected/client isolation, service-token
  * custody, host-minted caller context tokens, browser session cookie admission & re-admission,
- * sandboxed Page loads/CORS, and browser runtime service identity — providing `@pe/host-core`'s
+ * Page attribution, and browser runtime service identity — providing `@pe/host-core`'s
  * `RequestIdentity` on every HTTP fiber with zero ALS.
  */
 export const coreRequestIdentityMiddleware = (
@@ -292,11 +280,6 @@ export const coreRequestIdentityMiddleware = (
                 HttpServerRequest.HttpServerRequest,
                 req.modify({ headers: flatHeaders }),
               );
-
-        // Sandboxed Page preflight (ADR 0062).
-        if (directLoopback && req.method === "OPTIONS" && origin === OPAQUE_ORIGIN) {
-          return Response.empty({ status: 204, headers: pagePreflight });
-        }
 
         // T3 thread bearer rules (only honored on direct loopback and never from a browser).
         const hasBearer = /^Bearer\s+\S+/i.test(flatHeaders.authorization ?? "");
@@ -415,7 +398,42 @@ export const coreRequestIdentityMiddleware = (
             return identityRefusal("identity.host", "Service credential rejected.", 403);
         }
 
-        // Direct-loopback host-minted caller context token (`x-pe-context`, CLI / Page door).
+        // Attribution follows transport verification. It never authenticates the request or
+        // changes its write access, request id, or the Pea run that Stop must reach.
+        const serve = (identity: RequestIdentityValue) => {
+          const slug = flatHeaders["x-pe-page"];
+          if (slug === undefined) return Effect.provideService(next, RequestIdentity, identity);
+          const { caller } = identity;
+          const page = pageKeyOf(slug);
+          if (
+            !page ||
+            pageSlugOf(page) !== slug ||
+            (caller.kind === "page" && caller.page !== page)
+          )
+            return Effect.succeed(
+              identityRefusal("identity.page", "Expected one canonical Page slug.", 400),
+            );
+          if (
+            caller.kind === "anonymous" ||
+            caller.kind === "service" ||
+            (caller.kind === "external-mcp" && !caller.device && !identity.readOnly)
+          )
+            return Effect.succeed(
+              identityRefusal(
+                "context.missing",
+                "Page attribution requires an admitted caller.",
+                401,
+              ),
+            );
+          return Effect.provideService(next, RequestIdentity, {
+            ...identity,
+            caller:
+              caller.kind === "page"
+                ? caller
+                : { kind: "page", page, ...(caller.kind === "pea" && { initiator: caller }) },
+          });
+        };
+        // Direct-loopback host-minted caller context token (`x-pe-context`).
         const presentedContext = flatHeaders[HOST_CONTEXT_HEADER];
         if (presentedContext !== undefined) {
           if (
@@ -443,50 +461,7 @@ export const coreRequestIdentityMiddleware = (
             caller: ctxCaller,
             readOnly: false,
           };
-          return yield* Effect.provideService(next, RequestIdentity, ctxId);
-        }
-
-        // Sandboxed Page opaque-origin requests (ADR 0062).
-        if (directLoopback && origin === OPAQUE_ORIGIN) {
-          const loadToken =
-            credentialRegistry.find(flatHeaders[PAGE_LOAD_HEADER]) ??
-            credentialRegistry.find(url.searchParams.get(PAGE_LOAD_QUERY) ?? undefined);
-          const load = pageLoadOf(loadToken);
-          if (load) {
-            const pageCaller = {
-              kind: "page" as const,
-              page: load.page,
-              load: {
-                document: load.target,
-                expiresAt: load.issuedAt + load.lifetimeMs,
-                ...(load.view && { view: load.view }),
-              },
-            };
-            const offPage = loadOffItsPage(pageCaller, pathname);
-            if (offPage) {
-              return Response.setHeaders(
-                identityRefusal("page.use-page-door", offPage, 403),
-                pageCors,
-              );
-            }
-            const pageId: RequestIdentityValue = {
-              requestId: randomUUID(),
-              caller: pageCaller,
-              readOnly: load.readOnly,
-            };
-            const response = yield* Effect.provideService(next, RequestIdentity, pageId);
-            return Response.setHeaders(response, pageCors);
-          }
-          if (!opaqueAdmitted(flatHeaders, req.originalUrl, req.method)) {
-            return identityRefusal("identity.origin", "Unadmitted opaque origin.", 403);
-          }
-          const anonPageId: RequestIdentityValue = {
-            requestId: randomUUID(),
-            caller: { kind: "anonymous" },
-            readOnly: true,
-          };
-          const response = yield* Effect.provideService(next, RequestIdentity, anonPageId);
-          return Response.setHeaders(response, pageCors);
+          return yield* serve(ctxId);
         }
 
         // Direct-loopback browser origin & runtime service identity checks.
@@ -539,7 +514,7 @@ export const coreRequestIdentityMiddleware = (
           navigation &&
           ["same-origin", "none", undefined].includes(flatHeaders["sec-fetch-site"]);
         const maybeSetBrowserCookie = (res: Response.HttpServerResponse) => {
-          if (!isPea && !isClientReadOnly && ownNavigation && !pathname.startsWith("/pages")) {
+          if (!isPea && !isClientReadOnly && ownNavigation) {
             const existing = readCookieValue(flatHeaders.cookie, browserCookieName);
             const token =
               existing && mintedBrowserTokens.has(existing)
@@ -557,18 +532,19 @@ export const coreRequestIdentityMiddleware = (
 
         // The local browser reads a receipt as the same person who submitted it. A stale
         // session on a write asks the tab to re-admit through its hidden frame.
-        const cookieRequest = pageDocument
-          ? isAppPageFrame(flatHeaders["sec-fetch-site"], destination)
-          : !(
-              documentRead &&
-              (isNavigation(req) || destination === "document" || destination === "iframe")
-            );
+        const pageFrame = pageDocument && destination === "iframe";
+        const cookieRequest =
+          (pageFrame && flatHeaders["sec-fetch-site"] === "same-origin") ||
+          !(
+            documentRead &&
+            (isNavigation(req) || destination === "document" || destination === "iframe")
+          );
         const cookieToken = readCookieValue(flatHeaders.cookie, browserCookieName);
         if (
           directLoopback &&
           browser &&
           cookieRequest &&
-          !isStaticPublicRead(documentRead, pathname) &&
+          (!isStaticPublicRead(documentRead, pathname) || flatHeaders["x-pe-page"] !== undefined) &&
           !isPea &&
           !isClientReadOnly &&
           req.method !== "OPTIONS"
@@ -595,7 +571,7 @@ export const coreRequestIdentityMiddleware = (
               caller: { kind: "human", via: "local" },
               readOnly: false,
             };
-            return yield* Effect.provideService(next, RequestIdentity, browserHuman);
+            return yield* serve(browserHuman);
           }
         }
 
@@ -607,9 +583,13 @@ export const coreRequestIdentityMiddleware = (
             identified.failure.status,
           );
         }
-        return maybeSetBrowserCookie(
-          yield* Effect.provideService(next, RequestIdentity, identified.success),
-        );
+        if (
+          pageDocument &&
+          identified.success.caller.kind === "anonymous" &&
+          !(ownNavigation && destination === "document")
+        )
+          return identityRefusal("context.missing", "Open this Page in the current app.", 403);
+        return maybeSetBrowserCookie(yield* serve(identified.success));
       }),
     { global: true },
   );
@@ -816,7 +796,6 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           )
       : () => emptyNotFound;
   const revit = options.capabilities.revit;
-  const views = nativeViews();
   const baseUrl = () => `http://127.0.0.1:${port()}`;
 
   const readRuntime: DesktopReadRuntime = options.readRuntime ?? {};
@@ -922,7 +901,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           options.peaActive,
         ),
         demoRoutes(),
-        pagesRoute(undefined, undefined, frontendOrigin, views, inProcProxy),
+        pagesRoute(undefined, undefined, inProcProxy),
         webUrl
           ? HttpRouter.add(...requireHostMount("GET", "/*", "Reading").address, (req) =>
               isNavigation(req) ? spa(req) : emptyNotFound,

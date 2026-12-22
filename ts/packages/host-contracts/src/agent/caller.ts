@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { pageKeySchema } from "./contribution.ts";
-import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
+import { documentActTargetSchema } from "./document-key.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 
 /* ── Caller identity (ADR 0017 D2) ───────────────────────────────────────────────────── */
@@ -12,7 +12,7 @@ export const pairingIdSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /**
  * Who is crossing. The host mints it from the transport and `x-pe-context`; it is never parsed
- * from a request body or a page header. The receipt's `caller`, `destination` and `id`
+ * from a request body. A Page slug attributes an admitted caller. The receipt's `caller`, `destination` and `id`
  * together are the caller context ADR 0017 names (principal, thread, head revision, exact
  * destination, request id).
  */
@@ -57,27 +57,8 @@ export const callerSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("page"),
     page: pageKeySchema,
-    /** Server-stamped initiator of a registered pane press. The Page still owns admission. */
+    /** Verified Pea run behind a Page request. */
     initiator: peaCallerSchema.optional(),
-    /**
-     * Present only on a Page's own browser request: the load the host minted when it served that
-     * document (ADR 0062 rule 7). Its document is the one in the served address, and the Page's
-     * doors work on it alone; the load ends at `expiresAt` (epoch ms).
-     */
-    load: z
-      .strictObject({
-        id: z.uuid().optional(),
-        document: documentKeySchema.nullable(),
-        expiresAt: z.number(),
-        view: z
-          .strictObject({
-            id: z.uuid(),
-            surface: z.enum(["revit-strip", "revit-pane"]),
-            session: z.string().min(1),
-          })
-          .optional(),
-      })
-      .optional(),
   }),
   // SDK claim token, scoped to its own shutdown/window doors.
   z.strictObject({ kind: z.literal("service"), service: z.string() }),
@@ -117,8 +98,6 @@ export const refusalCodes = [
   "lifecycle.ungranted-documents",
   "script.ungranted-documents",
   "stale-fence",
-  "page.use-page-door",
-  "page.other-document",
   "wrong-model",
 ] as const;
 /** Request admission refuses before any door runs, with one of these or a code from `refusalCodes`. */

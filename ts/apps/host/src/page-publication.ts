@@ -32,7 +32,7 @@ export const pageRefusalCodes = {
   claimed: "page.claimed",
 } as const;
 /** The Page refusal codes a frame may report; any other code is logged as `other`. */
-export const pageSeenCodes = ["page.refused", "page.other-document", "page.use-page-door"] as const;
+export const pageSeenCodes = ["page.refused"] as const;
 
 export const escapeHtml = (text: string) =>
   text.replace(
@@ -41,14 +41,11 @@ export const escapeHtml = (text: string) =>
   );
 
 /** Serving uses the host-minted identity. */
-export function withPageKey(html: string, page: string, load?: string, surface?: string) {
+export function withPageKey(html: string, page: string) {
   const icon = /<link\b[^>]*\brel=["'][^"']*\bicon\b/i.test(html)
     ? ""
     : '<link rel="icon" href="data:,">';
-  // The load token is this document's alone (ADR 0062 rules 3 and 7); pe.js sends it to its own Page's paths.
-  const loadMeta = load ? `<meta name="pe-page-load" content="${escapeHtml(load)}">` : "";
-  const view = surface ? `<meta name="pe-native-view" data-surface="${escapeHtml(surface)}">` : "";
-  const meta = `<meta name="pe-page" content="${escapeHtml(page)}">${loadMeta}${view}${icon}`;
+  const meta = `<meta name="pe-page" content="${escapeHtml(page)}">${icon}`;
   const head = /<head(?:\s[^>]*)?>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
   if (!head) return `${meta}${html}`;
   const end = head.index + head[0].length;

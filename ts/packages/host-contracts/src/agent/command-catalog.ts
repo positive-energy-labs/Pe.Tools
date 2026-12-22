@@ -52,7 +52,6 @@ import {
   targetsStageRequestSchema,
   targetsStageResultSchema,
 } from "./design-alternatives.ts";
-import { documentActTargetSchema } from "./document-key.ts";
 import { familiesObservationSchema, familiesObservationSummarySchema } from "./families.ts";
 import { parsedDocViewSchema } from "./grounded-doc.ts";
 import { placesReadingSchema } from "./places.ts";
@@ -60,7 +59,7 @@ import { pluginStatusSchema } from "./plugin.ts";
 import { receiptBodySchema } from "./receipts.ts";
 import { workWriteSchema } from "./route-state.ts";
 import { routeViewOpenSchema, routeViewSetSchema } from "./route-view.ts";
-import { placeOpenIdentitySchema, shellActResultSchema, shellActSchema } from "./shell-state.ts";
+import { shellActResultSchema, shellActSchema } from "./shell-state.ts";
 import { spacePinInputSchema, spacePinReadSchema, spacePinSchema } from "./space-pin.ts";
 import { threadWorkSnapshotSchema } from "./thread-work.ts";
 import {
@@ -507,28 +506,6 @@ export const httpRoutes = {
   "view.get": pe("GET", "/pe/route-view/:route", none, object, axes("Session", "Read", "Cheap")),
   "view.open": pe("POST", "/pe/route-view/:route/open", routeViewOpenSchema, object, sessionWrite),
   "view.set": pe("POST", "/pe/route-view/:route/set", routeViewSetSchema, object, sessionWrite),
-  "page.native-view.register": pages(
-    "POST",
-    "/pe/native-view",
-    z.strictObject({
-      surface: z.enum(["revit-strip", "revit-pane"]),
-      session: z.string().min(1),
-    }),
-    z.strictObject({ credential: z.string(), origins: z.array(z.string()) }),
-    sessionWrite,
-  ),
-  "page.native-view.read": pages(
-    "GET",
-    "/pe/native-view",
-    none,
-    z.strictObject({
-      registrationId: z.uuid(),
-      surface: z.enum(["revit-strip", "revit-pane"]),
-      session: z.string().min(1),
-    }),
-    axes("Session", "Read", "Cheap"),
-  ),
-  "page.native-view.retire": pages("DELETE", "/pe/native-view", none, ok, sessionWrite),
   "page.publish": pages(
     "POST",
     "/pe/pages/publish",
@@ -543,35 +520,7 @@ export const httpRoutes = {
     z.strictObject({ accepted: z.literal(true) }),
     metadataWrite,
   ),
-  "page.call": pages(
-    "POST",
-    "/pages/:slug/call",
-    z.strictObject({
-      key: z.string().min(1),
-      request: z.unknown().optional(),
-      expectedDocument: documentActTargetSchema.optional(),
-    }),
-    z.unknown(),
-    modelGateway(["route:operation.call"]),
-  ),
-  "page.act": pages(
-    "POST",
-    "/pages/:slug/act",
-    z.strictObject({
-      key: z.string().min(1),
-      input: z.unknown().optional(),
-      id: z.uuid().optional(),
-      opening: placeOpenIdentitySchema.optional(),
-      expectedDocument: documentActTargetSchema.optional(),
-    }),
-    object,
-    modelGateway(["route:actions.admit"]),
-  ),
   "page.state": pages("GET", "/pages/:slug/state", none, object, axes("None", "Read", "Bounded")),
-  // A Page's load works only on its own paths (ADR 0062 rule 3): its catalogue search and its own
-  // acts' outcomes are these two doors, which cross to `capabilities.find` and `actions.read` as it.
-  "page.find": pages("GET", "/pages/:slug/find", none, capabilityList, sessionRead),
-  "page.actions": pages("GET", "/pages/:slug/actions", none, actionList, sessionRead),
   "page.append": pages("POST", "/pages/:slug/events", object, object, metadataWrite),
   "page.events": pages(
     "GET",

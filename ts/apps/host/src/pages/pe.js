@@ -17,9 +17,8 @@
  *   await pe.diff({ script: "./heals/taps.csx", expectedDocument, expect: [1234] }, ["Mark"]);
  *
  * `find`, `read` and `do` are the same words and keys as Pea's `pe_find`, `pe_read` and `pe_do`. The host knows which
- * page is calling from the page's own path (`pe.page` is the key it minted) and which document from the Page's
- * address: the document segment in its URL, the document the app's top bar shows for it (ADR 0062). `pe.doc` is that key, or
- * null for a Page opened on no document; the host takes every door's document from this document's load. A Page acts as Pea does; the receipt names the
+ * Page is calling from x-pe-page. Its address supplies the target document key (pe.doc), or null when
+ * opened without a document. Deferred edits must carry the opening their inputs came from. Receipts name the
  * Page and the document. Anything the host refuses is thrown with the host's words: shown across the top of the page
  * when it stands alone, and posted to the app when it is framed there.
  *
@@ -42,27 +41,18 @@
     /** The whole record of the last script run: `{ status, diagnostics, output, artifacts, data, … }`. */
     lastRun: null,
   };
-  /** The document key of this Page's address (the target in its URL), or null for a Page opened on no document; the host takes every door's document from this document's load, never from a request. */
-  const target = new URLSearchParams(location.search).get("target");
+  const address = new URLSearchParams(location.search);
+  const target = address.get("target");
+  const session = address.get("session") || undefined;
+  const nativeSurface = address.get("surface");
+  const scope = { target: target ?? undefined, session };
   Object.defineProperty(pe, "doc", { value: target, enumerable: true });
-  const pageInput = (body) => ({
+  const pageInput = (body, after) => ({
     params: { slug: pe.slug },
-    ...(body === undefined ? {} : { body }),
+    query: { ...scope, after },
+    body,
   });
-  /** A door request names no document: the host takes it from this document's load (ADR 0062 rule 7). */
-  const doorInput = pageInput;
-  /**
-   * This document's load, which the host minted when it served it (ADR 0062 rule 7). A sandboxed Page sends no
-   * Referer and no cookie, so the load is how the host knows the request is this Page's; every request carries it.
-   */
-  const LOAD =
-    (typeof document !== "undefined" &&
-      document.querySelector?.('meta[name="pe-page-load"]')?.getAttribute("content")) ||
-    null;
-  /**
-   * `fetch` for this page's own paths (`/pages/<slug>/...`), naming its runtime and load; the host refuses a
-   * browser request without them, and refuses this page's load on any other path (ADR 0062 rule 3).
-   */
+  // Only the serving origin receives attribution and runtime metadata.
   pe.fetch = (input, init = {}) => {
     const url = new URL(
       typeof input === "string" || input instanceof URL ? input : input.url,
@@ -71,22 +61,16 @@
     if (url.origin !== location.origin) return fetch(input, init);
     const h = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
     h.set(RUNTIME.header, RUNTIME.service);
-    if (LOAD) h.set(RUNTIME.load.header, LOAD);
+    if (RUNTIME.build) h.set("x-pe-web-build", RUNTIME.build);
+    if (pe.slug) h.set("x-pe-page", pe.slug);
+    if (address.get("at")) h.set("x-pe-history-point", address.get("at"));
     return fetch(input, { ...init, headers: h });
   };
   const client = /*pe:client*/ null;
-  // The Host projects the view's surface when it mints the load. Strip popovers and pane focus
-  // read this marker; Page requests themselves carry the load.
-  const nativeView =
-    typeof document === "undefined"
-      ? null
-      : document.querySelector?.('meta[name="pe-native-view"]');
-  const nativeSurface = nativeView?.getAttribute("data-surface");
   // EventSource cannot send headers: the runtime rides the query, as the web app's `runtimeStreamUrl` does.
   const streamUrl = (path) => {
     const url = new URL(path, location.href);
     url.searchParams.set(RUNTIME.query, RUNTIME.service);
-    if (LOAD) url.searchParams.set(RUNTIME.load.query, LOAD);
     return url.href;
   };
   /** One line across the top of the page in the host's words; an empty message hides it. */
@@ -107,8 +91,7 @@
   /**
    * The host's refusal, word for word; the latest one. Framed in the app (ADR 0062, the Page frame
    * contract), the Page posts it to the app, which shows it beside the Page's document; standing
-   * alone, it draws one banner across the top. The serving URL gives the app origin even when the
-   * Page's own origin is opaque.
+   * alone, it draws one banner across the top.
    */
   const framed = typeof window !== "undefined" && !!window.parent && window.parent !== window;
   const banner = (message, refusal) => {
@@ -201,7 +184,7 @@
       j = typeof b === "string" ? JSON.parse(b) : b;
       if (j.error && typeof j.error === "object")
         j = { ...j.error.details, message: j.error.message };
-      m = j.message || j.error || j.title || m;
+      m = j.message || j.reason || j.refusal?.detail || j.error || j.title || m;
     } catch {}
     const issue = j?.issues?.[0] ?? j?.evidence?.issues?.[0];
     // Only a typed refusal (a door refusal, a target resolution, or an issue with a code) is the host's words alone
@@ -247,7 +230,7 @@
   /** Capture the exact opening of the address's document, for a read or a deferred edit. */
   pe.documentAct = async () => {
     if (target === null) throw new Error("This Page was opened on no document.");
-    const r = await summary();
+    const r = await operationRead("revit.context.summary", {});
     if (!r.ok) return fail(r);
     const opened = openingOf(r);
     if (!opened) throw new Error(`The host named no exact opening of ${target}.`);
@@ -268,17 +251,19 @@
    * Page), so a change is only ever a new answer: the Page's own event stream carries it as `catalog`.
    */
   const catalogListeners = new Set();
-  const summary = () =>
-    whenDiscovered(() =>
-      client.response("page.call", doorInput({ key: "revit.context.summary", request: {} })),
-    );
   const openingOf = (r) => {
     const key = r.headers.get("x-pe-resolved-document-key");
     const fence = r.headers.get("x-pe-resolved-fence");
-    return key && fence
+    const resolved = r.headers.get("x-pe-resolved-session");
+    return key &&
+      fence &&
+      decodeURIComponent(key) === target &&
+      resolved &&
+      (!session || session === resolved)
       ? {
           kind: "document",
-          key: decodeURIComponent(key),
+          key: target,
+          session: resolved,
           fence: JSON.parse(decodeURIComponent(fence)),
         }
       : null;
@@ -297,11 +282,10 @@
   // `pe.find` row (its `row` property) checks its row still answers the current opening; a row read before the last
   // change is in no map and is neither shown in place of a read nor pressed. Weak: an answer nobody holds is not kept.
   let answeredFor = new WeakMap();
-  // Through this Page's own `find` door, which answers for the load's document (ADR 0062 rule 3).
   const readCatalog = async (query) => {
     const answers = answeredFor; // a change while this read is out leaves its rows in the replaced map
     const response = await whenDiscovered(() =>
-      client.response("page.find", { ...pageInput(), query }),
+      client.response("capabilities.find", { query: { ...query, ...scope } }),
     );
     const answer = await json(response);
     // The find door names the opening it answered for. Unnamed (no open document, or it changed during the read),
@@ -313,7 +297,7 @@
 
   /**
    * Find catalog rows by words, exactly as `pe_find` and the `@` menu do: the host's one catalog and ranker answer,
-   * in its order, through this page's own `find` door. `kind` narrows (`op`, `script`, `page`, `skill`, ...);
+   * in its order. `kind` narrows (`op`, `script`, `page`, `skill`, ...);
    * `actions: true` keeps the keys `<pe-do>` can run. Answers `{ capabilities, sources, diagnostics }`.
    */
   pe.find = async (words = "", { kind, actions = false } = {}) =>
@@ -323,17 +307,39 @@
       ...(actions ? { actions: "true" } : {}),
     });
 
-  /**
-   * Run a read through this Page's door (`/pages/<slug>/call`): an operation's read on the address's document, or a
-   * Host read such as `shell.activity`, whose args are `request` and whose answer is its value. A mutation is
-   * refused here by the host; use `pe.do`.
-   */
-  pe.read = async (key, request = {}, expectedDocument) =>
-    json(
-      await whenDiscovered(() =>
-        client.response("page.call", doorInput({ key, request, expectedDocument })),
-      ),
+  const checkOpening = (expected) => {
+    if (expected && (expected.key !== target || !expected.fence))
+      throw Error("Expected the opening of this Page's document.");
+  };
+  const operationRead = async (key, request, expected) => {
+    checkOpening(expected);
+    if (expected && RUNTIME.operations[key] === "nothing")
+      throw Error(`'${key}' selects its evidence in its request`);
+    const headers = {
+      ...(session && { "x-pe-bridge-session-id": session }),
+      ...(target && { "x-pe-document-key": encodeURIComponent(target) }),
+      ...(expected && {
+        "x-pe-document-fence": encodeURIComponent(JSON.stringify(expected.fence)),
+      }),
+    };
+    const response = await whenDiscovered(() =>
+      client.response("operation.call", { body: { key, request } }, { headers }),
     );
+    if (response.ok && expected && !pe.sameDocumentAct(openingOf(response), expected))
+      throw Error("The document opening changed. Read it again before acting.");
+    return response;
+  };
+  /** Operation and named reads are separate contracts. A failed operation is never tried as a named read. */
+  pe.read = async (key, request = {}, expectedDocument) => {
+    const read = key.replace(/^op:/, "");
+    if (Object.hasOwn(RUNTIME.operations, read))
+      return json(await operationRead(read, request, expectedDocument));
+    if (expectedDocument) throw Error(`'${read}' selects its evidence in its request`);
+    const answer = await json(
+      await whenDiscovered(() => client.response("reads.value", { body: { read, args: request } })),
+    );
+    return answer.value ?? null;
+  };
 
   /** Reserve this request's visit with the frame owner before contacting the host. */
   const beginFrameOpen = () => {
@@ -359,7 +365,7 @@
     };
   };
 
-  /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
+  /** Submit once. Only receipt reads can retry after dispatch. */
   const act = async (key, input, expectedDocument, canOpen = () => true) => {
     const requestId = crypto.randomUUID();
     const opens = key.startsWith("page:") || (key.startsWith("route:") && key.endsWith(".open"));
@@ -367,24 +373,47 @@
     let reply = null;
     try {
       if (frameOpen) await frameOpen.ready;
-      const opening = opens
+      checkOpening(expectedDocument);
+      let opening;
+      if (opens) {
+        const { hostStart, ticket } = await json(
+          await whenDiscovered(() => client.response("places.get", {})),
+        );
+        opening = { requestId, hostStart, ticket };
+      }
+      const doKey = key.includes(":") ? key : `op:${key}`;
+      const needs = RUNTIME.operations[doKey.slice(3)];
+      const destination = target
         ? {
-            requestId,
-            ...(await json(
-              await client.response("page.state", { ...pageInput(), query: { opening: 1 } }),
-            )),
+            kind: "document",
+            key: target,
+            session,
+            fence: expectedDocument?.fence,
           }
-        : undefined;
+        : session && (opens || needs === "session")
+          ? { kind: "session", session }
+          : needs === "session"
+            ? undefined
+            : { kind: "host" };
+      const body = {
+        key: doKey,
+        input,
+        id: requestId,
+        opening,
+        target: destination,
+        surface: nativeSurface || "web",
+      };
       const outcome = await json(
-        await sendAct(() =>
-          client.response(
-            "page.act",
-            doorInput({ key, input, expectedDocument, id: requestId, opening }),
-          ),
-        ),
+        await sendAct(() => client.response("capabilities.act", { body })),
       );
-      if (outcome.kind === "refused")
-        throw Object.assign(new Error(outcome.reason), { refusal: outcome });
+      if (outcome.kind === "refused") {
+        banner(outcome.reason, outcome);
+        throw Object.assign(new Error(outcome.reason), {
+          refusal: outcome,
+          code: outcome.code,
+          actionId: outcome.actionId,
+        });
+      }
       if (outcome.kind === "opened") {
         if (canOpen()) {
           if (nativeSurface === "revit-strip" && window.top === window)
@@ -399,15 +428,27 @@
       let row = outcome.result.receipt;
       const id = row.id;
       while (row.state === "running") {
-        await new Promise((ok) => setTimeout(ok, 250));
-        // Polling a sent act's receipt is a read: a lost connection here is retried, never the act itself.
-        [row = row] = await json(
+        const rows = await json(
           await whenDiscovered(() =>
-            client.response("page.actions", { ...pageInput(), query: { id } }),
+            client.response(
+              "actions.read",
+              { query: { id, wait: 30000 } },
+              {
+                headers:
+                  row.target.kind === "document"
+                    ? { "x-pe-document-key": encodeURIComponent(row.target.key) }
+                    : {},
+              },
+            ),
           ),
         );
+        if (rows[0]?.id !== id) throw Error(`Action ${id} is unconfirmed. Check its receipt.`);
+        row = rows[0];
       }
       return row;
+    } catch (error) {
+      error.actionId ??= requestId;
+      throw error;
     } finally {
       frameOpen?.finish(reply);
     }
@@ -573,7 +614,6 @@
     );
     if (!image.imageUrl) throw new Error(`view-image of ${lens.viewName} was not kept by the host`);
     // An <img> or SVG <image> sends no header, so the URL itself names this page's runtime owner (D47).
-    // It never carries the load: a capture is not this page's path, and an image URL travels.
     const bound = new URL(image.imageUrl, location.href);
     bound.searchParams.set(RUNTIME.query, RUNTIME.service);
     const url = bound.href;
@@ -1018,7 +1058,7 @@
             // is the one that answer was read for (`answeredFor`): no separate read of it from Revit.
             if (!seed) {
               // A page that mounts the element and then hands it a `pe.find` row in the same task reads nothing.
-              null;
+              await Promise.resolve();
               if (seen !== this.#seen) return;
             }
             catalog = seed ? { capabilities: [seed] } : await readCatalog({ key, actions: "true" });
@@ -1163,7 +1203,13 @@
               ?.message.split("\n")[0];
             detail = { key: row.key, state, receipt, error: why ?? receipt.error ?? null };
           } catch (error) {
-            detail = { key: row.key, state: "refused", receipt: null, error: error.message };
+            detail = {
+              key: row.key,
+              state: "refused",
+              receipt: null,
+              error: error.message,
+              actionId: error.actionId,
+            };
           }
           const current = isCurrent();
           pendingPresses.delete(id);
@@ -1211,7 +1257,7 @@
   const follow = () => {
     if (stopped) return;
     const es = new EventSource(
-      streamUrl(client.url("page.events", { ...pageInput(), query: { after: streamSeq } })),
+      streamUrl(client.url("page.events", pageInput(undefined, streamSeq))),
     );
     pe.events = es;
     heard = Date.now();
@@ -1261,9 +1307,7 @@
     if (stateMounted) throw Error("pe.state may be called only once per Page");
     stateMounted = true;
     const loadState = (after = 0) =>
-      whenDiscovered(() =>
-        client.response("page.state", { ...pageInput(), query: { after } }),
-      ).then(json);
+      whenDiscovered(() => client.response("page.state", pageInput(undefined, after))).then(json);
     const publishText = async () => {
       const r = await whenDiscovered(() =>
         client.response("page.text", pageInput({ seq, text: String(describe(k.state)) })),

@@ -30,7 +30,7 @@ pe-do button{bottom:0}
 <script>
   const documentId = String(crypto.getRandomValues(new Uint32Array(2)));
   const kernel = pe.state({
-    base: 0, reduce: (count) => count + 1, render: () => {},
+    base: 0, reduce: (count) => count + 1, render: count => document.body.dataset.count = count,
     describe: () => documentId,
   });
   const command = document.querySelector("pe-do");
@@ -75,7 +75,7 @@ async function openPage(tab: BrowserPage, origin: string, previous: string | nul
       const { text } = await readState(origin);
       return text && text !== previous ? text : undefined;
     },
-    "sandboxed Page wrote a new document ID",
+    "same-origin Page wrote a new document ID",
     30_000,
   );
 }
@@ -123,7 +123,7 @@ async function write(tab: BrowserPage, origin: string, documentId: string) {
     "Page note click emitted a focus return",
     5000,
   );
-  assert.deepEqual(message, { mounted: true, origin: "null", data: { kind: "pe.focus-return" } });
+  assert.deepEqual(message, { mounted: true, origin, data: { kind: "pe.focus-return" } });
   await wait(
     async () =>
       (await readState(origin)).events.find(({ event }) => event.documentId === documentId),
@@ -137,6 +137,9 @@ try {
   await mkdir(directory, { recursive: true });
   await mkdir(join(root, "firm"));
   await writeFile(join(directory, "index.html"), fixture);
+  const next = join(home, "Pages", "opened-by-page");
+  await mkdir(next);
+  await writeFile(join(next, "index.html"), "<!doctype html><p>Opened by Page</p>");
   const env = {
     ...process.env,
     PE_LANE: "dev",
@@ -153,11 +156,15 @@ try {
     "PE_TEST_HOME_ROOT",
   ] as const)
     Reflect.deleteProperty(env, key);
-  const host = spawn(process.execPath, checkoutHostArgs(built), {
-    cwd: new URL("../../apps/host/", import.meta.url),
-    env,
-    stdio: ["ignore", "pipe", "pipe", "ipc"],
-  });
+  const host = spawn(
+    process.execPath,
+    [...checkoutHostArgs(built), "--base-dir", join(root, "t3")],
+    {
+      cwd: new URL("../../apps/host/", import.meta.url),
+      env,
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+    },
+  );
   let output = "";
   let spawnError: Error | undefined;
   host.once("error", (error) => {
@@ -201,13 +208,64 @@ try {
       const observed = await wait(
         async () =>
           (await readState(origin)).events.find(({ event }) => event.type === "host-status"),
-        "sandboxed <pe-do> received its host.status result and wrote it to Page state",
+        "same-origin <pe-do> received its host.status result and wrote it to Page state",
         15_000,
       );
       assert.deepEqual(observed.event, {
         type: "host-status",
         documentId: firstDocument,
         state: "succeeded",
+      });
+      const count = (tab: BrowserPage) =>
+        tab.evaluate(
+          (pageSlug) =>
+            document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)
+              ?.contentDocument?.body?.dataset.count ?? null,
+          slug,
+        );
+      await wait(
+        async () => ((await count(second)) === "3" ? true : undefined),
+        "the other tab applied the event stream",
+        5000,
+      );
+      await second.send("Page.bringToFront");
+      await openPage(second, origin, (await readState(origin)).text);
+      assert.equal(await count(second), "3", "a fresh Page replayed all three events");
+      const result = await second.evaluate(async (pageSlug) => {
+        const frame = document.querySelector<HTMLIFrameElement>(
+          `iframe[title="Page ${pageSlug}"]`,
+        )!;
+        const pe = Reflect.get(frame.contentWindow!, "pe");
+        const pointers = await pe.read("host.resource", {
+          kind: "thread-pointers",
+          thread: "page-open",
+        });
+        const opened = await pe.do("page:@pages/opened-by-page");
+        return { thread: pointers.threadId, kind: opened.kind, place: opened.place.id };
+      }, slug);
+      assert.equal(result.thread, "page-open");
+      assert.equal(result.kind, "opened");
+      await wait(
+        async () =>
+          (await second.evaluate(
+            (place) =>
+              new URL(location.href).searchParams.get("place") === place &&
+              document.querySelector<HTMLIFrameElement>('iframe[title="Page opened-by-page"]')
+                ?.contentDocument?.body?.innerText === "Opened by Page",
+            result.place,
+          )) || undefined,
+        "the current frame handed the opened Place back to the app",
+        10000,
+      ).catch(async (error) => {
+        console.error(
+          result,
+          await second.evaluate(() => ({
+            address: location.pathname + location.search,
+            frames: Array.from(document.querySelectorAll("iframe"), (f) => f.title),
+            visible: document.body.innerText.slice(0, 600),
+          })),
+        );
+        throw error;
       });
     } finally {
       await browser.close();
@@ -226,5 +284,5 @@ try {
   });
 }
 console.log(
-  "Two Chromium Page tabs committed independent notes, and <pe-do> recorded a successful host.status result.",
+  "Two Chromium tabs committed and replayed Page events, ran host.status, read thread pointers and opened another Page.",
 );

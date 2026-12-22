@@ -43,6 +43,7 @@ import {
 } from "effect/http";
 import { z } from "zod";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
+import { catalogOpening } from "./host-catalog.ts";
 import { resolvedTargetHeaders } from "./call-route.ts";
 import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
 import { requireHostMount, requirePeMount } from "./command-registry.ts";
@@ -626,6 +627,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const target = url.searchParams.get("target");
       if (
         url.searchParams.has("open") ||
+        ["target", "session", "sdk"].some((key) => url.searchParams.getAll(key).length > 1) ||
         (target !== null && !Agent.documentKeySchema.safeParse(target).success)
       )
         return json({ error: "Expected a document key" }, 400);
@@ -636,14 +638,30 @@ export function createPeRoutes(options: PeRoutesOptions) {
         if (!parsed.success)
           return json({ error: "Invalid catalog filters", diagnostics: parsed.error.issues }, 400);
         const { session, target, sdk, ...filters } = parsed.data;
-        const selected = {
+        const address = {
           bridgeSessionId: session,
           documentKey: target,
           session:
             sdk === undefined ? undefined : Agent.sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
         };
+        const observe = async () =>
+          target &&
+          catalogOpening(await options.runRouteEffect(options.capabilityAct.fleet.roster), address);
+        const before = await observe();
+        const selected = before
+          ? { ...address, bridgeSessionId: before.session, documentFence: before.fence }
+          : address;
+        const answer = async (value: unknown) => {
+          const after = before && (await observe());
+          return after &&
+            before &&
+            before.session === after.session &&
+            Agent.sameOpenFence(before.fence, after.fence)
+            ? Response.json(value, { headers: resolvedTargetHeaders(before) })
+            : json(value);
+        };
         const revalidate = Boolean(
-          session &&
+          selected.bridgeSessionId &&
           target &&
           /(?:^|,)\s*no-cache\s*(?:,|$)/i.test(request.headers.get("cache-control") ?? ""),
         );
@@ -656,7 +674,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
             ribbon ? "revit" : "actions",
             revalidate,
           );
-          return json({
+          return await answer({
             ...matching,
             capabilities: Agent.findCapabilities(matching.capabilities, filters),
           });
@@ -668,7 +686,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
           ...Agent.documentRows(catalog),
           ...recentRows(catalog),
         ];
-        return json({
+        return await answer({
           ...catalog,
           capabilities: Object.keys(filters).length
             ? Agent.findCapabilities(capabilities, filters)

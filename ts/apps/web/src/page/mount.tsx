@@ -1,4 +1,4 @@
-import { historyOf, captureVisit } from "#/route/url";
+import { browserAddress, historyOf, captureVisit } from "#/route/url";
 import { pageAddress } from "@pe/host-contracts/agent";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
@@ -56,8 +56,19 @@ function PageFrame({
   const showPlace = useRef(navigation?.showPlace);
   showPlace.current = navigation?.showPlace;
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
-  const { surface } = useSurfaceHost();
-  const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
+  const { surface, paneSession } = useSurfaceHost();
+  const { surface: _surface, session: _session, ...authored } = query;
+  const src = runtimeFrameUrl(
+    pageAddress(
+      slug,
+      target,
+      {
+        ...authored,
+        ...(paneSession && { surface, session: paneSession }),
+      },
+      fragment,
+    ),
+  );
   // One report per address this frame opens: an effect that runs again (development's double run,
   // a hidden pane shown again) is not another open.
   const opened = useRef<string | null>(null);
@@ -72,9 +83,15 @@ function PageFrame({
     const openings = new Set<MessagePort>();
     let active = true;
     const current = () => active && frame.current === viewer && viewer?.contentWindow === source;
-    // Only this frame's own window speaks for this Page; the sandboxed Page has an opaque origin.
     const hear = (event: MessageEvent) => {
-      if (!viewer || !source || event.source !== source || !current()) return;
+      if (
+        event.origin !== browserAddress().origin ||
+        !viewer ||
+        !source ||
+        event.source !== source ||
+        !current()
+      )
+        return;
       const { data } = event;
       if (data?.pe === "page" && data.kind === "begin-open") {
         const [port] = event.ports;
@@ -95,7 +112,8 @@ function PageFrame({
       }
       if (
         surface === "revit-pane" &&
-        event.origin === "null" &&
+        document.visibilityState === "visible" &&
+        viewer.checkVisibility() &&
         event.data?.kind === "pe.focus-return" &&
         !viewer.closest("[hidden], [inert]")
       ) {
@@ -128,9 +146,6 @@ function PageFrame({
         ref={frame}
         className="size-full flex-1 border-0"
         title={`Page ${slug}`}
-        // The host serves the Page sandboxed; the frame keeps it so across the Page's own
-        // navigations (ADR 0062). No allow-same-origin: a Page is never the person.
-        sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"
         src={src}
         // `load` says the frame's document arrived, not that the Page drew what it meant to.
         onLoad={() => reportSeen(slug, surface, "loaded")}
