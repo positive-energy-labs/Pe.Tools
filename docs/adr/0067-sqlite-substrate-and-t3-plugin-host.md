@@ -1,7 +1,7 @@
 # 0067: SQLite substrate, immutable CAS, and single-server T3 plugin host
 
 Status: accepted (cutover gated by Gate 0 feasibility and DX spikes) · Date: 2026-12-08
-Supersedes: layers 2–5 of [ADR 0066](0066-architecture-floor-and-alchemy-cutover.md), [ADR 0040](0040-t3-is-the-agent-engine-on-a-flagged-track.md) rule 5 ("no T3 patch"), and the Effect-Schema-only mandate of [ADR 0051](0051-csharp-generates-effect-schema.md). Preserves [ADR 0050](0050-workflow-owns-durable-commands.md), [ADR 0037](0037-three-content-homes-one-write-door.md), [ADR 0038](0038-consent-is-a-notice-three-guards-on-project-documents.md), [ADR 0052](0052-no-guard-on-sending-outward.md), [ADR 0060](0060-a-document-is-addressed-by-its-key.md), [ADR 0061](0061-each-fact-has-one-owner-the-timeline-is-a-view.md), and [ADR 0065](0065-reset-only-rejected-host-state.md).
+Supersedes: layers 2–5 of [ADR 0066](0066-architecture-floor-and-alchemy-cutover.md), [ADR 0040](0040-t3-is-the-agent-engine-on-a-flagged-track.md) rule 5 ("no T3 patch"), and the Effect-Schema-only mandate of [ADR 0051](0051-csharp-generates-effect-schema.md). Preserves [ADR 0050](0050-workflow-owns-durable-commands.md), [ADR 0037](0037-three-content-homes-one-write-door.md), [ADR 0060](0060-a-document-is-addressed-by-its-key.md), [ADR 0061](0061-each-fact-has-one-owner-the-timeline-is-a-view.md), and [ADR 0065](0065-reset-only-rejected-host-state.md).
 
 ## Context
 

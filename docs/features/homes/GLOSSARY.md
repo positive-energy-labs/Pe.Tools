@@ -1,6 +1,6 @@
 # Homes glossary
 
-Canonical language for content homes, tiered values, guards and secrets ([ADR 0037](../../adr/0037-three-content-homes-one-write-door.md), [ADR 0038](../../adr/0038-consent-is-a-notice-three-guards-on-project-documents.md), [ADR 0039](../../adr/0039-two-failure-policies-by-class.md)). The shapes are rulings of 2026-11-11 and are not built yet.
+Canonical language for content homes, tiered values, notices and secrets ([ADR 0037](../../adr/0037-three-content-homes-one-write-door.md), [ADR 0077](../../adr/0077-shared-capabilities-after-admission.md), [ADR 0039](../../adr/0039-two-failure-policies-by-class.md)). The shapes are rulings of 2026-11-11 and are not built yet.
 
 ## Places
 
@@ -78,21 +78,8 @@ _Avoid_: module, namespace
 The failure policy of a stored kind: `keep` (refuse and keep the bytes) or `discard` (delete with a notice). T3's files are a third class, `foreign`, that Pe never decodes.
 _Avoid_: type, category, a class table in code
 
-**Guard**:
-One of exactly two acts on a project document that Pea leaves to the person: synchronize with central; overwrite or discard a person's model state. Sending outward is not one: it goes at once with a notice (ADR 0052).
-_Avoid_: gate, permission, approval, guardrail
-
-**Held**:
-The immediate return of a guarded call. Pea is told the act waits for the person, never that the person refused.
-_Avoid_: pending, blocked, denied, refused
-
 **Notice**:
-A line in the host's one notice feed that tells a person what Pea did or what is held. It asks nothing.
-_Avoid_: prompt, consent window, toast
-
-**Honest limit**:
-The written statement that guards cover Pea's own doors only. A shell command gets past them, so they catch mistakes and not adversaries.
-_Avoid_: sandbox, security boundary
+A line in the host feed reporting what happened, such as a file sent to an external service.
 
 ## Secrets and threads
 

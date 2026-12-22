@@ -204,7 +204,7 @@ A reusable effectful function is `Effect.fn("Owner.step")(function* (...) { ... 
 
 ### 2e. Nothing ambient (rule 4)
 
-- **Time** comes from `Clock` (`Clock.currentTimeMillis`) and `DateTime`, and waits use `Effect.sleep`. Persisted `at:` stamps come from `Clock` through `DateTime`. Tests drive time with `TestClock.adjust` from `effect/testing` (`tests/consent-window.test.ts`).
+- **Time** comes from `Clock` (`Clock.currentTimeMillis`) and `DateTime`, and waits use `Effect.sleep`. Persisted `at:` stamps come from `Clock` through `DateTime`. Tests drive time with `TestClock.adjust` from `effect/testing`.
 - **Children** come from the `Spawner` service over `effect/process`, never from `node:child_process` (2i).
 - **Files** that need a scope come from `FileSystem`. A one-line `appendFileSync` is not a finding by itself.
 - **Config** comes from Effect `Config`, and an env value the host does not author is decoded by a Schema (rules 1 and 7). The host does not do this yet: it has one `Config.` site.
@@ -212,7 +212,7 @@ A reusable effectful function is `Effect.fn("Owner.step")(function* (...) { ... 
 
 ### 2f. Supervision: fork into a scope (rule 12)
 
-Fork every fiber (a consent window, a poll, a probe, a dispatch worker) into a service's scope with `Effect.forkScoped`, or with `Effect.forkIn(scope)` after `const scope = yield* Effect.scope`. A detached `runFork` is a finding. The host has one `Effect.forkDetach`, in `host-lifecycle.ts:415`: it trips the shutdown latch after the response flushes. Do not copy it.
+Fork every fiber (a poll, a probe, a dispatch worker) into a service's scope with `Effect.forkScoped`, or with `Effect.forkIn(scope)` after `const scope = yield* Effect.scope`. A detached `runFork` is a finding. The host has one `Effect.forkDetach`, in `host-lifecycle.ts:415`: it trips the shutdown latch after the response flushes. Do not copy it.
 
 Durable work captures causal identity and its durable owner's authority explicitly. It never inherits the request's cancellation lifetime (rule 2, rule 14). The journal is that owner (ADR 0050, which proposed workflow, is rejected); observer fibers do not own the command.
 

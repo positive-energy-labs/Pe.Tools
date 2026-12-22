@@ -2,7 +2,7 @@ import { z } from "zod";
 import { pageKeySchema } from "./contribution.ts";
 import { documentActTargetSchema } from "./document-key.ts";
 
-/* ── Caller identity (ADR 0017 D2) ───────────────────────────────────────────────────── */
+/* ── Caller identity (ADR 0077) ───────────────────────────────────────────────────── */
 
 /** How a human reached the host: a browser on loopback or the tailnet, or their own terminal. */
 export const humanViaSchema = z.enum(["local", "tailnet", "lan", "ssh", "cli"]);
@@ -11,9 +11,7 @@ export const pairingIdSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /**
  * Who is crossing. The host mints it from the transport and `x-pe-context`; it is never parsed
- * from a request body. A Page slug attributes an admitted caller. The receipt's `caller`, `destination` and `id`
- * together are the caller context ADR 0017 names (principal, thread, head revision, exact
- * destination, request id).
+ * from a request body. A Page slug attributes an admitted caller.
  */
 export const callerRunRefSchema = z.strictObject({
   thread: z.string().min(1),

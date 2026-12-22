@@ -146,6 +146,6 @@ The host's one `notices` Reading of what needs a person or tells one, in groups 
 _Avoid_: activity, inbox, attention (that is Pea's view of a person's open work)
 
 **Tray**:
-The native window beside Revit that shows the notice feed, consent and compact chat. The **card** is its push window and shows the consent sweep.
+The native window beside Revit that shows notices and compact chat.
 _Avoid_: tray route, flyout
 

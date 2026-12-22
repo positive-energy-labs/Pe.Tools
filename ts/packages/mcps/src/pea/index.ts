@@ -46,8 +46,7 @@ const readDocument = createReadDocumentTool(
  * Pea's product surface: three capability doors over ONE catalog (`pe_find` ranks it, `pe_read`
  * runs rows that do not mutate, `pe_do` runs the main act), and the media
  * and docs helpers that do not fit a JSON row. Session lifecycle is in the catalog like everything
- * else. Writes cross the host grant check (ADR 0017); lifecycle checks cover the affected documents.
- * Document calls require an explicit key. Writes follow the user's access setting (ADR 0021).
+ * else. Document calls require an explicit key.
  */
 // Keyed by each tool's own id, spelled out so the keys are known at compile time (a test holds
 // each key to its tool's id): `peaToolLabels` must then name every one.

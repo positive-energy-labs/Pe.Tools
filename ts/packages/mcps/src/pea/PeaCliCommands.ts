@@ -101,7 +101,7 @@ export function assertKnownCliOptions(ctx: CliOptionContextLike): void {
     if (token.rawName.startsWith("--")) {
       if (!longNames.has(token.name))
         throw new Error(
-          `Unknown option '${token.rawName}' for '${commandLabel}'. Scripts own their Revit transactions natively; use --rollback to preview changes.`,
+          `Unknown option '${token.rawName}' for '${commandLabel}'. Scripts own their transactions. --rollback previews only the target document.`,
         );
       if (booleanLongNames.has(token.name) && token.inlineValue)
         throw new Error(
@@ -152,7 +152,7 @@ export class PeaCliCommands {
       examples: [
         "pea script bootstrap",
         "pea script list",
-        "pea script execute --source-path src\\SampleScript.cs",
+        "pea script execute --source-path src\\Audit.cs --document-key <key>",
         "pea script cancel --request-id <id>",
       ].join("\n"),
       subCommands: {
@@ -297,8 +297,7 @@ export class PeaCliCommands {
   private hostOperationCallCommand() {
     return define({
       name: "call",
-      description:
-        "Call a public host operation under the process caller context. Reads need no grant; anonymous writes refuse context.missing.",
+      description: "Call a public host operation using the current caller and target.",
       args: {
         host: commonArgs.host,
         bridgeSessionId: commonArgs.bridgeSessionId,
@@ -419,7 +418,7 @@ export class PeaCliCommands {
       examples: [
         "pea script execute --file scratch\\Probe.cs",
         "pea script execute --file scratch\\Probe.cs --json",
-        "pea script execute --source-path src\\SampleScript.cs",
+        "pea script execute --source-path src\\Audit.cs --document-key <key>",
         "pea script execute --source-path src\\Fix.cs --rollback --document-key <key>",
         "Get-Content .\\Probe.cs | pea script execute --stdin --source-name Probe.cs",
       ].join("\n"),
@@ -571,7 +570,7 @@ export class PeaCliCommands {
     return define({
       name: "bootstrap",
       description:
-        "Create or update a Pe scripting pod workspace through the host: pod.json, project file, docs, and a sample entrypoint.",
+        "Create or update a Pe scripting pod workspace through the host: pod.json, project file and guides. Declare your own entrypoints.",
       args: {
         host: commonArgs.host,
         bridgeSessionId: commonArgs.bridgeSessionId,

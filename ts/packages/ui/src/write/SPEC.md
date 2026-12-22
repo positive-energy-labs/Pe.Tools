@@ -248,7 +248,7 @@ Proposal: lower the `write` ceiling to **700** once the implementer lands under 
 
 ## Open questions for the owner
 
-1. **Held and detached outcomes.** The host also answers `held` (it kept a synchronize or overwrite for you, ADR 0038/0052) and `detached` (this tab stopped waiting) `[C]`. _Recommend:_ `held` becomes `refused` carrying the host's own sentence, caution as waiting is `[R L632]`, with the consent answer living in the topbar sweep `[R L26]`. `detached` leaves no outcome: the button rests and History holds the receipt. _Inspect:_ `ts/apps/web/src/work/use-command.ts:125`.
+1. **Detached outcomes.** When this tab stops waiting, should the button return to rest while History keeps the receipt?
 2. **Mark the presser.** When Pea presses, should the outcome wear the pea mark? _Recommend:_ yes, a leading `pea` word in the pea tone, with human and tutorial left unmarked (`[SP I3]`: hue only when a specific actor acts). This pays part of `[R L901]` "outcomes are orphans".
 3. **"Written" versus the ruling "no written state" `[R L371–374]`.** _Recommend:_ "written" is only the transient ok receipt; the cell drops back to rest, and saved or unsaved stays with the trichotomy. Please confirm.
 4. **Choice cell.** Use list's searchable menu face, or `<select>` with `appearance: base-select` (Chromium 135, no JS; the 2026-09-01 rejection `[R L411]` came before it)? _Recommend:_ list's menu face, because base-select cannot search `[R L586]`.

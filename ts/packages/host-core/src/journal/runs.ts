@@ -1,5 +1,5 @@
 /**
- * The live run book behind `RunRegistry` (ADR 0038). Runs live in memory only: a host restart
+ * The live run book behind `RunRegistry`. Runs live in memory only: a host restart
  * closes every run, so a Pea write after a restart is refused until its turn re-opens. Every
  * method is synchronous, so a check and the write it guards share one transaction closure.
  */

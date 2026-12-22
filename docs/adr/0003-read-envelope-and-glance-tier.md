@@ -51,15 +51,12 @@ catalog bloat.
 
 Perception needs contracts; action tolerates scripts. A recurring *question* about model state
 gets a typed op even if scriptable (output models, provenance, and rendering all need the
-contract). An uncommon *transform* stays a script even if common-ish — the human approval flow is
-its type system. Gray middle (uncommon reads): script first, promote when the same script shape
+contract). Use a script for an uncommon transform ([ADR 0077](0077-shared-capabilities-after-admission.md)). Gray middle (uncommon reads): script first, promote when the same script shape
 appears three times.
 
 ## Consequences
 
-- Client-side synthetic glances in `apps/web/src/ops/glance/` remain as prototypes and UI
-  surfaces; each is a candidate for promotion using `glance.model` as the template
-  (`attention`, `drawing-set`, `session-topology`).
+- The `/ops` UI inspects raw JSON. Keep model summaries in typed operations.
 - Omitted request limits must never clamp to a minimum: limit fields are nullable in contracts,
   collectors substitute generous defaults, and only explicit out-of-range values warn
   (fixed in `RevitAgentVisibleContextRequest` / `RevitAgentViewRenderingStateRequest`).

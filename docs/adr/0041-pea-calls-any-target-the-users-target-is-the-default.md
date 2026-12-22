@@ -4,7 +4,7 @@ Date: 2026-11-12. Status: accepted. Source: kaitpw's ruling, relayed by the home
 
 ## Context
 
-[ADR 0021](0021-one-access-switch-and-document-targets.md) made a thread target a set of documents that only a human fills. [ADR 0024](0024-root-run-consent-and-shared-work.md) then made thread targets context only, and [ADR 0038](0038-consent-is-a-notice-three-guards-on-project-documents.md) moved write limits to three held acts on project documents. No current ADR states what a thread target does. The T3 spike's F3 drive asked that question: can Pea call a document that is not the thread's target?
+The T3 spike asked whether Pea can call a document other than the thread's target.
 
 kaitpw: "pea should be able to call on any target it wants, the user's target is the default, which i think means 'only suggest'".
 
@@ -12,7 +12,7 @@ kaitpw: "pea should be able to call on any target it wants, the user's target is
 
 1. **Pea may call any open document.** A call that names a target runs on that target, whether or not it is the thread's target.
 2. **Superseded.** Document calls require an explicit `documentKey`. The browser viewer location is read-only context for that turn.
-3. **A thread target is not a write limit.** Holds on writes come from the ADR 0038 guards, not from the target.
+3. **A thread target supplies context.** Each document call names its actual target.
 4. **The receipt names the document the call ran on,** not the thread's target.
 
 ## Original consequences and evidence
