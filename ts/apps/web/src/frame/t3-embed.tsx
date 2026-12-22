@@ -3,7 +3,7 @@ import { useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
 import type { ShellRuns } from "@pe/host-contracts/agent";
 import { PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
-import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
+import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { Empty } from "@pe/ui/write";
 import { useScheme } from "@pe/ui/ground";
 import { readShellCut, subscribeShellCut, useEnvironmentAccess } from "#/host/environment-state";
@@ -198,9 +198,11 @@ export function T3Embed() {
     );
   return (
     <div data-t3-embed="" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* Pea stays live across History points. Adding a Page's ?at= here reloads the
+          conversation on Compare and makes Back navigate the iframe first. */}
       <iframe
         ref={frame}
-        src={runtimeFrameUrl(PE_SIGN_IN_PATH)}
+        src={runtimeStreamUrl(PE_SIGN_IN_PATH)}
         name="pe-conversation"
         title="Pea"
         className="min-h-0 w-full flex-1 border-0"
