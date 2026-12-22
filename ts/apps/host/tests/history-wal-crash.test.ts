@@ -12,14 +12,22 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { documentKeySchema, type DocumentKey, type StatelessRead } from "@pe/host-contracts/agent";
-import { NO_INPUTS } from "@pe/host-core/selection";
+import {
+  bindWork,
+  documentKeySchema,
+  workKey,
+  type DocumentKey,
+  type StatelessRead,
+} from "@pe/host-contracts/agent";
+import { NO_INPUTS, workInput } from "@pe/host-core/selection";
 import {
   AuthorityDb,
   BlobError,
   BlobStore,
   CheckpointHistory,
   HeavyReadCache,
+  hostCoreLayer,
+  RequestIdentity,
   Refused,
   sha256Hex,
   type Sha256,
@@ -35,6 +43,7 @@ import {
   checkpointHistoryLayer,
   checkpointHistoryLayerWith,
   historyKv,
+  historySubject,
   type CheckpointHistoryLimitsConfig,
 } from "@pe/host-core/history";
 import { workRoutesLayer } from "@pe/host-core/journal";
@@ -42,8 +51,10 @@ import { spaceObservationsLayer } from "@pe/host-core/space";
 import { createCasStore } from "@pe/host-internal/cas";
 import { closeSharedPeDb, openPeDb } from "@pe/host-internal/sqlite";
 import { and, eq, gte, lt } from "drizzle-orm";
-import { Cause, Effect, Exit, Layer, Option } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Option } from "effect";
+import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
+import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import {
   desktopAuthorityDbLayer,
@@ -51,6 +62,7 @@ import {
   desktopCacheDbLayer,
 } from "../src/local/index.ts";
 import { settle } from "./effect-test.ts";
+import { historyRoutes, keepHistoryPose } from "../src/reads/history-routes.ts";
 
 const hostDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** Stated upper bound for pe.db-wal during sustained checkpoint capture. */
@@ -676,6 +688,194 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
     expect(totalIntactServed).toBeGreaterThan(0);
     expect(totalCorruptServed).toBe(0);
   }, 60_000);
+
+  test("a refused multi-eviction preserves pending inputs, then retry reclaims and re-pins shared Work", async () => {
+    const dir = makeTempDir("pe-history-retry-");
+    const doc = docKey("retry");
+    const key = bindWork("rooms", doc);
+    const original = { name: "Räumchen", flow: 400 };
+    const changed = { ...original, flow: 900 };
+    const input = workInput(key, 1, original);
+    const answer = makeAnswer({ flow: 400 }, 1, "shared");
+    const pose = {
+      instance: "rooms-1",
+      route: "rooms",
+      page: { level: 2 },
+      href: "/rooms?level=2",
+    };
+    const rows = Effect.flatMap(AuthorityDb, (db) =>
+      db.read((tx) =>
+        tx
+          .select()
+          .from(historyKv)
+          .orderBy(historyKv.ns, historyKv.key)
+          .all()
+          .filter((r) => r.ns.startsWith("history_") && r.ns !== "history_stopped"),
+      ),
+    );
+    const seed = await desktopSession(dir, null, { maxPointsPerDocument: 3 })(
+      Effect.gen(function* () {
+        const history = yield* CheckpointHistory;
+        const db = yield* AuthorityDb;
+        const write = (revision: number, work: typeof original) =>
+          db.tx("change-work", (tx) => {
+            const value = { revision, docJson: JSON.stringify(work), updatedMs: revision };
+            tx.insert(historySubject)
+              .values({
+                kind: key.route,
+                scopeKey: workKey(key),
+                schemaVersion: 1,
+                sink: "work",
+                ...value,
+              })
+              .onConflictDoUpdate({
+                target: [historySubject.kind, historySubject.scopeKey],
+                set: value,
+              })
+              .run();
+          });
+        const ask = (read: string) =>
+          history.keep(
+            doc,
+            {
+              read,
+              argsKey: "{}",
+              answer,
+              inputs: { work: [input.ref] },
+            },
+            [input.bytes],
+          );
+        const capture = () => history.record(doc, { kind: "captured" });
+        yield* write(1, original);
+        yield* keepHistoryPose(history, doc, pose);
+        yield* ask("rooms.flow");
+        // This superseded answer alone buys enough space for the retry once pruning runs.
+        yield* history.keep(
+          doc,
+          {
+            read: "rooms.summary",
+            argsKey: "{}",
+            answer: makeAnswer("x".repeat(4096), 1, "old"),
+            inputs: NO_INPUTS,
+          },
+          [],
+        );
+        const first = yield* capture();
+        const second = yield* capture();
+        yield* write(2, changed);
+        yield* history.withdraw(doc, "rooms.flow", "{}");
+        yield* history.withdraw(doc, "rooms.summary", "{}");
+        const survivor = yield* capture();
+        yield* write(3, original);
+        yield* ask("rooms.flow");
+        yield* ask("rooms.summary");
+        yield* history.settled;
+        return {
+          first,
+          second,
+          survivor,
+          before: yield* rows,
+          view: yield* history.at(survivor.id),
+        };
+      }),
+    );
+    const { first, second, survivor, before, view } = seed;
+    expect(before.filter((r) => r.ns === "history_pending")).toHaveLength(2);
+    expect(before).toContainEqual({
+      ns: "history_blob_ref",
+      key: input.ref.sha256,
+      value: `3:${input.bytes.length}`,
+    });
+
+    // Two victims are known, but a returned refusal commits, so even their rows must be unchanged.
+    await desktopSession(dir, null, { maxPointsPerDocument: 2, maxBytes: 1 })(
+      Effect.gen(function* () {
+        const history = yield* CheckpointHistory;
+        expect(yield* rows).toEqual(before);
+        const error = yield* Effect.flip(history.record(doc, { kind: "captured" }));
+        expect(error).toMatchObject({ problem: "history.storage-full", status: 507 });
+        expect(yield* rows).toEqual(before);
+      }),
+    );
+
+    // The lower bound without pruning exceeds the cap. The authoritative pass must release first.
+    const maxBytes = Number(before.find((r) => r.ns === "history_meta")?.value);
+    expect(maxBytes).toBeGreaterThan(4096);
+    const open = desktopSession(dir, null, { maxPointsPerDocument: 2, maxBytes });
+    const after = await open(
+      Effect.gen(function* () {
+        const history = yield* CheckpointHistory;
+        expect(yield* rows).toEqual(before);
+        expect(Option.getOrThrow(yield* history.stopped(doc))).toContain("history.storage-full");
+        const retry = yield* history.record(doc, { kind: "captured" });
+        expect(retry.seq).toBe(4);
+        expect(yield* history.stopped(doc)).toEqual(Option.none());
+        expect(yield* history.at(first.id)).toEqual(Option.none());
+        expect(yield* history.at(second.id)).toEqual(Option.none());
+        return { retry, committed: yield* rows };
+      }),
+    );
+
+    await open(
+      Effect.gen(function* () {
+        const history = yield* CheckpointHistory;
+        const persisted = yield* rows;
+        expect(persisted).toEqual(after.committed);
+        const values = (ns: string) => persisted.filter((r) => r.ns === ns).map((r) => r.value);
+        expect(values("history_doc_seq")).toEqual(["4"]);
+        expect(values("history_doc_count")).toEqual(["2"]);
+        expect(values("history_pending")).toEqual([]);
+        expect(values("history_work")).toHaveLength(2);
+        expect(values("history_answer")).toHaveLength(3);
+        const pins = persisted.filter((r) => r.ns === "history_blob_ref");
+        const count = (sha: string) => pins.find((r) => r.key === sha)?.value.split(":")[0];
+        expect(pins).toHaveLength(4);
+        expect(count(input.ref.sha256)).toBe("3");
+        expect(count(sha256Hex(JSON.stringify(answer)))).toBe("2");
+        const metadata = ["history_point", "history_answer", "history_work"].flatMap(values);
+        const cas = createCasStore(dir);
+        const charged =
+          metadata.reduce((sum, text) => sum + Buffer.byteLength(text), 0) +
+          pins.reduce((sum, pin) => sum + statSync(cas.pathOf(pin.key as Sha256)).size, 0);
+        expect(charged).toBeLessThan(maxBytes);
+        expect(values("history_meta")).toEqual([String(charged)]);
+        expect(yield* history.list(doc)).toEqual([after.retry, survivor]);
+        expect(yield* history.at(survivor.id)).toEqual(view);
+        expect(Option.getOrThrow(yield* history.consumedWork(input.ref))).toEqual(original);
+        const latest = Option.getOrThrow(yield* history.at(after.retry.id));
+        expect(latest.work).toMatchObject([{ revision: 3, doc: original }]);
+        expect(
+          latest.publications.filter((p) => p.read.startsWith("rooms.")).map((p) => p.inputs),
+        ).toEqual([{ work: [input.ref] }, { work: [input.ref] }]);
+
+        // Exercise the real route projection in-process. Only sibling routes use the in-memory host.
+        const web = HttpRouter.toWebHandler(
+          historyRoutes(history).pipe(
+            Layer.provide(hostCoreLayer().pipe(Layer.provide(createInMemoryTestLayer().layer))),
+          ),
+        );
+        yield* Effect.promise(async () => {
+          try {
+            const response = await web.handler(
+              new Request(`http://pe.test/pe/history?at=${survivor.id}`),
+              Context.make(RequestIdentity, {
+                caller: { kind: "human", via: "local" },
+                requestId: "retry",
+                readOnly: true,
+              }),
+            );
+            expect(await response.json()).toMatchObject({
+              point: { id: survivor.id, history: { poses: [pose], publications: [] } },
+              work: [{ revision: 2, doc: changed }],
+              gaps: [],
+            });
+          } finally {
+            await web.dispose();
+          }
+        });
+      }),
+    );
+  });
 
   test("reaching the byte cap stops atomically with zero partial points or missing blobs (HOLD #4)", async () => {
     const dir = makeTempDir("pe-history-cap-atomic-");

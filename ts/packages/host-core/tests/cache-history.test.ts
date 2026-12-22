@@ -5,7 +5,7 @@ import {
   type DocumentKey,
   type StatelessRead,
 } from "@pe/host-contracts/agent";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Cause, Context, Effect, Exit, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
@@ -27,6 +27,7 @@ import {
   checkpointHistoryLayerWith,
   historyKv,
   historySubject,
+  type CheckpointHistoryLimitsConfig,
 } from "../src/history/index.ts";
 import {
   AuthorityDb,
@@ -44,6 +45,7 @@ import {
   type CacheKey,
   FactClock,
 } from "../src/index.ts";
+import { padSeq } from "../src/history/answer-timeline.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
 import { HISTORY_POINT_HEADER, NO_INPUTS, requireLive } from "../src/selection/index.ts";
 import { effectTest } from "./effect-test.ts";
@@ -549,18 +551,67 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
       }),
   );
 
+  const boundedHistory = (limits: Partial<CheckpointHistoryLimitsConfig>) =>
+    Layer.build(
+      checkpointHistoryLayerWith(limits).pipe(
+        Layer.provide(spaceObservationsLayer),
+        Layer.provide(Layer.mergeAll(workRoutesLayer, FactClock.layer())),
+        Layer.provideMerge(createInMemoryTestLayer().layer),
+      ),
+    );
+
+  effectTest(
+    "pruning an unreadable index removes only its key, and malformed Work stays a scoped gap",
+    () =>
+      Effect.gen(function* () {
+        const ctx = yield* boundedHistory({ maxPointsPerDocument: 2 });
+        const history = Context.get(ctx, CheckpointHistory);
+        const db = Context.get(ctx, AuthorityDb);
+        const doc = docKey("damaged-index");
+        const capture = () => history.record(doc, { kind: "captured" });
+        const first = yield* capture();
+        const second = yield* capture();
+        const damaged = `${second.id}:000000`;
+        yield* db.tx("damage-index-and-work", (tx) => {
+          const damagedIndex = tx
+            .update(historyKv)
+            .set({ value: JSON.stringify({ id: second.id }) })
+            .where(
+              and(
+                eq(historyKv.ns, "history_doc_point"),
+                eq(historyKv.key, `${doc}\0${padSeq(first.seq)}`),
+              ),
+            )
+            .returning({ key: historyKv.key })
+            .all();
+          expect(damagedIndex).toHaveLength(1);
+          tx.insert(historyKv)
+            .values({ ns: "history_work", key: damaged, value: "{" })
+            .returning({ key: historyKv.key })
+            .all();
+        });
+        const third = yield* capture();
+        expect(yield* history.list(doc)).toEqual([third, second]);
+        expect(Option.getOrThrow(yield* history.at(first.id)).point).toEqual(first);
+        expect(Option.getOrThrow(yield* history.at(second.id)).gaps).toEqual([
+          { role: "work", subject: "*", reason: "corrupt" },
+        ]);
+        yield* capture();
+        expect(Option.isNone(yield* history.at(second.id))).toBe(true);
+        expect(
+          yield* db.read((tx) =>
+            tx.select().from(historyKv).where(eq(historyKv.key, damaged)).all(),
+          ),
+        ).toEqual([]);
+      }),
+  );
+
   effectTest(
     "CheckpointHistory enforces configurable maxPointsPerDocument pruning and atomic maxBytes refusal",
     () =>
       Effect.gen(function* () {
         // 1. Per-document retention cap prunes oldest points atomically while keeping newest intact.
-        const pruneBase = createInMemoryTestLayer({ serviceName: "prune-cap" });
-        const pruneLayer = checkpointHistoryLayerWith({ maxPointsPerDocument: 3 }).pipe(
-          Layer.provide(spaceObservationsLayer),
-          Layer.provide(Layer.mergeAll(workRoutesLayer, FactClock.layer())),
-          Layer.provideMerge(pruneBase.layer),
-        );
-        const pruneCtx = yield* Layer.build(pruneLayer);
+        const pruneCtx = yield* boundedHistory({ maxPointsPerDocument: 3 });
         const pruneHistory = Context.get(pruneCtx, CheckpointHistory);
         const doc = docKey("retention-cap");
 
@@ -589,16 +640,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         }
 
         // 2. Hard maxBytes cap refuses atomically with 507 history.storage-full and leaves zero partial rows.
-        const byteBase = createInMemoryTestLayer({ serviceName: "byte-cap" });
-        const byteLayer = checkpointHistoryLayerWith({
-          maxBytes: 4_000,
-          maxPointsPerDocument: 100,
-        }).pipe(
-          Layer.provide(spaceObservationsLayer),
-          Layer.provide(Layer.mergeAll(workRoutesLayer, FactClock.layer())),
-          Layer.provideMerge(byteBase.layer),
-        );
-        const byteCtx = yield* Layer.build(byteLayer);
+        const byteCtx = yield* boundedHistory({ maxBytes: 4_000, maxPointsPerDocument: 100 });
         const byteHistory = Context.get(byteCtx, CheckpointHistory);
         const byteAuthority = Context.get(byteCtx, AuthorityDb);
         const capDoc = docKey("byte-cap");
