@@ -1,4 +1,4 @@
-import type { Immutable } from "@pe/host-contracts/agent";
+import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import { friction, sectionOf } from "./loss-physics.ts";
 import type { DuctSnapshot } from "./types.ts";
 

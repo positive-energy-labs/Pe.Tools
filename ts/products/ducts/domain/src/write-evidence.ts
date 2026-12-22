@@ -1,32 +1,32 @@
-import type { DuctsSnapshotWalk } from "@pe/host-contracts/generated";
-import { canonicalRouteInput } from "@pe/host-contracts/agent";
+import type * as Duct from "./types.ts";
+import { canonicalRouteInput } from "@pe/host-contracts/agent/route-doc";
 
 const pick = <T, K extends keyof T>(value: T, ...keys: K[]): Pick<T, K> =>
   Object.fromEntries(keys.map((key) => [key, value[key]])) as Pick<T, K>;
 const set = <T>(values: readonly T[]): T[] =>
   [...values].sort((a, b) => canonicalRouteInput(a).localeCompare(canonicalRouteInput(b)));
 
-const DuctDocument = (v: DuctsSnapshotWalk.Res.DuctDocument) => ({
+const DuctDocument = (v: Duct.DuctDocument) => ({
   ...pick(v, "title", "networkBasedCalculations"),
 });
-const DuctLevel = (v: DuctsSnapshotWalk.Res.DuctLevel) => ({
+const DuctLevel = (v: Duct.DuctLevel) => ({
   ...pick(v, "id", "name", "elevationFt"),
 });
-const DuctGroup = (v: DuctsSnapshotWalk.Res.DuctGroup) => ({
+const DuctGroup = (v: Duct.DuctGroup) => ({
   ...pick(v, "id", "terminalCount", "elementCount", "loops"),
   rootIds: set(v.rootIds),
   classifications: set(v.classifications),
   systemNames: set(v.systemNames),
   issueIds: set(v.issueIds.filter((id) => !id.startsWith("loop:"))),
 });
-const DuctRef = (v: DuctsSnapshotWalk.Res.DuctRef) => ({
+const DuctRef = (v: Duct.DuctRef) => ({
   ...pick(v, "elementId", "connector"),
 });
-const DuctPeer = (v: DuctsSnapshotWalk.Res.DuctPeer) => ({
+const DuctPeer = (v: Duct.DuctPeer) => ({
   kind: v.kind,
   target: v.target == null ? v.target : DuctRef(v.target),
 });
-const DuctConnector = (v: DuctsSnapshotWalk.Res.DuctConnector) => ({
+const DuctConnector = (v: Duct.DuctConnector) => ({
   ...pick(
     v,
     "index",
@@ -48,10 +48,10 @@ const DuctConnector = (v: DuctsSnapshotWalk.Res.DuctConnector) => ({
   ),
   peer: DuctPeer(v.peer),
 });
-const DuctFact = (v: DuctsSnapshotWalk.Res.DuctFact) => ({
+const DuctFact = (v: Duct.DuctFact) => ({
   ...pick(v, "key", "value", "text", "unit", "provenance"),
 });
-const DuctLoss = (v: DuctsSnapshotWalk.Res.DuctLoss) => ({
+const DuctLoss = (v: Duct.DuctLoss) => ({
   ...pick(
     v,
     "method",
@@ -63,10 +63,10 @@ const DuctLoss = (v: DuctsSnapshotWalk.Res.DuctLoss) => ({
     "fields",
   ),
 });
-const DuctTerminalDrop = (v: DuctsSnapshotWalk.Res.DuctTerminalDrop) => ({
+const DuctTerminalDrop = (v: Duct.DuctTerminalDrop) => ({
   ...pick(v, "assignedPressureDropInWg", "connectorLossMethod", "writable", "catalogDropInWg"),
 });
-const DuctNode = (v: DuctsSnapshotWalk.Res.DuctNode) => ({
+const DuctNode = (v: Duct.DuctNode) => ({
   ...pick(
     v,
     "id",
@@ -92,13 +92,13 @@ const DuctNode = (v: DuctsSnapshotWalk.Res.DuctNode) => ({
   loss: v.loss == null ? v.loss : DuctLoss(v.loss),
   terminalDrop: v.terminalDrop == null ? v.terminalDrop : DuctTerminalDrop(v.terminalDrop),
 });
-const DuctRoughness = (v: DuctsSnapshotWalk.Res.DuctRoughness) => ({
+const DuctRoughness = (v: Duct.DuctRoughness) => ({
   ...pick(v, "valueFt", "provenance"),
 });
-const DuctRevitValues = (v: DuctsSnapshotWalk.Res.DuctRevitValues) => ({
+const DuctRevitValues = (v: Duct.DuctRevitValues) => ({
   ...pick(v, "flowCfm", "velocityFpm", "frictionInWgPer100Ft", "pressureDropInWg"),
 });
-const DuctSegment = (v: DuctsSnapshotWalk.Res.DuctSegment) => ({
+const DuctSegment = (v: Duct.DuctSegment) => ({
   ...pick(
     v,
     "id",
@@ -126,10 +126,10 @@ const DuctSegment = (v: DuctsSnapshotWalk.Res.DuctSegment) => ({
   revit: DuctRevitValues(v.revit),
   connectors: set(v.connectors.map(DuctConnector)),
 });
-const DuctFlow = (v: DuctsSnapshotWalk.Res.DuctFlow) => ({
+const DuctFlow = (v: Duct.DuctFlow) => ({
   ...pick(v, "segmentId", "cfm", "provenance"),
 });
-const DuctNearPort = (v: DuctsSnapshotWalk.Res.DuctNearPort) => ({
+const DuctNearPort = (v: Duct.DuctNearPort) => ({
   ...pick(
     v,
     "elementId",
@@ -142,38 +142,38 @@ const DuctNearPort = (v: DuctsSnapshotWalk.Res.DuctNearPort) => ({
     "cappedBy",
   ),
 });
-const DuctNearFace = (v: DuctsSnapshotWalk.Res.DuctNearFace) => ({
+const DuctNearFace = (v: Duct.DuctNearFace) => ({
   ...pick(v, "kind", "elementId", "connector", "gapIn", "facingDot", "atFt", "point"),
 });
-const DuctNearBody = (v: DuctsSnapshotWalk.Res.DuctNearBody) => ({
+const DuctNearBody = (v: Duct.DuctNearBody) => ({
   ...pick(v, "segmentId", "gapIn", "tapGapIn"),
   tapPoint: v.tapPoint,
 });
-const DuctNear = (v: DuctsSnapshotWalk.Res.DuctNear) => ({
+const DuctNear = (v: Duct.DuctNear) => ({
   ports: set(v.ports.map(DuctNearPort)),
   faces: set(v.faces.map(DuctNearFace)),
   bodies: set(v.bodies.map(DuctNearBody)),
 });
-const DuctInline = (v: DuctsSnapshotWalk.Res.DuctInline) => ({
+const DuctInline = (v: Duct.DuctInline) => ({
   ...pick(v, "segmentId", "atFt", "ports"),
 });
-const DuctIssue = (v: DuctsSnapshotWalk.Res.DuctIssue) => ({
+const DuctIssue = (v: Duct.DuctIssue) => ({
   ...pick(v, "id", "kind", "elementId", "connector", "point", "note"),
   near: v.near == null ? v.near : DuctNear(v.near),
   inline: v.inline == null ? v.inline : DuctInline(v.inline),
 });
-const DuctCoverage = (v: DuctsSnapshotWalk.Res.DuctCoverage) => ({
+const DuctCoverage = (v: Duct.DuctCoverage) => ({
   ...pick(v, "have", "of"),
 });
-const DuctLayer = (v: DuctsSnapshotWalk.Res.DuctLayer) => ({
+const DuctLayer = (v: Duct.DuctLayer) => ({
   ...pick(v, "key", "title", "query", "provenance"),
   coverage: DuctCoverage(v.coverage),
 });
-const DuctSection = (v: DuctsSnapshotWalk.Res.DuctSection) => ({
+const DuctSection = (v: Duct.DuctSection) => ({
   ...pick(v, "number", "flowCfm", "totalPressureLossInWg"),
   elementIds: set(v.elementIds),
 });
-const DuctSystem = (v: DuctsSnapshotWalk.Res.DuctSystem) => ({
+const DuctSystem = (v: Duct.DuctSystem) => ({
   ...pick(
     v,
     "id",
@@ -187,7 +187,7 @@ const DuctSystem = (v: DuctsSnapshotWalk.Res.DuctSystem) => ({
   ),
   sections: set(v.sections.map(DuctSection)),
 });
-const DuctParameterSlots = (v: DuctsSnapshotWalk.Res.DuctParameterSlotOverrides) => ({
+const DuctParameterSlots = (v: Duct.DuctParameterSlotOverrides) => ({
   ...pick(
     v,
     "requiredEsp",
@@ -199,7 +199,7 @@ const DuctParameterSlots = (v: DuctsSnapshotWalk.Res.DuctParameterSlotOverrides)
     "terminalFlow",
   ),
 });
-const DuctLossStore = (v: DuctsSnapshotWalk.Res.DuctLossStore) => ({
+const DuctLossStore = (v: Duct.DuctLossStore) => ({
   ...pick(
     v,
     "version",
@@ -215,27 +215,27 @@ const DuctLossStore = (v: DuctsSnapshotWalk.Res.DuctLossStore) => ({
   ),
   slots: v.slots == null ? v.slots : DuctParameterSlots(v.slots),
 });
-const DuctPhaseViews = (v: DuctsSnapshotWalk.Res.DuctPhaseViews) => ({
+const DuctPhaseViews = (v: Duct.DuctPhaseViews) => ({
   ...pick(v, "phase", "filter", "count"),
 });
-const DuctPhases = (v: DuctsSnapshotWalk.Res.DuctPhases) => ({
+const DuctPhases = (v: Duct.DuctPhases) => ({
   ...pick(v, "order"),
   views: set(v.views.map(DuctPhaseViews)),
 });
-const DuctGroupCoverage = (v: DuctsSnapshotWalk.Res.DuctGroupCoverage) => ({
+const DuctGroupCoverage = (v: Duct.DuctGroupCoverage) => ({
   ...pick(v, "groupId", "have", "of"),
 });
-const DuctAirflowCandidate = (v: DuctsSnapshotWalk.Res.DuctAirflowCandidate) => ({
+const DuctAirflowCandidate = (v: Duct.DuctAirflowCandidate) => ({
   ...pick(v, "slot", "where", "shared", "have", "of"),
   groups: set(v.groups.map(DuctGroupCoverage)),
 });
-const DuctWalk = (v: DuctsSnapshotWalk.Res.DuctWalk) => ({
+const DuctWalk = (v: Duct.DuctWalk) => ({
   ...pick(v, "startId", "truncated"),
 });
-const DuctHealthTolerances = (v: DuctsSnapshotWalk.Res.DuctHealthTolerances) => ({
+const DuctHealthTolerances = (v: Duct.DuctHealthTolerances) => ({
   ...pick(v, "candidateBoxIn"),
 });
-const Response = (v: DuctsSnapshotWalk.Res.Response) => ({
+const Response = (v: Duct.DuctSnapshot) => ({
   ...pick(v, "coordinateEncoding", "storeError", "storeReplacement"),
   document: DuctDocument(v.document),
   levels: set(v.levels.map(DuctLevel)),

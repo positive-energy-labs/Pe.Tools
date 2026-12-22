@@ -1,6 +1,5 @@
-import type { DuctsSnapshotWalk } from "@pe/host-contracts/generated";
-
-export type IssueKind = DuctsSnapshotWalk.Res.DuctIssueKind;
+import type { DuctIssueKind } from "./types.ts";
+export type IssueKind = DuctIssueKind;
 export type Blocks = "walkable" | "budgetable" | "none";
 
 export const ISSUE_BLOCKS: Record<IssueKind, Blocks> = {

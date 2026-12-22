@@ -1,5 +1,4 @@
-import type { Author } from "./draft.ts";
-import { authorSchema } from "./draft.ts";
+import { authorSchema, type Author } from "./author.ts";
 import { z } from "zod";
 export const VALUE_SOURCES = [
   "run",

@@ -5,54 +5,31 @@ import type { AnyOperationKey } from "../operation-types.ts";
 import type { HostOperationKey } from "../operation-types.ts";
 import type { Command, Tool, WorkHandle } from "./command.ts";
 import type { CallPolicy } from "./call-policy.ts";
-import type { CellKey, Home, OwnedHome } from "./product-homes.ts";
+import type { Home, OwnedHome } from "./product-homes.ts";
 import type { DocumentKey } from "./document-key.ts";
-import { draftCellSchema } from "./draft.ts";
+import { cellFor, workSchema } from "./work-schema.ts";
+import type { Cell as WorkCell, CellKey, SubjectRecord, WorkShape } from "./work-schema.ts";
 import type { ReadHandle } from "./handle.ts";
 import { hostRead, read, type HostRead, type ScopedPageField } from "./route.ts";
 import type { RouteStateSpec } from "./route-state.ts";
-import {
-  SHEET_COMMANDS,
-  schemaOf,
-  type Domain,
-  type DomainValue,
-  type Placement,
-} from "./slots/sheet.ts";
+import { SHEET_COMMANDS, type Domain, type Placement } from "./slots/sheet.ts";
 import { sheetWritesFor } from "./slots/sheet-command.ts";
 import { defineSettingOwners } from "./setting-owners.ts";
-import { subjectRefCodeSchema, type SubjectRefCode } from "./subject-ref.ts";
-import { writeSettingTier } from "./tiered-setting.ts";
+import type { SubjectRefCode } from "./subject-ref.ts";
+import { handle } from "./command-handle.ts";
 import { writeIntentSchema } from "./write-intent.ts";
 import type { ReadingLoad as ReadHandleLoad, StatelessRead } from "./value.ts";
 
-const made: unique symbol = Symbol("declared");
-
+const writeSettingTier = handle("settings.tiers.write");
 export * from "./product-homes.ts";
 export * from "./product-bodies.ts";
 import type { DeclaredFiles, Emits, HostFiles } from "./product-bodies.ts";
 import type { LocalFootprint, LocalOperations } from "./product-bodies.ts";
 
-export type Cell<D extends Domain = Domain, K extends CellKey = CellKey> = {
-  readonly [made]: "cell";
-  readonly domain: D;
-  readonly per: K;
-  readonly label?: string;
-  readonly default?: DomainValue<D>;
-  readonly deletable?: true;
-  readonly record?: SubjectRecord;
-};
-type CellOptions<D extends Domain, K extends CellKey> = Pick<Cell<D, K>, "label" | "default"> & {
-  deletable?: K extends "route" ? never : true;
-  record?: K extends "route" ? never : SubjectRecord;
-};
-export function cell<
-  const D extends Domain,
-  const K extends CellKey,
-  const Options extends CellOptions<D, K> = {},
->(domain: D, per: K, draw?: Options): Cell<D, K> & Options;
-export function cell(domain: Domain, per: CellKey, draw: CellOptions<Domain, CellKey> = {}): Cell {
-  return { ...draw, [made]: "cell", domain, per };
-}
+export { workSchema } from "./work-schema.ts";
+export type Cell<D extends Domain = Domain, K extends CellKey = CellKey> = WorkCell<D, K>;
+type Cells = Readonly<Record<string, Cell>>;
+export const cell = cellFor<Domain>();
 type Homes = Readonly<Record<string, Home>>;
 type Owned<Id extends string, H extends Homes> = {
   readonly [K in keyof H]: H[K] extends OwnedHome ? H[K] : H[K] & { readonly owner: Id };
@@ -66,48 +43,9 @@ function own(id: string, homes: Homes) {
     ]),
   );
 }
-type Cells = Readonly<Record<string, Cell>>;
-const single = <S extends z.ZodType>(schema: S) => draftCellSchema(schema).default({});
-type SubjectRecord = <S extends z.ZodType>(value: S) => z.ZodRecord<z.ZodType<string>, S>;
-const subjectRecord = <S extends z.ZodType>(value: S) => z.record(subjectRefCodeSchema, value);
-const byName = <S extends z.ZodType>(schema: S) => z.record(z.string(), schema);
-const keyed = <S extends z.ZodType>(schema: S, record: SubjectRecord) =>
-  record(draftCellSchema(schema)).default({});
-const deletableKeyed = <S extends z.ZodType>(schema: S, record: SubjectRecord) =>
-  record(draftCellSchema(schema, { deletable: true })).default({});
-type Schema<C extends Cell> = z.ZodType<DomainValue<C["domain"]>>;
-type WorkShape<C extends Cells> = {
-  -readonly [K in keyof C]: C[K]["per"] extends "route"
-    ? ReturnType<typeof single<Schema<C[K]>>>
-    : C[K]["deletable"] extends true
-      ? ReturnType<typeof deletableKeyed<Schema<C[K]>>>
-      : ReturnType<typeof keyed<Schema<C[K]>>>;
-};
 type EditablePath<C extends Cells> = {
   [K in keyof C & string]: C[K]["per"] extends "route" ? readonly [K] : readonly [K, "*"];
 }[keyof C & string];
-export function workSchema<C extends Cells>(
-  cells: C,
-  subjectRecord?: SubjectRecord,
-): z.ZodObject<WorkShape<C>, z.core.$strict>;
-export function workSchema(cells: Cells, record: SubjectRecord = subjectRecord) {
-  return z.strictObject(
-    Object.fromEntries(
-      Object.entries(cells).map(([name, { domain, per, deletable, record: custom }]) => {
-        const schema = schemaOf(domain);
-        const row = custom ?? (per === "subject" ? record : byName);
-        return [
-          name,
-          per === "route"
-            ? single(schema)
-            : deletable
-              ? deletableKeyed(schema, row)
-              : keyed(schema, row),
-        ];
-      }),
-    ),
-  );
-}
 function editable<C extends Cells>(cells: C): readonly EditablePath<C>[];
 function editable(cells: Cells): readonly (readonly string[])[] {
   return Object.entries(cells).map(([name, { per }]) => (per === "route" ? [name] : [name, "*"]));

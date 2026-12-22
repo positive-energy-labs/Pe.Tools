@@ -1,7 +1,6 @@
-import type { DuctsApply, DuctsHeal } from "@pe/host-contracts/generated";
+import type { DuctApplyResult, DuctHealResult, DuctSnapshot } from "./types.ts";
 
-import { markOf } from "./terminal-flows.ts";
-import type { DuctSnapshot } from "./types.ts";
+import { markOf } from "./element-label.ts";
 
 export function groupLabels(snapshot: DuctSnapshot): Map<string, string> {
   const nodes = new Map(snapshot.nodes.map((n) => [n.id, n]));
@@ -53,10 +52,10 @@ const countsWord = (counts: object, none: string) =>
     .map(([outcome, n]) => `${n} ${outcome}`)
     .join(" · ") || none;
 
-export const healWords = (response: DuctsHeal.Res.Response) =>
+export const healWords = (response: DuctHealResult) =>
   countsWord(response.counts, "nothing to heal");
 
-export const outcomeWords = (response: DuctsApply.Res.Response) =>
+export const outcomeWords = (response: DuctApplyResult) =>
   countsWord(response.counts, "nothing to write");
 
 export const subjectName = (kind: string, name?: string | null) => name?.trim() || kind;

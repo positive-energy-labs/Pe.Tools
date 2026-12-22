@@ -1,5 +1,5 @@
-import type { Immutable } from "@pe/host-contracts/agent";
-import type { DuctUnitKind } from "@pe/host-contracts/generated";
+import type { Immutable } from "@pe/host-contracts/agent/immutable";
+import type { DuctUnitKind } from "@pe/ducts-contract/vocabulary.neutral";
 import type { DuctSnapshot } from "./types.ts";
 
 export interface FanPort {

@@ -1,20 +1,21 @@
 import { nativeResponseDefinitionSchema } from "@pe/host-contracts/native-schemas";
 import type { DuctsApplyPlan } from "@pe/host-contracts/generated";
-import {
-  ductsDocumentSchema,
-  ductSystemNameCells,
-  type DuctsRouteDocument,
+import type { DuctsRouteDocument } from "../system-work.ts";
+export {
+  ductsDesign,
+  stagedOf,
+  families,
+  stagedDucts,
+  stagedValues,
+  workingPhaseOf,
+  type DuctsDesign,
+  type InvalidStagedCell,
+  type StagedCell,
 } from "../system-work.ts";
-import { fanSubjectCells } from "../fans/product.ts";
 import { z } from "zod";
-import { uniqueIdSchema } from "@pe/host-contracts/agent";
+import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { cellPatches } from "@pe/host-contracts/agent/draft";
 import type { FanIssue } from "../fans/fans-inputs.ts";
-import { criteriaLayer, criteriaMeta } from "../duct-inputs.ts";
-
-import type { Author } from "@pe/host-contracts/agent/draft";
-import type { FansDocument } from "../fans/fans.ts";
-
 export function encounterPatches(
   issue: FanIssue,
   choice: "connect" | "ignore",
@@ -28,91 +29,6 @@ export function encounterPatches(
     rung: { value: { kind: "verdict", verdict: choice } },
   });
 }
-
-export type DuctsDesign = DuctsRouteDocument & FansDocument;
-export const ductsDesign = (ducts: DuctsRouteDocument | null, fans: FansDocument): DuctsDesign => ({
-  ...fans,
-  ...(ducts ?? ductsDocumentSchema.parse({})),
-});
-
-export type StagedCell<V> = { value: V; by: "human" | "pea"; ref: string } | InvalidStagedCell;
-export type InvalidStagedCell = { invalid: string; ref: string };
-type Work = "fans" | "duct-systems";
-type Stored<V = unknown> = {
-  invalid?: string;
-  edit?: { value?: V; by?: Author; ref?: string } | null;
-};
-type Segment<V = unknown> = Readonly<Record<string, Stored<V> | undefined>>;
-type ValueIn<S> = S extends Segment<infer V> ? V : never;
-export const stagedOf = <V>(work: Work, segment: string, cells: Segment<V>) =>
-  Object.fromEntries<StagedCell<V>>(
-    Object.entries(cells).flatMap(([key, cell]): [string, StagedCell<V>][] => {
-      if (cell?.invalid)
-        return [[key, { invalid: cell.invalid, ref: `work:${work}/${segment}/${key}` }]];
-      const edit = cell?.edit;
-      return edit?.value === undefined || (edit.by !== "human" && edit.by !== "pea")
-        ? []
-        : [
-            [
-              key,
-              {
-                value: edit.value,
-                by: edit.by,
-                ref: edit.ref?.trim() ? edit.ref : `work:${work}/${segment}/${key}`,
-              },
-            ],
-          ];
-    }),
-  );
-const bareOf = <V>(_work: Work, _segment: string, cells: Segment<V>) =>
-  Object.fromEntries(
-    Object.entries(cells).flatMap(([key, cell]): [string, V][] =>
-      cell?.edit?.value === undefined ? [] : [[key, cell.edit.value]],
-    ),
-  );
-
-export function families<D, K extends keyof D & string>(
-  read: typeof stagedOf,
-  work: Work,
-  doc: D | null,
-  names: readonly K[],
-): { [S in K]: Record<string, StagedCell<ValueIn<D[S]>>> };
-export function families<D, K extends keyof D & string>(
-  read: typeof bareOf,
-  work: Work,
-  doc: D | null,
-  names: readonly K[],
-): { [S in K]: Record<string, ValueIn<D[S]>> };
-export function families(
-  read: (work: Work, segment: string, cells: Segment) => unknown,
-  work: Work,
-  doc: Readonly<Record<string, Segment>> | null,
-  names: readonly string[],
-) {
-  return Object.fromEntries(names.map((name) => [name, read(work, name, doc?.[name] ?? {})]));
-}
-
-export function stagedDucts(doc: DuctsRouteDocument | null, fans: FansDocument) {
-  return {
-    criteria: criteriaLayer(doc ?? {}),
-    criteriaMeta: criteriaMeta(doc ?? {}),
-    ...families(stagedOf, "duct-systems", doc, ductSystemNameCells),
-    ...families(stagedOf, "fans", fans, fanSubjectCells),
-    labelParameter: doc?.labelParameter?.edit?.value ?? null,
-    workingPhase: doc?.workingPhase?.edit?.value ?? null,
-  };
-}
-
-export function stagedValues(doc: DuctsRouteDocument | null, fans: FansDocument) {
-  return {
-    ...stagedDucts(doc, fans),
-    ...families(bareOf, "duct-systems", doc, ductSystemNameCells),
-    ...families(bareOf, "fans", fans, fanSubjectCells),
-  };
-}
-
-export const workingPhaseOf = (doc: DuctsRouteDocument | null) =>
-  doc?.workingPhase?.edit?.value ?? null;
 
 const optionalText = z.string().nullable().optional();
 const elementKey = z

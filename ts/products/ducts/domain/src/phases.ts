@@ -1,5 +1,5 @@
 import { subjectName } from "./words.ts";
-import { workingPhaseOf, type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import { workingPhaseOf, type DuctsDesign } from "@pe/ducts-contract/system-work";
 
 import { depth, inferJoints, sidesOf, type ProximityFinding } from "./proximity.ts";
 import { toCapture, type Capture } from "./capture.ts";

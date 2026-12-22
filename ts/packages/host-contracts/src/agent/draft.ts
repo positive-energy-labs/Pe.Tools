@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { authorSchema, type Author } from "./author.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
-import { type RouteStatePatch } from "./route-state.ts";
+
+export const routeStatePatchSchema = z.strictObject({
+  path: z.array(z.union([z.string(), z.number()]), {
+    error: 'must be a segment array, e.g. ["scope","edit"]',
+  }),
+  value: z.unknown().optional(),
+});
+export type RouteStatePatch = z.infer<typeof routeStatePatchSchema>;
 
 export const valueRung = <V extends z.ZodType>(value: V) =>
   z.object({ value, delete: z.never().optional() });

@@ -7,23 +7,22 @@ import {
 } from "@pe/ducts-contract/duct-inputs";
 import {
   resolveValue,
-  type Immutable,
   type ValueCell,
   type ValueLayers,
   type ValueSource,
-} from "@pe/host-contracts/agent";
-import type { FanWriteCell } from "@pe/ducts-contract/product/fans";
-import type { DuctUnitKind } from "@pe/host-contracts/generated";
+} from "@pe/host-contracts/agent/work-value";
+import type { FanWriteCell } from "@pe/ducts-contract/work-cells.neutral";
+import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import type {
   DuctsCriteriaLayer,
   DuctsFirm,
   DuctsInputs,
   Resolved,
 } from "@pe/ducts-contract/duct-inputs";
-import type { Author } from "@pe/host-contracts/agent";
-import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
+import type { Author } from "@pe/host-contracts/agent/author";
+import { DUCT_UNIT_KINDS, type DuctUnitKind } from "@pe/ducts-contract/vocabulary.neutral";
 import { catalogLinkKey, catalogLoss, type Catalogs } from "../catalog.ts";
-import type { SourcedValue } from "@pe/host-contracts/agent";
+import type { SourcedValue } from "@pe/host-contracts/agent/work-value";
 import { ENCOUNTER_KEY, type EncounterRuling } from "../encounter-ruling.ts";
 import { REVIT_FLOW_SLOT, slotFlowOf } from "../kernel/terminal-flow.ts";
 import { suggestKind, suggestRole } from "../roster.ts";

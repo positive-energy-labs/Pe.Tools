@@ -2,7 +2,7 @@ import { z } from "zod";
 import { CALC_READ, CALC_DETAIL_READ, CALC_BREAKDOWN_READ } from "./fan-calc.ts";
 import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
-import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
+import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "../vocabulary.neutral.ts";
 import {
   fanClaimSchema,
   fanCloserSchema,
@@ -17,8 +17,13 @@ import {
   ductFirmLineSchema,
   calcNoteSchema,
 } from "../duct-inputs.ts";
+import { elementId, fittingPricingSchema } from "./fitting-pricing.ts";
+export {
+  fittingPricingSchema,
+  proposedPathSchema,
+  type FittingPricing,
+} from "./fitting-pricing.ts";
 
-const elementId = z.number().int().positive();
 const portIndex = z.number().int().nonnegative();
 const detail = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("legs"), pathId: z.string().min(1) }),
@@ -154,42 +159,6 @@ const blocker = z.object({
   causedBy: z.string().optional(),
   fitting: z.string().optional(),
 });
-const fittingPricingFields = {
-  derivation: z.string().optional(),
-  family: z.string().nullable(),
-  rule: z.string().nullable(),
-  table: z.string().nullable(),
-  ruleSource: z.enum(["matched", "assigned", "none"]),
-  tableSource: z.enum(["default", "fallback", "typed", "stored"]).nullable(),
-  options: z.array(z.string()),
-  candidates: z.array(
-    z.object({ rule: z.string(), words: z.string(), tables: z.array(z.string()) }),
-  ),
-  lossInWg: z.number().nullable(),
-  unpriced: z.string().nullable(),
-  typed: z.number().nullable(),
-};
-export const proposedPathSchema = z.object({
-  pair: z.tuple([z.string(), z.string()]),
-  kind: z.enum(["join", "tee", "tap", "transition"]),
-  path: z.enum(["branch", "straight"]),
-  toward: elementId.nullable(),
-});
-export const fittingPricingSchema = z.union([
-  z.object({
-    key: z.string(),
-    elementId,
-    proposed: z.undefined().optional(),
-    ...fittingPricingFields,
-  }),
-  z.object({
-    key: z.string().regex(/^proposed:/),
-    elementId: z.null(),
-    proposed: proposedPathSchema,
-    ...fittingPricingFields,
-  }),
-]);
-export type FittingPricing = z.infer<typeof fittingPricingSchema>;
 const pathSummary = z.object({
   pathId: z.string(),
   end: pathEnd,

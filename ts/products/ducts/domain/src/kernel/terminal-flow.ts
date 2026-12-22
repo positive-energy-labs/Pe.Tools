@@ -1,4 +1,4 @@
-import type { Immutable } from "@pe/host-contracts/agent";
+import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import type { DuctSnapshot } from "../types.ts";
 
 type Node = DuctSnapshot["nodes"][number];

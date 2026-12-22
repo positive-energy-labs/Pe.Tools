@@ -1,6 +1,6 @@
-import type { Immutable } from "@pe/host-contracts/agent";
+import type { Immutable } from "@pe/host-contracts/agent/route-types";
 import type { DuctSnapshot } from "../types.ts";
-import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
+import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/ducts-contract/vocabulary.neutral";
 
 export const VOCABULARY: DuctSnapshot["vocabulary"] = {
   unitKinds: [...DUCT_UNIT_KINDS],

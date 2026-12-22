@@ -1,16 +1,16 @@
-import { decode, subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent";
+import { subjects, uniqueIdSchema } from "@pe/host-contracts/agent/subject-code";
 import type { DuctSnapshot } from "./types.ts";
 
 type Elements = Pick<DuctSnapshot, "nodes" | "segments">;
 export const elementSubject = (element: { uniqueId: string }, port?: number) =>
-  subjectCode({
+  subjects.subjectCode({
     keyKind: "UniqueId",
     key: uniqueIdSchema.parse(element.uniqueId),
     ...(port === undefined ? {} : { sub: { port } }),
   });
 
 export function workElementId(snapshot: Elements, code: string): number {
-  const ref = decode(code);
+  const ref = subjects.decode(code);
   if (!ref.ok || ref.value.keyKind !== "UniqueId" || ref.value.source || ref.value.placement)
     throw Error(`Unavailable Work subject: ${code}`);
   const element = [...snapshot.nodes, ...snapshot.segments].find(

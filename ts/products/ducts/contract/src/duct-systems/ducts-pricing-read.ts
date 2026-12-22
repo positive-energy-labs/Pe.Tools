@@ -1,7 +1,7 @@
 import { DUCT_UNIT_ROLES } from "../duct-inputs.ts";
 import { z } from "zod";
 import { ductAssumptionSchema, type ductSystemNameCells } from "../system-work.ts";
-import type { fanSubjectCells } from "../fans/product.ts";
+import type { fanSubjectCells } from "../work-cells.neutral.ts";
 import { ductsCriteriaLayerSchema, DUCT_UNIT_KINDS } from "../duct-inputs.ts";
 export const DUCT_INFERENCE_GRADES = ["near-miss", "stretched", "anomalous"] as const;
 export type DuctInferenceGrade = (typeof DUCT_INFERENCE_GRADES)[number];

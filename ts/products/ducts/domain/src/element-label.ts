@@ -1,5 +1,8 @@
-import type { Immutable } from "@pe/host-contracts/agent";
+import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import type { DuctSnapshot } from "./types.ts";
+
+export const markOf = (node: DuctSnapshot["nodes"][number] | null | undefined) =>
+  node?.facts.find((f) => f.key === "mark")?.text ?? null;
 
 export function elementLabeler(
   snapshot: Immutable<

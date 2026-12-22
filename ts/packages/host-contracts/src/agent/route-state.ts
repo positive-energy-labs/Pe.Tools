@@ -1,3 +1,5 @@
+import { routeStatePatchSchema, type RouteStatePatch } from "./draft.ts";
+import type { RouteWriteKind } from "./route-doc.ts";
 import type { Author } from "./author.ts";
 import type { GraphJsonValue as JsonValue } from "./route-graph.ts";
 import { z } from "zod";
@@ -150,13 +152,7 @@ export const workQuery = (key: WorkKey): { target: DocumentKey } | { file: strin
     ? { target: key.target }
     : { file: `${key.file.home}/${key.file.path}` };
 
-const routeStatePatchSchema = z.strictObject({
-  path: z.array(z.union([z.string(), z.number()]), {
-    error: 'must be a segment array, e.g. ["scope","edit"]',
-  }),
-  value: z.unknown().optional(),
-});
-export type RouteStatePatch = z.infer<typeof routeStatePatchSchema>;
+export type { RouteStatePatch } from "./draft.ts";
 
 const historyMetaSchema: z.ZodType<JsonValue> = z.json();
 const historyMetaRefusalCodes = ["invalid_meta", "meta_too_large"] as const;
@@ -220,7 +216,7 @@ export interface WorkEdit {
   readonly record: WorkEditRecord;
 }
 
-export type RouteWriteKind = "error" | "refused" | "advisory" | "partial";
+export type { RouteWriteKind } from "./route-doc.ts";
 
 export type RouteStateWriteResult =
   | {
@@ -268,6 +264,4 @@ export function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+export { isRecord } from "./route-doc.ts";

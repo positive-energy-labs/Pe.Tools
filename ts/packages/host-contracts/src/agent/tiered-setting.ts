@@ -1,7 +1,4 @@
 import { z } from "zod";
-import { handle } from "./command-handle.ts";
-
-export const writeSettingTier = handle("settings.tiers.write");
 
 export const SETTING_TIERS = ["user", "project", "firm"] as const;
 export type SettingTier = (typeof SETTING_TIERS)[number];

@@ -4,7 +4,7 @@ export const CALC_DETAIL_READ = "fans.calc-detail";
 export const CALC_BREAKDOWN_READ = "fans.calc-breakdown";
 
 import type { Encounter, FanEspValues, FanIssue, LegEvidence } from "./fans-inputs.ts";
-import type { FanBlockerKind } from "@pe/host-contracts/generated";
+import type { FanBlockerKind } from "../vocabulary.neutral.ts";
 
 export interface FanPortRef {
   unitId: number;
@@ -85,7 +85,7 @@ export interface Blocker {
   fitting?: string;
 }
 
-export type FittingPricing = import("./calc-read.ts").FittingPricing;
+export type FittingPricing = import("./fitting-pricing.ts").FittingPricing;
 
 export interface HealProposal {
   kind: "join" | "tap" | "tee" | "transition";

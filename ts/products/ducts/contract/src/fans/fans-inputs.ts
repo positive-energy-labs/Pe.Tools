@@ -2,8 +2,8 @@ import { sourcedValueSchema, authoredValueSchema } from "@pe/host-contracts/agen
 export { sourcedValueSchema, authoredValueSchema } from "@pe/host-contracts/agent/work-value";
 import type { SourcedValue, AuthoredValue } from "@pe/host-contracts/agent/work-value";
 export type { SourcedValue, AuthoredValue } from "@pe/host-contracts/agent/work-value";
-import type { FanBlockerKind } from "@pe/host-contracts/generated";
-import { FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
+import type { FanBlockerKind } from "../vocabulary.neutral.ts";
+import { FAN_BLOCKER_KINDS } from "../vocabulary.neutral.ts";
 import { z } from "zod";
 
 export type FanRef = { unitId: number; portIndex: number };
@@ -94,7 +94,7 @@ export type FanEspValues = {
   required: FanClaim;
 };
 
-export type { DuctUnitKind, FanBlockerKind } from "@pe/host-contracts/generated";
+export type { DuctUnitKind, FanBlockerKind } from "../vocabulary.neutral.ts";
 
 const ref = z
   .string()

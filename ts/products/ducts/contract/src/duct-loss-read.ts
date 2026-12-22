@@ -24,9 +24,7 @@ export const ductLossData = z.object({
     .nullable(),
 });
 
-export const GALVANIZED_STEEL_ROUGHNESS = 0.0003;
-
-import { executionTargetSchema } from "@pe/host-contracts/agent";
+import { executionTargetSchema } from "@pe/host-contracts/agent/target";
 import { contract } from "@pe/host-contracts/agent/handle";
 
 export const result = contract("duct-loss.result", {

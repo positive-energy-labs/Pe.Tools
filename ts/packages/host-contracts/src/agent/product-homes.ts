@@ -1,10 +1,11 @@
+import type { CellKey } from "./work-schema.ts";
 import { entities, machineFiles, ownerBlobs } from "../../generated/native-homes.generated.ts";
 import { SETTING_TIERS, type SettingTier } from "./tiered-setting.ts";
 import type { Placement } from "./slots/sheet.ts";
 
 const made: unique symbol = Symbol("declared home");
 
-export type CellKey = "route" | "name" | "subject";
+export type { CellKey } from "./work-schema.ts";
 type HomeCost = {
   readonly readsPerCommand: string;
   readonly placesThatCanDisagree: string;

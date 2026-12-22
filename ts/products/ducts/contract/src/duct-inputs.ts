@@ -1,17 +1,17 @@
 import { z } from "zod";
-import { decode, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
+import { subjects, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-code";
 import {
   VALUE_SOURCES,
   validValueSchema,
   sourcedValueSchema as resolved,
   type ValueResolution,
 } from "@pe/host-contracts/agent/work-value";
-import type { Author } from "@pe/host-contracts/agent/draft";
+import type { Author } from "@pe/host-contracts/agent/author";
 import { settingWrittenSchema } from "@pe/host-contracts/agent/tiered-setting";
-import { schemaOf, type Domain, type DomainValue } from "@pe/host-contracts/agent/slots/sheet";
-import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
-export { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
-export type { DuctUnitKind } from "@pe/host-contracts/generated";
+import { schemaOf, type Domain, type DomainValue } from "@pe/host-contracts/agent/slots/domain";
+import { DUCT_UNIT_KINDS } from "./vocabulary.neutral.ts";
+export { DUCT_UNIT_KINDS } from "./vocabulary.neutral.ts";
+export type { DuctUnitKind } from "./vocabulary.neutral.ts";
 export type DuctFlow = number;
 export const DUCT_PARAMETER_KEYS = [
   "requiredEsp",
@@ -30,7 +30,7 @@ const elementSubjectMessage =
   "keys are UniqueId SubjectRefs (UniqueId:<uid>); a raw element id is refused";
 export const elementSubjectSchema: z.ZodType<string> = subjectRefCodeSchema.refine(
   (code) => {
-    const ref = decode(code);
+    const ref = subjects.decode(code);
     return ref.ok && ref.value.keyKind === "UniqueId";
   },
   { message: elementSubjectMessage },

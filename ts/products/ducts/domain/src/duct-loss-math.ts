@@ -1,4 +1,3 @@
-import { GALVANIZED_STEEL_ROUGHNESS } from "@pe/ducts-contract/duct-loss-read";
 import {
   altshulTsalFriction,
   darcyLoss,
@@ -17,6 +16,8 @@ export type DuctInput = {
   roughness: number;
   density: number;
 };
+
+export const GALVANIZED_STEEL_ROUGHNESS = 0.0003;
 
 export const materials = {
   "galvanized steel": GALVANIZED_STEEL_ROUGHNESS,
