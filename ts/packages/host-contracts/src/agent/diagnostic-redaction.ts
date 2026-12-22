@@ -29,7 +29,7 @@ const labeledTokens = [
   /(\b(?:encodedcommand|encodedarguments|timinginput)[ \t]+["']?)[A-Za-z0-9+/=]+/gi,
 ];
 export const pair =
-  /(?<![\w.-])([\w.-]+)(["']?)[ \t]*[:=][ \t]*("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\[redacted\]|[^\s"'<>\[{},;\]}]+)/gi;
+  /(?<![\w.-])([\w.-]+)(["']?)[ \t]*[:=][ \t]*("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\[redacted\]|[^\s"'<>[{},;\]}]+)/gi;
 const secretFlag = /(?<!\S)(--?([\w.-]+)[ \t]+)("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\S+)/g;
 const percentRun = /%[\da-f]{2}(?:%[\da-f]{2}|[\w.~-])*/gi;
 const entropyRun = /[A-Za-z0-9_+/-]{32,}={0,2}/g;
@@ -47,8 +47,8 @@ function redactRun(run: string) {
   return entropy >= 4.3 ? redacted : run;
 }
 
-function redactKnownValues(text: string, knownValues: Iterable<string>, encoded = false) {
-  for (const value of orderedSecrets(knownValues)) {
+function redactKnownValues(text: string, known: readonly string[]) {
+  for (const value of known) {
     text = text
       .replaceAll(value, redacted)
       .replaceAll(JSON.stringify(value).slice(1, -1), redacted);
@@ -58,32 +58,30 @@ function redactKnownValues(text: string, knownValues: Iterable<string>, encoded 
     } catch {
       // An unpaired surrogate has no URI representation. The literal was already masked.
     }
-    if (encoded) {
-      const bytes = new TextEncoder().encode(value);
-      const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
-      const packed = btoa(binary);
-      const forms = [packed, packed.replace(/=+$/, "")];
-      for (const form of forms.flatMap((part) => [part, base64url(part)]))
-        text = text.replaceAll(form, redacted);
-      // An enclosing base64 value may start the secret after one or two bytes of a group.
-      // Match the complete interior groups, then mask the adjacent characters sharing its bytes.
-      for (const prefix of [0, 1, 2]) {
-        const aligned = btoa("\0".repeat(prefix) + binary);
-        const end = Math.floor((prefix + binary.length) / 3) * 4;
-        const before = prefix ? 4 - prefix : 0;
-        const after = Math.ceil((((prefix + binary.length) % 3) * 8) / 6);
-        const interior = aligned.slice(prefix ? 4 : 0, end);
-        for (const core of [interior, base64url(interior)]) {
-          let index = text.indexOf(core);
-          while (index !== -1) {
-            let start = index;
-            let finish = index + core.length;
-            while (start > index - before && /[\w+/-]/.test(text[start - 1] ?? "")) start--;
-            while (finish < index + core.length + after && /[\w+/-]/.test(text[finish] ?? ""))
-              finish++;
-            text = text.slice(0, start) + redacted + text.slice(finish);
-            index = text.indexOf(core, start + redacted.length);
-          }
+    const bytes = new TextEncoder().encode(value);
+    const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
+    const packed = btoa(binary);
+    const forms = [packed, packed.replace(/=+$/, "")];
+    for (const form of forms.flatMap((part) => [part, base64url(part)]))
+      text = text.replaceAll(form, redacted);
+    // An enclosing base64 value may start the secret after one or two bytes of a group.
+    // Match the complete interior groups, then mask the adjacent characters sharing its bytes.
+    for (const prefix of [0, 1, 2]) {
+      const aligned = btoa("\0".repeat(prefix) + binary);
+      const end = Math.floor((prefix + binary.length) / 3) * 4;
+      const before = prefix ? 4 - prefix : 0;
+      const after = Math.ceil((((prefix + binary.length) % 3) * 8) / 6);
+      const interior = aligned.slice(prefix ? 4 : 0, end);
+      for (const core of [interior, base64url(interior)]) {
+        let index = text.indexOf(core);
+        while (index !== -1) {
+          let start = index;
+          let finish = index + core.length;
+          while (start > index - before && /[\w+/-]/.test(text[start - 1] ?? "")) start--;
+          while (finish < index + core.length + after && /[\w+/-]/.test(text[finish] ?? ""))
+            finish++;
+          text = text.slice(0, start) + redacted + text.slice(finish);
+          index = text.indexOf(core, start + redacted.length);
         }
       }
     }
@@ -95,20 +93,10 @@ const base64url = (value: string) => value.replaceAll("+", "-").replaceAll("/", 
 export function redactTokens(text: string) {
   for (const pattern of tokens) text = text.replace(pattern, redacted);
   for (const pattern of labeledTokens) text = text.replace(pattern, `$1${redacted}`);
-  const privateKeyStart = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g;
-  const privateKeyEnd = /-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
-  let start: RegExpExecArray | null;
-  let offset = 0;
-  let projected = "";
-  while ((start = privateKeyStart.exec(text))) {
-    privateKeyEnd.lastIndex = privateKeyStart.lastIndex;
-    const end = privateKeyEnd.exec(text);
-    projected += text.slice(offset, start.index) + redacted;
-    if (!end) return projected;
-    offset = privateKeyStart.lastIndex = privateKeyEnd.lastIndex;
-  }
-  if (offset) return projected + text.slice(offset);
-  return text;
+  return text.replace(
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gs,
+    redacted,
+  );
 }
 
 export const orderedSecrets = (values: Iterable<string>) =>
@@ -116,12 +104,15 @@ export const orderedSecrets = (values: Iterable<string>) =>
     .filter((value) => value.length >= minimumKnownCredentialLength)
     .sort((left, right) => right.length - left.length);
 
+// Both sinks treat JSON numbers as indivisible and skip numeric text inside quoted strings.
+export const jsonAtom =
+  /"(?:\\.|[^"\\])*"|([[,:]\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])/g;
+
 function maskLogRecord(text: string, known: readonly string[]) {
-  const numbers = /"(?:\\.|[^"\\])*"|([\[,:]\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])/g;
   let result = "";
   let offset = 0;
   let quoted: RegExpMatchArray | undefined;
-  for (const match of text.matchAll(numbers)) {
+  for (const match of text.matchAll(jsonAtom)) {
     const [, prefix, number] = match;
     if (prefix === undefined || number === undefined) {
       quoted = match;
@@ -147,8 +138,8 @@ export function maskLiterals(text: string, known: readonly string[]) {
   return text;
 }
 
-function redactValues(text: string, knownValues: Iterable<string>) {
-  text = redactTokens(redactKnownValues(text, knownValues, true));
+function redactValues(text: string, known: readonly string[]) {
+  text = redactTokens(redactKnownValues(text, known));
   text = text.replace(/(\b(?:Set-Cookie|Cookie)[ \t]*:[ \t]*).*$/gim, `$1${redacted}`);
   text = text.replace(pair, (match, name, _quote, value: string) => {
     if (!isCredentialName(name)) return match;
@@ -166,6 +157,7 @@ export function redactDiagnosticText(
   text: string,
   knownValues: Iterable<string> = diagnosticSecrets.current(),
 ): string {
+  const known = orderedSecrets(knownValues);
   text = boundDiagnosticText(text).replace(percentRun, (encoded) => {
     let decoded = encoded;
     for (let pass = 0; pass < 2; pass++) {
@@ -174,36 +166,41 @@ export function redactDiagnosticText(
       } catch {
         break;
       }
-      if (redactValues(decoded, knownValues) !== decoded) return redacted;
+      if (redactValues(decoded, known) !== decoded) return redacted;
     }
     return encoded;
   });
   // Mask well-formed quoted pairs before decoding escaped text embedded in a provider message.
-  const masked = redactValues(text, knownValues);
+  const masked = redactValues(text, known);
   const decoded = masked.replace(/\\u([0-9a-f]{4})|\\(["/])/gi, (_, code, character) =>
     code ? String.fromCharCode(Number.parseInt(code, 16)) : character,
   );
   if (decoded === masked) return boundDiagnosticText(masked);
-  const result = redactValues(decoded, knownValues);
+  const result = redactValues(decoded, known);
   return boundDiagnosticText(result === decoded ? masked : result);
 }
 
-export const redactDiagnosticLines = (text: string) => {
-  let redacted = "";
-  const writer = diagnosticLineWriter((line) => {
-    redacted += line;
-  });
-  writer.push(text);
-  writer.flush("");
-  return redacted;
-};
+export function redactDiagnosticLines(text: string) {
+  const writer = diagnosticLineWriter();
+  return writer.push(text) + writer.flush("");
+}
 
-/** A stdio write can end in the middle of a credential. Commit only complete, bounded lines. */
-export function diagnosticLineWriter(write: (line: string) => void) {
+/** Project complete records once for both the terminal and its optional file mirror. */
+export function diagnosticLineWriter(append?: (line: string) => void) {
+  let output = "";
+  function write(line: string) {
+    output += line;
+    append?.(line);
+  }
+  function take() {
+    const text = output;
+    output = "";
+    return text;
+  }
   let pending = "";
   let pendingSecrets = new Set<string>();
   let held = "";
-  let heldSecrets: readonly string[] = [];
+  let heldSecrets = new Set<string>();
   let tail = "";
   let scanned = 0;
   let opening: { index: number; end: string } | undefined;
@@ -216,14 +213,11 @@ export function diagnosticLineWriter(write: (line: string) => void) {
     tail = data.slice(-128);
     let cursor = 0;
     if (!privateKey && !opening) {
-      const begin = "-----BEGIN ";
-      for (let i = data.indexOf(begin); i !== -1; i = data.indexOf(begin, i + begin.length)) {
-        const label = /^[A-Z0-9 ]*PRIVATE KEY-----/.exec(data.slice(i + begin.length, i + 128));
-        if (label) {
-          opening = { index: start + i, end: "-----END " + label[0] };
-          cursor = i + begin.length + label[0].length;
-          break;
-        }
+      // A complete marker fits in the 128-character tail (27 fixed characters).
+      const begin = /-----BEGIN ([A-Z0-9 ]{0,101}PRIVATE KEY-----)/.exec(data);
+      if (begin) {
+        opening = { index: start + begin.index, end: "-----END " + begin[1] };
+        cursor = begin.index + begin[0].length;
       }
     }
     const end = privateKey?.end ?? opening?.end;
@@ -251,23 +245,22 @@ export function diagnosticLineWriter(write: (line: string) => void) {
       }
       return;
     }
-    if (open) {
-      if (!hasEnd) {
-        privateKey = {
-          end: open.end,
-          masked:
-            boundDiagnosticText(
-              redactDiagnosticText(line.slice(0, open.index), known),
-              fieldLimit - redacted.length,
-            ) + redacted,
-          lines: 1,
-        };
-        return;
-      }
+    if (open && !hasEnd) {
+      privateKey = {
+        end: open.end,
+        masked:
+          boundDiagnosticText(
+            redactDiagnosticText(line.slice(0, open.index), known),
+            fieldLimit - redacted.length,
+          ) + redacted,
+        lines: 1,
+      };
+      return;
     }
     write(maskLogRecord(line, orderedSecrets(known)) + ending);
   };
   const enqueue = (text: string, known: Iterable<string>) => {
+    text = maskLiterals(text, orderedSecrets([...known].filter((value) => value.includes("\n"))));
     let offset = 0;
     while (offset < text.length) {
       for (const value of known) pendingSecrets.add(value);
@@ -277,7 +270,7 @@ export function diagnosticLineWriter(write: (line: string) => void) {
       scanMarkers(text.slice(offset, end));
       // Retain one character beyond the limit so the redactor can identify a cut token.
       pending += text.slice(offset, Math.min(end, offset + fieldLimit + 1 - pending.length));
-      if (newline === -1) return;
+      if (newline === -1) break;
       finish("\n");
       offset = newline + 1;
     }
@@ -290,36 +283,25 @@ export function diagnosticLineWriter(write: (line: string) => void) {
       const text = held + chunk;
       let end = text.length;
       for (const value of known) {
-        if (value.length < minimumKnownCredentialLength || !value.includes("\n")) continue;
-        const first = value.charAt(0);
-        let start = text.indexOf(first, Math.max(0, text.length - value.length + 1));
-        while (start !== -1 && !value.startsWith(text.slice(start))) {
-          start = text.indexOf(first, start + 1);
-        }
-        if (start !== -1) {
-          end = Math.min(end, start);
-        }
+        if (!value.includes("\n")) continue;
+        let start = text.indexOf(value[0], Math.max(0, text.length - value.length + 1));
+        while (start !== -1 && !value.startsWith(text.slice(start)))
+          start = text.indexOf(value[0], start + 1);
+        if (start !== -1) end = Math.min(end, start);
       }
       held = text.slice(end);
-      heldSecrets = held ? [...known] : [];
-      enqueue(
-        maskLiterals(
-          text.slice(0, end),
-          orderedSecrets([...known].filter((value) => value.includes("\n"))),
-        ),
-        known,
-      );
+      heldSecrets = held ? known : new Set();
+      enqueue(text.slice(0, end), known);
+      return take();
     },
     flush(ending = "\n") {
-      enqueue(
-        maskLiterals(held, orderedSecrets(heldSecrets.filter((value) => value.includes("\n")))),
-        heldSecrets,
-      );
+      enqueue(held, heldSecrets);
       held = "";
-      heldSecrets = [];
+      heldSecrets.clear();
       if (pending) finish(ending);
       if (privateKey?.masked) write(privateKey.masked + ending);
       privateKey = undefined;
+      return take();
     },
   };
 }

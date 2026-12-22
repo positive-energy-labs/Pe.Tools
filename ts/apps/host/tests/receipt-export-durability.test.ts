@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { credentialRegistry } from "@pe/host-contracts/credential-read";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { AuthorityDb, HostConfig, HostFactStart } from "@pe/host-core";
 import { closeSharedPeDb, openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
@@ -105,6 +106,8 @@ effectTest(
       const installB = randomUUID();
       const updateRequestId = randomUUID();
       const plantedSecret = "sk-ant-synthetic999999abcdef";
+      const queued = "planted-before-replay";
+      credentialRegistry.read("feedback-fixture", () => queued);
       const rawThread = "local-thread-secret-42";
       const rawTurn = "local-turn-secret-7";
 
@@ -240,13 +243,16 @@ effectTest(
               {
                 surface: "pea",
                 expected: "clean retry",
-                observed: `leaked ${plantedSecret}`,
+                observed: `leaked ${plantedSecret} and ${queued}`,
                 refs: [],
               },
               "pea",
               rawThread,
               { turnId: rawTurn, provider: "google", model: "gemini" },
             ));
+            // The feedback row has committed but the automatic sender still has work queued.
+            credentialRegistry.read("feedback-fixture", () => "planted-replacement");
+            credentialRegistry.release("feedback-fixture");
             await expect.poll(() => collector.received.length).toBeGreaterThanOrEqual(2);
           } finally {
             await exp.close();
@@ -376,11 +382,13 @@ effectTest(
       expect(agentEvent.properties).toMatchObject({
         install_id: installA,
         feedback_id: agentFeedbackId,
-        observed: "leaked [redacted]",
+        observed: "leaked [redacted] and [redacted]",
+        expected: "clean retry",
         caller_kind: "pea",
       });
       expect(agentEvent.properties.thread_id).toMatch(/^[0-9a-f-]{36}$/);
       expect(agentEvent.properties.turn_id).toMatch(/^[0-9a-f-]{36}$/);
+      expect(JSON.stringify(collector.received)).not.toContain(queued);
       expect(JSON.stringify(agentEvent)).not.toContain(plantedSecret);
       expect(JSON.stringify(agentEvent)).not.toContain(rawThread);
       expect(JSON.stringify(agentEvent)).not.toContain(rawTurn);

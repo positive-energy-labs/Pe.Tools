@@ -1,9 +1,8 @@
-const sources = new Set<() => Iterable<string>>();
 const construction = Symbol("registered credential");
 export const minimumKnownCredentialLength = 8;
 const slots = new Map<string, Secret>();
-const credentials = new Map<string, Set<Secret>>();
-const rotated = new Set<string>();
+// Delayed diagnostics and receipt retries can outlive a rotation or a terminal context.
+const retired = new Set<string>();
 
 class Secret {
   readonly #slot: string;
@@ -18,15 +17,22 @@ class Secret {
   static register(slot: string, value: string): Secret {
     const previous = slots.get(slot);
     if (previous && previous.#value === value) return previous;
-    if (previous && previous.#value.length >= minimumKnownCredentialLength)
-      rotated.add(previous.#value);
-    releaseCredential(slot);
+    if (previous) Secret.retire(slot, previous);
     const secret = new Secret(slot, value, construction);
-    const handles = credentials.get(value) ?? new Set<Secret>();
-    handles.add(secret);
-    credentials.set(value, handles);
     slots.set(slot, secret);
     return secret;
+  }
+
+  static retire(this: void, slot: string, expected: Secret) {
+    if (slots.get(slot) !== expected) return;
+    if (expected.#value.length >= minimumKnownCredentialLength) retired.add(expected.#value);
+    slots.delete(slot);
+  }
+
+  /** Only live slots participate. Looking up presented bytes never registers them. */
+  static find(this: void, value: string | null | undefined) {
+    if (typeof value !== "string") return;
+    for (const secret of slots.values()) if (secret.#value === value) return secret;
   }
 
   static unwrap(value: unknown): string {
@@ -44,15 +50,10 @@ class Secret {
 export type { Secret };
 
 /** Read a credential the host holds, including values it issues itself. */
-function readCredential(slot: string, read: () => string): Secret;
-function readCredential(slot: string, read: () => null): null;
-function readCredential(slot: string, read: () => undefined): undefined;
-function readCredential(slot: string, read: () => string | null): Secret | null;
-function readCredential(slot: string, read: () => string | undefined): Secret | undefined;
-function readCredential(
+function readCredential<T extends string | null | undefined>(
   slot: string,
-  read: () => string | null | undefined,
-): Secret | null | undefined;
+  read: () => T,
+): T extends string ? Secret : T;
 function readCredential(slot: string, read: () => string | null | undefined) {
   const value = read();
   if (typeof value === "string") return Secret.register(slot, value);
@@ -60,48 +61,28 @@ function readCredential(slot: string, read: () => string | null | undefined) {
   return value;
 }
 
-/** Resolve a presented value without adding it to the redaction inventory. */
-const findCredential = (value: string | null | undefined) =>
-  typeof value === "string" ? credentials.get(value)?.values().next().value : undefined;
-
 /** An old scope cannot release a replacement published in the same slot. */
 function releaseCredential(slot: string, expected?: Secret): void {
-  const secret = slots.get(slot);
-  if (!secret || (expected && secret !== expected)) return;
-  const value = Secret.unwrap(secret);
-  slots.delete(slot);
-  const handles = credentials.get(value);
-  if (handles && handles.delete(secret) && !handles.size) credentials.delete(value);
+  if (!expected || slots.get(slot) === expected) slots.delete(slot);
 }
 
 /** Only credential sinks may turn a registered value back into transport bytes. */
 export const reveal = (value: Secret): string => Secret.unwrap(value);
 
-function registerDiagnosticSecrets(source: () => Iterable<string>) {
-  sources.add(source);
-  return () => {
-    sources.delete(source);
-  };
-}
-
-const currentDiagnosticSecrets = () =>
-  new Set([
-    ...rotated,
-    ...Array.from(credentials.keys()).filter(
-      (value) => value.length >= minimumKnownCredentialLength,
-    ),
-    ...Array.from(sources).flatMap((source) => [...source()]),
-  ]);
-
-/** The live credential registry owns lookup as well as issuance and release. */
 export const credentialRegistry = {
   read: readCredential,
-  find: findCredential,
+  find: Secret.find,
   release: releaseCredential,
+  retire: Secret.retire,
 };
 
-/** Redaction shares one inventory with the owners that register retired credentials. */
 export const diagnosticSecrets = {
-  current: currentDiagnosticSecrets,
-  register: registerDiagnosticSecrets,
+  current() {
+    const known = new Set(retired);
+    for (const secret of slots.values()) {
+      const value = Secret.unwrap(secret);
+      if (value.length >= minimumKnownCredentialLength) known.add(value);
+    }
+    return known;
+  },
 };
