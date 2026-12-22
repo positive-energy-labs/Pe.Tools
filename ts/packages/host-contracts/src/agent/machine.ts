@@ -7,7 +7,6 @@ import {
   type MachineUpdatePlan,
 } from "../decoders.ts";
 import type { NativeNotice } from "../native-adapter.ts";
-import type { UpdateBlocker } from "../sdk-contract.ts";
 import { documentKeySchema, documentLineageEventSchema, openFenceSchema } from "./document-key.ts";
 
 export const machineLegSchema = z
@@ -42,7 +41,6 @@ export const machineHostSchema = z
     port: z.number(),
     startedBy: z.enum(["login", "icon", "command"]).nullable(),
     autostart: z.enum(["on", "off", "disabled-in-windows"]).nullable(),
-    // FOOTGUN: Windows RedirectionGuard can prevent child processes from traversing user junctions.
     redirectionTrust: z.enum(["enforced", "audit", "off"]).nullable(),
     sourceRoot: z.string().nullable(),
     uptimeSeconds: z.number(),
@@ -108,33 +106,26 @@ const updateAttempt = z.object({
   startedAtUtc: z.string(),
   source: updateSourceSchema,
 });
-const progress = updateAttempt.extend({ revitWindows: z.number().int().nonnegative() });
-const wait = progress.extend({
+const wait = updateAttempt.extend({
   state: z.enum(["preparing", "host-starting"]),
   dialog: z.enum(["blocking", "dismissible", "dismissed"]),
   deadlineAtUtc: z.string(),
 });
-const handoff = progress.strict().extend({ state: z.enum(["handing-off", "host-stopping"]) });
-const updateVerdictSchema = z.enum(["succeeded", "failed", "not-confirmed", "not-attempted"]);
-export type UpdateVerdict = z.infer<typeof updateVerdictSchema>;
-const resultContext = z.strictObject({
-  closure: z.array(z.object({ session: z.string(), verdict: updateVerdictSchema })),
+const handoff = updateAttempt.strict().extend({ state: z.enum(["handing-off", "host-stopping"]) });
+const attempted = z.strictObject({
+  kind: z.literal("attempted"),
   reason: z.string().nullable(),
+  installation: z.enum(["succeeded", "failed", "not-confirmed"]),
+  restart: z.enum(["succeeded", "failed", "not-confirmed", "not-attempted"]),
 });
 export const updateEvidence = z.discriminatedUnion("kind", [
-  resultContext.extend({ kind: z.literal("up-to-date") }),
-  resultContext.extend({ kind: z.literal("not-attempted") }),
-  resultContext.extend({
-    kind: z.literal("attempted"),
-    installation: updateVerdictSchema.exclude(["not-attempted"]),
-    revitStart: updateVerdictSchema,
-    reopening: z.discriminatedUnion("verdict", [
-      z.strictObject({ verdict: z.literal("failed"), documents: z.array(z.string()).min(1) }),
-      z.strictObject({ verdict: updateVerdictSchema.exclude(["failed"]) }),
-    ]),
-    restart: z.union([updateVerdictSchema, z.literal("not-ready")]),
-  }),
+  z.strictObject({ kind: z.literal("not-attempted"), reason: z.string().nullable() }),
+  attempted,
 ]);
+const verified = attempted.extend({
+  installation: z.literal("succeeded"),
+  restart: z.literal("succeeded"),
+});
 const waitingOutcome = z.discriminatedUnion("status", [
   z.object({ status: z.literal("pending"), evidence: updateEvidence.nullable() }),
   z.object({ status: z.literal("handoff"), evidence: updateEvidence }),
@@ -143,11 +134,11 @@ const evidenceWithReason = z.intersection(updateEvidence, z.object({ reason: z.s
 const finalOutcome = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("ok"),
-    evidence: z.intersection(updateEvidence, z.object({ reason: z.null() })),
+    evidence: verified.extend({ reason: z.null() }),
   }),
   z.object({ status: z.literal("failed"), evidence: evidenceWithReason }),
   z.object({ status: z.literal("refused"), evidence: evidenceWithReason }),
-  z.object({ status: z.literal("warning"), evidence: evidenceWithReason }),
+  z.object({ status: z.literal("warning"), evidence: verified.extend({ reason: z.string() }) }),
 ]);
 const updateOutcome = z.union([waitingOutcome, finalOutcome]);
 export type UpdateOutcome = z.infer<typeof updateOutcome>;
@@ -165,7 +156,7 @@ const updateLifecycleSchema = z.discriminatedUnion("state", [
   updateResult,
 ]);
 export type UpdateLifecycle = z.infer<typeof updateLifecycleSchema>;
-export type UpdateProgress = Extract<UpdateLifecycle, { revitWindows: number }>;
+export type UpdateProgress = Extract<UpdateLifecycle, { outcome: z.infer<typeof waitingOutcome> }>;
 export type UpdateResult = z.infer<typeof updateResult>;
 export const updateInProgress = (state: UpdateLifecycle): state is UpdateProgress =>
   state.state === "preparing" ||
@@ -236,7 +227,6 @@ export function isOfferedUpdate(plan: MachineUpdatePlan): plan is OfferedUpdateP
   return plan.available && !!plan.latest;
 }
 
-export const INSTALL_FAILED = "The installer could not install the update.";
 export function updateFailure(outcome: UpdateOutcome): string | null {
   return outcome.status === "failed" || outcome.status === "refused"
     ? outcome.evidence.reason
@@ -254,37 +244,23 @@ export const planWaits = (machine: Machine): OfferedUpdatePlan | null => {
     : null;
 };
 
-export function blockersOf(
-  plan: MachineUpdatePlan,
-): { blocker: UpdateBlocker; revit: MachineUpdatePlan["revits"][number] | null }[] {
-  const same = (a: UpdateBlocker, b: UpdateBlocker) => a.code === b.code && a.detail === b.detail;
-  const held = plan.revits.flatMap((revit) =>
-    revit.blockers.map((blocker) => ({ blocker, revit })),
-  );
-  const loose = plan.blockers
-    .filter((blocker) => !held.some((row) => same(row.blocker, blocker)))
-    .map((blocker) => ({ blocker, revit: null }));
-  return [...held, ...loose];
-}
+export const CLOSE_REVIT = "Close Revit to update Pe.Tools, then check for updates again.";
 
-const blockedBy = (plan: MachineUpdatePlan) => {
-  const first = blockersOf(plan)[0];
-  return (
-    first?.revit?.documents.find((document) => document.isModified)?.title ??
-    (first?.revit ? `Revit ${first.revit.year}` : (first?.blocker.code ?? "a blocker"))
-  );
-};
+export function updatePlanRefusal({
+  blockers,
+}: Pick<MachineUpdatePlan, "blockers">): string | null {
+  if (blockers.some(({ code }) => code === "update.revit-blocks")) return CLOSE_REVIT;
+  return blockers.length ? "This update is blocked. Check for updates again." : null;
+}
 
 export function attention(machine: Machine): string[] {
   const out: string[] = [];
   const plan = planWaits(machine);
-  if (plan && plan.blockers.length) out.push(`Update ${plan.latest} blocked by ${blockedBy(plan)}`);
-  else if (plan) out.push(`Update ${plan.latest} waits for you`);
-  else if (
-    machine.update.lifecycle.state === "result" &&
-    updateFailure(machine.update.lifecycle.outcome)
-  )
-    out.push("Update failed");
+  if (plan) out.push(updatePlanRefusal(plan) ?? `Update ${plan.latest} waits for you`);
+  else if (machine.update.lifecycle.state === "result") {
+    const failure = updateFailure(machine.update.lifecycle.outcome);
+    if (failure) out.push(failure);
+  }
   for (const session of machine.revit.sessions ?? [])
     if (session.row.case === "controlled-active" && session.row.dialogs)
       out.push(`Revit ${session.row.year} shows a dialog`);

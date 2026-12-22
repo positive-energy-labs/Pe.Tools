@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { planWaits, type Machine, type Reading } from "@pe/host-contracts/agent";
+import { planWaits, updatePlanRefusal, type Machine, type Reading } from "@pe/host-contracts/agent";
 import { useBusy } from "@pe/ui/pane";
 import { useEnvironmentReading, useEnvironmentReadingSlice } from "#/host/environment-state";
 import { acknowledgeUpdate } from "#/host/install";
@@ -29,9 +29,7 @@ export function useUpdateConsent(reading: Reading<Machine>, fixture: boolean) {
       ? "Settings are out of date. Installing updates is unavailable."
       : !waiting
         ? "No update plan waits for consent."
-        : waiting.blockers.length
-          ? "Resolve the issue above before installing the update."
-          : null;
+        : updatePlanRefusal(waiting);
   return {
     plan: waiting,
     refusal,

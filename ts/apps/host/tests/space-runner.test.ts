@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -109,8 +110,17 @@ function isProcessAlive(pid: number): boolean {
 }
 
 describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
-  test("real Pe.Space.Runner binary is built and present", () => {
-    expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+  test("the checkout resolves the Release runner for this platform", async () => {
+    const command = await settle(
+      resolveSpaceRunnerExecutable({
+        config: { lane: "dev", sourceRoot: REPO_ROOT, installedRoot: null },
+      }),
+    );
+    const output = join(REPO_ROOT, "dotnet", "Pe.Space.Runner", "bin", "Release");
+    const entry =
+      process.platform === "win32" ? "net48/Pe.Space.Runner.exe" : "net8.0/Pe.Space.Runner";
+    expect(command.executable).toBe(join(output, entry));
+    expect(RUNNER_BINARY).toBe(command.executable);
   });
 
   test("covered offline replay parity across empty corridor and repeated rotated/reflected link placements", async () => {
@@ -957,22 +967,12 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       mkdirSync(spaceBinDir, { recursive: true });
       cpSync(dirname(RUNNER_BINARY), spaceBinDir, { recursive: true });
 
-      const entryName = process.platform === "win32" ? "Pe.Space.Runner.exe" : "Pe.Space.Runner";
-      const realManifest = JSON.parse(
-        readFileSync(join(REPO_ROOT, "product.payloads.json"), "utf8"),
-      ) as {
-        version: string;
-        payloads: Array<{ type: string; name: string; entry?: string }>;
-      };
-      const installedManifest = {
-        version: realManifest.version,
-        payloads: realManifest.payloads.map((p) =>
-          p.type === "VersionedApp" && p.name === "space" ? { ...p, entry: entryName } : p,
-        ),
-      };
-      writeFileSync(
+      if (process.platform !== "win32") {
+        renameSync(join(spaceBinDir, "Pe.Space.Runner"), join(spaceBinDir, "Pe.Space.Runner.exe"));
+      }
+      cpSync(
+        join(REPO_ROOT, "product.payloads.json"),
         join(installedRoot, "product.payloads.json"),
-        JSON.stringify(installedManifest),
       );
 
       const layer = desktopSpaceRunnerLayer({

@@ -1,4 +1,9 @@
-import type { Machine, Reading, UpdateTimingReport } from "@pe/host-contracts/agent";
+import type {
+  FinalUpdateOutcome,
+  Machine,
+  Reading,
+  UpdateTimingReport,
+} from "@pe/host-contracts/agent";
 import { useEffect, useState } from "react";
 
 import { useBusy } from "@pe/ui/pane";
@@ -12,12 +17,6 @@ import {
   setAutomaticUpdates,
 } from "#/host/install";
 
-import {
-  blockersOf,
-  INSTALL_FAILED,
-  type UpdateOutcome,
-  type UpdateVerdict,
-} from "@pe/host-contracts/agent";
 import { disconnected, hhmm, machineOf } from "./model";
 import { updateStatus } from "./update-state";
 import { SEED_REFUSAL, useUpdateConsent } from "./use-machine";
@@ -94,87 +93,24 @@ export function AutomaticUpdates({
   );
 }
 
-const closureWords: Record<UpdateVerdict, string> = {
-  succeeded: "Closed",
-  failed: "Could not close",
-  "not-confirmed": "Could not confirm closure of",
-  "not-attempted": "No closure attempted for",
-};
-
 export function UpdateResultLine({
   outcome,
   version,
 }: {
-  outcome: UpdateOutcome;
+  outcome: FinalUpdateOutcome;
   version: string | null;
 }) {
-  const evidence = outcome.evidence;
-  if (!evidence) return null;
-  const installation =
-    evidence.kind === "up-to-date"
-      ? "Pe.Tools is up to date."
-      : evidence.kind === "not-attempted"
-        ? "No installation was attempted."
-        : {
-            succeeded: version ? `Updated to ${version}.` : "The update was installed.",
-            failed: INSTALL_FAILED,
-            "not-confirmed": "Installation has not been confirmed.",
-          }[evidence.installation];
-  const recovery = evidence.kind === "attempted" ? evidence : null;
-  const revitStart =
-    recovery &&
-    {
-      succeeded: "Revit started.",
-      failed: "One or more Revit sessions did not become ready.",
-      "not-confirmed": "Revit startup has not been confirmed.",
-      "not-attempted": "The update did not attempt to start Revit.",
-    }[recovery.revitStart];
-  const reopening =
-    recovery &&
-    (recovery.reopening.verdict === "failed"
-      ? `Could not reopen ${recovery.reopening.documents.join(", ")}.`
-      : {
-          succeeded: "Revit documents reopened.",
-          "not-confirmed": "Reopening Revit documents has not been confirmed.",
-          "not-attempted": "The update did not attempt to reopen any Revit documents.",
-        }[recovery.reopening.verdict]);
-  const restart =
-    recovery &&
-    {
-      succeeded: "Pe.Tools restarted.",
-      failed: "Pe.Tools did not restart automatically.",
-      "not-ready": "Pe.Tools restarted but did not become ready.",
-      "not-confirmed": "A Pe.Tools restart has not been confirmed.",
-      "not-attempted": "No Pe.Tools restart was attempted.",
-    }[recovery.restart];
+  if (outcome.status === "failed" || outcome.status === "refused")
+    return <OutcomeLine kind="error" text={outcome.evidence.reason} />;
   return (
     <div role="status">
       <OutcomeLine
-        kind={
-          outcome.status === "failed" || outcome.status === "refused"
-            ? "error"
-            : outcome.status === "ok" &&
-                (evidence.kind === "up-to-date" || recovery?.installation === "succeeded")
-              ? "ok"
-              : "advisory"
+        kind={outcome.status === "ok" ? "ok" : "advisory"}
+        text={
+          version ? `Updated to ${version}. Pe.Tools restarted.` : "Pe.Tools updated and restarted."
         }
-        text={installation}
       />
-      {evidence.reason && evidence.reason !== installation ? (
-        <p>{/[.!?]$/.test(evidence.reason) ? evidence.reason : `${evidence.reason}.`}</p>
-      ) : null}
-      {recovery ? (
-        <>
-          <p>{revitStart}</p>
-          <p>{reopening}</p>
-          <p>{restart}</p>
-        </>
-      ) : null}
-      {evidence.closure.map(({ session, verdict }) => (
-        <p key={session}>
-          {closureWords[verdict]} {session}.
-        </p>
-      ))}
+      {outcome.evidence.reason ? <p>{outcome.evidence.reason}</p> : null}
     </div>
   );
 }
@@ -207,7 +143,7 @@ function Receipt({
     <div className="flex flex-col gap-1 pt-1" aria-label="Update progress">
       {gap ? <p>This window lost its connection. The update may still be running.</p> : null}
       {!gap && lifecycle.state === "unavailable" ? <p>{lifecycle.reason}</p> : null}
-      {!gap && "outcome" in lifecycle && lifecycle.outcome.evidence ? (
+      {!gap && lifecycle.state === "result" ? (
         <UpdateResultLine outcome={lifecycle.outcome} version={lifecycle.version} />
       ) : null}
       {timingDetails?.length ? <OutcomeDetails detail={timingDetails.join("\n")} /> : null}
@@ -241,13 +177,14 @@ export function UpdateGroup({
   checking?: boolean;
 }) {
   const machine = machineOf(reading);
-  const receipt = machine?.update.receipt;
+  const requestId = machine?.update.requestId;
+  const observed = machine?.update.receiptLeg.observedAtUtc;
   const gap = disconnected(reading);
   const consent = useUpdateConsent(reading, fixture);
   const [timings, setTimings] = useState<UpdateTimingReport | null>(null);
   const check = useUpdateOp();
   useEffect(() => {
-    if (!receipt || fixture || gap || check.busy) return;
+    if (!requestId || !observed || fixture || gap || check.busy) return;
     const controller = new AbortController();
     void readSavedUpdateTimings(controller.signal)
       .then((report) => {
@@ -255,14 +192,14 @@ export function UpdateGroup({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [receipt, fixture, gap, check.busy]);
+  }, [requestId, observed, fixture, gap, check.busy]);
   if (!machine) return null;
   const status = updateStatus(machine, check.busy || checking);
   const recheck = (
     <>
       <Button
         label="recheck"
-        hint="Check for updates and check which Revit windows are open."
+        hint="Check for updates and whether the installer can run."
         refusal={fixture ? SEED_REFUSAL : gap ? "Tools is disconnected." : null}
         busy={check.busy}
         onPress={() => check.run(recheckUpdate, () => refreshResource({ kind: "machine" }))}
@@ -318,11 +255,6 @@ export function UpdateGroup({
       </div>
     );
   const plan = status.plan;
-  const blockers = blockersOf(plan);
-  const blockedByRevit = blockers.some(({ revit }) => revit !== null);
-  const closing = plan.effects.close.length;
-  const reopening = plan.effects.reopen.length;
-  const unknown = plan.revits.filter((revit) => revit.unknown);
   return (
     <div className="flex flex-col gap-1" aria-label="update plan">
       <span className="flex flex-wrap items-baseline gap-2">
@@ -334,52 +266,17 @@ export function UpdateGroup({
           {plan.msi ? ` · ${mb(plan.msi.size)}` : ""}
         </span>
       </span>
-      {blockers.map(({ blocker, revit }) => (
-        <div
-          key={`${blocker.code}-${revit?.pid ?? "plan"}`}
-          className="flex flex-col"
-          aria-label="blocker"
-        >
-          <span className="flex flex-wrap items-center gap-1.5">
-            <span data-tone="caution">Blocked by</span>
-            {revit ? (
-              <span className="font-strong">
-                {revit.documents.find((document) => document.isModified)?.title ??
-                  `Revit ${revit.year}`}
-              </span>
-            ) : null}
-            {revit ? <span className="text-ink-2">Revit {revit.year}</span> : null}
-          </span>
-          <span className="text-ink-2">
-            {revit?.unknown
-              ? "Tools could not check this Revit window."
-              : revit
-                ? "Resolve any open dialogs and save your work before trying again."
-                : "The installer cannot start with the current update plan. Check for updates again."}
-          </span>
-        </div>
-      ))}
-      <span className="text-ink-2">
-        {blockedByRevit ? (
-          "Resolve the Revit issue above before updating. Tools closes Revit and tries to reopen your documents."
-        ) : (
-          <>
-            Closes {closing} Revit{closing === 1 ? "" : "s"} keeping their work, installs, then
-            reopens {reopening} document{reopening === 1 ? "" : "s"}.
-            {unknown.length
-              ? ` Revit ${unknown.map((revit) => revit.year).join(", ")} is not answering yet; its documents are unknown and are kept if it answers.`
-              : ""}
-          </>
-        )}
-      </span>
+      {status.state === "available" ? (
+        <OutcomeLine kind="advisory" text={status.refusal} />
+      ) : (
+        <span className="text-ink-2">
+          Pe.Tools will close to install the update and restart automatically.
+        </span>
+      )}
       <span className="flex flex-wrap items-center gap-2">
         <Button
           kind="commit"
-          label={
-            blockedByRevit
-              ? "Update"
-              : `close ${closing} Revit${closing === 1 ? "" : "s"} and update`
-          }
+          label="Update"
           hint="Install this update."
           refusal={consent.refusal}
           busy={consent.pending}
@@ -387,9 +284,6 @@ export function UpdateGroup({
         />
         {recheck}
       </span>
-      {consent.refusal && blockers.length ? (
-        <span data-tone="caution">Consent waits for the blocker above.</span>
-      ) : null}
       <AutomaticUpdates reading={reading} fixture={fixture} />
       <Receipt machine={machine} gap={gap} timings={timings} />
     </div>

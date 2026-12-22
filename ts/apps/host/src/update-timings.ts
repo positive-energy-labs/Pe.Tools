@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { z } from "zod";
 import { updateTimingReportSchema, updateTimingSchema } from "@pe/host-contracts/agent";
-import type { UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
+import type { UpdateProgress, UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 
 import type { ReceiptFact } from "./host-facts.ts";
 import type { Receipt } from "./update-record.ts";
@@ -46,16 +46,26 @@ async function read<S extends z.ZodType>(path: string, schema: S): Promise<z.inf
   }
 }
 
-export async function readUpdateTimings(receipt: UpdateReceipt | null, serviceFile?: string) {
+async function savedTimings(receipt: UpdateReceipt | UpdateProgress) {
+  if ("phases" in receipt) {
+    const { phases, ...rest } = receipt.timings;
+    return record.parse({ requestId: receipt.requestId, timings: phases, ...rest });
+  }
   if (
-    !receipt ||
-    !z.uuid().safeParse(receipt.requestId).success ||
     !new RegExp(`^${receipt.requestId}\\.\\d+-\\d+\\.started\\.json$`).test(
       basename(receipt.receiptPath),
     )
   )
     return null;
-  const saved = await read(receipt.receiptPath + ".timings.json", record);
+  return read(receipt.receiptPath + ".timings.json", record);
+}
+
+export async function readUpdateTimings(
+  receipt: UpdateReceipt | UpdateProgress | null,
+  serviceFile?: string,
+) {
+  if (!receipt || !z.uuid().safeParse(receipt.requestId).success) return null;
+  const saved = await savedTimings(receipt);
   if (!saved || saved.requestId !== receipt.requestId) return null;
   const { successor, timings, ...summary } = saved;
   const row = (
@@ -145,17 +155,25 @@ const installerCounters = {
   RemoveRegistryValues: "removeRegistryMs",
 } as const satisfies Record<string, keyof UsageCounters>;
 
-export type UpdateTimingsReader = (receipt: Receipt) => ReturnType<typeof readUpdateTimings>;
+export type UpdateTimingsReader = (
+  receipt: Receipt | UpdateProgress,
+) => ReturnType<typeof readUpdateTimings>;
 
-function journalWindows(legs: Receipt["legs"]) {
-  const download = legs.find((leg) => leg.name === "download" && leg.status === "ok");
-  const handoff = legs.find((leg) => leg.name === "handoff");
-  const start = legs.find((leg) => leg.name === "install" && leg.status === "started");
-  const result = legs.find(
-    (leg) => leg.name === "install" && (leg.status === "ok" || leg.status === "failed"),
-  );
-  const done = legs.find((leg) => leg.name === "done");
-  const ready = legs.find((leg) => leg.name === "successor" && leg.status === "ok");
+function journalWindows(receipt: Receipt | UpdateProgress | null) {
+  if (!receipt) return {};
+  const legacy = "legs" in receipt ? receipt.legs : [];
+  const step = (phase: UpdateProgress["phases"][number]["phase"]) =>
+    "phases" in receipt ? receipt.phases.find((row) => row.phase === phase) : undefined;
+  const leg = (name: Receipt["legs"][number]["name"], status?: string) =>
+    legacy.find((row) => row.name === name && (!status || row.status === status));
+  const download = step("dispatch") ?? leg("download", "ok");
+  const handoff = step("handoff") ?? leg("handoff");
+  const start = step("install") ?? leg("install", "started");
+  const result = step("successor") ?? leg("install", "ok") ?? leg("install", "failed");
+  const done = step("done") ?? leg("done");
+  const ready =
+    leg("successor", "ok") ??
+    receipt.timings?.phases.find((row) => row.phase === "host-start" && row.status === "measured");
   const between = (from?: string, to?: string) => {
     if (!from || !to) return undefined;
     const ms = Date.parse(to) - Date.parse(from);
@@ -163,7 +181,8 @@ function journalWindows(legs: Receipt["legs"]) {
   };
   return {
     journalSpanMs: between(
-      legs.find((leg) => Number.isFinite(Date.parse(leg.observedAtUtc)))?.observedAtUtc,
+      (step("admission") ?? legacy.find((leg) => Number.isFinite(Date.parse(leg.observedAtUtc))))
+        ?.observedAtUtc,
       done?.observedAtUtc,
     ),
     downloadToHandoffMs: between(download?.observedAtUtc, handoff?.observedAtUtc),
@@ -178,7 +197,7 @@ function journalWindows(legs: Receipt["legs"]) {
 }
 
 export async function updateDurations(
-  fact: { receipt: Receipt | null; elapsedMs: number | null },
+  fact: { receipt: Receipt | UpdateProgress | null; elapsedMs: number | null },
   readTimings?: UpdateTimingsReader,
 ): Promise<UsageCounters> {
   const counters: Record<string, number> = {};
@@ -241,7 +260,7 @@ export async function updateDurations(
   }
   return {
     ...counters,
-    ...journalWindows(receipt?.legs ?? []),
+    ...journalWindows(receipt),
     ...(fact.elapsedMs === null ? {} : { durationMs: fact.elapsedMs }),
   };
 }

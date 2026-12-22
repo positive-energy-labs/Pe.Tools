@@ -127,6 +127,7 @@ effectTest(
         state: "failed",
         version: "0.7.43",
         fromVersion: "0.7.42",
+        finishedAtUtc: new Date().toISOString(),
         elapsedMs: 38977,
         automatic: true,
         receipt: null,

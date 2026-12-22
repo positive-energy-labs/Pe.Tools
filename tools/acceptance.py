@@ -552,28 +552,29 @@ def setup_installed(run: str, state: dict, args: list[str]) -> None:
     if (not sdk_ok(plan) or result.get("phase") != "planned"
             or (result.get("shape") or {}).get("payload") != "installed"):
         sys.exit("Installed session plan did not establish installed payload; no session was started")
-    state["sessions"].append(session)
-    save(run, state)  # Retain custody even if startup times out after acquiring the session.
-    started = sdk(run, "session-start", start)
-    if not sdk_ok(started):
-        sys.exit("Installed start failed; inspect session-start receipt and run census/teardown")
-    state = load(run)
-    resolved = started.get("resolved") or {}
-    if resolved.get("payload") != "installed" or not same_path(resolved.get("installedRoot"), state["installation"]["root"]):
-        sys.exit("SDK start identity differs from installed root; inspect receipt before further work")
-    deadline = time.time() + 60
-    svc = service(state)
-    while not svc and time.time() < deadline:
-        time.sleep(1)
-        svc = service(state)
-    if not svc:
-        sys.exit("Installed payload did not bootstrap canonical host; inspect session and dialogs")
-    refuse_owner(state, svc["pid"], svc["port"])
-    state["host"] = {"pid": svc["pid"], "port": svc["port"], "service": svc["file"],
-                     "instanceId": svc.get("instanceId"), "owned": True}
-    state["web"] = f"http://127.0.0.1:{svc['port']}"
-    save(run, state)
-    status = http(state, "anon", "GET", "/host/status")
+    installation = state["installation"]
+    with (run_dir(run) / "host.log").open("ab") as output:
+        host = subprocess.Popen([installation["host"]], cwd=installation["root"], env=env(state),
+                                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, creationflags=QUIET)
+    try:
+        deadline = time.monotonic() + 60
+        while host.poll() is None and time.monotonic() < deadline:
+            svc = service(state)
+            if svc and svc["pid"] == host.pid and svc.get("instanceId"):
+                break
+            time.sleep(1)
+        else:
+            sys.exit(f"Installed host {host.pid} did not claim its service (exit={host.returncode}); inspect host.log")
+        refuse_owner(state, svc["pid"], svc["port"])
+        state["host"] = {"pid": host.pid, "port": svc["port"], "service": svc["file"],
+                         "instanceId": svc["instanceId"], "owned": True}
+        state["web"] = f"http://127.0.0.1:{svc['port']}"
+        save(run, state)
+    except BaseException:
+        host.terminate()  # Only our launcher handle, never a PID discovered from a competing service.
+        host.wait()
+        raise
+    status = http(state, "service", "GET", "/host/status", svc=svc, timeout=10)
     (run_dir(run) / "ev" / "host-status.json").write_text(json.dumps(status, indent=2), encoding="utf8")
     body = status.get("body") or {}
     if (status.get("status") != 200 or not isinstance(body, dict) or body.get("lane") != "installed"
@@ -582,6 +583,14 @@ def setup_installed(run: str, state: dict, args: list[str]) -> None:
             or not same_path(body.get("installedRoot"), state["installation"]["root"])
             or not same_path(body.get("executablePath"), state["installation"]["host"])):
         sys.exit("Installed host status identity mismatch; no model opened")
+    state["sessions"].append(session)
+    save(run, state)  # Retain custody even if startup times out after acquiring the session.
+    started = sdk(run, "session-start", start)
+    if not sdk_ok(started):
+        sys.exit("Installed start failed; inspect session-start receipt and run census/teardown")
+    resolved = started.get("resolved") or {}
+    if resolved.get("payload") != "installed" or not same_path(resolved.get("installedRoot"), state["installation"]["root"]):
+        sys.exit("SDK start identity differs from installed root; inspect receipt before further work")
     for i, doc in enumerate(state["docs"]):
         opened = sdk(run, f"doc-open-{i}", ["doc", "open", doc, "--id", session, "--links", "allow",
                                            *(["--detach"] if state.get("detach") else []),

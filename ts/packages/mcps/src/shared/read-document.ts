@@ -1,10 +1,11 @@
 import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
-import { productScratchPath } from "@pe/host-contracts/node/service-identity";
+import { installedNodeApp, productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { PNG } from "pngjs";
 import z from "zod";
 import { derivedKey } from "./derived-store.ts";
@@ -77,13 +78,21 @@ const LITE_PARSER = "liteparse/text/1";
 const MAX_RENDERED_PAGES = 4;
 const MAX_TEXT_CHARS = 60_000;
 
-let liteparse: Promise<typeof import("@llamaindex/liteparse")> | undefined;
-const loadLiteParse = () =>
-  (liteparse ??= import("@llamaindex/liteparse").catch((error: unknown) => {
+async function loadLiteParse(): Promise<typeof import("@llamaindex/liteparse")> {
+  const app = installedNodeApp();
+  try {
+    return app
+      ? await import(pathToFileURL(path.join(app.nativeDirectory, "liteparse.mjs")).href)
+      : await import("@llamaindex/liteparse");
+  } catch (error) {
+    const fix = app
+      ? "Repair the installed host payload."
+      : "Reinstall the workspace dependencies (vp i) so @llamaindex/liteparse and its platform package are present.";
     throw new Error(
-      `read_document: the LiteParse native binary did not load on ${process.platform}-${process.arch} (${error instanceof Error ? error.message : String(error)}). Reinstall the workspace dependencies (vp i) so @llamaindex/liteparse and its platform package are present.`,
+      `read_document: the LiteParse native binary did not load on ${process.platform}-${process.arch} (${error instanceof Error ? error.message : String(error)}). ${fix}`,
     );
-  }));
+  }
+}
 
 async function scratchDir(file: string, mtimeMs: number): Promise<string> {
   const id = createHash("sha256").update(`${file}|${mtimeMs}`).digest("hex").slice(0, 8);

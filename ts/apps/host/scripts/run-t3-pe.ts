@@ -158,6 +158,7 @@ if (!values["base-dir"]) {
 }
 const baseDir = values["base-dir"] ? resolve(values["base-dir"]) : join(devT3, config.serviceName);
 const args = [
+  ...(runtime?.revision ? ["--import", runtime.preload] : []),
   ...(source ? ["--import", import.meta.resolve("tsx")] : []),
   inputs.server.path,
   ...(runtime

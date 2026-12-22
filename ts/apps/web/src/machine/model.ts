@@ -2,6 +2,7 @@ import { routeAddress } from "@pe/host-contracts/agent";
 import {
   planWaits,
   updateAppReady,
+  updatePlanRefusal,
   updateInProgress,
   type Machine,
   type MachineSession,
@@ -31,17 +32,12 @@ export const disconnected = (reading: Reading<Machine>) =>
   reading.state === "stale" && reading.reason === "disconnected";
 
 export function updateProgressWords(state: UpdateProgress) {
-  if (updateAppReady(state))
-    return "dialog" in state && state.dialog !== "blocking"
-      ? "Pe.Tools is updated and ready. Revit recovery is still unconfirmed."
-      : "Pe.Tools is updated and ready. Checking Revit recovery.";
+  if (updateAppReady(state)) return "Pe.Tools is ready. Checking the final update result.";
   if ("dialog" in state && state.dialog !== "blocking")
     return "The update has not reported yet. Pe.Tools is still checking.";
   switch (state.state) {
     case "preparing":
-      return state.revitWindows
-        ? `Preparing ${state.version ?? "the update"}. Tools will close ${state.revitWindows} Revit ${state.revitWindows === 1 ? "window" : "windows"} before installing.`
-        : `Preparing ${state.version ?? "the update"}`;
+      return `Preparing ${state.version ?? "the update"}`;
     case "handing-off":
       return "Pe.Tools will close shortly so the installer can run.";
     case "host-stopping":
@@ -106,10 +102,12 @@ export function chipText(reading: Reading<Machine>, fixture = false): string {
   const waiting = reading.state === "ready" && planWaits(reading.observation);
   const lifecycle = reading.state === "ready" ? reading.observation.update.lifecycle : null;
   const status = lifecycle && "outcome" in lifecycle ? lifecycle.outcome.status : null;
+  if (waiting)
+    return `${identity.text} · ${waiting.latest} ${updatePlanRefusal(waiting) ? "blocked" : "ready"}`;
   if (status === "warning") return `${identity.text} · Update recovery incomplete`;
   if (status === "failed" || status === "refused")
     return identity.text + (status === "failed" ? " ? Update stopped" : " ? Update refused");
-  return identity.text + (waiting ? ` · ${waiting.latest} ready` : "");
+  return identity.text;
 }
 
 export function autoOpen(machine: Machine | null): GroupKey | null {

@@ -9,6 +9,7 @@ import { Effect, Layer } from "effect";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
+import { checkoutSpaceRunner } from "./space-runner-path.ts";
 
 const FRAME_MAGIC = new Uint8Array([0x50, 0x45, 0x53, 0x52]);
 const PROTOCOL_VERSION = 1;
@@ -150,17 +151,8 @@ export function resolveSpaceRunnerExecutable(
     }
 
     if (config.sourceRoot && isAbsolute(config.sourceRoot)) {
-      const binaryName = process.platform === "win32" ? "Pe.Space.Runner.exe" : "Pe.Space.Runner";
-      for (const cfg of ["Release", "Debug"]) {
-        const candidate = join(
-          config.sourceRoot,
-          "dotnet",
-          "Pe.Space.Runner",
-          "bin",
-          cfg,
-          "net8.0",
-          binaryName,
-        );
+      for (const cfg of ["Release", "Debug"] as const) {
+        const candidate = checkoutSpaceRunner(config.sourceRoot, cfg);
         if (isExistingFile(candidate)) {
           return { executable: candidate, args: [] } satisfies SpaceRunnerCommand;
         }

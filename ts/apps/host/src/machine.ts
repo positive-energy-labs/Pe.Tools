@@ -487,8 +487,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       if (
         plan &&
         Agent.isOfferedUpdate(plan) &&
-        !plan.revits.length &&
-        !plan.blockers.length &&
+        !Agent.updatePlanRefusal(plan) &&
         !update.planLeg.error &&
         plan.latest !== update.pausedVersion &&
         (attemptState?.candidate !== candidate || tickAt >= attemptState.notBefore) &&

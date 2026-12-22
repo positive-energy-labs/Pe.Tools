@@ -1,6 +1,8 @@
 import { storedFiles } from "@pe/host-contracts/node/kinds";
 import {
+  CLOSE_REVIT,
   isOfferedUpdate,
+  updatePlanRefusal,
   updateAppReady,
   updateInProgress,
   type UpdateLifecycle,
@@ -25,7 +27,6 @@ import {
   unreadLeg,
   rejectedUpdateLookup,
   updateAdmissionKind,
-  validateReceipt,
   validateUpdatePlan,
   type Admission,
   type HistoryEntry,
@@ -34,14 +35,12 @@ import {
 import { bounded, READ_MS, readReceipt, UnknownUpdateRequest } from "./update-sdk.ts";
 import {
   after,
-  announceSettlements,
   bannerVisible,
-  failureDiagnostic,
   interpretUpdate,
   lifecycle,
-  mergeReceipt,
   previousResultsAt,
   said,
+  settledFact,
   settledState,
   shortenWait,
 } from "./update-status.ts";
@@ -96,8 +95,12 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     receiptLeg: unreadLeg(),
   };
 
+  const announced = new Set<string>();
+  const readAttempt = (record: Pick<Admission, "planId" | "requestId">) =>
+    readReceipt(options.run, record, options.sessionFilesRoot);
+
   function save(change: (fresh: StoredUpdate | undefined) => StoredUpdate, newAdmission = false) {
-    const before = stored;
+    let history!: HistoryEntry[];
     let written!: StoredUpdate;
     storedFiles.updateFence(options.file, (read): StoredUpdate => {
       if (read.kind === "unavailable") {
@@ -106,21 +109,18 @@ export function createUpdateReader(options: UpdateReaderOptions) {
       } else if (rejected) throw new UpdateApplyRefusal(RECHECK);
       const fresh = read.kind === "ok" ? read.value : undefined;
       if (JSON.stringify(fresh) !== JSON.stringify(stored)) throw new UpdateApplyRefusal(RECHECK);
-      const next = change(fresh);
-      written = updateAdmissionKind.schema.parse({
-        ...next,
-        previous: next.previous?.filter(({ record }) =>
-          bannerVisible(record.bannerShownAtUtc, Date.parse(now())),
-        ),
-      });
+      const next = change(fresh && { ...fresh, previous });
+      history = (next.previous ?? []).filter(({ record }) =>
+        bannerVisible(record.bannerShownAtUtc, Date.parse(now())),
+      );
+      written = updateAdmissionKind.schema.parse({ ...next, previous: history });
       return written;
     });
     stored = written;
-    previous = written.previous ?? [];
+    previous = history;
     pausedVersion = written.pausedVersion ?? null;
     rejected = false;
     saved.committed(written, JSON.stringify(written));
-    announceSettlements(options.fact, before, written);
   }
   function saveExisting(change: (fresh: StoredUpdate) => StoredUpdate) {
     save((fresh) => {
@@ -150,6 +150,15 @@ export function createUpdateReader(options: UpdateReaderOptions) {
   };
 
   const publish = () => {
+    if (options.fact) {
+      for (const record of [admission, ...previous.map((item) => item.record)]) {
+        if (!record || announced.has(record.requestId)) continue;
+        const state = settledState(record);
+        if (!state) continue;
+        announced.add(record.requestId);
+        options.fact(settledFact(record, state));
+      }
+    }
     const update = snapshot();
     for (const accept of listeners) accept(update);
     return update;
@@ -159,7 +168,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     const read = saved.read();
     if (read.kind === "ok" && read.value === stored) return;
     const prior = admission;
-    const before = stored;
     const wasStored = stored !== undefined;
     const wasUnavailable = unavailable;
     const wasRejected = rejected;
@@ -194,7 +202,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
           error: admission?.receiptError ?? null,
         },
       };
-      announceSettlements(options.fact, before, stored);
       publish();
     }
   }
@@ -204,28 +211,32 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     return snapshot();
   }
 
-  function persist(record: Admission, attemptedAtUtc = record.receiptObservedAtUtc) {
+  function acceptAttempt(record: Admission, attemptedAtUtc = record.receiptObservedAtUtc) {
     const prior = admission;
-    save((fresh) => {
-      if (rejected && record.receipt) {
-        const lookup = rejectedUpdateLookup(options.file);
-        if (lookup?.requestId !== record.requestId || lookup.planId !== record.planId)
-          throw new UpdateApplyRefusal(RECHECK);
-      }
-      const history = fresh?.previous ?? [];
-      return {
-        ...record,
-        pausedVersion: fresh?.pausedVersion,
-        previous:
-          prior && prior.requestId !== record.requestId && settledState(prior)
-            ? [...history, { record: prior, abandoned: false }]
-            : history,
-      };
-    }, !prior);
+    if (!record.progress || !prior)
+      save((fresh) => {
+        if (rejected && (record.receipt || record.progress)) {
+          const lookup = rejectedUpdateLookup(options.file);
+          if (lookup?.requestId !== record.requestId || lookup.planId !== record.planId)
+            throw new UpdateApplyRefusal(RECHECK);
+        }
+        const history = fresh?.previous ?? [];
+        return {
+          ...record,
+          pausedVersion: fresh?.pausedVersion,
+          previous:
+            prior && prior.requestId !== record.requestId && settledState(prior)
+              ? [...history, { record: prior, abandoned: false }]
+              : history,
+        };
+      }, !prior);
     admission = record;
     discardedAtUtc = record.discardedAtUtc;
     if (settledState(record)) automaticPending = false;
-    const handingOff = phase === "preparing" && interpretUpdate(record).status === "handoff";
+    const handingOff =
+      phase === "preparing" &&
+      interpretUpdate(record).status === "handoff" &&
+      record.progress?.waitFor.some(({ pid }) => pid === options.pid);
     const late = Date.parse(now()) >= Date.parse(record.deadlineAtUtc);
     if (handingOff) {
       phase = "handing-off";
@@ -244,29 +255,27 @@ export function createUpdateReader(options: UpdateReaderOptions) {
   }
 
   async function sdkOperation(
-    lookup = rejectedUpdateLookup(options.file),
+    ids: ReturnType<typeof rejectedUpdateLookup>,
   ): Promise<Admission | null> {
-    if (!lookup) return null;
-    const operation = await readReceipt(options.run, lookup).catch((error) => {
+    if (!ids) return null;
+    const operation = await readAttempt(ids).catch((error) => {
       if (error instanceof UnknownUpdateRequest) return null;
       throw error;
     });
     if (!operation) return null;
-    const { receipt, error } = operation;
+    const { receipt, progress, error } = operation;
     const at = now();
     return shortenWait(
       {
-        requestId: receipt.requestId,
-        planId: receipt.planId,
+        ...ids,
+        progress,
         admittedAtUtc: at,
         deadlineAtUtc: after(at, PREPARATION_MS),
         port: null,
-        revits: [],
-        reopenNames: [],
         receipt,
         receiptObservedAtUtc: at,
         receiptError: error,
-        bannerShownAtUtc: receipt.state === "running" ? null : at,
+        bannerShownAtUtc: (progress ?? receipt).state === "running" ? null : at,
         candidate: null,
         fromVersion: null,
         source: "command",
@@ -284,7 +293,7 @@ export function createUpdateReader(options: UpdateReaderOptions) {
       const lookup = rejectedUpdateLookup(options.file);
       const record = await sdkOperation(lookup);
       load();
-      if (record && rejected) persist(record);
+      if (record && rejected) acceptAttempt(record);
       else if (rejected) {
         save(() => {
           const latest = rejectedUpdateLookup(options.file);
@@ -313,22 +322,33 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         record.deadlineAtUtc !== stored.deadlineAtUtc
       )
         saveExisting((fresh) => ({ ...fresh, deadlineAtUtc: record.deadlineAtUtc }));
-      const { receipt, error } = await readReceipt(options.run, record);
+      const { receipt, progress, error } = await readAttempt(record);
       load();
       const active = admission?.requestId === record.requestId ? admission : null;
       const latest =
         active ?? previous.find(({ record: item }) => item.requestId === record.requestId)?.record;
-      if (!latest) return;
-      const next = mergeReceipt(latest, receipt, now(), error);
-      if (next === latest) return;
-      if (active) persist(next, attemptedAtUtc);
+      if (!latest || latest.planId !== record.planId || settledState(latest)) return;
+      const held = latest.progress ?? latest.receipt;
+      if (
+        held &&
+        (held !== (record.progress ?? record.receipt) ||
+          JSON.stringify(held) === JSON.stringify(progress ?? receipt))
+      )
+        return;
+      const next = {
+        ...latest,
+        receipt,
+        progress,
+        receiptObservedAtUtc: now(),
+        receiptError: error,
+      };
+      if (active) acceptAttempt(next, attemptedAtUtc);
       else {
-        saveExisting((fresh) => ({
-          ...fresh,
-          previous: fresh.previous?.map((item) =>
-            item.record.requestId === next.requestId ? { ...item, record: next } : item,
-          ),
-        }));
+        const history = previous.map((item) =>
+          item.record === latest ? { ...item, record: next } : item,
+        );
+        if (progress) previous = history;
+        else saveExisting((fresh) => ({ ...fresh, previous: history }));
         publish();
       }
     } catch (error) {
@@ -417,14 +437,6 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         throw new UpdateApplyRefusal(
           "An update is still being checked. Wait for its result or abandon it in Settings.",
         );
-      const admittedPlan = value.plan?.planId === planId ? value.plan : null;
-      const candidate = admittedPlan && isOfferedUpdate(admittedPlan) ? admittedPlan.latest : null;
-      if (noShortcutArgs && pausedVersion && candidate === pausedVersion)
-        throw new UpdateApplyRefusal("Automatic updates are paused for this version.");
-      if (source !== "command" && !candidate)
-        throw new UpdateApplyRefusal(
-          "The update check changed. Review the current update before installing.",
-        );
       if (
         discardedAtUtc &&
         !(
@@ -433,6 +445,33 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         )
       )
         throw new UpdateApplyRefusal(RECHECK);
+      let admittedPlan = value.plan?.planId === planId ? value.plan : null;
+      if (!admittedPlan && source === "command") {
+        const before = stored;
+        const preview = await bounded(
+          options.run(
+            updateApplyArgv({
+              planId,
+              manifest: options.manifest,
+              plan: true,
+            }),
+          ),
+          READ_MS,
+        );
+        if (preview.diagnostics.some(({ code }) => code === "update.revit-blocks"))
+          throw new UpdateApplyRefusal(CLOSE_REVIT);
+        if (stored !== before || preview.exitCode !== 0) throw new UpdateApplyRefusal(RECHECK);
+        admittedPlan = validateUpdatePlan(preview.result);
+      }
+      if (!admittedPlan || admittedPlan.planId !== planId || !isOfferedUpdate(admittedPlan))
+        throw new UpdateApplyRefusal(
+          "The update check changed. Review the current update before installing.",
+        );
+      const refusal = updatePlanRefusal(admittedPlan);
+      if (refusal) throw new UpdateApplyRefusal(refusal);
+      const candidate = admittedPlan.latest;
+      if (noShortcutArgs && pausedVersion && candidate === pausedVersion)
+        throw new UpdateApplyRefusal("Automatic updates are paused for this version.");
       const admittedAtUtc = now();
       const record: Admission = {
         requestId: randomUUID(),
@@ -440,25 +479,12 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         admittedAtUtc,
         deadlineAtUtc: after(admittedAtUtc, PREPARATION_MS),
         port: options.boundPort?.() ?? null,
-        revits: (admittedPlan?.revits ?? []).map(({ pid, year, documents }) => ({
-          pid,
-          label:
-            documents
-              .map(({ title }) => title)
-              .filter(Boolean)
-              .join(", ") || `Revit ${year}`,
-        })),
-        reopenNames: (admittedPlan?.revits ?? []).flatMap(({ documents }) =>
-          documents.flatMap(({ reopenSource, title }) =>
-            reopenSource && title ? [{ source: reopenSource, title }] : [],
-          ),
-        ),
         receiptObservedAtUtc: null,
         bannerShownAtUtc: null,
         receipt: null,
         receiptError: null,
         candidate,
-        fromVersion: admittedPlan?.current ?? null,
+        fromVersion: admittedPlan.current,
         source,
         launchFailure: null,
         discardedAtUtc,
@@ -466,7 +492,7 @@ export function createUpdateReader(options: UpdateReaderOptions) {
       phase = "preparing";
       dismissed = false;
       applyRefusal = null;
-      persist(record);
+      acceptAttempt(record);
       const attemptedAtUtc = now();
       try {
         const envelope = await bounded(
@@ -483,29 +509,29 @@ export function createUpdateReader(options: UpdateReaderOptions) {
           PREPARATION_MS,
           cancelApply.signal,
         );
-        load();
-        if (admission?.requestId !== record.requestId) throw new UpdateAbandoned(record.requestId);
-        if (envelope.diagnostics.some(({ code }) => code === "update.not-installed"))
+        if (
+          envelope.diagnostics.some(({ code }) => code === "update.not-installed") &&
+          !(envelope.result && typeof envelope.result === "object" && "phases" in envelope.result)
+        )
           throw new UpdateLaunchFailure("Tools could not find its installed updater.");
-        const receipt = validateReceipt(envelope.result, record.requestId, planId);
-        const observedAtUtc = now();
-        const receiptError = failureDiagnostic(receipt, envelope);
-        const next = mergeReceipt(admission, receipt, observedAtUtc, receiptError);
-        if (next !== admission) persist(next, attemptedAtUtc);
       } catch (error) {
         load();
         if (admission?.requestId !== record.requestId) throw new UpdateAbandoned(record.requestId);
-        if (admission.receipt) return current();
-        if (error instanceof UpdateLaunchFailure) {
-          persist(
-            { ...record, receiptObservedAtUtc: now(), launchFailure: error.message },
+        if (!admission.progress && !admission.receipt) {
+          if (error instanceof UpdateLaunchFailure) {
+            acceptAttempt(
+              { ...record, receiptObservedAtUtc: now(), launchFailure: error.message },
+              attemptedAtUtc,
+            );
+            return current();
+          }
+          acceptAttempt(
+            { ...shortenWait(record, now()), receiptError: String(error) },
             attemptedAtUtc,
           );
-          return current();
         }
-        persist({ ...shortenWait(record, now()), receiptError: String(error) }, attemptedAtUtc);
-        await recover();
       }
+      await recover();
       if (admission?.requestId !== record.requestId) throw new UpdateAbandoned(record.requestId);
       return current();
     })().finally(() => {
@@ -610,7 +636,13 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     },
     announce: (fact: UpdateFact) => options.fact?.(fact),
     current,
-    timings: () => readUpdateTimings(current().receipt, options.serviceFile),
+    timings: () => {
+      load();
+      return readUpdateTimings(
+        admission?.progress ?? admission?.receipt ?? null,
+        options.serviceFile,
+      );
+    },
     observe(accept: (update: MachineUpdate) => void) {
       listeners.add(accept);
       return () => void listeners.delete(accept);
@@ -623,18 +655,20 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     async resumeHandoff() {
       if (!options.installed) return null;
       const read = saved.read();
-      const record =
-        read.kind === "ok" && "requestId" in read.value
-          ? read.value
-          : read.kind === "unavailable" && read.error instanceof StateRejected
-            ? await sdkOperation().catch(() => null)
-            : null;
-      const inFlight =
-        record?.receipt?.state === "running" &&
-        record.receipt.legs.some((leg) => leg.name === "handoff");
-      return record && (inFlight || interpretUpdate(record).status === "handoff")
-        ? { port: record.port, requestId: record.requestId }
-        : null;
+      const record = read.kind === "ok" && "requestId" in read.value ? read.value : null;
+      const ids =
+        read.kind === "unavailable" && read.error instanceof StateRejected
+          ? rejectedUpdateLookup(options.file)
+          : record;
+      if (!ids || (record && settledState(record))) return null;
+      const observed = await readAttempt(ids).catch(() => null);
+      const receipt = observed?.progress ?? observed?.receipt ?? record?.receipt;
+      if (receipt?.state !== "running") return null;
+      const handedOff =
+        "phases" in receipt
+          ? receipt.stub && receipt.phases.some((step) => step.phase === "handoff")
+          : receipt.legs.some((leg) => leg.name === "handoff" && leg.status === "ok");
+      return handedOff ? { port: record?.port ?? null, requestId: ids.requestId } : null;
     },
     automaticPending() {
       if (options.installed) load();

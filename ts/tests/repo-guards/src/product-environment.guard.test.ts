@@ -58,12 +58,6 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Locates SDK-owned Revit session receipts for desktop discovery.",
     },
   ],
-  "ts/apps/host/src/foreign-addins.ts": [
-    {
-      line: 'user: join(env.APPDATA ?? "", "Autodesk", "Revit", "Addins"),',
-      reason: "Reads Autodesk's per-user Revit Addins folder to count stale add-in manifests.",
-    },
-  ],
   "ts/packages/mcps/src/shared/read-image.ts": [
     {
       line: "? path.join(os.homedir(), requested.slice(2))",
@@ -134,6 +128,18 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
     {
       line: "$directory=Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\\sessions\\receipts\\_update'",
       reason: "SDK-owned update receipts.",
+    },
+  ],
+  "tools/release-sandbox/StagedUpdate.ps1": [
+    {
+      line: "$scratch = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('PeStaged-' + [guid]::NewGuid()))",
+      reason:
+        "Disposable Sandbox asset server runs from OS temp so Windows Installer can replace the installed Node binary.",
+    },
+    {
+      line: "$planDirectory = Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\\sessions\\updates'",
+      reason:
+        "Sandbox fixture stages its plan in the installed SDK's registry, outside Pe.Tools-owned storage.",
     },
   ],
   "tools/release-sandbox/Guest.ps1": [

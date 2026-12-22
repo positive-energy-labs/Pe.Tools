@@ -1,36 +1,15 @@
 <Project Sdk="Pe.Revit.Sdk">
-
     <PropertyGroup>
         <PeProjectKind>Explicit</PeProjectKind>
         <IsPackable>false</IsPackable>
-    </PropertyGroup>
-
-    <PropertyGroup>
         <Nullable>enable</Nullable>
         <OutputType>Exe</OutputType>
-        <LangVersion>latest</LangVersion>
-        <ImplicitUsings>true</ImplicitUsings>
+        <ImplicitUsings>enable</ImplicitUsings>
         <TargetFramework>net10.0</TargetFramework>
     </PropertyGroup>
-
     <ItemGroup>
-        <PackageReference Include="Shouldly" Version="4.3.0" />
-        <PackageReference Include="ModularPipelines" Version="3.1.90" />
-        <PackageReference Include="ModularPipelines.Git" Version="3.1.90" />
-        <PackageReference Include="ModularPipelines.DotNet" Version="3.1.90" />
-        <PackageReference Include="ModularPipelines.GitHub" Version="3.1.90" />
-        <PackageReference Include="Microsoft.VisualStudio.SolutionPersistence" Version="1.0.52" />
-        <PackageReference Include="JetBrains.Annotations" Version="2025.2.4" PrivateAssets="all" />
         <PackageReference Include="Pe.Revit.Versioning" Version="$(PeSdkCompanionVersion)" />
+        <PackageReference Include="OpenMcdf" Version="3.4.0" />
+        <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
     </ItemGroup>
-
-    <ItemGroup>
-        <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
-
-    <ItemGroup>
-        <ProjectReference Include="..\dotnet\Pe.Shared.HostContracts\Pe.Shared.HostContracts.csproj" />
-        <ProjectReference Include="..\dotnet\Pe.Shared.Product\Pe.Shared.Product.csproj" />
-    </ItemGroup>
-
 </Project>
