@@ -14,6 +14,8 @@ import { hostTimeline, withTimelineCaller } from "../src/reads/work-timeline.ts"
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import {
   ActionJournal,
+  identify,
+  PrincipalVerifier,
   Refused,
   defineCommand,
   workAuthor,
@@ -33,6 +35,8 @@ import { z } from "zod";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import type { T3PluginAuthResult } from "../src/local/plugin-types.ts";
+import { desktopPrincipalVerifierLayer } from "../src/local/principal-verifier.ts";
 import { settle } from "./effect-test.ts";
 
 const key = bindWork("design", documentKeySchema.parse("undo-test"));
@@ -173,7 +177,48 @@ test("null is a real edit, deletion removes a key, a no-op keeps its acknowledgm
 
 const thread = (thread: string, turn: string) =>
   ({ kind: "pea", thread, context: "private-" + turn, run: { thread, turn } }) as const;
-const pairings = [crypto.randomUUID(), crypto.randomUUID()];
+const pairings = ["a".repeat(64), "b".repeat(64)];
+const paired = (pairingId?: string) =>
+  ({ kind: "authenticated", role: "owner", sessionKind: "dpop-access-token", pairingId }) as const;
+const verified = (result: T3PluginAuthResult) =>
+  PrincipalVerifier.pipe(
+    Effect.flatMap((verifier) => verifier.verify(new Request("https://host.invalid/"), "tailnet")),
+    Effect.flatMap((proof) => identify(proof, crypto.randomUUID(), "tailnet")),
+    Effect.provide(desktopPrincipalVerifierLayer({ authenticateRequest: async () => result })),
+  );
+
+test("only verified DPoP pairings supply a device, without changing client or guest access", async () => {
+  const h = await open();
+  try {
+    const resolve = (result: T3PluginAuthResult) =>
+      settle(verified(result).pipe(Effect.provide(h.ctx)));
+    const owner = paired(pairings[0]);
+    expect((await resolve({ ...owner, sessionKind: "desktop" })).caller).not.toHaveProperty(
+      "device",
+    );
+    for (const id of [
+      undefined,
+      "A".repeat(64),
+      "g".repeat(64),
+      "a".repeat(63),
+      "a".repeat(65),
+      crypto.randomUUID(),
+    ])
+      await expect(resolve(paired(id))).rejects.toMatchObject({ problem: "auth.rejected" });
+    for (const result of [owner, paired()]) {
+      const client = await resolve({ ...result, role: "client" });
+      await expect(settle(writer(client).pipe(Effect.provide(h.ctx)))).rejects.toMatchObject({
+        problem: "auth.read-only",
+      });
+    }
+    await expect(resolve({ ...owner, role: "guest" })).rejects.toMatchObject({
+      problem: "auth.guest",
+    });
+  } finally {
+    await h.close();
+  }
+});
+
 const callers = (turn: string): Caller[] => [
   person,
   other,
@@ -185,11 +230,11 @@ const callers = (turn: string): Caller[] => [
     initiator: thread("one", turn),
     load: { id: crypto.randomUUID(), document: key.target, expiresAt: Date.now() + 10000 },
   })),
-  ...pairings.map((pairingId) => ({
+  ...pairings.map((device) => ({
     kind: "external-mcp" as const,
     context: "private-" + crypto.randomUUID(),
-    label: "same client",
-    pairingId,
+    label: turn === "third" ? "renamed client" : "same client",
+    device,
   })),
 ];
 const inspect = (dir: string, fn: (db: DatabaseSync) => void) => {
@@ -204,11 +249,12 @@ const inspect = (dir: string, fn: (db: DatabaseSync) => void) => {
 test("a person, two threads, two Pages with the same initiator and equally labelled pairings keep separate steps across reconnect", async () => {
   const dir = folder();
   let h = await open(dir);
-  const authors = callers("first").map((c) => workAuthor(c)!);
-  const ids = authors.map((a) => a.key);
-  expect(new Set(ids).size).toBe(8);
   try {
     const first = await Promise.all(callers("first").map(h.mint));
+    const authors = first.map((by) => workAuthor(by.caller)!);
+    const ids = authors.map((a) => a.key);
+    expect(new Set(ids).size).toBe(8);
+    expect(authors.slice(-2).map((a) => a.by)).toEqual(["device", "device"]);
     for (const [i, by] of first.entries()) {
       const { write } = await h.put(by, [cell(String(i), i)]);
       expect(write.author).toBe(ids[i]);
@@ -235,7 +281,17 @@ test("a person, two threads, two Pages with the same initiator and equally label
       ).toEqual(ids),
     );
     h = await open(dir);
-    const reloaded = await Promise.all(callers("second").map(h.mint));
+    // Reconnect directly with the same pairings, then redo through renamed MCP sessions.
+    const reloaded = await Promise.all(
+      callers("second").map((caller) =>
+        caller.kind === "external-mcp"
+          ? settle(
+              verified(paired(caller.device)).pipe(Effect.flatMap(writer), Effect.provide(h.ctx)),
+            )
+          : h.mint(caller),
+      ),
+    );
+    expect(reloaded.slice(-2).map((by) => workAuthor(by.caller))).toEqual(authors.slice(-2));
     expect(await Promise.all(reloaded.map(h.read))).toEqual(before);
     for (const [i, by] of reloaded.entries()) {
       expect(await h.step(by, "undo", before[i]!.undo!)).toMatchObject({ ok: true });

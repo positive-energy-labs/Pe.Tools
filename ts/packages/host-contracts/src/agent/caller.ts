@@ -7,6 +7,8 @@ import { canonicalRouteInput } from "./route-doc.ts";
 
 /** How a human reached the host: a browser on loopback or the tailnet, or their own terminal. */
 export const humanViaSchema = z.enum(["local", "tailnet", "lan", "ssh", "cli"]);
+/** Opaque identifier from the pairing issuer, independent of the transport session. */
+export const pairingIdSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /**
  * Who is crossing. The host mints it from the transport and `x-pe-context`; it is never parsed
@@ -50,9 +52,7 @@ export const callerSchema = z.discriminatedUnion("kind", [
     kind: z.literal("external-mcp"),
     context: z.string(),
     label: z.string(),
-    /** Verified by the pairing issuer, independent of this MCP session. */
-    pairingId: z.uuid().optional(),
-    device: z.string().optional(),
+    device: pairingIdSchema.optional(),
   }),
   z.strictObject({
     kind: z.literal("page"),
