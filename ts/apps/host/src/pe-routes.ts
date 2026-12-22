@@ -644,9 +644,16 @@ export function createPeRoutes(options: PeRoutesOptions) {
           session:
             sdk === undefined ? undefined : Agent.sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
         };
-        const observe = async () =>
-          target &&
-          catalogOpening(await options.runRouteEffect(options.capabilityAct.fleet.roster), address);
+        // An unfiltered document address is also used to look up declared keys before dispatch.
+        // Only a search (including query="") or an explicit session asks for live capabilities.
+        const searching = Object.keys(filters).length > 0;
+        const observe = async () => {
+          if (!target || !(searching || session || sdk)) return;
+          return catalogOpening(
+            await options.runRouteEffect(options.capabilityAct.fleet.roster),
+            address,
+          );
+        };
         const before = await observe();
         const selected = before
           ? { ...address, bridgeSessionId: before.session, documentFence: before.fence }
@@ -688,9 +695,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         ];
         return await answer({
           ...catalog,
-          capabilities: Object.keys(filters).length
-            ? Agent.findCapabilities(capabilities, filters)
-            : capabilities,
+          capabilities: searching ? Agent.findCapabilities(capabilities, filters) : capabilities,
         });
       } catch (error) {
         return json({ error: message(error) }, 502);

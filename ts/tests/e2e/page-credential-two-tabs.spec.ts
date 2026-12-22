@@ -29,6 +29,7 @@ pe-do button{bottom:0}
 <script src="/pages/pe.js"></script>
 <script>
   const documentId = String(crypto.getRandomValues(new Uint32Array(2)));
+  document.body.dataset.documentId = documentId;
   const kernel = pe.state({
     base: 0, reduce: (count) => count + 1, render: count => document.body.dataset.count = count,
     describe: () => documentId,
@@ -72,8 +73,14 @@ async function openPage(tab: BrowserPage, origin: string, previous: string | nul
   assert.equal(navigation.errorText, undefined);
   return wait(
     async () => {
-      const { text } = await readState(origin);
-      return text && text !== previous ? text : undefined;
+      // Both tabs publish their text after every event. Match this frame's document too.
+      const id = await tab.evaluate(
+        (pageSlug) =>
+          document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)
+            ?.contentDocument?.body?.dataset.documentId ?? null,
+        slug,
+      );
+      return id && id !== previous && (await readState(origin)).text === id ? id : undefined;
     },
     "same-origin Page wrote a new document ID",
     30_000,
@@ -137,9 +144,11 @@ try {
   await mkdir(directory, { recursive: true });
   await mkdir(join(root, "firm"));
   await writeFile(join(directory, "index.html"), fixture);
-  const next = join(home, "Pages", "opened-by-page");
-  await mkdir(next);
-  await writeFile(join(next, "index.html"), "<!doctype html><p>Opened by Page</p>");
+  for (const visibility of ["hidden", "visible"]) {
+    const next = join(home, "Pages", `opened-${visibility}`);
+    await mkdir(next);
+    await writeFile(join(next, "index.html"), `<!doctype html><p>Opened while ${visibility}</p>`);
+  }
   const env = {
     ...process.env,
     PE_LANE: "dev",
@@ -228,45 +237,59 @@ try {
         "the other tab applied the event stream",
         5000,
       );
-      await second.send("Page.bringToFront");
-      await openPage(second, origin, (await readState(origin)).text);
+      await openPage(second, origin, secondDocument);
       assert.equal(await count(second), "3", "a fresh Page replayed all three events");
-      const result = await second.evaluate(async (pageSlug) => {
-        const frame = document.querySelector<HTMLIFrameElement>(
-          `iframe[title="Page ${pageSlug}"]`,
-        )!;
-        const pe = Reflect.get(frame.contentWindow!, "pe");
-        const pointers = await pe.read("host.resource", {
-          kind: "thread-pointers",
-          thread: "page-open",
-        });
-        const opened = await pe.do("page:@pages/opened-by-page");
-        return { thread: pointers.threadId, kind: opened.kind, place: opened.place.id };
-      }, slug);
-      assert.equal(result.thread, "page-open");
-      assert.equal(result.kind, "opened");
-      await wait(
-        async () =>
-          (await second.evaluate(
-            (place) =>
-              new URL(location.href).searchParams.get("place") === place &&
-              document.querySelector<HTMLIFrameElement>('iframe[title="Page opened-by-page"]')
-                ?.contentDocument?.body?.innerText === "Opened by Page",
-            result.place,
-          )) || undefined,
-        "the current frame handed the opened Place back to the app",
-        10000,
-      ).catch(async (error) => {
-        console.error(
-          result,
-          await second.evaluate(() => ({
-            address: location.pathname + location.search,
-            frames: Array.from(document.querySelectorAll("iframe"), (f) => f.title),
-            visible: document.body.innerText.slice(0, 600),
-          })),
+      // A hidden shell pauses its feed. Check the acknowledged Place as soon as the tab
+      // is visible again, then run the same handoff from the foreground.
+      for (const [tab, visibility] of [
+        [second, "hidden"],
+        [first, "visible"],
+      ] as const) {
+        if (visibility === "visible") await tab.send("Page.bringToFront");
+        const result = await tab.evaluate(
+          async (pageSlug, mode) => {
+            const frame = document.querySelector<HTMLIFrameElement>(
+              `iframe[title="Page ${pageSlug}"]`,
+            )!;
+            const pe = Reflect.get(frame.contentWindow!, "pe");
+            const pointers = await pe.read("host.resource", {
+              kind: "thread-pointers",
+              thread: "page-open",
+            });
+            const initial = document.visibilityState;
+            const opened = await pe.do(`page:@pages/opened-${mode}`);
+            return {
+              thread: pointers.threadId,
+              kind: opened.kind,
+              place: opened.place.id,
+              initial,
+              acknowledged: document.visibilityState,
+            };
+          },
+          slug,
+          visibility,
         );
-        throw error;
-      });
+        assert.equal(result.initial, visibility);
+        assert.equal(result.acknowledged, visibility);
+        assert.equal(result.thread, "page-open");
+        assert.equal(result.kind, "opened");
+        if (visibility === "hidden") await tab.send("Page.bringToFront");
+        await wait(
+          async () =>
+            (await tab.evaluate(
+              (place, mode) =>
+                document.visibilityState === "visible" &&
+                new URL(location.href).searchParams.get("place") === place &&
+                document.querySelector<HTMLIFrameElement>(`iframe[title="Page opened-${mode}"]`)
+                  ?.contentDocument?.body?.innerText === `Opened while ${mode}`,
+              result.place,
+              visibility,
+            )) || undefined,
+          `the ${visibility} frame handed its exact Place back to the visible app`,
+          10000,
+        );
+        console.log(`Rendered ${result.place} from the ${visibility} tab`);
+      }
     } finally {
       await browser.close();
     }
