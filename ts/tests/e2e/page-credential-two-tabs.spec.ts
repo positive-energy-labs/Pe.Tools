@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openBrowser, type BrowserPage } from "@pe/browser";
+import { clickFrame, focusFixture, observeFocus, verifyFocus } from "./page-focus-return.ts";
 import {
   checkoutBrowserOrigin,
   checkoutHostArgs,
@@ -87,26 +88,6 @@ async function openPage(tab: BrowserPage, origin: string, previous: string | nul
   );
 }
 
-async function clickFrame(tab: BrowserPage, vertical: number) {
-  await tab.send("Page.bringToFront");
-  const point = await tab.evaluate(
-    (pageSlug, fraction) => {
-      const frame = document.querySelector(`iframe[title="Page ${pageSlug}"]`);
-      const box = frame?.getBoundingClientRect();
-      if (!box || !box.width || !box.height) return null;
-      const x = box.x + box.width / 2;
-      const y = box.y + box.height * fraction;
-      return document.elementFromPoint(x, y) === frame ? { x, y } : null;
-    },
-    slug,
-    vertical,
-  );
-  assert.ok(point, "Page button has an unobstructed frame");
-  await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
-  for (const type of ["mousePressed", "mouseReleased"] as const)
-    await tab.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
-}
-
 async function write(tab: BrowserPage, origin: string, documentId: string) {
   // Observe the SPA's actual mounted frame. Native focus restoration requires a Revit pane.
   await tab.evaluate((pageSlug) => {
@@ -123,7 +104,7 @@ async function write(tab: BrowserPage, origin: string, documentId: string) {
     window.addEventListener("message", observe);
     return true;
   }, slug);
-  await clickFrame(tab, 0.25);
+  await clickFrame(tab, slug, "#note");
   const message = await wait(
     async () =>
       (await tab.evaluate(() => Reflect.get(window, "focusMessage") ?? null)) ?? undefined,
@@ -147,7 +128,10 @@ try {
   for (const visibility of ["hidden", "visible"]) {
     const next = join(home, "Pages", `opened-${visibility}`);
     await mkdir(next);
-    await writeFile(join(next, "index.html"), `<!doctype html><p>Opened while ${visibility}</p>`);
+    await writeFile(
+      join(next, "index.html"),
+      `<!doctype html><p>Opened while ${visibility}</p>${visibility === "visible" ? focusFixture : ""}`,
+    );
   }
   const env = {
     ...process.env,
@@ -213,7 +197,7 @@ try {
           ["page", { type: "note", documentId: secondDocument }],
         ],
       );
-      await clickFrame(first, 0.75);
+      await clickFrame(first, slug, "pe-do button");
       const observed = await wait(
         async () =>
           (await readState(origin)).events.find(({ event }) => event.type === "host-status"),
@@ -239,6 +223,7 @@ try {
       );
       await openPage(second, origin, secondDocument);
       assert.equal(await count(second), "3", "a fresh Page replayed all three events");
+      await observeFocus(first, slug);
       // A hidden shell pauses its feed. Check the acknowledged Place as soon as the tab
       // is visible again, then run the same handoff from the foreground.
       for (const [tab, visibility] of [
@@ -280,8 +265,9 @@ try {
               (place, mode) =>
                 document.visibilityState === "visible" &&
                 new URL(location.href).searchParams.get("place") === place &&
-                document.querySelector<HTMLIFrameElement>(`iframe[title="Page opened-${mode}"]`)
-                  ?.contentDocument?.body?.innerText === `Opened while ${mode}`,
+                document
+                  .querySelector<HTMLIFrameElement>(`iframe[title="Page opened-${mode}"]`)
+                  ?.contentDocument?.querySelector("p")?.innerText === `Opened while ${mode}`,
               result.place,
               visibility,
             )) || undefined,
@@ -290,6 +276,7 @@ try {
         );
         console.log(`Rendered ${result.place} from the ${visibility} tab`);
       }
+      await verifyFocus(first, second, origin);
     } finally {
       await browser.close();
     }
