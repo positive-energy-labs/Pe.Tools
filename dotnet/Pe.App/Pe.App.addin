@@ -7,7 +7,7 @@
     <FullClassName>Pe.Revit.Generated.Application</FullClassName>
     <VendorId>Development</VendorId>
     <VendorDescription>Positive Energy</VendorDescription>
-    <AllowLoadIntoExistingSession>false</AllowLoadIntoExistingSession>
+    <AllowLoadingIntoExistingSession>No</AllowLoadingIntoExistingSession>
   </AddIn>
   <ManifestSettings>
     <UseRevitContext>False</UseRevitContext>
