@@ -128,7 +128,7 @@ internal static class DuctEvidenceModel {
 /// <summary>
 ///     The one native preflight every duct write door calls before it plans or opens a transaction: `ducts.apply` and
 ///     `ducts.apply.plan`, `ducts.heal` and `ducts.heal.preview`, `ducts.assign-fan` and `ducts.assign-fan.preview`.
-///     Each door measures only the elements it writes. ADR 0038/0052 holds: no duct write saves or synchronizes.
+///     Each door measures only the elements it writes. No duct write saves or synchronizes.
 /// </summary>
 public static class DuctWritePreflight {
     /// <summary>A loss write touches every element a row names.</summary>

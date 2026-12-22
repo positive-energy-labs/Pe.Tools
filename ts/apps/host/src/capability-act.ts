@@ -67,7 +67,7 @@ const refuse = (problem: string, status: number, message: string) =>
  * The one operation a Page may not run, at `/call` and at Host Do: the Autodesk access token (owner,
  * 2026-12-20). No other operation is withheld from a Page by name. This is a refusal at the Host's
  * doors, not a sandbox: a Page that starts a local process (a Revit script, or `host.shell.open` on a
- * file it wrote) acts as the machine's user, as ADR 0017 rule 1 and ADR 0062 rule 7 accept.
+ * file it wrote) acts as the machine's user, as described in ADR 0077.
  */
 export const pageMayNotRun = (key: string): boolean => key === "aps.auth.token";
 

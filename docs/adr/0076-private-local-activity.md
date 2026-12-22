@@ -14,7 +14,7 @@ The installed Tray starts recording by default. Its tooltip shows the state. Its
 
 Every five seconds and at session switches, the Tray observes the foreground process and up to 512 characters of its window title, or reports idle after five minutes without input, lock or unavailable evidence. It sends escaped observations over the existing local pipe. Only the Host persists them. The private `pe.db` namespace `private_activity` retains at most 50,000 spans and Revit focus events combined. Each insert evicts excess oldest rows in the same transaction.
 
-Pea reads the record, titles included, through `shell.activity` to draft time entries. The Host writes the whole record, unfiltered, to `logs/host-activity.log.txt` under the product root, which the diagnostics export already collects. Titles never go to PostHog. No screen shows the record yet: it ships silently, pilot exports are read and tuned, and a screen is designed only once the record is trusted on user machines. (Amended 2026-12-19: the owner ruled that a line keeping activity from Pea defeats its purpose, and that the export must not hide anything users consented to share.)
+Pea reads the record, titles included, through `shell.activity` to draft time entries. Keep titles out of PostHog. The support log allowlist in [ADR 0018](0018-receipt-spine-and-telemetry-export.md) supersedes the pilot’s broader activity log export as of 2026-12-22. Exclude `host-activity.log.txt` from the ZIP.
 
 The Tray sends the time of the last Windows input with foreground and idle samples. A foreground span begins at the first observation of that window and extends only through input confirmed while the same window remains in view. The Host leaves the tail after the last input unsettled. It discards a window seen entirely during that tail when the foreground changes. A stop or lock cannot add time to it.
 
@@ -22,10 +22,10 @@ Five minutes is the delay before confirming idle. The idle span reaches back to 
 
 Revit supplies active document and view changes as private instants. The admitted process ID and creation time must both match the recent foreground sample. These instants cannot establish human input or extend an interval. Saving, changing a document key, synchronizing and closing are independent document facts and continue during a pause or while another application is in front. The Host records when it first sees an opening. Only a tracker close confirms closure. Synchronization retains the [occurrence UUID](0074-model-knowledge.md) and Revit time across delayed import.
 
-For activity reads the Host trusts the local machine under [ADR 0017, rule 1](0017-caller-identity-and-the-head-grant.md): any caller the Host admits, its own Pea included, reads the record. No code tries to prove who started a turn.
+Activity reads follow [ADR 0077](0077-shared-capabilities-after-admission.md). Admitted callers, including Pea, can read the record.
 
 ## Consequences
 
 An overloaded pipe, unavailable Host or abrupt exit can lose observations. Missing evidence stays missing. Agent requests, document presence and process exit cannot establish human work. The row cap gives no fixed number of days. Local titles can contain sensitive text, so access to the user's database also grants access to that text. Pilot verification needs a designer's actual day, including gaps and a restart while paused.
 
-Model providers see the titles Pea reads. A diagnostics export carries every title the record holds.
+Model providers see the titles Pea reads.

@@ -67,9 +67,8 @@ internal static class FamilyFoundryBridgeOps {
     }
 
     // ADR 0028 keeps raw model-write leaves Internal so a project write passes its command's sealed plan. This one
-    // is not Internal: it writes a new .rfa into a fresh run folder and touches no open document (ADR 0038 rule 3:
-    // family files carry no guard), and the command that derived it left with the /family route. family.apply and
-    // families.apply stay Internal.
+    // is not Internal: it writes a new .rfa into a fresh run folder and touches no open document.
+    // The command that derived it left with the /family route. family.apply and families.apply stay Internal.
     [Op("family.build", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Build a new Revit family (.rfa) from a family spec JSON file on disk. Nested families resolve beside the spec, or in `modelDirectory`, as a sibling .json spec or .rfa. Touches no open document: the .rfa lands in a fresh run folder beside its receipt and the result names both paths. A build converges or fails; the failure message lists the residue.", Title = "Build Family", Finds = ["family", "family-json", "build", "rfa", "template", "spec", "receipt", "create family"], Cost = OpCost.Mutation,
         Example = "{ \"specPath\": \"C:/Pods/my-pod/settings/family/air-handler.json\" }", Thread = OpThread.Revit)]
     private static FamilyBuildData BuildFamily(FamilyBuildRequest request, ModelWrite scope, CancellationToken cancellationToken) {

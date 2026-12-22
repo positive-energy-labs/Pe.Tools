@@ -1973,7 +1973,7 @@ export const makeJournal = () =>
       landedMoves: db.read((tx) => landedMoves(tx)).pipe(Effect.mapError(storage)),
     });
 
-    /** Every Work write checks its caller's run inside its own transaction (ADR 0038). */
+    /** Every Work write checks its caller's run inside its own transaction. */
     const guarded = <A>(
       label: string,
       by: Writer,

@@ -677,7 +677,7 @@ const actionCancel = Effect.fn("Actions.cancel")(function* (
 const blobUpload = Effect.fn("Blobs.put")(function* (req: HttpServerRequest.HttpServerRequest) {
   yield* requireLive(req.headers);
   const identity = yield* RequestIdentity;
-  // A read-only session, or a stopped or ended Pea turn, stages nothing (ADR 0038).
+  // A read-only session, or a stopped or ended Pea turn, stages nothing.
   yield* writer(identity);
   const body = yield* req.json;
   const input = yield* Effect.try({

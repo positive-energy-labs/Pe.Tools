@@ -5,7 +5,7 @@
 import { payload, productIdentity as generatedIdentity } from "../vendor/generated/product.g.ts";
 export const HOST_RUNTIME_SERVICE_HEADER = "x-pe-runtime-service";
 export const HOST_RUNTIME_SERVICE_QUERY = "peRuntimeService";
-/** A host-minted caller context token (ADR 0017 D2); the host derives the principal from it. */
+/** A host-minted context token identifies the caller (ADR 0077). */
 export const HOST_CONTEXT_HEADER = "x-pe-context";
 /**
  * Pea's MCP door. `/mcp` on the same listener is T3's own; Pe never serves or claims it.

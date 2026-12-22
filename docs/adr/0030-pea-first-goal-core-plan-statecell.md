@@ -1,6 +1,6 @@
 # 0030: Pea first; the route core is a Goal, a write is a plan, every Pea-touchable value is a StateCell
 
-Date: 2026-11-04. Status: accepted. Source: kaitpw's rulings in the kernel room (`C:\Users\kaitp\muse-rooms\kernel-20261104\SPEC-ADDENDUM-PEA.md`, every ruling section), after kernel muse rounds 9 to 11 (four clean-room designers, two codebase reps; evidence `.artifacts/runs/kernel-muse-20261104/evidence-r9-rep-*.md`) and the hub argument with the four implementing threads (`.artifacts/runs/spook-20261104/ROUND2.md`, `ROUND3.md`, `reply3-*.md`). Amends [ADR 0028](0028-seven-nouns-two-clients-one-catalog.md) items 3, 4 and 6 and its write-boundary seal; amends [ADR 0027](0027-one-route-one-subject-one-consent.md) rule 10; amends [ADR 0026](0026-one-route-shell.md) on the Timeline and on how Pea reaches a Page. Every "Reject? window", "open consent window" and "consent by footprint" below is deleted by [ADR 0038](0038-consent-is-a-notice-three-guards-on-project-documents.md): a write is plan then apply with no window, and three acts on a project document return held. Counsel's three choices are marked OPINION and stay re-openable. Frontier: [routes MAP](../features/routes/MAP.md).
+Date: 2026-11-04. Status: accepted. Source: kaitpw's rulings in the kernel room (`C:\Users\kaitp\muse-rooms\kernel-20261104\SPEC-ADDENDUM-PEA.md`, every ruling section), after kernel muse rounds 9 to 11 (four clean-room designers, two codebase reps; evidence `.artifacts/runs/kernel-muse-20261104/evidence-r9-rep-*.md`) and the hub argument with the four implementing threads (`.artifacts/runs/spook-20261104/ROUND2.md`, `ROUND3.md`, `reply3-*.md`). Amends [ADR 0028](0028-seven-nouns-two-clients-one-catalog.md) items 3, 4 and 6 and its write-boundary seal; amends [ADR 0027](0027-one-route-one-subject-one-consent.md) rule 10; amends [ADR 0026](0026-one-route-shell.md) on the Timeline and on how Pea reaches a Page. [ADR 0077](0077-shared-capabilities-after-admission.md) governs actions and undo. Counsel's three choices are marked OPINION and stay re-openable.
 
 Pod-route promotion and Pod slots are superseded by [ADR 0045](0045-pages-only-pod-ui.md). Builtin kernel behavior remains.
 
@@ -15,7 +15,7 @@ The terrain at bb447ddf (source reads, no runtime claim): Pea already has three 
 **Discovery**
 
 1. **Catalog first.** Pea's doors are three generic tools, find, read and do, over the generated catalog plus the live availability overlay (ADR 0028). There is no tool per op. Typed write leaves stay `Internal`, and the bridge refuses them. No projection filters routes out of Pea's doors: a route's Work doors project from the catalog like every other entry. The admitted-key filter is the defect V3 in the routes MAP.
-2. **A route-free write.** A typed ModelWrite reaches Pea with no route when its author declares a Work schema with stable-keyed cells. Pea stages cells in that Work, then plan, the Reject? window, then apply. kaitpw: "yes, whatever the simplest and most principled home for this is is fine for now." Restated: the staged cells live in ordinary Work, and the author chooses nothing else. OPINION (counsel, adopted): that Work is owned by the write's stable owner key, and a later Page attaches to the same owner with no ownership transfer. A later route reuses the identity, the journal and the staged history.
+2. **A route-free write.** A typed ModelWrite reaches Pea with no route when its author declares a Work schema with stable-keyed cells. Pea stages cells in that Work, then plans and applies. kaitpw: "yes, whatever the simplest and most principled home for this is is fine for now." Restated: the staged cells live in ordinary Work, and the author chooses nothing else. OPINION (counsel, adopted): that Work is owned by the write's stable owner key, and a later Page attaches to the same owner with no ownership transfer. A later route reuses the identity, the journal and the staged history.
 
 **The goal core**
 
@@ -24,13 +24,13 @@ The terrain at bb447ddf (source reads, no runtime claim): Pea already has three 
 **Writes**
 
 4. **Plan, optional rehearse, apply.** A plan is a Read with an empty footprint. It derives the request from Work and returns the seal: request hash, consumed Work handles and revisions, document mark, dependency hash. A rehearse is declared per op and is optional. It is a TransactRead that rolls back, and it alone earns the mark "checked in Revit". kaitpw: "I only ever wanted preview for revit rehearsed stuff. What even would be the point of rehearsing for say the file system." Restated: preview means a rollback rehearsal inside Revit, nothing else. A plan that opens no transaction is a Read. There is no fidelity enum. Apply takes the seal, rechecks it, and refuses "plan first" or "plan changed" without dropping input. The seal binds to the plan, never to a rehearsal. The linker rule "a ModelWrite binds a TransactRead preview" becomes "a ModelWrite binds a plan whose effect is Read or TransactRead". This retires V1.
-5. **A rehearsal never borrows.** A rehearsal that would take ownership of elements in a workshared model is refused before any transaction opens, and the refusal names the elements. The plan still runs. kaitpw: "yea a for now i guess. again whatevers simpler here." Restated: refuse and explain. Nothing rehearses and then relinquishes.
-6. **One write button.** Idle, then plan or rehearse, then apply. It shows before and after as StateCells with their authors inside the Reject? window. It drops back to idle when any consumed input changes. It is one shared kit component.
+5. **A rehearsal never borrows.** Refuse workshared, read-only or already modifiable documents before opening a transaction ([ADR 0077](0077-shared-capabilities-after-admission.md)). Planning remains available.
+6. **One write button.** Idle, then plan or rehearse, then apply. It shows before and after as StateCells with their authors. It drops back to idle when any consumed input changes. It is one shared kit component.
 7. **A script receipt claims only what it proves**: input, exact source bytes and hash, process incarnation, document census and footprint, outcome. No before-values. kaitpw: "revit is extremely fragile, finicky, and unpredictable. dealing with this explodes complexity."
 
 **StateCell**
 
-8. **Every value Pea can touch is a StateCell**: current value, model value (struck), pending author (person or Pea), drift, freshness, source. kaitpw: "in general everything pea can touch should be a statecell i think. like honestly most inputs across our uis." Pea stages; there is no suggestion lane. kaitpw: "accepting a suggestion is kinda just ceremony." One field per cell: last writer wins, the cell shows the author, undo restores the earlier value, and Pea may overwrite a person's staged value (kaitpw: "I think fine"). Nothing reaches Revit before the pending write shows before and after with authors inside the Reject? window. Batch review near the conversation and in-place review in the route body are two views of the same staged cells.
+8. **Every value Pea can touch is a StateCell**: current value, model value (struck), pending author, drift, freshness, source. kaitpw: "in general everything pea can touch should be a statecell i think. like honestly most inputs across our uis." Pea stages; there is no suggestion lane. kaitpw: "accepting a suggestion is kinda just ceremony." One field per cell: last writer wins, the cell shows the author, undo restores the earlier value, and Pea may overwrite a person's staged value (kaitpw: "I think fine"). Show pending changes with before and after values and authors. Batch review near the conversation and in-place review in the route body are two views of the same staged cells.
 
 **Work**
 
@@ -42,7 +42,7 @@ The terrain at bb447ddf (source reads, no runtime claim): Pea already has three 
 
 **Timeline**
 
-11. **The Timeline is a projection** over receipts, invocation starts (a press shows before its receipt), open consent windows and the Work journal. Labels derive; they are never stored, so a label can never contradict a receipt (Manual D defect J). ActionJournal stays the execution owner. History and the undo barrier derive from the Timeline.
+11. **The Timeline is a projection** over receipts, invocation starts (a press shows before its receipt), and the Work journal. Labels derive; they are never stored, so a label can never contradict a receipt (Manual D defect J). ActionJournal stays the execution owner. History and the undo barrier derive from the Timeline.
 
 **Pod**
 
@@ -52,13 +52,13 @@ The terrain at bb447ddf (source reads, no runtime claim): Pea already has three 
 
 | Rung | The author writes | The author gets |
 |---|---|---|
-| 1 plug-in | one C# op: input, output, effect, subject, touches, cost, example, `rehearsable` where Revit can rehearse | schema, catalog row, link check, journal execution, receipts, consent by footprint |
-| 2 public op | a read: audience and a skill paragraph. A write: one Work schema. A Pod: `index.html`, a script, a manifest | the three doors, Pea staging into StateCells, plan then apply with the Reject? window, the borrow refusal, History |
+| 1 plug-in | one C# op: input, output, effect, subject, touches, cost, example, `rehearsable` where Revit can rehearse | schema, catalog row, link check, journal execution, receipts |
+| 2 public op | a read: audience and a skill paragraph. A write: one Work schema. A Pod: `index.html`, a script, a manifest | the three doors, Pea staging into StateCells, plan then apply, the borrow refusal, History |
 | 3 route | one core returning a Goal, one declaration, pane bodies; or a Pod page promoted | deep links, roles, attention, selection, Pointers, the unresolved list first, "from /route" edits, the History rail, the fixture lane |
 
 ## Consequences
 
-- ADR 0028 item 3 (Page) is replaced by rule 10; item 4 (Work) keeps the resolver and gains rule 9; item 6 (Timeline) keeps ActionJournal as owner and becomes rule 11; "only ModelWrite is sealed at preview" becomes "sealed at the plan" (rule 4). ADR 0028's "Pea uses the lease" becomes attention and Pointers. ADR 0027 rule 10 "shows a preview of exactly what it sends" becomes "shows its plan"; rule 12's undo now covers Pea's staged cells. ADR 0026's Timeline paragraph becomes rule 11.
+- ADR 0028 item 3 (Page) is replaced by rule 10; item 4 (Work) keeps the resolver and gains rule 9; item 6 (Timeline) keeps ActionJournal as owner and becomes rule 11; "only ModelWrite is sealed at preview" becomes "sealed at the plan" (rule 4). ADR 0028's "Pea uses the lease" becomes attention and Pointers. ADR 0027 rule 10 "shows a preview of exactly what it sends" becomes "shows its plan". ADR 0026's Timeline paragraph becomes rule 11.
 - ADR 0029: a plan runs on the request fiber as a Read; apply runs under journal ownership (rule 10 there); the borrow refusal and "plan changed" are typed failures (rule 5 there).
 - Owed enforcement, frontier in the routes MAP: the linker and `OpCallGate` change; `ducts.apply.plan` as a Read; the V3 filters deleted; the V2 preflight rewritten; StateCell as the one drawing in production; Pointers; the one write button adopted by /ducts and /fans; a census of the write ops with stable-keyed inputs as the first route-free set.
 - Rejected: a Pea tool per op; a suggestion lane; an annotation Page role; attention as a lease invariant; stock pane templates as the Pod floor; a generated Work per ModelWrite (10 of 21 write inputs take element ids); a Fidelity enum; rehearse then relinquish; Subject and Artifact as nouns; Route renamed Product.

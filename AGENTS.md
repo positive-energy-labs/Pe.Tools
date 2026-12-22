@@ -60,7 +60,7 @@ Treat architecture and API decisions with deep attention to Agent Experience (AX
 - Keep document-owned, DA-safe behavior separate from `UIApplication` and session behavior. Desktop and DA are sibling shells.
 - Keep one canonical persisted state/event model; derive protocol and UI views from it rather than maintaining competing writable state.
 - Use scripts for exploration and awkward mutation; promote stable repeated capabilities into typed public contracts.
-- Default to safe, inspectable action: safetynets, not guardrails. Human and Pea share editable Work and semantic commands. Pea acts without asking: only two project-document acts (synchronize, overwrite/discard state) return held for the person (ADR 0038, ADR 0052). Users retain edit, undo, Stop, and cancellation control. Host evidence remains host-owned.
+- After admission, people, Pea, Pages and paired devices share capabilities (ADR 0077). Attribute edits and undo by author. Follow the user's intent for synchronization, overwrite and discard. Keep Apply separate from Synchronize, preserve Stop and cancellation, and verify effects against host evidence.
 - Treat Revit metadata, wrapper identity, and positional correspondence as untrusted until real behavior proves them. Treat project models as adversarial input; preserve coordinate frames and stable identities.
 - Surface provenance and uncertainty explicitly. Spatial/model claims need inspectable, freshness-aware visual or behavioral evidence; plausible counts are not proof.
 

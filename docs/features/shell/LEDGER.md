@@ -113,7 +113,7 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
 
 - 2026-11-30, Places have one store ([ADR 0063](../../adr/0063-a-place-is-a-host-record-the-address-names-it.md); owner's rulings in `.artifacts/runs/place-rebuild-20261130/BRIEF.md`, model `ts/tools/kernel-tla/models/PlaceStore.tla`):
   - A Place (one tool on one document) is a host record, and its fields are stored on the host as typed fields, not a web-address string.
-  - The address names the Place: `?place=<id>` plus the window keys, `thread` and `fixture`. It is never compared with the record and never saved.
+  - The address names the Place: `?place=<id>` plus the window key `thread`. It is never compared with the record and never saved.
   - A link with fields (pasted, bookmarked, sent, or from Pea or a Page) is an opener: one host act opens a Place or finds the one it names. A live `?place=` wins over any fields.
   - Copy link (Ctrl+L) builds a sendable link from the Place's stored fields, not `location.href`.
   - No per-document remembered values ("parks"). Moving a Place to another document resets its document-bound fields. Old records are dropped, not migrated.
@@ -124,7 +124,6 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
 - 2026-12-01, builder's readings of those rulings after the non-author review (no owner quote; `.artifacts/runs/place-rebuild-20261130/REPORT.md`):
   - Superseded by the field navigation rule below. An opener never changes a Place that stands. It shows the newest Place on its binding holding every field the link names, or seeds a new Place with them, as `PlaceStore.tla` models. A proposal's "keep" is a patch of only the fields that differ.
   - Each stored field must decode by its route's declaration; an undeclared name is refused, so Pea's `view.set` cannot save text a page would not read ([place-acts.ts](../../../ts/packages/agent-contracts/src/place-acts.ts), `canonicalPlace`). Superseded 2026-12-01: fields are stored as values, checked by their schemas (below).
-  - A `?fixture=` window never reaches the host, so it keeps its own Places in memory under the same act rules ([local-places.ts](../../../ts/apps/web/src/shell/local-places.ts)); two fixture windows do not share Places.
 - 2026-12-01, kaitpw approved the Place follow-ups (`.artifacts/runs/place-followups-20261201/BRIEF.md`; [ADR 0063](../../adr/0063-a-place-is-a-host-record-the-address-names-it.md) rules 1, 5, 6, 7):
   - A Place stores real values: a number is a number, an enum its bare string, a structured value its object. Pea's `view.open` and `view.set` take and answer with values. No migration; unreadable rows are dropped.
   - A link has one spelling per type, used only at the link edge: text for strings and enums, digits for numbers, `true`/`false` for booleans, JSON for structured values. The generated address table uses the same per-type codecs as hand-declared routes ([route-field.ts](../../../ts/packages/agent-contracts/src/route-field.ts), `codecOf`). The guessing decoders are deleted.

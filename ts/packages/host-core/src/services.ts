@@ -553,7 +553,7 @@ export interface WorkMove {
 }
 /**
  * The write face of Work, never in `ReadR`. Every write takes the admitted `Writer` and checks its
- * run inside its own transaction (ADR 0038). Retirement is not here: only `ActionJournal`'s settle
+ * run inside its own transaction. Retirement is not here: only `ActionJournal`'s settle
  * transaction retires cells, atomically with the receipt.
  */
 export class WorkWrite extends Context.Service<

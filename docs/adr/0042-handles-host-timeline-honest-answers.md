@@ -16,7 +16,7 @@ Twelve sealed readers reviewed the tip the first kernel crusade and the homes cr
 6. **A native answer carries its payload, what it observed, its coverage and what it touched.** A positive spatial claim needs a predicate that can make it. Without one the answer is unknown.
 7. **A declared kind mints every stored path.** A file is set aside only after its bytes are preserved, and a file that cannot be read is kept. The Work `upgrade` hook is deleted: changed Work is set aside with its bytes kept and one notice. This supersedes the single upgrade path the homes crusade added.
 8. **The host imports no code from a Pod.** A Pod contributes data and routes through declared doors.
-9. **Safety is structure and notices, never a pause.** kaitpw: "not approval gates that pause pea until the user notices them." This restates [ADR 0038](0038-consent-is-a-notice-three-guards-on-project-documents.md) as a rule for every later safety change.
+9. **Safety is structure and notices, never a pause.** kaitpw: "not approval gates that pause pea until the user notices them." See [ADR 0077](0077-shared-capabilities-after-admission.md).
 
 ## Consequences
 
