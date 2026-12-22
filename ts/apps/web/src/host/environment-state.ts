@@ -22,7 +22,7 @@ import {
 import { currentFixture, fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { deepEqual, useRouter } from "@tanstack/react-router";
 import { Exit, Schema } from "effect";
-import { peClient } from "./pe-client";
+import { explicitPeClient, peClient } from "./pe-client";
 import { feed, type FeedClient } from "#/work/feed";
 import { createLiveRead, staleBySeq } from "#/work/live-read";
 
@@ -64,6 +64,16 @@ type ResourceSnapshot = {
 const EVICT_GRACE_MS = 500;
 const SHELL_REQUEST: ReadingRequest = { kind: "shell" };
 
+// The window's Places, connections and discovery lists stay current at a checkpoint.
+// Document-scoped catalogues, field options and Work still carry the viewed point.
+const currentShell = (request: ReadingRequest) =>
+  request.kind === "shell" ||
+  request.kind === "inventory" ||
+  request.kind === "machine" ||
+  request.kind === "thread-work" ||
+  (request.kind === "sdk" && request.read === "recents") ||
+  (request.kind === "capabilities" && !request.doc && !request.session);
+
 const failedReading = (current: Reading<unknown>, message: string): Reading<unknown> => {
   const prev = previousOf(current);
   return { state: "failed", message, ...(prev === undefined ? {} : { previous: prev }) };
@@ -89,7 +99,6 @@ export function createResourceStore(
   ports: { readonly source?: FeedClient; readonly client?: Pick<typeof peClient, "response"> } = {},
 ) {
   const source = ports.source ?? feed;
-  const client = ports.client ?? peClient;
   const makeEntry = (key: string, request: ReadingRequest) => ({
     key,
     refs: 0,
@@ -105,6 +114,7 @@ export function createResourceStore(
           : s,
       async fetch(signal, startedSeq, current) {
         try {
+          const client = ports.client ?? (currentShell(request) ? explicitPeClient : peClient);
           const response = await client.response(
             "reads.value",
             { body: { read: "host.resource", args: request } },

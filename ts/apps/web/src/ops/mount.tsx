@@ -1,5 +1,4 @@
 import type { ExecutionTarget } from "@pe/host-contracts/agent";
-import { nameOf, subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import { useMemo } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { Code, stringify } from "@pe/ui/editor";
@@ -11,7 +10,6 @@ import { useAddressVisit } from "#/route/url";
 import { useRead } from "#/work/use-read";
 import { PlainRoute } from "#/route/plain-route";
 import { usePlace } from "#/frame/navigation";
-import { useRouteSubject } from "#/route/route-subject";
 import { submitCommand, useCommand } from "#/work/use-command";
 import * as contracts from "@pe/host-contracts/agent/reads/ops";
 import { Operation } from "./workspace";
@@ -28,7 +26,6 @@ const HOST: ExecutionTarget = { kind: "host" };
  */
 export function OpsRoute() {
   const place = usePlace("ops");
-  const { page, patch: set } = place;
   const target = place.target ?? HOST;
   const visit = useAddressVisit();
   const query = new URLSearchParams(
@@ -36,9 +33,7 @@ export function OpsRoute() {
   );
   // A checkpoint has no editable Place. Keep the receipt selection in its address.
   const at = query.get("at");
-  const actionId = at ? (query.get("actionId") ?? "") : page.actionId;
-  // The Place's own link text: the scope its subject is stated under (`useRouteSubject`).
-  const search = new URLSearchParams(place.search).toString();
+  const actionId = at ? (query.get("actionId") ?? "") : place.page.actionId;
   // The host catalog and journal stay current, outside the recorded document's answers.
   const reading = useRead(
     contracts.workspace,
@@ -46,21 +41,6 @@ export function OpsRoute() {
     at ? { target: HOST, client: explicitPeClient } : { target },
   );
   const data = reading.data;
-  const operations = data?.catalog.operations;
-  useRouteSubject("ops", search, {
-    field: "op",
-    noun: "operation",
-    options: useMemo(
-      () =>
-        operations?.map((entry) => ({
-          id: subjectCode({ keyKind: "name", key: [entry.key] }),
-          label: entry.displayName ?? entry.key,
-        })) ?? (data ? [] : null),
-      [operations, data],
-    ),
-    chosen: page.op.kind === "ids" ? (page.op.ids[0] ?? null) : null,
-    choose: (id) => set({ op: { kind: "ids", ids: [id] } }),
-  });
   const receipts = useMemo(
     () => data?.receipts.map((item) => ({ key: item.id, item })) ?? [],
     [data?.receipts],
@@ -71,7 +51,7 @@ export function OpsRoute() {
     selection: "one",
     selected: useMemo(() => new Set(actionId ? [actionId] : []), [actionId]),
     onPick: (id) => {
-      if (!at) return set({ actionId: id });
+      if (!at) return place.patch({ actionId: id });
       query.set("actionId", id);
       place.historyAddress.view(query, visit());
     },
@@ -81,13 +61,17 @@ export function OpsRoute() {
   const loading = reading.status === "loading";
   const node = data ? (
     <div className="grid min-h-0 flex-1 grid-cols-1 gap-gutter min-[1100px]:grid-cols-2">
-      <Operation
-        catalog={data.catalog}
-        op={nameOf(page.op)}
-        target={target}
-        refusal={loading ? "Reading..." : reading.error}
-        onRan={reading.refresh}
-      />
+      {at ? (
+        <p>Receipts show current status. Return to live Ops to choose and run an operation.</p>
+      ) : (
+        <Operation
+          catalog={data.catalog}
+          place={place}
+          target={target}
+          refusal={loading ? "Reading..." : reading.error}
+          onRan={reading.refresh}
+        />
+      )}
       <div className="flex min-h-0 flex-col gap-gutter">
         <Scroll className="max-h-80">
           <List
