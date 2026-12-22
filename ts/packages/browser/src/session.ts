@@ -12,7 +12,6 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ProtocolMapping } from "devtools-protocol/types/protocol-mapping.js";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
@@ -1013,7 +1012,7 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
 
     const detached = lifetime === "session";
     const launcher = detached ? breakawayLauncher() : undefined;
-    const pidFile = launcher && join(tmpdir(), `pe-launch-${randomUUID()}.pid`);
+    const pidFile = launcher && join(userDataDir, `.pe-launch-${randomUUID()}.pid`);
     const [command, args] =
       launcher && pidFile
         ? [launcher, ["--breakaway", "--pid-file", pidFile, executablePath, ...chromeArgs]]
