@@ -707,7 +707,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
     }
   });
 
-  test("D-006: Stop from live, History and RunRegistry targets the dispatched request, and only successful writes create checkpoints", async () => {
+  test("D-006: Stop from live, another author in History and RunRegistry targets the dispatched request, and only successful writes create checkpoints", async () => {
     const inFlight = new Map<
       string,
       { readonly deferred: Deferred.Deferred<boolean>; readonly opKey: string }
@@ -790,7 +790,16 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
     });
 
     const humanContext = mintContext({ kind: "human", via: "local" });
+    const peaRun = { thread: "thr-stop-d006", turn: "turn-stop-1" };
+    const pea = {
+      kind: "pea",
+      context: `t3:${peaRun.thread}:${peaRun.turn}`,
+      thread: peaRun.thread,
+      run: peaRun,
+    } as const;
+    const peaContext = mintContext(pea);
     try {
+      await settle(host.runs.open(peaRun, [], false));
       const apiHeaders = {
         "content-type": "application/json",
         [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
@@ -800,7 +809,11 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const point = await settle(host.history.record(DOC_KEY, { kind: "captured" }));
       const snapshot = await settle(host.history.at(point.id));
       expect(snapshot._tag).toBe("Some");
-      const held = { ...apiHeaders, "x-pe-history-point": point.id };
+      const held = {
+        ...apiHeaders,
+        [HOST_CONTEXT_HEADER]: reveal(peaContext),
+        "x-pe-history-point": point.id,
+      };
       const post = (path: string, body: unknown, headers: Record<string, string> = held) =>
         rawHttp(host.baseUrl + path, { method: "POST", headers, body: JSON.stringify(body) });
       const script = {
@@ -872,8 +885,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(await settle(host.history.list(DOC_KEY))).toEqual([point]);
 
       // ── Witness 6A-2: RunRegistry.stop for a Pea turn aborts in-flight Revit mutation ──
-      const peaRun = { thread: "thr-stop-d006", turn: "turn-stop-1" };
-      await settle(host.runs.open(peaRun, [], false));
       const peaActionId = randomUUID();
       const peaInProcRes = await host.inProc.handle(
         new Request(`${IN_PROC_BASE_URL}/actions`, {
@@ -883,12 +894,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         }),
         {
           requestId: randomUUID(),
-          caller: {
-            kind: "pea",
-            context: `t3:${peaRun.thread}:${peaRun.turn}`,
-            thread: peaRun.thread,
-            run: peaRun,
-          },
+          caller: pea,
           readOnly: false,
         },
       );
@@ -940,6 +946,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         afterPoints.some((p) => p.reason.kind === "write" && p.reason.receipt === writeActionId),
       ).toBe(true);
     } finally {
+      retireContext(peaContext);
       retireContext(humanContext);
       await host.close();
     }

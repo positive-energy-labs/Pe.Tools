@@ -1,11 +1,4 @@
-import {
-  bindWork,
-  sameOpenFence,
-  workHandleSchema,
-  workKey,
-  type Consumed,
-  type Tool,
-} from "@pe/host-contracts/agent";
+import { bindWork, workKey, type Consumed, type Tool } from "@pe/host-contracts/agent";
 import { SHEET_COMMANDS, type SheetSlotData } from "@pe/host-contracts/agent/slots";
 import { domainDataSchema, schemaOf } from "@pe/host-contracts/agent/slots/sheet";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
@@ -191,25 +184,7 @@ function parameterExecutor(
           const doc = yield* readProductWork(workSpec.schema, handle);
           const selected = previewOnly
             ? undefined
-            : selectPreviewReceipt(
-                (yield* ctx.readReceipts({ id: ctx.previewRef, document: opening.act.key })).filter(
-                  (r) => {
-                    const own = workHandleSchema.safeParse(r.input.work).data?.key;
-                    return (
-                      r.target.kind === "document" &&
-                      "fence" in r.target &&
-                      sameOpenFence(r.target.fence, opening.act.fence) &&
-                      (!r.target.session || r.target.session === opening.sessionId) &&
-                      (ctx.previewRef || (own && workKey(own) === workKey(handle.key)))
-                    );
-                  },
-                ),
-                SHEET_COMMANDS.plan,
-                opening.act,
-                ctx.by.caller,
-                ctx.previewRef,
-              );
-          if (selected instanceof Refused) return yield* selected;
+            : yield* selectPreviewReceipt(ctx, SHEET_COMMANDS.plan, opening, handle);
           const writes = yield* productTry("sheet.invalid", () => sheetWrites(sheet, doc));
           if (!writes.length)
             return yield* productRefusal(
@@ -309,10 +284,7 @@ function parameterExecutor(
             retirementCells,
             target: opening.target,
             previewRef: selected?.preview.id,
-            claims:
-              previewOnly || !selected
-                ? []
-                : [{ kind: "receipt" as const, id: selected.preview.id }],
+            claims: [],
             consumes: [...consumes, ...sealedMarkProbe(seal.documentMark)],
             footprint: previewOnly ? [] : [{ kind: "document" as const, key: opening.act.key }],
           };

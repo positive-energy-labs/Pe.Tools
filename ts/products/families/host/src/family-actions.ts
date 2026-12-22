@@ -26,7 +26,7 @@ import {
 } from "@pe/host-core";
 import { HEAVY_READ_KINDS } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { Clock, Effect, Schema } from "effect";
+import { Clock, Effect } from "effect";
 import { z } from "zod";
 
 import { builtinTools } from "@pe/host-contracts/agent/semantic-actions";
@@ -669,8 +669,6 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
               "Apply must name a succeeded Families plan for this exact opening",
               "preview.stale",
             );
-          if (!Agent.sameCaller(row.caller, by.caller))
-            return yield* refused("Plan belongs to another caller", "preview.caller");
           const bound = row.consumes.find((item) => item.kind === "work");
           const reviewed = Agent.workHandleSchema.safeParse(bound?.probe.handle);
           if (

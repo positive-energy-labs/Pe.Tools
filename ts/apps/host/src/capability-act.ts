@@ -41,7 +41,6 @@ import { isReadEffect } from "@pe/host-contracts/contracts";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   Refused,
-  RequestIdentity,
   RunRegistry,
   resolveRoster,
   executionTargetScope,
@@ -170,59 +169,6 @@ function executionOutcome(key: string, raw: unknown): CapabilityActOutcome {
       );
 }
 
-const matchesLegacyRow = (
-  stored: ActionReceipt,
-  request: CapabilityActRequest,
-  kind: string,
-  operation: string,
-  wantInput: Record<string, unknown>,
-  scriptInput: Record<string, unknown>,
-): boolean => {
-  const { key, target, input = {} } = request;
-  const b = stored.target.kind === "unavailable-original" ? stored.target.original : stored.target;
-  const okT =
-    !target || target.kind === "host"
-      ? b.kind === "host"
-      : target.kind === "document"
-        ? b.kind === "document" &&
-          b.key === target.key &&
-          (!target.session || b.session === target.session)
-        : canonicalRouteInput(target) === canonicalRouteInput(b);
-  if (!okT) return false;
-  if (kind === "revit")
-    return stored.key === "revit.apply.command.execute" && stored.input.commandId === key.slice(6);
-  if (kind === "script") {
-    const ref = parseContributionKey(key);
-    const bundle = stored.input.sourceBundle as
-      | { files?: { path: string; bytesBase64: string }[] }
-      | undefined;
-    const manifest = bundle?.files?.find((file) => file.path.toLowerCase() === "pod.json");
-    if (!ref || ref.kind !== "script" || !manifest || stored.input.sourcePath !== ref.path)
-      return false;
-    try {
-      const id = JSON.parse(
-        Buffer.from(manifest.bytesBase64, "base64")
-          .toString("utf8")
-          .replace(/^\uFEFF/, ""),
-      ).id;
-      if (id !== ref.packageId) return false;
-      return (
-        stored.key === "scripting.execute" &&
-        canonicalRouteInput(stored.input) ===
-          canonicalRouteInput({ ...stored.input, ...scriptInput }) &&
-        (!("input" in stored.input) || input.input !== undefined) &&
-        (!("timeoutSeconds" in stored.input) || input.timeoutSeconds !== undefined) &&
-        (!("rollback" in stored.input) || input.rollback !== undefined)
-      );
-    } catch {
-      return false;
-    }
-  }
-  return (
-    stored.key === operation && canonicalRouteInput(stored.input) === canonicalRouteInput(wantInput)
-  );
-};
-
 type CapabilityActOptions = {
   readonly actionId?: string;
   readonly sentAt?: string;
@@ -231,7 +177,7 @@ type CapabilityActOptions = {
   readonly onNotDispatched?: () => void;
 };
 const AMBIGUOUS_REFUSALS = new Set(
-  "capability.pending capability.post-unconfirmed journal.discarded journal.future-send journal.storage host.inproc-unavailable action.id-reused context.foreign-caller capability.failed".split(
+  "capability.pending capability.post-unconfirmed journal.discarded journal.future-send journal.storage host.inproc-unavailable action.id-reused capability.failed".split(
     " ",
   ),
 );
@@ -364,14 +310,12 @@ export async function actCapability(
       const { id } = actionControls[ck].input.parse(input);
       const receipt = await run(
         Effect.gen(function* () {
-          const [v] = yield* journal
-            .read({ id })
-            .pipe(Effect.provideService(RequestIdentity, identity));
-          if (!v)
-            return yield* refuse("action.unknown", 404, `Action '${id}' has no admitted receipt`);
-          return ck === "action.read"
-            ? v
-            : (yield* journal.cancel(id, yield* asWriter(identity, runs))).receipt;
+          if (ck === "action.cancel")
+            return (yield* journal.cancel(id, yield* asWriter(identity, runs))).receipt;
+          const [row] = yield* journal.read({ id });
+          return (
+            row ?? (yield* refuse("action.unknown", 404, `Action '${id}' has no admitted receipt`))
+          );
         }),
       );
       return executionOutcome(key, receipt);
@@ -394,13 +338,9 @@ export async function actCapability(
 
     // Journal-owned early recovery runs BEFORE writer(identity), target/input validation, preflight, and script expansion.
     if (explicitActionId && (isCommandLike || options?.sentAt !== undefined)) {
-      const parsedCmd = cmd?.input.safeParse(input);
-      const wantInput = (parsedCmd?.success ? parsedCmd.data : input) as Record<string, unknown>;
       const row = await run(
         journal.recover(explicitActionId, intentSha, caller, {
           ...(options?.sentAt !== undefined && { resent: true, sentAt: options.sentAt }),
-          matchesLegacy: (stored) =>
-            matchesLegacyRow(stored, request, kind, operation, wantInput, scriptInput),
         }),
       );
       if (row) return executionOutcome(key, await settle(row));

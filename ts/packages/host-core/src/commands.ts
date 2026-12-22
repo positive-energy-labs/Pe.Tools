@@ -4,7 +4,12 @@ import { z } from "zod";
 import { Effect } from "effect";
 
 import type * as A from "@pe/host-contracts/agent";
-import { sameCaller, sameOpenFence, writePreviewSchema } from "@pe/host-contracts/agent";
+import {
+  sameOpenFence,
+  workHandleSchema,
+  workKey,
+  writePreviewSchema,
+} from "@pe/host-contracts/agent";
 import { canonicalJson, sameJson } from "./journal/json.ts";
 import type * as S from "./services.ts";
 import { Refused, RevitRead } from "./services.ts";
@@ -76,12 +81,10 @@ export function computeWriteSeal(a: {
   };
 }
 
+/** Both seals record their own author. Only the reviewed inputs establish freshness. */
 export const sealDiff = (prev: WriteSeal | undefined, next: WriteSeal): string[] =>
-  [...new Set([...Object.keys(prev ?? {}), ...Object.keys(next)])].filter((k) =>
-    k === "caller"
-      ? !sameCaller(prev?.caller, next.caller)
-      : canonicalJson({ v: prev?.[k as keyof WriteSeal] }) !==
-        canonicalJson({ v: next[k as keyof WriteSeal] }),
+  (Object.keys(next) as (keyof WriteSeal)[]).filter(
+    (k) => k !== "caller" && !sameJson(prev?.[k], next[k]),
   );
 
 export function documentMarkOf(doc: S.FleetDocument): A.DocumentMark {
@@ -147,35 +150,33 @@ export const resolveOpenDocument = (sel: Extract<A.ExecutionTarget, { kind: "doc
     };
   });
 
-const sealOf = (r: A.ActionReceipt | undefined) =>
-  r?.state === "succeeded" ? (r.result as { seal?: WriteSeal } | null)?.seal : undefined;
+// Do not strip an unfamiliar dependency from a stored seal before checking it.
+const reviewedPlan = writePreviewSchema.extend({ seal: z.strictObject(writeSealSchema.shape) });
 
-export function selectPreviewReceipt(
-  newestFirst: ReadonlyArray<A.ActionReceipt>,
+/** Select before checking the outcome. A failed or refused review supersedes older plans too. */
+export const selectPreviewReceipt = Effect.fn("Command.selectPreviewReceipt")(function* (
+  { readReceipts, previewRef }: S.BindContext,
   previewKey: string,
-  act: A.DocumentActTarget,
-  caller: WriteSeal["caller"],
-  previewRef?: string,
-): { readonly preview: A.ActionReceipt; readonly seal: WriteSeal | undefined } | Refused {
-  const previews = newestFirst.filter(
-    (r) =>
-      r.key === previewKey &&
-      r.state === "succeeded" &&
-      r.target.kind === "document" &&
-      r.target.key === act.key &&
-      (!("fence" in r.target) || sameJson(r.target.fence, act.fence)),
-  );
-  const latest = previewRef ? previews.find((r) => r.id === previewRef) : previews[0];
-  const parsed = latest?.state === "succeeded" ? writePreviewSchema.safeParse(latest.result) : null;
-  if (parsed?.success && parsed.data.planRefusal)
-    return refuse(parsed.data.planRefusalCode ?? "preview.refused", parsed.data.planRefusal);
-  const match = previewRef
-    ? latest && sameCaller(sealOf(latest)?.caller, caller)
-      ? latest
-      : undefined
-    : previews.find((r) => sameCaller(sealOf(r)?.caller, caller));
-  if (match) return { preview: match, seal: sealOf(match) };
-  return previews.length > 0 && !previewRef
-    ? refuse("preview.caller", "Plan belongs to another caller; plan the current Work first")
-    : refuse("preview.stale", "Plan the current Work first");
-}
+  { act, sessionId }: { act: A.DocumentActTarget; sessionId: string },
+  work: A.WorkHandle,
+) {
+  const rows = yield* readReceipts({ id: previewRef, document: act.key });
+  const preview = rows.find((r) => {
+    if (
+      r.key !== previewKey ||
+      r.target.kind !== "document" ||
+      !("fence" in r.target) ||
+      !sameOpenFence(r.target.fence, act.fence) ||
+      (r.target.session && r.target.session !== sessionId)
+    )
+      return false;
+    if (previewRef) return true;
+    const handle = workHandleSchema.safeParse(r.input.work).data;
+    return handle && workKey(handle.key) === workKey(work.key);
+  });
+  const plan = preview?.state === "succeeded" && reviewedPlan.safeParse(preview.result).data;
+  if (!preview || !plan) return yield* refuse("preview.stale", "Plan the current Work first");
+  if (plan.planRefusal)
+    return yield* refuse(plan.planRefusalCode ?? "preview.refused", plan.planRefusal);
+  return { preview, seal: plan.seal };
+});

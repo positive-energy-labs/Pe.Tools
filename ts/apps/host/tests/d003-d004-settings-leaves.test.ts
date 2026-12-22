@@ -1099,7 +1099,17 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     },
   });
   const token = mintContext({ kind: "human", via: "cli" });
+  const run = { thread: "families-review", turn: "one" };
+  const planner = {
+    kind: "pea",
+    context: "t3:families-review:one",
+    thread: run.thread,
+    run,
+  } as const;
+  const peaToken = mintContext(planner);
   try {
+    await settle(Context.get(host.serviceContext, RunRegistry).open(run, [], false));
+    const peaClient = commandClient(host, peaToken);
     const client = commandClient(host, token);
     const work = bindWork("families", DOC_KEY);
     const store = makeFamiliesHeavyStore(Context.get(host.serviceContext, HeavyReadCache));
@@ -1142,8 +1152,10 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     const preview = await client.execute("families.apply.preview", input);
     expect(preview).toMatchObject({ state: "succeeded" });
     expect(nativeInputs).toHaveLength(0);
-    const applied = await client.execute("families.apply", input);
+    const applied = await peaClient.execute("families.apply", input);
     expect(applied).toMatchObject({
+      caller: planner,
+      claims: [{ kind: "receipt", id: preview.id }],
       state: "succeeded",
       previewRef: preview.id,
       retirements: [{ paths: [["cells", cells[0], "edit"]] }],
@@ -1223,22 +1235,33 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     );
     const namedInput = await readScope(reviewed.revision);
     expect(
-      await client.execute("families.plan", namedInput, exactTarget, namedPlanId),
+      await peaClient.execute("families.plan", namedInput, exactTarget, namedPlanId),
     ).toMatchObject({
       state: "succeeded",
       prepared: { state: "unprepared" },
       result: { sealedPlan: { kind: "batch" } },
     });
     convergedPatch = true;
-    expect(await client.execute("families.apply.preview", namedInput)).toMatchObject({
+    const shared = await peaClient.execute("families.apply.preview", namedInput);
+    expect(shared).toMatchObject({
       state: "succeeded",
+      caller: planner,
+      result: { seal: { caller: planner } },
     });
+    const author = { kind: "human", via: "cli" };
     expect(await client.execute("families.apply", namedInput)).toMatchObject({
       state: "succeeded",
+      caller: author,
+      result: { seal: { caller: author } },
+      claims: [
+        { kind: "receipt", id: namedPlanId },
+        { kind: "receipt", id: shared.id },
+      ],
       retirements: [{ paths: [["patch", "edit"]] }],
     });
     expect(nativeInputs.at(-1)).toMatchObject({ plan: namedPlanId });
   } finally {
+    retireContext(peaToken);
     retireContext(token);
     await host.close();
   }
