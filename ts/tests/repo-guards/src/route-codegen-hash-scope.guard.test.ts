@@ -65,7 +65,7 @@ test("route-links-cs owns the C# launch rows: its check goes red when they are s
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
-}, 60_000);
+});
 
 test("PeRoutes.generated.cs stays outside the op catalog source digest", () => {
   const hashed = new Set(hashedSources());

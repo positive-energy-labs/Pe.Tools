@@ -189,4 +189,4 @@ test("every served read has one defineRead body, one registry, and no nested exe
   expect(declared.filter((key) => !served.includes(key))).toEqual([]);
   expect(served).toEqual([...new Set(served)]);
   expect(bodies.sort()).toEqual(served);
-}, 60_000);
+});

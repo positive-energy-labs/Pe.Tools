@@ -111,7 +111,7 @@ test("only work-rows touches the stored Work rows", () => {
   expect(files.length).toBeGreaterThan(500);
   const candidates = files.filter((file) => mentions.test(readFileSync(at(file), "utf8")));
   expect(reaches(candidates)).toEqual([]);
-}, 120_000);
+});
 
 test("the owner guard catches every way to reach a Work table", () => {
   const probe = (name: string) => at(`ts/apps/host/src/__work-owner-probe-${name}.ts`);
@@ -149,4 +149,4 @@ test("the owner guard catches every way to reach a Work table", () => {
     "__work-owner-probe-raw.ts:1 names a Work table in raw SQL",
     "__work-owner-probe-raw.ts:2 names a Work table in raw SQL",
   ]);
-}, 120_000);
+});

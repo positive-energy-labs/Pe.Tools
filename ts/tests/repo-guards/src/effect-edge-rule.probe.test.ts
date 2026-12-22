@@ -115,7 +115,7 @@ beforeAll(() => {
       const name = d.filename.replace(/^f[\/]/, "").replace(/\.ts$/, "");
       byFile.set(name, (byFile.get(name) ?? 0) + 1);
     }
-}, 60_000);
+});
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("pe/effect-edge closes every way around the marker", () => {

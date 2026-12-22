@@ -323,4 +323,4 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     closeSharedPeDb(join(stateTree(root).directory("host", "assembly").path, "pe.db"));
     rmSync(root, { recursive: true, force: true });
   }
-}, 30_000);
+});

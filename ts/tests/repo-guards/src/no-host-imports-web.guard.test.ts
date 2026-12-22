@@ -46,4 +46,4 @@ test("host files never import or address web sources or assets", () => {
     inspect(source);
   }
   expect(edges).toEqual([]);
-}, 30_000);
+});

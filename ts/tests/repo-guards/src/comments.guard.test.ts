@@ -75,7 +75,7 @@ test("all authored sources obey the comment allowlist independently of lint supp
   const { counts, problems } = inspect(paths);
   console.info("Authored source comments", counts);
   expect(problems.length, problems.slice(0, 50).join("\n")).toBe(0);
-}, 100_000);
+});
 
 test("only verified references, bounded markers and scoped directives survive", () => {
   const classify = (text: string, file = "ts/fixture.ts") =>
@@ -197,4 +197,4 @@ test("Roslyn and Oxc distinguish syntax from prose and share one debt limit", ()
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 95_000);
+});
