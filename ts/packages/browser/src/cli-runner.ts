@@ -17,7 +17,7 @@ const output = (value: unknown) => process.stdout.write(JSON.stringify(value ?? 
 const HELP = {
   commands: [
     "guide (plain Markdown; other commands emit JSON)",
-    "launch|open [--visible|--headless] [--persistent] [--profile DIR] [--profile-directory NAME] [--viewport WxH] [--executable PATH] [--id NAME] [--direct]",
+    "launch|open [--visible|--headless] [--persistent] [--profile DIR] [--profile-directory NAME] [--viewport WxH] [--executable PATH] [--id NAME] [--direct] [-- CHROME_FLAG...]",
     "attach (--auto-connect [--browser-kind chrome|edge|helium|vivaldi] [--profile DIR] | --endpoint URL|PORT | --revit-session ID) [--id NAME] [--direct]",
     "list|status [SESSION]",
     "targets SESSION",
@@ -25,8 +25,8 @@ const HELP = {
     "focus SESSION --target TARGET",
     "stop|close SESSION",
     "help SESSION [Domain[.method]] [--schema]",
-    "events SESSION --target TARGET [--method Domain[.event]]... [--duration-ms N]",
-    "SESSION snapshot --target TARGET",
+    "events SESSION --target TARGET --method Domain[.event]... [--duration-ms N]",
+    "SESSION snapshot --target TARGET|--url URL [--from LINE]",
     "SESSION click|type|press|shot --target TARGET [--ref @e1 | --name TEXT [--role R] [--within CSS] | --selector CSS] [--text T] [--key K] [--out FILE] (exit 2 when blocked or mismatch)",
     "SESSION download --target TARGET [--dir DIR] [--timeout-ms N] [--click-ref @e1 | --click-name TEXT | --click-selector CSS | --url URL]",
     "SESSION Domain.method --target TARGET|--browser [--params-file FILE|--params-stdin]",
@@ -116,6 +116,16 @@ export async function runBrowserCli(
   }
 
   async function main() {
+    const ours = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+    const known: string[] = JSON.stringify(HELP).match(/--[a-z-]+/g) ?? [];
+    const unknown = ours.find((arg) => arg.startsWith("--") && ![...known, "--help"].includes(arg));
+    if (unknown === "--unthrottled")
+      throw new Error("--unthrottled was removed: every launch already runs unthrottled.");
+    if (unknown)
+      throw new Error(
+        `Unknown option ${unknown}. Launch takes Chrome's own flags after a lone --.`,
+      );
+
     const home = option("--home");
     const targetId = option("--target");
     const url = option("--url");
@@ -185,7 +195,7 @@ export async function runBrowserCli(
         browser = rawKind;
       }
       const id = option("--id");
-      const autoConnect = flag("--auto-connect") || flag("--auto");
+      const autoConnect = flag("--auto-connect");
       const endpoint = raw && /^\d+$/.test(raw) ? Number(raw) : raw;
       const session = await attachBrowser({
         id,
@@ -279,6 +289,8 @@ export async function runBrowserCli(
       if (!id) throw new Error("events requires SESSION");
       if (!targetId) throw new Error("events requires --target TARGET");
       const methods = optionsAll("--method");
+      if (!methods.length)
+        throw new Error("events requires --method, e.g. Network or Runtime.exceptionThrown");
       const durationText = option("--duration-ms");
       const durationMs = durationText ? Number(durationText) : 30_000;
       const controller = new AbortController();
@@ -308,9 +320,10 @@ export async function runBrowserCli(
     await withSession(sessionId, home, timeoutMs, direct, async (session) => {
       if (action === "snapshot") {
         if (!targetId && !url) throw new Error("snapshot requires --target TARGET or --url URL");
+        const from = Number(option("--from") ?? 0);
         const page = await session.page(targetId ? { targetId } : { create: false, url });
         try {
-          output(await page.snapshot());
+          output(await page.snapshot({ from }));
         } finally {
           await page.release();
         }

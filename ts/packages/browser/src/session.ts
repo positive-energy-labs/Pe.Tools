@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   mkdir,
+  mkdtemp,
   open,
   readdir,
   readFile,
@@ -11,8 +12,8 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Protocol } from "devtools-protocol";
 import type { ProtocolMapping } from "devtools-protocol/types/protocol-mapping.js";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { installedNodeApp } from "@pe/host-contracts/node/service-identity";
@@ -277,6 +278,12 @@ async function removeSessionMetadata(homeDir: string, id: string): Promise<void>
   await rmdir(dir).catch(() => undefined);
 }
 
+async function newTemporaryProfile(homeDir: string, id: string): Promise<string> {
+  const dir = join(homeDir, id);
+  await mkdir(dir, { recursive: true });
+  return mkdtemp(join(dir, "temp-"));
+}
+
 async function removeOwnedEphemeralProfile(
   ephemeralProfile: string | undefined,
   ownerId: string,
@@ -293,6 +300,9 @@ async function removeOwnedEphemeralProfile(
     }
   }
 }
+
+const temporaryProfile = (info: SessionInfo) =>
+  info.custody === "owned" && !info.persistent ? info.profile : undefined;
 
 interface LaunchedProcess {
   child: ChildProcess;
@@ -517,17 +527,17 @@ async function stopOwnedProcess(
     await client.send("Browser.close").catch(() => undefined);
     await client.close().catch(() => undefined);
   }
+  const exited = () => (launched ? hasExited(launched.child) : !pidAlive(pid));
   const waitExit = async (budgetMs: number) => {
     const end = Date.now() + budgetMs;
     while (Date.now() < end) {
-      if (launched ? hasExited(launched.child) : !pidAlive(pid)) return true;
+      if (exited()) return;
       await sleep(40);
     }
-    return false;
   };
   if (launched) {
-    const exited = await waitExit(3_000);
-    if (!exited) {
+    await waitExit(3_000);
+    if (!exited()) {
       await killLaunched(launched);
       await waitExit(2_000);
     }
@@ -535,7 +545,13 @@ async function stopOwnedProcess(
     // FOOTGUN: The OS reuses PIDs. Killing one read from a persisted receipt can end an unrelated process.
     await waitExit(3_000);
   }
-  await removeOwnedEphemeralProfile(ephemeralProfile, ownerId);
+  if (exited()) await removeOwnedEphemeralProfile(ephemeralProfile, ownerId);
+}
+
+async function forgetDeadSession(homeDir: string, info: SessionInfo): Promise<void> {
+  if (info.custody === "owned")
+    await stopOwnedProcess(undefined, undefined, info.pid, temporaryProfile(info), info.id);
+  await removeSessionMetadata(homeDir, info.id);
 }
 
 const VIVALDI_UI_EXTENSION_PREFIX = "chrome-extension://mpognobbkildjkofajifpdfhcoklimli/";
@@ -549,9 +565,16 @@ function isUserPageTarget(target: CdpTarget): boolean {
   return target.type === "page" && !isInternalUiTarget(target);
 }
 
-function collectFrameIds(tree: Protocol.Page.FrameTree, out: Set<string>): void {
-  out.add(tree.frame.id);
-  for (const child of tree.childFrames ?? []) collectFrameIds(child, out);
+async function navigate(page: BrowserPage, url: string): Promise<void> {
+  await page.send("Page.navigate", { url });
+  const deadline = Date.now() + 30_000;
+  while (!(await page.evaluate(() => document.readyState !== "loading").catch(() => false))) {
+    if (Date.now() > deadline)
+      throw new BrowserError("Timeout", `${url} did not finish loading within 30 seconds`, {
+        outcome: "unknown",
+      });
+    await sleep(50);
+  }
 }
 
 function makeSession(params: {
@@ -627,23 +650,13 @@ function makeSession(params: {
         const storePath = options.storePath ?? refStorePath(homeDir, info.id, targetId);
         return snapshotPage(page, { ...options, storePath });
       },
-      download: async (trigger, options = {}) => {
-        const frameIds = new Set<string>();
-        try {
-          const { frameTree } = await send("Page.getFrameTree");
-          collectFrameIds(frameTree, frameIds);
-        } catch {}
-        return captureDownload(
+      download: (trigger, options = {}) =>
+        captureDownload(
           client,
-          {
-            downloadDir: options.downloadDir ?? defaultDownloadDir(homeDir),
-            timeoutMs: options.timeoutMs,
-            signal: options.signal,
-            frameIds: options.frameIds ?? frameIds,
-          },
+          targetId,
+          { ...options, downloadDir: options.downloadDir ?? defaultDownloadDir(homeDir) },
           trigger,
-        );
-      },
+        ),
       release: handle.release,
       close: async () => {
         await handle.release();
@@ -720,7 +733,7 @@ function makeSession(params: {
         const attached = await attachPage(options.targetId, createdTargets.has(options.targetId));
         if (options.url) {
           try {
-            await attached.send("Page.navigate", { url: options.url });
+            await navigate(attached, options.url);
           } catch (error) {
             await attached.release().catch(() => undefined);
             throw error;
@@ -739,21 +752,17 @@ function makeSession(params: {
         return attachPage(match.id, createdTargets.has(match.id));
       }
       const { targetId } = await client.send("Target.createTarget", {
-        url: options.url ?? "about:blank",
+        url: "about:blank",
       });
       createdTargets.add(targetId);
       await syncReceipt();
       const createdPage = await attachPage(targetId, true);
       if (options.url && options.url !== "about:blank") {
-        // FOOTGUN: Vivaldi's Target.createTarget ignores its url and leaves an empty tab, so a new tab may still need Page.navigate.
-        const current = (await targets()).find((t) => t.id === targetId);
-        if (!current?.url || current.url === "about:blank") {
-          try {
-            await createdPage.send("Page.navigate", { url: options.url });
-          } catch (error) {
-            await createdPage.release().catch(() => undefined);
-            throw error;
-          }
+        try {
+          await navigate(createdPage, options.url);
+        } catch (error) {
+          await createdPage.release().catch(() => undefined);
+          throw error;
         }
       }
       return createdPage;
@@ -955,20 +964,22 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
 
   const id = explicitId ?? randomUUID().slice(0, 12);
 
+  const existingReceipt = await readReceipt(homeDir, id);
+  if (existingReceipt) {
+    if (await probeEndpointAlive(existingReceipt.endpoint))
+      throw new BrowserError("SessionExists", `Browser session '${id}' is already active.`, {
+        outcome: "not-sent",
+      });
+    await forgetDeadSession(homeDir, existingReceipt);
+  }
+
   const persistent = Boolean(options.persistent || resolvedProfile);
   const userDataDir = resolvedProfile
     ? resolvedProfile
     : options.persistent
       ? defaultPersistentProfile(options.home)
-      : join(homeDir, id, "profile");
+      : await newTemporaryProfile(homeDir, id);
   const ephemeralProfile = persistent ? undefined : userDataDir;
-
-  const existingReceipt = await readReceipt(homeDir, id);
-  if (existingReceipt && (await probeEndpointAlive(existingReceipt.endpoint))) {
-    throw new BrowserError("SessionExists", `Browser session '${id}' is already active.`, {
-      outcome: "not-sent",
-    });
-  }
 
   return withProfileLaunchLock(userDataDir, timeoutMs, async () => {
     const existingEndpoint = await activeEndpoint(userDataDir).catch(() => null);
@@ -1002,8 +1013,7 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
 
     const detached = lifetime === "session";
     const launcher = detached ? breakawayLauncher() : undefined;
-    const pidFile = launcher && join(userDataDir, ".pe-launch.pid");
-    if (pidFile) await unlink(pidFile).catch(() => undefined);
+    const pidFile = launcher && join(tmpdir(), `pe-launch-${randomUUID()}.pid`);
     const [command, args] =
       launcher && pidFile
         ? [launcher, ["--breakaway", "--pid-file", pidFile, executablePath, ...chromeArgs]]
@@ -1063,6 +1073,8 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
       await stopOwnedProcess(client, { child, pidFile }, child.pid, ephemeralProfile, id);
       await removeSessionMetadata(homeDir, id);
       throw error;
+    } finally {
+      if (pidFile) await unlink(pidFile).catch(() => undefined);
     }
   });
 }
@@ -1120,13 +1132,7 @@ export async function attachBrowser(options: AttachBrowserOptions = {}): Promise
     }
   }
 
-  const id =
-    explicitId ??
-    (options.autoConnect
-      ? options.browser
-        ? `daily-${options.browser}`
-        : "daily"
-      : randomUUID().slice(0, 12));
+  const id = explicitId ?? randomUUID().slice(0, 12);
 
   let wsEndpoint: string;
   let profile = resolvedProfile;
@@ -1200,7 +1206,7 @@ export async function listBrowsers(
     if (alive) {
       found.set(info.id, info);
     } else {
-      await removeSessionMetadata(homeDir, info.id);
+      await forgetDeadSession(homeDir, info);
     }
   }
   return Array.from(found.values());
@@ -1251,19 +1257,16 @@ export async function connectBrowser(
   }
   try {
     const client = await connectCdp(endpoint, { timeoutMs });
-    const ephemeralProfile =
-      info.custody === "owned" && !info.persistent ? info.profile : undefined;
     return makeSession({
       info,
       client,
       homeDir,
-      ephemeralProfile,
+      ephemeralProfile: temporaryProfile(info),
       persistReceipt: true,
     });
   } catch (error) {
-    if (info.custody === "owned" && info.pid && !pidAlive(info.pid)) {
-      await removeSessionMetadata(homeDir, info.id);
-    }
+    if (info.custody === "owned" && info.pid && !pidAlive(info.pid))
+      await forgetDeadSession(homeDir, info);
     throw new BrowserError("SessionClosed", `Browser session '${id}' could not be reached.`, {
       endpoint,
       outcome: "not-sent",

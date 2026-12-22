@@ -1,5 +1,6 @@
 import { createServer, request, type IncomingHttpHeaders } from "node:http";
 import { once } from "node:events";
+import { connect, createServer as createTcpServer } from "node:net";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +11,6 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from "vite-plus/test
 import WebSocket from "ws";
 import {
   attachBrowser,
-  connectBrowser,
   gestures,
   listBrowsers,
   openBrowser,
@@ -162,54 +162,61 @@ test.skipIf(process.platform === "win32")(
   60_000,
 );
 
-test("relay holds ONE upstream WebSocket, deduplicates attaches, multiplexes two clients, and evicts on browser exit", async () => {
+test("two chats share one connection to the browser, and one's stop leaves the other's tab and events alone", async () => {
   const upstreamHome = await mkdtemp(join(tmpdir(), "pe-relay-upstream-"));
   tempDirs.push(upstreamHome);
   const upstream = await openBrowser({ mode: "headless", home: upstreamHome, direct: true });
   ownedToClose.push(upstream);
+  let connections = 0;
+  const doorway = createTcpServer((client) => {
+    connections++;
+    const browser = connect(upstream.info.port!, "127.0.0.1");
+    client.on("error", () => browser.destroy()).pipe(browser);
+    browser.on("error", () => client.destroy()).pipe(client);
+  });
+  doorway.listen(0, "127.0.0.1");
+  await once(doorway, "listening");
+  const endpoint = new URL(upstream.info.endpoint);
+  endpoint.port = String((doorway.address() as { port: number }).port);
+  const attach = () => attachBrowser({ endpoint: endpoint.href });
+  try {
+    const [first, second] = await Promise.all([attach(), attach()]);
+    expect(first.info).toMatchObject({ viaRelay: true, custody: "attached" });
+    expect(first.info.id).not.toBe(second.info.id);
+    const [p1, p2] = await Promise.all([
+      first.page({ url: "data:text/html,<input aria-label=One>" }),
+      second.page({ url: "data:text/html,<input aria-label=Two>" }),
+    ]);
+    expect(await gestures(p2).type("input", "half written")).toMatchObject({ outcome: "done" });
 
-  const [first, second] = await Promise.all([
-    attachBrowser({ endpoint: upstream.info.endpoint, id: "daily-sim" }),
-    attachBrowser({ endpoint: upstream.info.endpoint }),
-  ]);
-  expect(first.info.viaRelay).toBe(true);
-  expect(second.info.viaRelay).toBe(true);
-  expect(first.info.id).toBe(second.info.id);
-  expect(first.info.endpoint).toBe(second.info.endpoint);
-  expect(first.info.custody).toBe("attached");
-  const sharedId = first.info.id;
+    await first.close();
+    await vi.waitFor(async () => {
+      const open = (await second.targets()).map(({ id }) => id);
+      expect(open).not.toContain(p1.targetId);
+      expect(open).toContain(p2.targetId);
+    }, 5_000);
+    expect(second.disconnected.aborted).toBe(false);
+    expect(await p2.evaluate(() => document.querySelector("input")!.value)).toBe("half written");
 
-  const [p1, p2] = await Promise.all([
-    first.page({
-      url: "data:text/html,<button id='b1' onclick=\"this.textContent='One'\">Btn1</button>",
-    }),
-    second.page({
-      url: "data:text/html,<button id='b2' onclick=\"this.textContent='Two'\">Btn2</button>",
-    }),
-  ]);
-  await new Promise((r) => setTimeout(r, 200));
+    await second.close();
+    const third = await attach();
+    expect((await third.targets()).map(({ id }) => id)).not.toContain(p2.targetId);
+    expect(connections).toBe(1);
+    await upstream.close();
+    await vi.waitFor(async () => {
+      expect((await listBrowsers()).map(({ id }) => id)).not.toContain(third.info.id);
+    }, 5_000);
+  } finally {
+    doorway.close();
+  }
+}, 60_000);
 
-  const [r1, r2] = await Promise.all([
-    gestures(p1).click({ role: "button", name: "Btn1" }),
-    gestures(p2).click({ role: "button", name: "Btn2" }),
-  ]);
-  expect(r1.outcome).toBe("done");
-  expect(r2.outcome).toBe("done");
-  expect(await p1.evaluate(() => document.getElementById("b1")?.textContent ?? "")).toBe("One");
-  expect(await p2.evaluate(() => document.getElementById("b2")?.textContent ?? "")).toBe("Two");
-
-  await first.disconnect();
-  await second.disconnect();
-  const listed = await listBrowsers();
-  expect(listed.map((s) => s.id)).toContain(sharedId);
-
-  const reconnected = await connectBrowser(sharedId);
-  expect((await reconnected.targets()).length).toBeGreaterThanOrEqual(2);
-  await reconnected.disconnect();
-
-  await upstream.close();
-  await new Promise((r) => setTimeout(r, 150));
-  expect((await listBrowsers()).map((s) => s.id)).not.toContain(sharedId);
+test("the Host deletes a temporary browser's profile when its window is closed", async () => {
+  const session = await openBrowser({ id: "portal", mode: "headless", lifetime: "session" });
+  expect(session.info.viaRelay).toBe(true);
+  expect(existsSync(session.info.profile!)).toBe(true);
+  await session.send("Browser.close").catch(() => undefined);
+  await vi.waitFor(() => expect(existsSync(session.info.profile!)).toBe(false), 10_000);
 });
 
 test("relay isolates attached custody from owned browsers and preserves persistent profiles", async () => {

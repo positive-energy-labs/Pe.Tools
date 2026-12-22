@@ -333,6 +333,7 @@ export function createBrowserRelay(
           }
         }
         session.clients.clear();
+        if (!session.info.persistent) void session.ownedSession?.close().catch(() => undefined);
       }
       conn.sessions.clear();
       conn.clients.clear();
@@ -473,10 +474,6 @@ export function createBrowserRelay(
           );
         }
       }
-      if (conn.sessions.size === 0) {
-        upstreams.delete(normalizeEndpointKey(conn.endpoint));
-        conn.upstream.close(1000);
-      }
       return true;
     }
 
@@ -555,25 +552,13 @@ export function createBrowserRelay(
       }
 
       const key = normalizeEndpointKey(upstreamUrl);
-      const requestedId =
-        typeof body.id === "string" && body.id.trim() ? assertValidSessionId(body.id) : undefined;
+      const id =
+        typeof body.id === "string" && body.id.trim()
+          ? assertValidSessionId(body.id)
+          : randomUUID().slice(0, 12);
 
       const conn = await acquireUpstream(upstreamUrl, timeoutMs);
 
-      const existingAttached = Array.from(conn.sessions).find(
-        (s) => s.info.custody === "attached" && (!requestedId || s.info.id === requestedId),
-      );
-      if (existingAttached) {
-        sendJson(res, 200, existingAttached.info);
-        return;
-      }
-
-      const defaultDailyId = browserKind ? `daily-${browserKind}` : "daily";
-      const id =
-        requestedId ??
-        (body.autoConnect && !entries.has(defaultDailyId)
-          ? defaultDailyId
-          : randomUUID().slice(0, 12));
       if (entries.has(id) || reservedIds.has(id)) {
         throw new BrowserError("SessionExists", `Relay session '${id}' already exists.`, {
           outcome: "not-sent",
@@ -751,12 +736,9 @@ export function createBrowserRelay(
             }
           }
           session.clients.clear();
-          if (session.conn.sessions.size === 0) {
-            upstreams.delete(normalizeEndpointKey(session.conn.endpoint));
-            session.conn.upstream.close(1000);
-          }
         }
       }
+      for (const conn of upstreams.values()) conn.upstream.close(1000);
       await new Promise<void>((resolveClose) => wss.close(() => resolveClose()));
     },
   };

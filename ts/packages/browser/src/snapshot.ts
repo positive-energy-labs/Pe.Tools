@@ -23,6 +23,7 @@ export interface SnapshotResult {
 
 export interface SnapshotOptions {
   includeContext?: boolean;
+  from?: number;
   maxLines?: number;
   storePath?: string;
 }
@@ -162,13 +163,13 @@ export async function snapshotPage(
   const byId = new Map<string, Protocol.Accessibility.AXNode>();
   for (const node of nodes) byId.set(node.nodeId, node);
 
-  const lines: string[] = [];
+  let lines: string[] = [];
   const refs: Record<string, SnapshotRef> = {};
   let nextRef = 0;
   const visited = new Set<string>();
 
   const walk = (nodeId: string, depth: number) => {
-    if (visited.has(nodeId) || lines.length >= maxLines) return;
+    if (visited.has(nodeId)) return;
     visited.add(nodeId);
     const node = byId.get(nodeId);
     if (!node) return;
@@ -212,6 +213,8 @@ export async function snapshotPage(
     } else if (contextual) {
       lines.push(`${"  ".repeat(depth)}${role} ${JSON.stringify(name)}`);
       nextDepth = depth + 1;
+    } else if (role.startsWith("iframe")) {
+      lines.push(`${"  ".repeat(depth)}iframe ${JSON.stringify(name)} [contents not read]`);
     }
 
     for (const childId of node.childIds ?? []) walk(childId, nextDepth);
@@ -229,11 +232,21 @@ export async function snapshotPage(
     await writeFile(options.storePath, JSON.stringify(stored, null, 2), "utf8");
   }
 
+  const from = options.from ?? 0;
+  const left = lines.length - from - maxLines;
+  lines = lines.slice(from, from + maxLines);
+  if (left > 0) lines.push(`[${left} more lines; continue with --from ${from + maxLines}]`);
+
   return {
     url: meta.url,
     title: meta.title,
     tree: lines.join("\n"),
-    refs,
+    refs: Object.fromEntries(
+      lines.flatMap((line) => {
+        const entry = refs[/^ *(@e\d+) /.exec(line)?.[1] ?? ""];
+        return entry ? [[entry.ref, entry]] : [];
+      }),
+    ),
   };
 }
 

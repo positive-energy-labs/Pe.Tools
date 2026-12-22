@@ -29,8 +29,9 @@ Use \`${command}\` for shell work and \`@pe/browser\` for typed Node/TS scripts.
   \`\`\`
   ${command} attach --revit-session REVIT_SESSION_ID
   \`\`\`
+  Use the ID of a controlled Revit session started with \`--devtools\`. Every embedded browser in that Revit gets the same debugging port, so this can reach a page that belongs to Autodesk or another add-in. Run \`targets\`, check each URL, and act only on the page you were asked about.
 
-Sessions stay alive across CLI commands until the user closes the window or you run \`${command} stop SESSION\`. Check live sessions anytime with \`${command} list\`.
+Every \`attach\` or \`launch\` returns a new session ID. Keep using the ID you were given: other sessions in \`list\` belong to other chats. Sessions stay alive across CLI commands until the user closes the window or you run \`${command} stop SESSION\`. Check live sessions anytime with \`${command} list\`.
 
 ## 2. See what's open, snapshot, act, verify
 
@@ -43,7 +44,7 @@ Sessions stay alive across CLI commands until the user closes the window or you 
    \`\`\`
    ${command} SESSION snapshot --target TARGET
    \`\`\`
-   \`snapshot\` prints a compact accessibility outline (\`@e1 button "Download"\`, \`@e2 textbox "Search"\`) and saves the ref map for the next command.
+   \`snapshot\` prints a compact accessibility outline (\`@e1 button "Download"\`, \`@e2 textbox "Search"\`) and saves the ref map for the next command. A long page ends with the \`--from LINE\` that shows the rest. An embedded frame shows as \`[contents not read]\`: a frame from another site has its own target of type \`iframe\`, and any other frame can be read by opening its address in a tab.
 3. **Act with trusted input** (by \`--ref @e1\`, \`--name\`, or \`--selector\`):
    \`\`\`
    ${command} SESSION click --target TARGET --ref @e1
@@ -56,7 +57,7 @@ Sessions stay alive across CLI commands until the user closes the window or you 
    \`\`\`
    ${command} SESSION download --target TARGET --click-ref @e1 --dir "C:\\Users\\...\\Downloads"
    \`\`\`
-   Arms Chrome's CDP download listener before clicking and returns \`{ path, filename, bytes, url }\` once the file is completely written to disk.
+   Clicks, waits for the file, moves it from the browser's own download folder to \`--dir\` and returns \`{ path, filename, bytes, url }\`. The person's own downloads stay where they are. Run simultaneous downloads in separate tabs. If the browser asks where to save a file or whether to keep it, someone has to answer in its window.
 5. **Human handoff (2FA / SSO / CAPTCHA):**
    Bring the tab forward with \`${command} focus SESSION --target TARGET\`, tell the user what needs their click, and continue in the same session once they finish.
 
@@ -75,6 +76,6 @@ In TypeScript, \`openBrowser\` / \`attachBrowser\` / \`connectCdp\` provide type
 ## 4. Clean up what you opened
 
 - Close owned temporary sessions with \`${command} stop SESSION\`.
-- On an attached daily browser, \`stop\` closes only tabs you created and disconnects without closing the user's browser or their existing tabs.
+- On an attached daily browser, \`stop\` closes only the tabs your session created, without closing other chats' tabs, the user's browser or their existing tabs.
 `;
 }
