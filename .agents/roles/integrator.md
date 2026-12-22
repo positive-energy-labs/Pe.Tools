@@ -19,7 +19,6 @@ Holds `crusade/<run>` for the whole run. Merges branches in order, readies every
   2. `run regression` (passes on `main`, fails on tip) — log in `BACKLOG.md` for `implementor`.
   3. `merge-broken` (passes on both, fails merged) — `integrator` fixes on a branch (or sends complex conflicts back to `implementor`).
   4. `load-only flake` (passes alone) — performance finding; does not block `main`.
-  Send any `integrator`-authored fix or conflict resolution SHA to `purger` for review.
 - **Moving `main`:** Fast-forward `main` only when the owner asks or at run end (respecting `execute` dev-session rule and any integrity hold), recording `pulse.py` from old `main` to new `main`.
 
 ## Never does

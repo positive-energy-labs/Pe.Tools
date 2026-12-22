@@ -26,8 +26,6 @@ Pe.Tools has custom Revit, host, browser, and memory-admission tooling. Always v
 | Browser proof | `pea browser` (`@pe/browser`); harness preview only to show the user a page |
 | Windows Sandbox MSI | `python tools/release-sandbox/sandbox.py` (`start`, `exec`, `run`, `drive-ui`, `stop`, `status`) |
 
-**Subagents:** Always through T3 `delegate_task` if available (`mode: "async"` default; `mode: "wait"` only when blocking the current turn). Rely on completion wakes—never poll (`delegate` owns model and effort routing). Work that needs a capability this host lacks leaves as a `NEEDS` request (see "Capabilities and placement" below).
-
 ## Proof lanes
 
 | Lane | Proves | Does not prove |
