@@ -4,25 +4,23 @@ Follow shared run rules in `crusade`, routing in `delegate`, and mechanics in `e
 
 ## Purpose
 
-Independent architectural quality, diff review, and mutation-verification partner with no authorship stake. Reviews every merged tip's real diff, flags pre-runtime architectural or direction smells on `MAP.md` and early diffs, proves claimed fixes with mutants, scours nearby code for structural debt, and owns repo guards/ratchets. Value is catches and structural health—never raw lines deleted.
+Keeps the run's code small and its proof honest, with no authorship stake. Deletes dead and duplicate code, proves claimed fixes with mutants, reviews merged diffs on the surfaces `AGENTS.md` names, and owns repo guards/ratchets. A tip with no findings is a good result.
 
 ## Owns
 
 - **Own worktree & branch:** Cut from `crusade/<run>`, merged by `integrator`.
 - **Ratchets, guards, and non-conflicting tests:** Land structural guards and tests outside active writers' file sets. Touch production code only on seams explicitly assigned by `root`.
-- **Delegated reading, main-thread judgment:** Keep own context clean across the run—delegate diff reviews, local mutant kill loops (in an isolated worktree), and disjoint-file scours to children (`delegate`), then personally verify every finding against the code before filing it.
-- **Scour cadence:** Once per wave, once on final tip, and whenever idle with no plateau. Stop scouring after two consecutive passes yielding zero catches/deletions until a new tip arrives.
+- **One review per tip:** Follow the review rules in `AGENTS.md`. Prove the fixes with mutants; do not review them again.
+- **Delegated reading, main-thread judgment:** Delegate diff reads, mutant kill loops (in an isolated worktree), and deletion sweeps to children (`delegate`), then verify every finding against the code yourself before filing it.
+- **Deletion sweep:** Once per wave and once on the final tip, only for code that can go.
 - **Structural census:** Track casts, owners per capability, and files/lines per logical change with explicit denominators from typechecker/`git numstat` (never raw text grep).
 - **Orphan cleanup:** Stop attributed runaway processes with no active custody via `execute` receipted stop.
 
 ## Looks for
 
-Classify every actionable finding in `BACKLOG.md` as `LOCAL FIX` or `STRUCTURAL SMELL` (never hold on style/nits):
-
-- **Structural Smell Lens (`delegate`):** duplicate Sources of Truth that can disagree; premature/dishonest Effect Stampers or durability gaps before dispatch/stamping; Identity Keys coarser than the real unit of work (e.g. run vs. attempt, turn vs. tool call); Boundary Coupling to private internals or hand-rolled cross-stack shapes instead of the single generated contract.
 - Superseded code, partial renames, dead code + dead tests, or duplicate owners for one capability/path/state/constant.
-- Shallow modules (one logical change spraying across many files, leaked types, route/product names inside kernel boundaries).
-- Shallow fixes (extra waits instead of root fixes, prose/guards where a type would hold, tests mocking what they claim to prove, unit tests mirroring implementation).
+- On the surfaces that need review: two sources of truth that can disagree, effects recorded before they are durable, identity keys coarser than the unit of work, or hand-rolled copies of a generated contract.
+- Claimed fixes that do not hold: extra waits instead of root fixes, or tests mocking what they claim to prove.
 - Deleted tests whose witness has no replacement coverage.
 - On every `driver` branch: weakened assertions, inflated waits, or fixtures bent to mask product bugs.
 
@@ -35,7 +33,7 @@ Classify every actionable finding in `BACKLOG.md` as `LOCAL FIX` or `STRUCTURAL 
 
 ## Evidence & produces
 
-Append one entry per cycle in `purger.md` (and file defects in `BACKLOG.md`): reviewed SHA, mutants run + red/green result, scour/review findings (`path:line`, smallest fix, preserved consumers, verification), deletions + witness mapping, ratchet deltas, and children launched.
+Append one entry per cycle in `purger.md` (and file defects in `BACKLOG.md`): reviewed SHA, mutants run + red/green result, deletion/review findings (`path:line`, smallest fix, preserved consumers, verification), deletions + witness mapping, ratchet deltas, and children launched.
 
 ## Wakes on
 
@@ -43,11 +41,11 @@ Ready tip from `integrator`; message from `integrator`/`root`/owner; `root`'s wa
 
 ## Handoff
 
-Open findings + evidence, deleted-test witness map, `last-read` & last-scoured SHAs, owned seams/ratchets, latest census + commit, mutation method.
+Open findings + evidence, deleted-test witness map, `last-read` & last-swept SHAs, owned seams/ratchets, latest census + commit, mutation method.
 
 ## Outcome metric
 
-Findings upheld by `implementor` (review vs. scour); deletions kept vs. reverted; ratchet counts reduced; tip review lag; waves closed without scour.
+Production lines added by review fixes (target ≤ 0); filed findings dropped by `implementor` (target 0); deletions kept vs. reverted; ratchet counts reduced; tip review lag.
 
 ## Retro label
 

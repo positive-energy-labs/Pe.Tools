@@ -400,6 +400,139 @@ describe("Host action ownership", () => {
     }
   });
 
+  test("revit:<id> posts one ribbon command for a person, a Page and Pea, and the raw leaf stays refused on both doors", async () => {
+    const leaf = "revit.apply.command.execute";
+    const posted: Array<{ commandId: unknown; target: unknown }> = [];
+    const fallback = defaultScriptExchange([]);
+    const host = await bootHost({
+      mcpSessions: new Map<string, T3McpSession>([
+        [
+          "pea-ribbon-bearer",
+          {
+            thread: "thr-ribbon",
+            turn: "turn-ribbon",
+            stopRequested: false,
+            ancestors: [],
+            initiatingRole: "owner",
+          },
+        ],
+      ]),
+      exchange: (sessionId, request) => {
+        const wire = request.body ? JSON.parse(request.body) : {};
+        if (wire.key !== leaf) return fallback(sessionId, request);
+        const { requestId, key, via, body, target } = wire;
+        if (!via?.trim())
+          return jsonReply(
+            {
+              requestId,
+              key,
+              verdict: "failed",
+              code: "BadRequest",
+              detail: `'${key}' is internal; invoke its derived command.`,
+            },
+            400,
+          );
+        posted.push({ commandId: body.commandId, target });
+        const commandId = body.commandId === "ID_MISMATCH" ? "ID_OTHER" : body.commandId;
+        return jsonReply({ requestId, key, verdict: "ok", ranOn: target, result: { commandId } });
+      },
+    });
+    const humanCtx = mintContext({ kind: "human", via: "local" });
+    try {
+      const human = {
+        "content-type": "application/json",
+        [HOST_CONTEXT_HEADER]: reveal(humanCtx),
+      };
+      const page = { ...human, "x-pe-page": "ribbon-buttons" };
+      const target = {
+        kind: "document",
+        key: DOC_KEY,
+        session: SESSION_ID,
+        fence: host.currentFence(),
+      };
+      const post = async (path: string, headers: Record<string, string>, body: object) => {
+        const res = await rawHttp(host.baseUrl + path, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        });
+        return { status: res.status, body: JSON.parse(res.text) };
+      };
+      const published = await post("/actions", human, {
+        id: randomUUID(),
+        key: "page.publish",
+        target: { kind: "host" },
+        input: {
+          kind: "page",
+          slug: "ribbon-buttons",
+          title: "Ribbon buttons",
+          html: "<!doctype html><html><body>ok</body></html>",
+        },
+      });
+      await settle(host.journal.wait(published.body.id));
+
+      const { callTool } = await openMcpSession(
+        host.baseUrl,
+        { authorization: "Bearer pea-ribbon-bearer" },
+        "t3-pea",
+      );
+      for (const caller of ["human", "page", "pea"] as const) {
+        posted.length = 0;
+        const commandId = `ID_FILE_SAVE_${caller.toUpperCase()}`;
+        const key = `revit:${commandId}`;
+        if (caller === "pea") {
+          const said = await callTool("pe_do", { key, documentKey: DOC_KEY });
+          expect(said.parsed, said.text).toMatchObject({ ok: true });
+        } else {
+          const said = await post("/pe/do", caller === "page" ? page : human, { key, target });
+          expect(said, caller).toEqual({ status: 200, body: { kind: "posted", commandId } });
+        }
+        expect(posted, caller).toEqual([
+          { commandId, target: { key: DOC_KEY, fence: host.currentFence() } },
+        ]);
+        const [receipt] = await settle(host.journal.read({ document: DOC_KEY }));
+        expect(receipt, caller).toMatchObject({
+          key: leaf,
+          state: "succeeded",
+          caller: { kind: caller },
+          input: { commandId },
+          result: { commandId },
+        });
+      }
+
+      const mismatch = await post("/pe/do", human, { key: "revit:ID_MISMATCH", target });
+      expect(mismatch.body).toMatchObject({ kind: "refused", code: "capability.post-unconfirmed" });
+
+      posted.length = 0;
+      const input = { commandId: "ID_FILE_SAVE" };
+      const claims = { owner: "capabilities.act", route: "capabilities.act" };
+      for (const headers of [human, page]) {
+        expect((await post("/pe/do", headers, { key: `op:${leaf}`, target, input })).body).toEqual({
+          kind: "refused",
+          refused: true,
+          code: "capability.not-actionable",
+          reason: expect.stringContaining(leaf),
+        });
+        const raw = { id: randomUUID(), key: leaf, target, input };
+        const direct = await post("/actions", headers, raw);
+        expect(direct.status).toBe(409);
+        expect(JSON.stringify(direct.body)).toContain(`does not declare Internal leaf '${leaf}'`);
+        const claimed = await post(
+          "/actions",
+          { ...headers, "x-pe-route": "capabilities.act" },
+          { ...raw, ...claims },
+        );
+        expect(claimed.status).toBeGreaterThanOrEqual(400);
+      }
+      const peaRaw = await callTool("pe_do", { key: `op:${leaf}`, documentKey: DOC_KEY, input });
+      expect(peaRaw.isError || peaRaw.parsed.ok === false, peaRaw.text).toBe(true);
+      expect(posted).toEqual([]);
+    } finally {
+      retireContext(humanCtx);
+      await host.close();
+    }
+  });
+
   test("Trap 4 (P-107): read-only external MCP client (label != 't3-client') fails closed on pe_do mutation while pe_read still works", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });

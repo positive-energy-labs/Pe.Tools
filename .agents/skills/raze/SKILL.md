@@ -37,7 +37,7 @@ Widen diagnosis to find every owner of scattered rules, then **freeze one cut-li
 
 Lock proofs for every **Retain** obligation at the cut-line before deleting code (write characterization tests first if none exist); approved changes or retirements update tests only against their ledger row. Before deleting any mocked/seam-coupled test, lift every unique domain invariant to the boundary and note where coverage moved (or "none—internal wiring only"). Cut over with zero surviving coexistence bridges or legacy flags; settle newly discovered behavior in the ledger before cutting.
 
-Close with **two-way accounting** (every old obligation mapped to a surviving home + proof or approved retirement; every surviving module mapped to a retained obligation) and a **cold whole-subsystem review** by an independent reader (not just the diff) hunting dropped behavior and remaining redundant mechanisms, unnecessary hops, or split sources of truth. Fix all correctness gaps; cap discretionary structural follow-up to one pass. Lock recurring failure modes with enforcement the repo already has (boundary/import/owner checks—never permanent repo-wide LOC caps).
+Close with **two-way accounting** (every old obligation mapped to a surviving home + proof or approved retirement; every surviving module mapped to a retained obligation) and a **cold whole-subsystem review** by an independent reader (not just the diff) hunting dropped behavior and remaining redundant mechanisms, unnecessary hops, or split sources of truth. Fix what it finds in one round. Lock recurring failure modes with enforcement the repo already has (boundary/import/owner checks—never permanent repo-wide LOC caps).
 
 ## This repo
 

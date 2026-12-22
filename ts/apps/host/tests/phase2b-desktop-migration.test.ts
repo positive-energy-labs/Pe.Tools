@@ -8,6 +8,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { workAuthor } from "@pe/host-core/identity";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { buildCapabilities } from "@pe/product-catalog/capability-rows";
 import { commandLeafRefusal } from "../src/fleet-helpers.ts";
 import { operationRows } from "../src/ops-catalog.ts";
@@ -285,8 +286,9 @@ test("the session copy read belongs to instances.open and stays out of operation
     needs: "nothing",
     effect: "Read",
   });
-  expect(commandLeafRefusal(key, undefined)).toContain(key);
-  expect(commandLeafRefusal(key, "instances.open")).toBeNull();
+  expect(commandLeafRefusal(key)).toContain(key);
+  expect(commandLeafRefusal(key, "capabilities.act")).toContain(key);
+  expect(linkedCatalog().entries.get("command:instances.open")?.uses).toContain(key);
   expect(operationRows(hostOpCatalog).some((op) => op.key === key)).toBe(false);
   const keys = buildCapabilities(
     { ops: hostOpCatalog, routes: [], packages: [], skills: [] },

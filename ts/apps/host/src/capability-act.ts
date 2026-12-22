@@ -511,6 +511,7 @@ export async function actCapability(
         {
           wait: false,
           intentSha,
+          ...(kind === "revit" && { route: "capabilities.act" }),
           ...(options?.sentAt !== undefined && { resent: true, sentAt: options.sentAt }),
         },
       ),

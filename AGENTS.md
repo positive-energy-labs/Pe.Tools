@@ -69,7 +69,7 @@ Treat architecture and API decisions with deep attention to Agent Experience (AX
 - Build open at the core: deep and generalized modules with thoughtful configurability so the package can be shared between dev/prod or later moved to a separate repo and published to a package manager.
 - Keep deterministic sequencing, validation, safety, and freshness in the harness; put reusable judgment-heavy workflows in skills and changing maps in generated artifacts.
 - Keep agent-facing work bounded, checkpointable, and honest about residual gaps.
-- Long time on task or a stalled loop is an architecture smell—especially when a fresh subagent gets stuck without implementation history. After two structural review holds on one seam, stop patching and run a zoomed-out cold read to redraw ownership.
+- Long time on task or a stalled loop is an architecture smell—especially when a fresh subagent gets stuck without implementation history. Stop patching and redraw ownership.
 - Delete a data-integrity or runtime seam only when the simpler replacement preserves its behavior and proof.
 - Record lasting decision changes in the owning ledger or a superseding ADR. Encode the boundary in the API, tests or a mechanical guard.
 - Optimize code for linear execution flow (LINQ, fluent APIs, extracted helpers over deep nesting), fail-fast behavior, composable systems, and wrappers around finicky Revit API behavior.
@@ -97,9 +97,8 @@ Revit tests, live drives (`tools/acceptance.py`), WPF, MSI packaging, and signin
 
 - Assume you may be interrupted. Checkpoint durable state before multi-minute steps; on resume, report progress against a named phase.
 - A user interrupt kills in-flight subagents; after an interruption, check before assuming any subagent is alive.
-- Skip standards-only review subagents. Give changes to public contracts, data-loss paths, or installed surfaces a non-author review before landing. Do not erect per-branch pre-merge review gates outside those three surfaces—let trailing review or `purger` handle routine code.
-- **Review models and limits.** Pe.Tools overrides generic review defaults. Use only Anthropic or Google models for reviews, including self-review. Review count is uncapped. For public contracts, data-loss paths, and installed surfaces, the non-author reviewer must also use a different provider from the author.
-- **Review findings.** Fix a finding or hold a landing only when evidence shows clear steps a user could take in ordinary use and a meaningful impact. Defer theoretical cold paths and prioritize landing.
+- **Reviews:** Only public contracts, data-loss paths, and installed surfaces need a review before landing. The reviewer is not the author, runs on a different provider from the author, and is never Codex. One review, one round of fixes, then land; never a second fix round. If that does not settle it, the design is wrong: redraw it once. If that fails too, revert the slice and mark it Owed.
+- **Review findings:** A finding needs clear steps a user could take in ordinary use and a meaningful impact. "No findings" is a good review. A fix should not make the code bigger: if it needs a new guard, state, or branch for a case nobody has hit or reproduced, drop the finding or delete what allows the case.
 
 ### Documentation
 

@@ -54,19 +54,18 @@ function commandInput(key: string, input: Record<string, unknown>) {
 
 async function assertIdentity(
   admission: ActionAdmission | ActionReceipt,
-  row: Pick<ActionReceipt, "id" | "key" | "target" | "input">,
+  row: Pick<ActionReceipt, "id" | "key" | "input">,
 ) {
   const retained = "state" in admission;
   if (
     row.id !== admission.id ||
     row.key !== admission.key ||
-    canonicalRouteInput(row.target) !== canonicalRouteInput(admission.target) ||
     canonicalRouteInput(retained ? row.input : await commandInput(row.key, row.input)) !==
       canonicalRouteInput(
         retained ? admission.input : await commandInput(admission.key, admission.input),
       )
   )
-    throw Error(`Action '${admission.id}' returned a receipt for different intent or target`);
+    throw Error(`Action '${admission.id}' returned a receipt for a different intent`);
 }
 function transportLost(error: unknown) {
   if (error instanceof z.ZodError || (error as { receiptRejected?: boolean })?.receiptRejected)

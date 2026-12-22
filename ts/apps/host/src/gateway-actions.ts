@@ -38,7 +38,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { contentHomes, refreshProjectContent } from "./content-roots.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { commandLeafRefusal, fleetResolveSession, fleetRosterRow } from "./fleet-helpers.ts";
+import { fleetResolveSession, fleetRosterRow } from "./fleet-helpers.ts";
 import { stepCheck } from "./gateway-action-contract.ts";
 import { admitScript, checkDocumentKind, operationDefinition } from "./gateway-catalog.ts";
 import { applyHomeEdits, withHomesServices, type HomesServices } from "./home-apply.ts";
@@ -182,9 +182,6 @@ export function gatewayExecutor(
     {
       bind: (rawInput, ctx) =>
         Effect.gen(function* () {
-          const internalRefusal = commandLeafRefusal(key, undefined);
-          if (internalRefusal)
-            return yield* productRefusal(internalRefusal, "capability.not-actionable");
           if (
             Object.values(commands).some(
               (cmd) =>

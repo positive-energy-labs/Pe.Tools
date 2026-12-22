@@ -32,7 +32,12 @@ import type { HttpRouter } from "effect/http";
 import { resolve as absolutePath } from "node:path";
 import { catalogWorkExecutors } from "./catalog-work-actions.ts";
 import type { RouteWorkspace } from "@pe/runtime";
-import { fleetCurrentDocument, fleetLifetime } from "./fleet-helpers.ts";
+import {
+  commandLeafRefusal,
+  fleetCurrentDocument,
+  fleetLifetime,
+  type LeafRoute,
+} from "./fleet-helpers.ts";
 import type { PictureCaptureStore } from "./captures-route.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import type { HomesServices } from "./home-apply.ts";
@@ -205,7 +210,7 @@ function toRefused(error: unknown): Refused {
 }
 
 export interface CommandRuntime {
-  readonly resolve: (key: string, input: unknown) => CoreCommand<any, any>;
+  readonly resolve: (key: string, input: unknown, route?: LeafRoute) => CoreCommand<any, any>;
   readonly execute: (
     admission: ActionAdmission,
     by: Writer,
@@ -215,6 +220,7 @@ export interface CommandRuntime {
       readonly sentAt?: string;
       readonly intentSha?: Sha256;
       readonly previewRef?: string;
+      readonly route?: LeafRoute;
     },
   ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
   readonly reconcile: (sessionId?: string) => Effect.Effect<void>;
@@ -309,7 +315,7 @@ export function bindCommandRuntime(
     if (!Object.hasOwn(native, key)) throw Error(`Semantic command '${key}' has no implementation`);
 
   const gatewayCache = new Map<string, CoreCommand<any, any>>();
-  const resolve: CommandRuntime["resolve"] = (key, input) => {
+  const resolve: CommandRuntime["resolve"] = (key, input, route) => {
     if (key === "sheet.plan" || key === "sheet.apply") {
       const work = workHandleSchema.safeParse(
         input && typeof input === "object" ? Reflect.get(input, "work") : undefined,
@@ -325,13 +331,15 @@ export function bindCommandRuntime(
         message: `Undeclared host command '${key}'`,
         status: 404,
       });
+    const refusal = commandLeafRefusal(key, route);
+    if (refusal) throw productRefusal(refusal, "capability.not-actionable");
     const cached = gatewayCache.get(key);
     if (cached) return cached;
     const cmd = gatewayExecutor(key, fleet, local, deps.pictures, {
       config: deps.config,
       homesServices: deps.homesServices,
     });
-    if (!linkedCatalog().entries.get(key)?.internal) gatewayCache.set(key, cmd);
+    gatewayCache.set(key, cmd);
     return cmd;
   };
   const reconcile = (sessionId?: string) =>
@@ -343,9 +351,10 @@ export function bindCommandRuntime(
         ),
       );
   const execute: CommandRuntime["execute"] = (admission, by, options) => {
-    const journalOptions = { id: admission.id, target: admission.target, ...options };
+    const { route, ...replay } = options ?? {};
+    const journalOptions = { id: admission.id, target: admission.target, ...replay };
     return Effect.try({
-      try: () => resolve(admission.key, admission.input),
+      try: () => resolve(admission.key, admission.input, route),
       catch: (error) =>
         error instanceof Refused
           ? error
