@@ -651,6 +651,29 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
         projectPublicId: (id) =>
           homeRefs.get(id)?.tier === "project" ? sha256Hex(`project\0${id}`) : null,
         read,
+        folders: (under) =>
+          Effect.gen(function* () {
+            const base = (yield* validateRelPath("list", under.relPath, false)) + "/";
+            const { files } = yield* lookupHome("list", under);
+            const names = new Set<string>();
+            for (const path of files.keys()) {
+              const rest = path.slice(base.length);
+              if (path.startsWith(base) && rest.includes("/")) names.add(rest.split("/")[0]!);
+            }
+            return [...names].map((name) => {
+              const member = (path: string) =>
+                validateRelPath("read", path, false).pipe(
+                  Effect.map((rel) => files.get(base + name + "/" + rel)),
+                );
+              return {
+                name,
+                read: (path: string) =>
+                  member(path).pipe(Effect.map((bytes) => bytes?.slice() ?? null)),
+                has: (path: string) =>
+                  member(path).pipe(Effect.map((bytes) => bytes !== undefined)),
+              };
+            });
+          }),
         list,
         write,
         remove,

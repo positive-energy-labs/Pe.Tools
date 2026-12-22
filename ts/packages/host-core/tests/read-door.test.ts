@@ -11,10 +11,11 @@ import {
   type DocumentKey,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Ref, Scope } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Ref, Scope } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
 import { heavyReadCacheLayer } from "../src/cache/index.ts";
+import { homeReadLayer } from "../src/homes/index.ts";
 import { checkpointHistoryLayer } from "../src/history/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
 import { rehearsalOutcomesLayer } from "../src/rehearsal/index.ts";
@@ -23,10 +24,7 @@ import { spaceObservationsLayer } from "../src/space/index.ts";
 import { effectTest } from "./effect-test.ts";
 import {
   AuthorityDb,
-  ContentStore,
   RequestIdentity,
-  type ContentAddress,
-  type SettingTier,
   CheckpointHistory,
   FeedDeps,
   HomeRead,
@@ -114,73 +112,6 @@ function makeTestReadHost(options: {
     }),
   ).pipe(Layer.provide(hostCoreLayer()));
 
-  const homeReadLayer = Layer.effect(
-    HomeRead,
-    Effect.gen(function* () {
-      const content = yield* ContentStore;
-      return HomeRead.of({
-        file: (at: ContentAddress) =>
-          Effect.gen(function* () {
-            const deps = yield* FeedDeps;
-            yield* deps.record(feedDep.home(at.tier));
-            return yield* content.read(at).pipe(
-              Effect.mapError(
-                (err) =>
-                  new Refused({
-                    problem: `home.${err.code}`,
-                    status: 409,
-                    message: `Home read failed: ${err.code}`,
-                  }),
-              ),
-            );
-          }),
-        list: (under: ContentAddress) =>
-          Effect.gen(function* () {
-            const deps = yield* FeedDeps;
-            yield* deps.record(feedDep.home(under.tier));
-            return yield* content.list(under).pipe(
-              Effect.mapError(
-                (err) =>
-                  new Refused({
-                    problem: `home.${err.code}`,
-                    status: 409,
-                    message: `Home list failed: ${err.code}`,
-                  }),
-              ),
-            );
-          }),
-        tiers: (owner, document) =>
-          Effect.gen(function* () {
-            const deps = yield* FeedDeps;
-            yield* deps.record(feedDep.settings("user", owner));
-            if (document) yield* deps.record(feedDep.settings("project", owner));
-            yield* deps.record(feedDep.settings("firm", owner));
-            const homes = yield* content.homes.pipe(Effect.orDie);
-            const result: SettingTier[] = [];
-            for (const home of homes) {
-              const at: ContentAddress = {
-                tier: home.tier,
-                homeId: home.homeId,
-                relPath: `Settings/${owner}.json`,
-              };
-              const found = yield* content.read(at).pipe(Effect.orDie);
-              result.push({
-                home,
-                at,
-                sha256: Option.isSome(found) ? found.value.sha256 : null,
-                value: Option.isSome(found)
-                  ? JSON.parse(new TextDecoder().decode(found.value.bytes))
-                  : null,
-                problem: null,
-              });
-            }
-            return result;
-          }),
-        projectHome: () => Effect.succeed(Option.none()),
-      });
-    }),
-  );
-
   // The real History, Space store and selection resolver over the same in-memory authority, moving
   // the door's own clock.
   const clock = FactClock.layer();
@@ -197,7 +128,7 @@ function makeTestReadHost(options: {
   const depsLayer = Layer.mergeAll(
     revitReadLayer,
     workReadLayer,
-    homeReadLayer,
+    homeReadLayer(),
     heavyReadCacheLayer,
     historyLayer,
     clock,

@@ -1,22 +1,19 @@
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 /**
  * Zero-mock live wiring witnesses for Wave 3 & Wave 4 integrity hold fixes:
- * - P-034 + P-044(a): live duct catalogs read real Catalogs/<folder>/catalog.json files through HomeFiles and reject symlink escapes
  * - P-035 + live /pe/history: live RHVAC ops run the real desktop runner through `makePeAppLayer` + `desktopHostLayer`, and live `GET /pe/history` responds 200 JSON
  * - P-038(b): `host.resource` read on `@pe/host-core` `ReadDoor` enforces timeout/abort instead of hanging forever
  */
 import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
-import { catalogsHome, readCatalogs } from "@pe/ducts-host/duct-catalogs";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { ReadDoor, Refused, RequestIdentity, RhvacRunner } from "@pe/host-core";
-import { HomeFiles, desktopHomeDirectorySource } from "@pe/host-internal/home-files";
 import { rhvacRunnerOps } from "@pe/rooms-host/rhvac";
 import { Context, Deferred, Effect, Exit, Layer, Option, Scope } from "effect";
 import { HttpRouter } from "effect/http";
@@ -27,15 +24,8 @@ import { desktopHostLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig, toDesktopCapabilities } from "../src/desktop-config.ts";
 import { desktopRhvacRunnerLayer } from "../src/local/contributions.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
-import { productHomeReaders } from "../src/product-executors.generated.ts";
 import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { selectedAct, settle, settleExit } from "./effect-test.ts";
-
-const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
-const PRICE_CATALOG_JSON = readFileSync(
-  join(REPO_ROOT, "ts/products/ducts/domain/src/fixtures/catalogs/price-lbp/catalog.json"),
-  "utf8",
-);
 
 function withTempDir<T>(prefix: string, run: (dir: string) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -43,91 +33,6 @@ function withTempDir<T>(prefix: string, run: (dir: string) => Promise<T>): Promi
     rmSync(dir, { recursive: true, force: true });
   });
 }
-
-test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog tables and refuse symlink escapes outside home root", async () => {
-  await withTempDir("pe-p034-catalogs-", async (baseDir) => {
-    const homeRoot = join(baseDir, "user-home");
-    const outsideRoot = join(baseDir, "outside-secret");
-    mkdirSync(join(outsideRoot, "escaped-cat"), { recursive: true });
-    writeFileSync(join(outsideRoot, "escaped-cat", "catalog.json"), PRICE_CATALOG_JSON);
-    writeFileSync(join(outsideRoot, "escaped-cat", "lbp.pdf"), "%PDF-1.4\n%outside\n");
-
-    const validFolder = join(homeRoot, "Catalogs", "price-lbp");
-    mkdirSync(validFolder, { recursive: true });
-    writeFileSync(join(validFolder, "catalog.json"), PRICE_CATALOG_JSON);
-    writeFileSync(join(validFolder, "lbp.pdf"), "%PDF-1.4\n%stub\n");
-
-    const missingJsonFolder = join(homeRoot, "Catalogs", "incomplete-cat");
-    mkdirSync(missingJsonFolder, { recursive: true });
-    writeFileSync(join(missingJsonFolder, "readme.txt"), "no catalog.json here");
-
-    // P-044(a) symlink-escape 1: a subfolder symlink inside Catalogs/ pointing outside homeRoot is ignored.
-    symlinkSync(
-      join(outsideRoot, "escaped-cat"),
-      join(homeRoot, "Catalogs", "linked-outside"),
-      "dir",
-    );
-
-    // 1. Direct catalogsHome.read invocation (only price-lbp is read; symlinked outside folder is NOT read)
-    const direct = await catalogsHome.read(
-      [{ tier: "user", root: homeRoot }],
-      desktopHomeDirectorySource,
-    );
-    expect(Object.keys(direct.tables)).toEqual(["price-lbp-15a"]);
-    expect(direct.tables["price-lbp-15a"]?.title).toBe("Price LBP/LBPH Core 15A");
-    expect(direct.tables["price-lbp-15a"]?.home).toEqual({
-      tier: "user",
-      file: "Catalogs/price-lbp/catalog.json",
-    });
-    expect(direct.findings).toContain("incomplete-cat: catalog.json is missing");
-    expect(direct.findings.some((f) => f.includes("linked-outside"))).toBe(false);
-
-    // P-044(a) symlink-escape 2: a home whose entire Catalogs/ dir symlinks outside root is NOT read.
-    const symlinkedHome = join(baseDir, "symlinked-catalogs-home");
-    mkdirSync(symlinkedHome, { recursive: true });
-    symlinkSync(outsideRoot, join(symlinkedHome, "Catalogs"), "dir");
-    const escapedReading = await catalogsHome.read(
-      [{ tier: "user", root: symlinkedHome }],
-      desktopHomeDirectorySource,
-    );
-    expect(Object.keys(escapedReading.tables)).toEqual([]);
-    expect(escapedReading.findings).toEqual([]);
-
-    // 2. Live HomeFiles layer (instance-owned readers + `readCatalogs(files, null)`)
-    const layer = HomeFiles.layer({
-      firm: null,
-      homes: () => [{ tier: "user", root: homeRoot }],
-      readers: productHomeReaders,
-    });
-    const viaHomeFiles = await settle(
-      Effect.gen(function* () {
-        const files = yield* HomeFiles;
-        return yield* readCatalogs(files, null);
-      }).pipe(Effect.provide(layer)),
-    );
-    expect(Object.keys(viaHomeFiles.tables)).toEqual(["price-lbp-15a"]);
-    expect(viaHomeFiles.tables["price-lbp-15a"]?.home.tier).toBe("user");
-    expect(viaHomeFiles.findings).toContain("incomplete-cat: catalog.json is missing");
-
-    // 3. Duplicate table id across two homes rejects both and reports a finding
-    const secondHome = join(baseDir, "firm-home");
-    const dupFolder = join(secondHome, "Catalogs", "dup-price");
-    mkdirSync(dupFolder, { recursive: true });
-    writeFileSync(join(dupFolder, "catalog.json"), PRICE_CATALOG_JSON);
-    writeFileSync(join(dupFolder, "lbp.pdf"), "%PDF-1.4\n%dup\n");
-    const dupReading = await catalogsHome.read(
-      [
-        { tier: "user", root: homeRoot },
-        { tier: "firm", root: secondHome },
-      ],
-      desktopHomeDirectorySource,
-    );
-    expect(dupReading.tables["price-lbp-15a"]).toBeUndefined();
-    expect(
-      dupReading.findings.some((f) => f.includes("Duplicate catalog table price-lbp-15a")),
-    ).toBe(true);
-  });
-});
 
 test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + makePeAppLayer and GET /pe/history returns 200 JSON", async () => {
   const hostOwnership = resolveDesktopHostConfig();

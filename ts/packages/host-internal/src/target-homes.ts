@@ -399,12 +399,6 @@ export async function resolveHomes(
   return result;
 }
 
-/** The firm home's tiered values, `<firm>\Settings`; null without a firm home. */
-export function firmSettingsDir(facts?: HomeFacts): string | null {
-  const firm = firmHome(facts).root;
-  return firm && productPath(firm).join(firm, productPathNames.homeSettingsDirectoryName);
-}
-
 /** Structural view of a `@pe/host-core` `FleetDocument` (plus optional desktop metadata). */
 export interface TargetDocumentRow {
   readonly sessionId: string;

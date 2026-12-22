@@ -83,7 +83,7 @@ export const homeFile = (
 });
 /**
  * A home file whose content is not cells, such as a folder of units. It stays a home file on the
- * same rung; the product's host hands the kernel the reader, and `implement()` refuses without one.
+ * same rung. The owning product names it as the source of one declared reading.
  */
 export const productRead = <H extends Home>(home: H): H & { readonly read: "product" } => ({
   ...home,

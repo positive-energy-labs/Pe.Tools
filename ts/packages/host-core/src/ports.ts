@@ -124,6 +124,12 @@ export interface HomeRef {
 export interface ContentEntry extends BlobRef {
   readonly address: ContentAddress;
 }
+/** A direct child directory. Read one member or check a source file without loading its bytes. */
+export interface ContentFolder<E, R = never> {
+  readonly name: string;
+  readonly read: (path: string) => Effect.Effect<Uint8Array | null, E, R>;
+  readonly has: (path: string) => Effect.Effect<boolean, E, R>;
+}
 export class ContentError extends Schema.TaggedError<ContentError>()("ContentError", {
   op: Schema.Literals(["homes", "locate", "read", "list", "write", "remove"]),
   code: Schema.Literals(["home-unavailable", "conflict", "invalid-path", "denied", "io"]),
@@ -144,6 +150,9 @@ export class ContentStore extends Context.Service<
     readonly read: (
       at: ContentAddress,
     ) => Effect.Effect<Option.Option<BlobRef & { readonly bytes: Uint8Array }>, ContentError>;
+    readonly folders: (
+      under: ContentAddress,
+    ) => Effect.Effect<readonly ContentFolder<ContentError>[], ContentError>;
     /** Every file under the prefix, recursively; `relPath: ""` is the home root. */
     readonly list: (
       under: ContentAddress,

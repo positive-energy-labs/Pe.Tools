@@ -1,7 +1,7 @@
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 /**
  * Wave 2 Phase 1 desktop seam proofs (zero mocks):
- * 1. Two independent `HomeFiles.layer` instances own isolated reader maps with duplicate validation (zero module globals).
+ * 1. Each product-read home has one registered owner and one typed reading.
  * 2. `makeRevitLaunchStep` pre-send exact-process/document fence refusal + `expectSession`/`keepEnvelope` reply classification.
  * 3. Legacy read-only `scripting.execute` `/call` backdoor is retired: `POST /call` refuses
  *    `scripting.execute` with `409 operation.mutation` and zero Revit dispatches or journal rows.
@@ -19,11 +19,14 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { z } from "zod";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
 
 import { ActionJournal, RevitFleet, RevitTransport, type RevitSessionRef } from "@pe/host-core";
-import { HomeFiles, type DeclaredHomeReader } from "@pe/host-internal/home-files";
+import { host as ducts } from "@pe/ducts-host/product";
+import { host as fans } from "@pe/ducts-host/product/fans";
+import { implement } from "@pe/host-internal/product";
+import { ductsCoreReads } from "@pe/ducts-host";
+import { bindProducts } from "../src/product-runtime.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -34,66 +37,15 @@ import { mintContext, retireContext } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
 
-const makeReader = (name: string, tag: string): DeclaredHomeReader => ({
-  name,
-  directory: name,
-  schema: z.object({ tag: z.string() }),
-  read: async () => ({ tag }),
-});
-
 describe("Wave 2 Phase 1 desktop seams", () => {
-  test("HomeFiles.layer owns per-instance reader maps: two independent instances never leak or collide, and duplicates throw", async () => {
-    const layerA = HomeFiles.layer({
-      firm: null,
-      homes: () => [],
-      readers: {
-        catalogs: makeReader("catalogs", "from-host-A"),
-        onlyA: makeReader("onlyA", "secret-A"),
-      },
-    });
-    const layerB = HomeFiles.layer({
-      firm: null,
-      homes: () => [],
-      readers: {
-        catalogs: makeReader("catalogs", "from-host-B"),
-        onlyB: makeReader("onlyB", "secret-B"),
-      },
-    });
-
-    const [aCat, bCat, aOwn, bOwn] = await Promise.all([
-      settle(
-        Effect.flatMap(HomeFiles, (f) => f.home("catalogs", null)).pipe(Effect.provide(layerA)),
-      ),
-      settle(
-        Effect.flatMap(HomeFiles, (f) => f.home("catalogs", null)).pipe(Effect.provide(layerB)),
-      ),
-      settle(Effect.flatMap(HomeFiles, (f) => f.home("onlyA", null)).pipe(Effect.provide(layerA))),
-      settle(Effect.flatMap(HomeFiles, (f) => f.home("onlyB", null)).pipe(Effect.provide(layerB))),
-    ]);
-    expect(aCat).toEqual({ tag: "from-host-A" });
-    expect(bCat).toEqual({ tag: "from-host-B" });
-    expect(aOwn).toEqual({ tag: "secret-A" });
-    expect(bOwn).toEqual({ tag: "secret-B" });
-
-    // Host A cannot see Host B's reader and vice versa.
-    await expect(
-      settle(Effect.flatMap(HomeFiles, (f) => f.home("onlyB", null)).pipe(Effect.provide(layerA))),
-    ).rejects.toThrow("Home 'onlyB' has no reader on this host");
-    await expect(
-      settle(Effect.flatMap(HomeFiles, (f) => f.home("onlyA", null)).pipe(Effect.provide(layerB))),
-    ).rejects.toThrow("Home 'onlyA' has no reader on this host");
-
-    // Duplicate reader keys fail fast on layer construction.
-    expect(() =>
-      HomeFiles.layer({
-        firm: null,
-        homes: () => [],
-        readers: [
-          ["dup", makeReader("dup", "1")],
-          ["dup", makeReader("dup", "2")],
-        ],
-      }),
-    ).toThrow("Home 'dup' already has a reader");
+  test("catalog readers require a single owner and match their declared reading", () => {
+    expect(bindProducts([ducts, fans]).productReads).toContain(ductsCoreReads.catalogs);
+    expect(() => bindProducts([ducts, ducts])).toThrow("Duplicate product home");
+    expect(() => bindProducts([fans])).toThrow("No owner for product home");
+    const readings = { ...ductsCoreReads, extra: ductsCoreReads.catalogs };
+    expect(() => implement(ducts.product, { readings, commands: {} })).toThrow(
+      "Undeclared host reading extra",
+    );
   });
 
   test("pe-revit-cli StepContribution enforces pre-send document fence and preserves expectSession/keepEnvelope classification", async () => {

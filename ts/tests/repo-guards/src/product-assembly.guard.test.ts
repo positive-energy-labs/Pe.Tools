@@ -58,7 +58,6 @@ test("the HVAC package binds separate sheet executors for both Work routes", () 
           run: runEffect,
         }),
       },
-      files: { firm: unused, home: unused },
     });
     expect(productReads.map(({ key }) => key)).toEqual(
       expect.arrayContaining(["ducts.catalogs", "ducts.roster", "fans.roster"]),
@@ -134,9 +133,6 @@ const fixtureFiles = {
 };
 
 const product = "ts/products/proof/";
-const unused = (): never => {
-  throw Error("This test reads no home file");
-};
 function writeAssemblyFixture(root: string, declaration = fixtureFiles["contract/src/product.ts"]) {
   const authored = Object.keys(fixtureFiles).map((path) => product + path);
   function write(file: string, source: string) {
@@ -248,7 +244,6 @@ test("an authored product folder feeds Host, web and Pea without editing their s
             run: runEffect,
           }),
         },
-        files: { firm: unused, home: unused },
       }).executors,
     ).toHaveProperty([freshCommand]);
     const discovery = catalog.linkedCatalog().entries.get("route:reads.value")?.discovery;

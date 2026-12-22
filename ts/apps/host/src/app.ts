@@ -36,7 +36,6 @@ import {
 } from "@pe/host-core";
 import { cacheKv } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { firmRootPath, HomeFiles } from "@pe/host-internal/home-files";
 import { createRouteRegistrations } from "./catalog/routes.ts";
 import { RouteWorkspace, type PeaRuntimeCapabilities } from "@pe/runtime";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
@@ -60,7 +59,7 @@ import { makeCallRoute } from "./call-route.ts";
 import { capturesRoute } from "./captures-route.ts";
 import { requireHostMount } from "./command-registry.ts";
 import type { DesktopHostServices } from "./compose.ts";
-import { contentHomes, contentHomesFound, observeContentRoots } from "./content-roots.ts";
+import { contentHomesFound } from "./content-roots.ts";
 import { demoRoutes } from "./demo-owner.ts";
 import { DesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { normalizePePath } from "./pe-path.ts";
@@ -90,7 +89,6 @@ import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
 import { desktopMachineLayer, peRoutesLayer } from "./pe-services.ts";
-import { productHomeReaders } from "./product-executors.generated.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
@@ -923,18 +921,11 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const routes = Layer.mergeAll(AppRoutes, peApiErrorsLayer).pipe(Layer.provide(identity));
 
   const core = options.coreLayer;
-  const homeFilesLayer = HomeFiles.layer({
-    firm: firmRootPath,
-    homes: contentHomes,
-    observeHomes: observeContentRoots,
-    readers: productHomeReaders,
-  });
   const baseServices = Layer.mergeAll(
     core,
     NodeHttpClient.layerUndici,
     Layer.succeed(HostLifecycle, options.lifecycle),
     UpdateLive,
-    homeFilesLayer,
     ReceiptsLive.pipe(Layer.provide(core)),
     NodeServices.layer,
   );

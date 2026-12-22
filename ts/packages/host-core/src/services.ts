@@ -37,6 +37,7 @@ import type {
   BlobRef,
   ContentAddress,
   ContentEntry,
+  ContentFolder,
   Expect,
   HomeRef,
   RequestIdentity,
@@ -632,6 +633,9 @@ export class HomeRead extends Context.Service<
     readonly file: (
       at: ContentAddress,
     ) => Effect.Effect<Option.Option<BlobRef & { readonly bytes: Uint8Array }>, Refused, FeedDeps>;
+    readonly folders: (
+      under: ContentAddress,
+    ) => Effect.Effect<readonly ContentFolder<Refused, FeedDeps>[], Refused, FeedDeps>;
     readonly list: (
       under: ContentAddress,
     ) => Effect.Effect<ReadonlyArray<ContentEntry>, Refused, FeedDeps>;

@@ -672,7 +672,28 @@ const makeHomeRead = (options: HomeReadOptions) =>
         );
       });
 
-    return HomeRead.of({ file, list, tiers, projectHome });
+    const folders: HomeRead["Service"]["folders"] = (under) =>
+      Effect.gen(function* () {
+        yield* record(feedDep.home(under.homeId));
+        yield* record(feedDep.file(under.homeId, under.relPath));
+        const dirs = yield* content.folders(under).pipe(Effect.mapError(fromContent(under)));
+        return dirs.map(({ name, read, has }) => {
+          const member = <A>(path: string, effect: Effect.Effect<A, ContentError>) => {
+            const relPath = `${under.relPath}/${name}/${path}`;
+            // The prefix above still invalidates members whose OS names a FeedDep cannot spell.
+            return Effect.forEach(
+              spelled(() => feedDep.file(under.homeId, relPath)),
+              record,
+            ).pipe(Effect.andThen(effect), Effect.mapError(fromContent({ ...under, relPath })));
+          };
+          return {
+            name,
+            read: (path: string) => member(path, read(path)),
+            has: (path: string) => member(path, has(path)),
+          };
+        });
+      });
+    return HomeRead.of({ file, list, tiers, projectHome, folders });
   });
 
 /** `HomeRead` over `ContentStore`: every call records its canonical dep into the read's `FeedDeps`. */

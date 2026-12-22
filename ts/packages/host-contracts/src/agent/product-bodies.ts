@@ -95,13 +95,16 @@ export type HostBodies<
   Deps = never,
   Run = never,
   Emit extends { call: unknown; answer: unknown; needs: unknown } = never,
-  Reader = never,
 > = {
-  /** One reader per home the product owns and declared with `productRead`: what only it can read. */
-  readonly homes?: ProductRead<P, Reader>;
-  readonly readings: {
-    readonly [K in keyof P["readings"]]: Definition & ReadingBody<P, K>;
-  };
+  /** A home read by its product must have a typed reading that names it as a source. */
+  readonly readings: Exclude<
+    OwnRead<P>,
+    P["readings"][keyof P["readings"]]["sources"][number]
+  > extends never
+    ? {
+        readonly [K in keyof P["readings"]]: Definition & ReadingBody<P, K>;
+      }
+    : never;
   /** A synthesized plan built by `workWriteCommands` is its write's body in the preview phase, so it takes none. */
   readonly commands: {
     readonly [K in keyof P["commands"] as P["commands"][K] extends {
@@ -154,18 +157,9 @@ type Kept<P extends ProductDeclaration, K extends keyof P["readings"]> = Omit<
   "id"
 >;
 /** The homes a product both owns and reads itself. */
-export type OwnRead<P extends ProductDeclaration> = {
+type OwnRead<P extends ProductDeclaration> = {
   [K in keyof P["homes"]]: P["homes"][K] extends { read: "product"; owner: P["id"] } ? K : never;
 }[keyof P["homes"]];
-/**
- * A reader for each of those, and none for any other home, so a home has one reader. With its names
- * erased a declaration tells neither apart, and `implement()` reads the owner at runtime.
- */
-type ProductRead<P extends ProductDeclaration, Reader> = string extends keyof P["homes"]
-  ? Readonly<Record<string, Reader>>
-  : { readonly [K in OwnRead<P>]: Reader } & {
-      readonly [K in Exclude<keyof P["homes"], OwnRead<P>>]?: never;
-    };
 export type FileBody<Deps, Answer = unknown> = (
   args: unknown,
   host: {
