@@ -1,6 +1,5 @@
 import { defineConfig } from "vite-plus";
 import type { PackUserConfig } from "vite-plus/pack";
-import { browserGuardianPlugin } from "@pe/browser/build";
 import { liteParseNativePlugin } from "@pe/mcps/build";
 import { join } from "node:path";
 import { receiptBuildDefines } from "./src/build-stamp.ts";
@@ -36,18 +35,7 @@ const pack: PackUserConfig[] = [
     outDir: "dist",
     clean: installed ? ["dist", "dist-installed"] : ["dist"],
     define: receiptBuildDefines("release"),
-    plugins: installed
-      ? [
-          browserGuardianPlugin(join(import.meta.dirname, "dist-installed")),
-          liteParseNativePlugin(join(import.meta.dirname, "dist-installed")),
-        ]
-      : [],
-  },
-  {
-    ...bundle,
-    entry: { "worker-entry": "../../packages/browser/src/worker-entry.ts" },
-    outDir: "dist",
-    clean: false,
+    plugins: installed ? [liteParseNativePlugin(join(import.meta.dirname, "dist-installed"))] : [],
   },
 ];
 

@@ -454,7 +454,7 @@ const session = peaJson(['launch', '--headless', '--viewport', '1440x900']);
 const report = {{
   driver: 'pea-browser',
   sessionId: session.id,
-  browserVersion: session.browserVersion,
+  browserVersion: session.browser,
   executablePath: session.executablePath,
   url: targetUrl,
   steps: [],

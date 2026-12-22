@@ -40,7 +40,7 @@
       "entry": ["src/tests/*.typecheck.ts"]
     },
     "packages/browser": {
-      "entry": ["src/keeper.ts", "tests/fixtures/*.ts"]
+      "entry": ["tests/fixtures/*.ts"]
     },
     "products/ducts/web": {
       "entry": ["journeys/*.ts", "src/**/tests/*.typecheck.ts"]

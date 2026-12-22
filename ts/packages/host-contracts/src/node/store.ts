@@ -220,7 +220,7 @@ export function readState<T>(
   return decodeState(path, bytes, decode, onInvalid);
 }
 
-export async function readStateAsync<T>(
+async function readStateAsync<T>(
   file: string,
   decode: (bytes: Buffer) => T,
   onInvalid: "discard" | "keep" | "fence" = "discard",
