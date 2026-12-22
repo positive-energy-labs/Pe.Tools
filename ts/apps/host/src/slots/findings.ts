@@ -108,8 +108,8 @@ export const findingsExecutors = (
       if (!workspace) return yield* productRefusal("Work storage is unavailable");
       const byAuthor = workAuthor(ctx.by.caller)?.by;
       // This command is also reachable through /actions, outside the Work route permission.
-      if (write && byAuthor !== "human" && byAuthor !== "pea")
-        return yield* productRefusal("Only a person or Pea can write findings", "findings.caller");
+      if (write && byAuthor === undefined)
+        return yield* productRefusal("Writing findings requires a Work author", "findings.caller");
       const target = ctx.target;
       if (target?.kind !== "document")
         return yield* productRefusal("Findings are written on one open document");
